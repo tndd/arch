@@ -1,4 +1,5 @@
 import AppKit
+import ArchObjCBridge
 import Foundation
 import ObjectiveC.runtime
 @preconcurrency import WebKit
@@ -166,21 +167,63 @@ public struct WebKitTabDiagnostics: Equatable, Sendable {
     }
 }
 
+// MARK: - Per-WebView Serialized Suspend/Resume State Machine
+
+@MainActor
+private final class PageSuspendController {
+    enum DesiredState {
+        case active
+        case suspended
+    }
+
+    var desiredState: DesiredState = .active
+    var isKnownSuspended: Bool = false
+    var isTransitioning: Bool = false
+    var isTornDown: Bool = false
+
+    var orderedPendingActions: [@MainActor () -> Void] = []
+    var coalescedDeferredActions: [String: @MainActor () -> Void] = [:]
+    var coalescedOrder: [String] = []
+    var resumeWaiters: [CheckedContinuation<Void, Never>] = []
+    var transitionWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func enqueueCoalesced(key: String, action: @escaping @MainActor () -> Void) {
+        if coalescedDeferredActions[key] == nil {
+            coalescedOrder.append(key)
+        }
+        coalescedDeferredActions[key] = action
+    }
+}
+
+@MainActor
+private final class OneShotBoolContinuation {
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(returning value: Bool) {
+        guard let cont = continuation else { return }
+        continuation = nil
+        cont.resume(returning: value)
+    }
+}
+
 // MARK: - Strictly Isolated WebKit Private SPI Bridge
 
 /// The ONLY file in ArchCore that touches WebKit Private SPIs (`_WKFeature`, `WKPreferences` / `WKWebView` private selectors).
 /// Every dispatch verifies:
 ///   1. `!SPISafeModeGuard.shared.isSafeModeActive`
 ///   2. Feature flag enabled in `ExperimentalEngineSettings`
-///   3. Runtime `responds(to:)` AND exact ObjC `method_getTypeEncoding` prefix check before typed `@convention(c)` call.
+///   3. Runtime `responds(to:)` AND exact ObjC `method_getTypeEncoding` prefix check before typed `@convention(c)` call
+///   4. Native Objective-C `@try / @catch` firewall (`ArchObjCTryPerform`) so `NSException`s can NEVER corrupt `SwiftUI.Update`.
 @MainActor
 public enum WebKitSPI {
     private static var cachedFeaturesByKey: [String: NSObject]?
-    /// Authoritative weak tracker for WKWebViews suspended via `_suspendPage:`.
-    /// macOS 15 WebKit's `_isSuspended` getter can return `false` even while `_suspendPage:`
-    /// leaves the WebView in a suspended state where `reload()`/`goBack()`/`goForward()` throw
-    /// `NSInternalInconsistencyException: 'The WKWebView is suspended'`.
-    private static let trackedSuspendedWebViews = NSHashTable<WKWebView>.weakObjects()
+    /// Weak-keyed per-WKWebView serialized state controllers preventing `_suspendPage:` / `_resumePage:` races
+    /// and deferring/queuing WKWebView operations that would otherwise trigger `THROW_IF_SUSPENDED`.
+    private static let suspendControllers = NSMapTable<WKWebView, PageSuspendController>.weakToStrongObjects()
 
     public static var isSafeModeActive: Bool {
         SPISafeModeGuard.shared.isSafeModeActive
@@ -210,6 +253,31 @@ public enum WebKitSPI {
         SPISafeModeGuard.shared.resetSafeMode()
     }
 
+    // MARK: - Objective-C Exception Firewall
+
+    /// Executes a WebKit / AppKit call inside an Objective-C `@try/@catch` boundary so any
+    /// `NSInternalInconsistencyException` is safely trapped without unwinding through SwiftUI frames.
+    @discardableResult
+    public static func performSafely(_ label: String = "", _ action: () -> Void) -> Bool {
+        ArchObjCTryPerform(action) == nil
+    }
+
+    public static func tryPerformObjC(_ action: () throws -> Void) throws {
+        var swiftError: Error?
+        if let objcError = ArchObjCTryPerform({
+            do {
+                try action()
+            } catch {
+                swiftError = error
+            }
+        }) {
+            throw objcError
+        }
+        if let swiftError {
+            throw swiftError
+        }
+    }
+
     // MARK: - Apply Configuration & Live Preferences
 
     public static func applyConfiguration(
@@ -237,14 +305,14 @@ public enum WebKitSPI {
             setBool(false, on: webView.configuration.preferences, selectorName: "_setCompositingBordersVisible:")
             setBool(false, on: webView.configuration.preferences, selectorName: "_setCompositingRepaintCountersVisible:")
             // Never leave a page stranded in suspended state if SPIs were turned off
-            if isPageSuspended(webView) {
-                callResumePage(on: webView)
+            if isSuspendedOrSuspending(webView) {
+                requestResume(for: webView)
             }
             return
         }
 
-        if !settings.enableDeepPageSuspend, isPageSuspended(webView) {
-            callResumePage(on: webView)
+        if !settings.enableDeepPageSuspend, isSuspendedOrSuspending(webView) {
+            requestResume(for: webView)
         }
 
         setBool(settings.enableInvisibleAutoplayBlock, on: webView.configuration, selectorName: "_setInvisibleAutoplayNotPermitted:")
@@ -268,106 +336,339 @@ public enum WebKitSPI {
     }
 
     private static func applyInactiveSchedulingPolicy(_ option: InactiveSchedulingPolicyOption, to prefs: WKPreferences) {
-        switch option {
-        case .none:
-            prefs.inactiveSchedulingPolicy = .none
-        case .throttle:
-            prefs.inactiveSchedulingPolicy = .throttle
-        case .suspend:
-            prefs.inactiveSchedulingPolicy = .suspend
+        performSafely("setInactiveSchedulingPolicy") {
+            switch option {
+            case .none:
+                prefs.inactiveSchedulingPolicy = .none
+            case .throttle:
+                prefs.inactiveSchedulingPolicy = .throttle
+            case .suspend:
+                prefs.inactiveSchedulingPolicy = .suspend
+            }
         }
     }
 
-    // MARK: - Background Tab Lifecycle (Animation Freeze & Optional Deep Page Suspend)
+    // MARK: - Background Tab Lifecycle (Serialized Animation Freeze & Deep Page Suspend)
+
+    private static func controller(for webView: WKWebView) -> PageSuspendController {
+        if let existing = suspendControllers.object(forKey: webView) {
+            return existing
+        }
+        let created = PageSuspendController()
+        created.isKnownSuspended = getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
+        suspendControllers.setObject(created, forKey: webView)
+        return created
+    }
+
+    /// Cleans up any pending callbacks/waiters when a `ManagedWebTab` is unloaded.
+    public static func unregister(_ webView: WKWebView) {
+        if let ctrl = suspendControllers.object(forKey: webView) {
+            ctrl.isTornDown = true
+            ctrl.orderedPendingActions.removeAll()
+            ctrl.coalescedDeferredActions.removeAll()
+            ctrl.coalescedOrder.removeAll()
+            flushWaitersOnly(ctrl: ctrl)
+            suspendControllers.removeObject(forKey: webView)
+        }
+    }
 
     public static func setBackgroundState(
         isBackground: Bool,
         for webView: WKWebView,
         settings: ExperimentalEngineSettings
     ) {
-        // Always resume a previously suspended page when bringing it back to the foreground,
-        // even if Deep Page Suspend or Master SPI was toggled off in the meantime.
-        if !isBackground, isPageSuspended(webView) {
-            callResumePage(on: webView)
+        if !isBackground {
+            let shouldResumeAnimations = settings.masterSPIEnabled
+                && !isSafeModeActive
+                && settings.enableBackgroundAnimationFreeze
+
+            if shouldResumeAnimations {
+                performOrDeferUntilResumed(webView, key: "animations") { [weak webView] in
+                    guard let webView else { return }
+                    callVoidCompletionSPI(on: webView, selectorName: "_playAllAnimationsWithCompletionHandler:")
+                }
+            }
+
+            if isSuspendedOrSuspending(webView) {
+                requestResume(for: webView)
+            }
+            return
         }
 
         guard settings.masterSPIEnabled, !isSafeModeActive else { return }
 
-        if settings.enableBackgroundAnimationFreeze {
-            if isBackground {
-                callVoidCompletionSPI(on: webView, selectorName: "_pauseAllAnimationsWithCompletionHandler:")
-            } else {
-                callVoidCompletionSPI(on: webView, selectorName: "_playAllAnimationsWithCompletionHandler:")
-            }
+        if settings.enableBackgroundAnimationFreeze, !isSuspendedOrSuspending(webView) {
+            callVoidCompletionSPI(on: webView, selectorName: "_pauseAllAnimationsWithCompletionHandler:")
         }
 
         if settings.enableDeepPageSuspend {
-            if isBackground {
-                // Skip suspending if actively playing audio (keeps BGM/YouTube alive)
-                if !getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false),
-                   !trackedSuspendedWebViews.contains(webView) {
-                    callSuspendPage(on: webView)
-                }
-            } else if isPageSuspended(webView) {
-                callResumePage(on: webView)
+            // Skip suspending if actively playing audio (keeps BGM/YouTube alive)
+            if !getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false) {
+                let ctrl = controller(for: webView)
+                ctrl.desiredState = .suspended
+                driveTransition(for: webView)
             }
         }
     }
 
     public static func isPageSuspended(_ webView: WKWebView) -> Bool {
-        trackedSuspendedWebViews.contains(webView)
-            || getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
+        if let ctrl = suspendControllers.object(forKey: webView), ctrl.isKnownSuspended {
+            return true
+        }
+        return getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
     }
 
-    /// Ensures a WKWebView is not in WebKit's suspended state before invoking navigation
-    /// methods (`reload()`, `goBack()`, `goForward()`, `load(_:)`) which throw
-    /// `NSInternalInconsistencyException: 'The WKWebView is suspended'` if called while suspended.
+    /// True whenever the WebView is currently suspended, scheduled to suspend, or mid-transition.
+    public static func isSuspendedOrSuspending(_ webView: WKWebView) -> Bool {
+        if let ctrl = suspendControllers.object(forKey: webView) {
+            if ctrl.isKnownSuspended || ctrl.isTransitioning || ctrl.desiredState == .suspended {
+                return true
+            }
+        }
+        return getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
+    }
+
+    /// Wakes `webView` if suspended (or mid-suspend) and executes `action` strictly after resume completes.
+    /// When already active, executes `action` synchronously inside `performSafely`, automatically queueing
+    /// a resume retry if WebKit reported a surprise suspended exception.
     public static func ensureResumed(
         _ webView: WKWebView,
         then action: @escaping @MainActor () -> Void
     ) {
-        guard isPageSuspended(webView) else {
-            action()
-            return
+        if !isSuspendedOrSuspending(webView) {
+            let succeeded = performSafely("ensureResumed.fastPath") {
+                action()
+            }
+            if succeeded {
+                return
+            }
+            // WebKit threw an exception despite _isSuspended returning false — mark suspended & recover via resume
+            let ctrl = controller(for: webView)
+            ctrl.isKnownSuspended = true
         }
-        Task { @MainActor in
-            _ = await resumePage(webView)
-            action()
+
+        let ctrl = controller(for: webView)
+        guard !ctrl.isTornDown else { return }
+        ctrl.desiredState = .active
+        ctrl.orderedPendingActions.append(action)
+        driveTransition(for: webView)
+    }
+
+    /// Awaits until `webView` is fully resumed and out of any in-flight suspend/resume transition.
+    public static func ensureResumedAsync(_ webView: WKWebView) async {
+        guard isSuspendedOrSuspending(webView) else { return }
+        let ctrl = controller(for: webView)
+        guard !ctrl.isTornDown else { return }
+        ctrl.desiredState = .active
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            ctrl.resumeWaiters.append(cont)
+            driveTransition(for: webView)
         }
+    }
+
+    /// Executes `action` immediately if `webView` is awake; if `webView` is suspended or suspending,
+    /// coalesces the latest `action` under `key` WITHOUT waking the background tab and runs it automatically upon resume.
+    public static func performOrDeferUntilResumed(
+        _ webView: WKWebView,
+        key: String,
+        action: @escaping @MainActor () -> Void
+    ) {
+        if !isSuspendedOrSuspending(webView) {
+            let succeeded = performSafely("performOrDefer:\(key)") {
+                action()
+            }
+            if succeeded {
+                return
+            }
+            let ctrl = controller(for: webView)
+            ctrl.isKnownSuspended = true
+        }
+
+        let ctrl = controller(for: webView)
+        guard !ctrl.isTornDown else { return }
+        ctrl.enqueueCoalesced(key: key, action: action)
     }
 
     public static func suspendPage(_ webView: WKWebView) async -> Bool {
         guard !isSafeModeActive else { return false }
-        trackedSuspendedWebViews.add(webView)
-        let ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_suspendPage:")
-        if !ok {
-            trackedSuspendedWebViews.remove(webView)
+        let ctrl = controller(for: webView)
+        guard !ctrl.isTornDown else { return false }
+
+        while ctrl.isTransitioning && !ctrl.isTornDown {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                ctrl.transitionWaiters.append(cont)
+            }
         }
-        return ok
+        guard !ctrl.isTornDown else { return false }
+
+        ctrl.desiredState = .suspended
+        if isPageSuspended(webView) {
+            ctrl.isKnownSuspended = true
+            return true
+        }
+
+        driveTransition(for: webView)
+        while ctrl.isTransitioning && !ctrl.isTornDown {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                ctrl.transitionWaiters.append(cont)
+            }
+        }
+        return ctrl.isKnownSuspended
     }
 
     public static func resumePage(_ webView: WKWebView) async -> Bool {
-        let ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
-        trackedSuspendedWebViews.remove(webView)
-        return ok
+        await ensureResumedAsync(webView)
+        return !isPageSuspended(webView)
     }
 
-    private static func callSuspendPage(on webView: WKWebView) {
-        trackedSuspendedWebViews.add(webView)
-        Task { @MainActor [weak webView] in
-            guard let webView else { return }
-            let ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_suspendPage:")
-            if !ok {
-                trackedSuspendedWebViews.remove(webView)
+    private static func requestResume(for webView: WKWebView) {
+        let ctrl = controller(for: webView)
+        guard !ctrl.isTornDown else { return }
+        ctrl.desiredState = .active
+        driveTransition(for: webView)
+    }
+
+    private static func driveTransition(for webView: WKWebView) {
+        let ctrl = controller(for: webView)
+        guard !ctrl.isTransitioning, !ctrl.isTornDown else { return }
+
+        let rawSuspended = getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
+        let currentlySuspended = ctrl.isKnownSuspended || rawSuspended
+
+        if ctrl.desiredState == .active {
+            if !currentlySuspended {
+                ctrl.isKnownSuspended = false
+                flushResumedState(ctrl: ctrl)
+                return
+            }
+
+            ctrl.isTransitioning = true
+            Task { @MainActor [weak webView] in
+                guard let webView, !ctrl.isTornDown else {
+                    ctrl.isTransitioning = false
+                    notifyTransitionWaiters(ctrl: ctrl)
+                    flushWaitersOnly(ctrl: ctrl)
+                    return
+                }
+
+                _ = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
+                ctrl.isKnownSuspended = getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
+                ctrl.isTransitioning = false
+                notifyTransitionWaiters(ctrl: ctrl)
+
+                guard !ctrl.isTornDown else {
+                    flushWaitersOnly(ctrl: ctrl)
+                    return
+                }
+
+                if ctrl.desiredState == .suspended {
+                    driveTransition(for: webView)
+                } else {
+                    ctrl.isKnownSuspended = false
+                    flushResumedState(ctrl: ctrl)
+                }
+            }
+        } else {
+            // desiredState == .suspended
+            guard !isSafeModeActive else {
+                ctrl.desiredState = .active
+                ctrl.isKnownSuspended = false
+                flushResumedState(ctrl: ctrl)
+                return
+            }
+
+            if currentlySuspended {
+                ctrl.isKnownSuspended = true
+                return
+            }
+
+            if getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false) {
+                ctrl.desiredState = .active
+                flushResumedState(ctrl: ctrl)
+                return
+            }
+
+            ctrl.isTransitioning = true
+            Task { @MainActor [weak webView] in
+                guard let webView, !ctrl.isTornDown else {
+                    ctrl.isTransitioning = false
+                    notifyTransitionWaiters(ctrl: ctrl)
+                    flushWaitersOnly(ctrl: ctrl)
+                    return
+                }
+
+                let ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_suspendPage:")
+                let postSuspended = ok || getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
+                ctrl.isKnownSuspended = postSuspended
+                ctrl.isTransitioning = false
+                notifyTransitionWaiters(ctrl: ctrl)
+
+                guard !ctrl.isTornDown else {
+                    flushWaitersOnly(ctrl: ctrl)
+                    return
+                }
+
+                if ctrl.desiredState == .active {
+                    // Tab was re-selected while _suspendPage: was in flight — immediately resume cleanly.
+                    driveTransition(for: webView)
+                } else if !postSuspended {
+                    // WebKit declined suspension (e.g., uncommitted provisional load); return to active cleanly.
+                    ctrl.desiredState = .active
+                    flushResumedState(ctrl: ctrl)
+                }
             }
         }
     }
 
-    private static func callResumePage(on webView: WKWebView) {
-        Task { @MainActor [weak webView] in
-            guard let webView else { return }
-            _ = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
-            trackedSuspendedWebViews.remove(webView)
+    private static func notifyTransitionWaiters(ctrl: PageSuspendController) {
+        guard !ctrl.transitionWaiters.isEmpty else { return }
+        let waiters = ctrl.transitionWaiters
+        ctrl.transitionWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    private static func flushWaitersOnly(ctrl: PageSuspendController) {
+        let rWaiters = ctrl.resumeWaiters
+        ctrl.resumeWaiters.removeAll()
+        for waiter in rWaiters {
+            waiter.resume()
+        }
+        notifyTransitionWaiters(ctrl: ctrl)
+    }
+
+    private static func flushResumedState(ctrl: PageSuspendController) {
+        guard !ctrl.isTornDown else {
+            flushWaitersOnly(ctrl: ctrl)
+            return
+        }
+
+        let keys = ctrl.coalescedOrder
+        let deferred = ctrl.coalescedDeferredActions
+        ctrl.coalescedOrder.removeAll()
+        ctrl.coalescedDeferredActions.removeAll()
+
+        let pending = ctrl.orderedPendingActions
+        ctrl.orderedPendingActions.removeAll()
+
+        let waiters = ctrl.resumeWaiters
+        ctrl.resumeWaiters.removeAll()
+
+        for key in keys {
+            if let action = deferred[key] {
+                performSafely("flushDeferred:\(key)") {
+                    action()
+                }
+            }
+        }
+        for action in pending {
+            performSafely("flushPending") {
+                action()
+            }
+        }
+        for waiter in waiters {
+            waiter.resume()
         }
     }
 
@@ -454,11 +755,13 @@ public enum WebKitSPI {
             var map: [String: NSObject] = [:]
             let cls: AnyObject = WKPreferences.self
             let sel = NSSelectorFromString("_features")
-            if cls.responds(to: sel),
-               let list = cls.perform(sel)?.takeUnretainedValue() as? [NSObject] {
-                for item in list {
-                    if let k = item.value(forKey: "key") as? String {
-                        map[k] = item
+            performSafely("_features") {
+                if cls.responds(to: sel),
+                   let list = cls.perform(sel)?.takeUnretainedValue() as? [NSObject] {
+                    for item in list {
+                        if let k = item.value(forKey: "key") as? String {
+                            map[k] = item
+                        }
                     }
                 }
             }
@@ -478,7 +781,9 @@ public enum WebKitSPI {
         guard enc.hasPrefix("v"), enc.contains("B"), enc.contains("@") else { return }
         typealias Fn = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
         let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
-        imp(prefs, sel, enabled, feature)
+        performSafely("_setEnabled:forFeature:") {
+            imp(prefs, sel, enabled, feature)
+        }
     }
 
     private static func setBool(_ value: Bool, on target: NSObject, selectorName: String) {
@@ -491,7 +796,9 @@ public enum WebKitSPI {
         guard enc.hasPrefix("v"), (enc.contains("B") || enc.contains("c")) else { return }
         typealias Fn = @convention(c) (AnyObject, Selector, Bool) -> Void
         let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
-        imp(target, sel, value)
+        performSafely(selectorName) {
+            imp(target, sel, value)
+        }
     }
 
     private static func getBool(on target: NSObject, selectorName: String, defaultValue: Bool) -> Bool {
@@ -503,7 +810,11 @@ public enum WebKitSPI {
         guard enc.hasPrefix("B") || enc.hasPrefix("c") else { return defaultValue }
         typealias Fn = @convention(c) (AnyObject, Selector) -> Bool
         let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
-        return imp(target, sel)
+        var result = defaultValue
+        performSafely(selectorName) {
+            result = imp(target, sel)
+        }
+        return result
     }
 
     private static func getInt32(on target: NSObject, selectorName: String, defaultValue: Int32) -> Int32 {
@@ -515,7 +826,11 @@ public enum WebKitSPI {
         guard enc.hasPrefix("i") else { return defaultValue }
         typealias Fn = @convention(c) (AnyObject, Selector) -> Int32
         let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
-        return imp(target, sel)
+        var result = defaultValue
+        performSafely(selectorName) {
+            result = imp(target, sel)
+        }
+        return result
     }
 
     private static func getInt(on target: NSObject, selectorName: String, defaultValue: Int) -> Int {
@@ -527,7 +842,11 @@ public enum WebKitSPI {
         guard enc.hasPrefix("q") else { return defaultValue }
         typealias Fn = @convention(c) (AnyObject, Selector) -> Int
         let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
-        return imp(target, sel)
+        var result = defaultValue
+        performSafely(selectorName) {
+            result = imp(target, sel)
+        }
+        return result
     }
 
     private static func getUInt(on target: NSObject, selectorName: String, defaultValue: UInt) -> UInt {
@@ -539,7 +858,21 @@ public enum WebKitSPI {
         guard enc.hasPrefix("Q") else { return defaultValue }
         typealias Fn = @convention(c) (AnyObject, Selector) -> UInt
         let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
-        return imp(target, sel)
+        var result = defaultValue
+        performSafely(selectorName) {
+            result = imp(target, sel)
+        }
+        return result
+    }
+
+    nonisolated private static func makeNoopObjCBlock() -> @convention(block) () -> Void {
+        {}
+    }
+
+    nonisolated private static func makeBoolObjCBlock(
+        _ handler: @escaping @Sendable (Bool) -> Void
+    ) -> @convention(block) (Bool) -> Void {
+        { ok in handler(ok) }
     }
 
     private static func callVoidCompletionSPI(on target: NSObject, selectorName: String) {
@@ -551,24 +884,20 @@ public enum WebKitSPI {
         guard enc.hasPrefix("v"), enc.contains("@?") else { return }
         typealias Fn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
         let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
-        let block: @convention(block) () -> Void = {}
-        imp(target, sel, unsafeBitCast(block, to: AnyObject.self))
+        let block = makeNoopObjCBlock()
+        let blockObj = unsafeBitCast(block, to: AnyObject.self)
+        withExtendedLifetime(block) {
+            _ = performSafely(selectorName) {
+                imp(target, sel, blockObj)
+            }
+        }
     }
 
-    private static func callBoolCompletionSPI(on target: NSObject, selectorName: String) {
-        let sel = NSSelectorFromString(selectorName)
-        guard target.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: target), sel),
-              let encPtr = method_getTypeEncoding(method) else { return }
-        let enc = String(cString: encPtr)
-        guard enc.hasPrefix("v"), enc.contains("@?") else { return }
-        typealias Fn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
-        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
-        let block: @convention(block) (Bool) -> Void = { _ in }
-        imp(target, sel, unsafeBitCast(block, to: AnyObject.self))
-    }
-
-    private static func callBoolCompletionSPIAsync(on target: NSObject, selectorName: String) async -> Bool {
+    private static func callBoolCompletionSPIAsync(
+        on target: NSObject,
+        selectorName: String,
+        timeoutSeconds: Double = 2.0
+    ) async -> Bool {
         let sel = NSSelectorFromString(selectorName)
         guard target.responds(to: sel),
               let method = class_getInstanceMethod(type(of: target), sel),
@@ -577,11 +906,31 @@ public enum WebKitSPI {
         guard enc.hasPrefix("v"), enc.contains("@?") else { return false }
         typealias Fn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
         let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+
         return await withCheckedContinuation { continuation in
-            let block: @convention(block) (Bool) -> Void = { ok in
-                continuation.resume(returning: ok)
+            let box = OneShotBoolContinuation(continuation)
+            let timeoutTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(timeoutSeconds))
+                guard !Task.isCancelled else { return }
+                box.resume(returning: false)
             }
-            imp(target, sel, unsafeBitCast(block, to: AnyObject.self))
+
+            let block = makeBoolObjCBlock { ok in
+                Task { @MainActor in
+                    timeoutTask.cancel()
+                    box.resume(returning: ok)
+                }
+            }
+            let blockObj = unsafeBitCast(block, to: AnyObject.self)
+            let dispatched = withExtendedLifetime(block) {
+                performSafely(selectorName) {
+                    imp(target, sel, blockObj)
+                }
+            }
+            if !dispatched {
+                timeoutTask.cancel()
+                box.resume(returning: false)
+            }
         }
     }
 }

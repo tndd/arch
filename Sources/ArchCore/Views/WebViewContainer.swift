@@ -208,7 +208,35 @@ public final class WindowDragNSView: NSView {
     }
 
     public override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
+        guard let window else { return }
+        if event.clickCount == 2 {
+            window.performZoom(nil)
+            return
+        }
+
+        // Wait for actual drag movement (>= 2pt) before entering AppKit's window-drag loop
+        // so plain single clicks in header/footer chrome exit cleanly on mouseUp.
+        let origin = event.locationInWindow
+        while let next = window.nextEvent(
+            matching: [.leftMouseDragged, .leftMouseUp],
+            until: .distantFuture,
+            inMode: .eventTracking,
+            dequeue: true
+        ) {
+            switch next.type {
+            case .leftMouseDragged:
+                let dx = next.locationInWindow.x - origin.x
+                let dy = next.locationInWindow.y - origin.y
+                if hypot(dx, dy) >= 2.0 {
+                    window.performDrag(with: event)
+                    return
+                }
+            case .leftMouseUp:
+                return
+            default:
+                break
+            }
+        }
     }
 }
 

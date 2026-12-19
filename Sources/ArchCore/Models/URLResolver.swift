@@ -54,11 +54,19 @@ public enum URLResolver {
         return URL(string: formatted)
     }
 
-    public static func host(for url: URL?) -> String? {
-        guard let host = url?.host?.lowercased(), !host.isEmpty else { return nil }
-        if host.hasPrefix("www.") {
-            return String(host.dropFirst(4))
+    public static func normalizeHost(_ rawHost: String?) -> String? {
+        guard let raw = rawHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !raw.isEmpty else {
+            return nil
         }
-        return host
+        if raw.hasPrefix("www.") {
+            let stripped = String(raw.dropFirst(4))
+            return stripped.isEmpty ? nil : stripped
+        }
+        return raw
+    }
+
+    public static func host(for url: URL?) -> String? {
+        normalizeHost(url?.host)
     }
 }

@@ -13,7 +13,13 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "ArchObjCBridge",
+            path: "Sources/ArchObjCBridge",
+            publicHeadersPath: "include"
+        ),
+        .target(
             name: "ArchCore",
+            dependencies: ["ArchObjCBridge"],
             path: "Sources/ArchCore",
             linkerSettings: [
                 .linkedFramework("AppKit"),

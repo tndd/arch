@@ -54,8 +54,8 @@ public enum MediaCompatibility {
     /// Matches the local macOS Safari version dynamically so sites like YouTube see an authentic
     /// Safari User-Agent rather than an outdated hardcoded version string.
     public static let safariVersionString: String = {
-        if let plistURL = URL(string: "file:///Applications/Safari.app/Contents/Info.plist"),
-           let data = try? Data(contentsOf: plistURL),
+        let plistURL = URL(fileURLWithPath: "/Applications/Safari.app/Contents/Info.plist")
+        if let data = try? Data(contentsOf: plistURL),
            let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
            let shortVer = dict["CFBundleShortVersionString"] as? String,
            !shortVer.isEmpty {
@@ -86,7 +86,13 @@ public enum MediaCompatibility {
     }
 
     @MainActor
+    private static var cachedChromeName: String??
+
+    @MainActor
     public static func installedChromeName() -> String? {
+        if let cached = cachedChromeName {
+            return cached
+        }
         let candidates: [(id: String, label: String)] = [
             ("com.google.Chrome", "Chrome"),
             ("com.brave.Browser", "Brave"),
@@ -94,9 +100,11 @@ public enum MediaCompatibility {
         ]
         for candidate in candidates {
             if NSWorkspace.shared.urlForApplication(withBundleIdentifier: candidate.id) != nil {
+                cachedChromeName = .some(candidate.label)
                 return candidate.label
             }
         }
+        cachedChromeName = .some(nil)
         return nil
     }
 

@@ -35,7 +35,7 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 }
 
 @MainActor
-public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+public final class ManagedWebTab: NSObject {
     public let tabID: UUID
     public let spaceID: UUID
     public let webView: WKWebView
@@ -44,6 +44,7 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
     public var onMetadataChanged: ((UUID, String?, String?) -> Void)?
     public var onOpenNewTab: ((URL, UUID) -> Void)?
     public var onDidFinishLoad: ((UUID, URL?) -> Void)?
+    public var onFaviconChanged: ((UUID, String) -> Void)?
     public var onWebAuthnCreate: ((WebAuthnCreateRequest) -> Void)?
     public var onWebAuthnGet: ((WebAuthnGetRequest) -> Void)?
     public var onCredentialsSubmitted: ((String, String, String, String, String) -> Void)?
@@ -61,6 +62,7 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
         compiledAdBlock: CompiledAdBlockRules,
         darkModeSettings: DarkModeSettings,
         useOverlayScrollbars: Bool = true,
+        webFontConfig: WebFontConfig = WebFontConfig(),
         experimentalSettings: ExperimentalEngineSettings = ExperimentalEngineSettings(),
         bitwardenSettings: BitwardenSettings = BitwardenSettings()
     ) {
@@ -113,6 +115,7 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
             compiledAdBlock: compiledAdBlock,
             darkModeSettings: darkModeSettings,
             useOverlayScrollbars: useOverlayScrollbars,
+            webFontConfig: webFontConfig,
             bitwardenSettings: bitwardenSettings
         )
 
@@ -130,7 +133,10 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
     public func teardown() {
         observations.forEach { $0.invalidate() }
         observations.removeAll()
-        webView.stopLoading()
+        WebKitSPI.unregister(webView)
+        WebKitSPI.performSafely("teardown.stopLoading") {
+            webView.stopLoading()
+        }
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAdBlock", contentWorld: .defaultClient)
@@ -153,6 +159,13 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
         }
     }
 
+    public func stopLoading() {
+        guard !WebKitSPI.isSuspendedOrSuspending(webView) else { return }
+        WebKitSPI.performSafely("stopLoading") {
+            webView.stopLoading()
+        }
+    }
+
     public func goBack() {
         WebKitSPI.ensureResumed(webView) { [weak self] in
             self?.webView.goBack()
@@ -165,12 +178,22 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
         }
     }
 
+    public func setPageZoom(_ zoom: Double) {
+        WebKitSPI.performOrDeferUntilResumed(webView, key: "pageZoom") { [weak self] in
+            guard let self else { return }
+            if abs(self.webView.pageZoom - zoom) > 0.001 {
+                self.webView.pageZoom = zoom
+            }
+        }
+    }
+
     public func updateContentRules(
         contentRuleList: WKContentRuleList?,
         adBlockSettings: AdBlockSettings,
         compiledAdBlock: CompiledAdBlockRules,
         darkModeSettings: DarkModeSettings,
         useOverlayScrollbars: Bool = true,
+        webFontConfig: WebFontConfig = WebFontConfig(),
         bitwardenSettings: BitwardenSettings = BitwardenSettings()
     ) {
         let controller = webView.configuration.userContentController
@@ -183,6 +206,7 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
             compiledAdBlock: compiledAdBlock,
             darkModeSettings: darkModeSettings,
             useOverlayScrollbars: useOverlayScrollbars,
+            webFontConfig: webFontConfig,
             bitwardenSettings: bitwardenSettings
         )
     }
@@ -192,6 +216,7 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
         compiledAdBlock: CompiledAdBlockRules,
         darkModeSettings: DarkModeSettings,
         useOverlayScrollbars: Bool = true,
+        webFontConfig: WebFontConfig = WebFontConfig(),
         bitwardenSettings: BitwardenSettings = BitwardenSettings()
     ) {
         let controller = webView.configuration.userContentController
@@ -218,6 +243,17 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
             controller.addUserScript(scrollbarScript)
         }
 
+        // 2b. Web Font Rendering & Family (isolated .defaultClient world)
+        if webFontConfig.needsInjection {
+            let fontScript = WKUserScript(
+                source: WebFontEngine.scriptSource(config: webFontConfig),
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true,
+                in: .defaultClient
+            )
+            controller.addUserScript(fontScript)
+        }
+
         // 3. AdBlock: general cosmetic + telemetry relay in .defaultClient; YouTube JSON/player hooks in .page
         let ytEventChannel = "__yt_ab_\(bridgeChannelToken)"
         let generalCosmetic = AdBlockEngine.generalCosmeticClientScriptSource(
@@ -235,6 +271,7 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
         }
         let youtubeHooks = AdBlockEngine.youtubePageUserScriptSource(
             settings: adBlockSettings,
+            compiled: compiledAdBlock,
             eventChannel: ytEventChannel
         )
         if !youtubeHooks.isEmpty {
@@ -334,56 +371,108 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
     """
 
     public func applyDarkModeLive(settings: DarkModeSettings) {
-        let host = URLResolver.host(for: webView.url ?? runtime.url)
-        let config = settings.effectiveConfig(forHost: host)
-        let script = DarkModeEngine.liveUpdateScript(for: config)
-        webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+        WebKitSPI.performOrDeferUntilResumed(webView, key: "darkMode") { [weak self] in
+            guard let self else { return }
+            let host = URLResolver.host(for: self.webView.url ?? self.runtime.url)
+            let config = settings.effectiveConfig(forHost: host)
+            let script = DarkModeEngine.liveUpdateScript(for: config)
+            self.webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+        }
     }
 
     public func applyOverlayScrollbarLive(isEnabled: Bool) {
-        let script = OverlayScrollbarEngine.scriptSource(isEnabled: isEnabled)
-        webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+        WebKitSPI.performOrDeferUntilResumed(webView, key: "overlayScrollbar") { [weak self] in
+            guard let self else { return }
+            let script = OverlayScrollbarEngine.scriptSource(isEnabled: isEnabled)
+            self.webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+        }
+    }
+
+    public func applyWebFontLive(config: WebFontConfig) {
+        WebKitSPI.performOrDeferUntilResumed(webView, key: "webFont") { [weak self] in
+            guard let self else { return }
+            let script = WebFontEngine.scriptSource(config: config)
+            self.webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+        }
+    }
+
+    /// Evaluates fire-and-forget JavaScript in `.defaultClient` after ensuring the tab is resumed.
+    public func evaluateClientScriptWhenResumed(_ script: String) {
+        WebKitSPI.ensureResumed(webView) { [weak self] in
+            self?.webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+        }
     }
 
     /// Evaluates JavaScript asynchronously in the isolated `.defaultClient` content world
     /// (invisible to page scripts, sharing the live DOM).
-    public func evaluateJSInClientWorld(_ script: String) async throws -> String? {
-        try await withCheckedThrowingContinuation { continuation in
-            webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
-                switch result {
-                case .success(let value):
-                    continuation.resume(returning: value as? String)
-                case .failure(let error):
-                    continuation.resume(throwing: error)
+    /// When `wakeIfSuspended` is false and the tab is currently suspended, returns `nil` cleanly without waking it.
+    public func evaluateJSInClientWorld(_ script: String, wakeIfSuspended: Bool = true) async throws -> String? {
+        if WebKitSPI.isSuspendedOrSuspending(webView) {
+            if !wakeIfSuspended {
+                return nil
+            }
+            await WebKitSPI.ensureResumedAsync(webView)
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            let dispatched = WebKitSPI.performSafely("evaluateJSInClientWorld") {
+                webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+                    switch result {
+                    case .success(let value):
+                        continuation.resume(returning: value as? String)
+                    case .failure(let error):
+                        continuation.resume(throwing: error)
+                    }
                 }
+            }
+            if !dispatched {
+                continuation.resume(returning: nil)
             }
         }
     }
 
     /// Evaluates JavaScript asynchronously in the `.page` content world (used for stealth diagnostics).
     public func evaluateJSInPageWorld(_ script: String) async throws -> String? {
-        try await withCheckedThrowingContinuation { continuation in
-            webView.evaluateJavaScript(script, in: nil, in: .page) { result in
-                switch result {
-                case .success(let value):
-                    continuation.resume(returning: value as? String)
-                case .failure(let error):
-                    continuation.resume(throwing: error)
+        if WebKitSPI.isSuspendedOrSuspending(webView) {
+            await WebKitSPI.ensureResumedAsync(webView)
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            let dispatched = WebKitSPI.performSafely("evaluateJSInPageWorld") {
+                webView.evaluateJavaScript(script, in: nil, in: .page) { result in
+                    switch result {
+                    case .success(let value):
+                        continuation.resume(returning: value as? String)
+                    case .failure(let error):
+                        continuation.resume(throwing: error)
+                    }
                 }
+            }
+            if !dispatched {
+                continuation.resume(returning: nil)
             }
         }
     }
 
     /// Public WebKit power-saving helper: suspends or resumes media playback when tab visibility changes.
+    /// Defers safely if the page is currently suspended via `_suspendPage:` so WebKit never throws `NSInternalInconsistencyException`.
     public func setMediaPlaybackSuspended(_ suspended: Bool) {
-        webView.setAllMediaPlaybackSuspended(suspended, completionHandler: nil)
+        WebKitSPI.performOrDeferUntilResumed(webView, key: "mediaPlaybackSuspended") { [weak self] in
+            self?.webView.setAllMediaPlaybackSuspended(suspended, completionHandler: nil)
+        }
     }
 
     /// Queries WebKit's public media playback state so auto-sleep avoids interrupting background audio/video.
     public func isMediaPlaying() async -> Bool {
-        await withCheckedContinuation { continuation in
-            webView.requestMediaPlaybackState { state in
-                continuation.resume(returning: state == .playing)
+        if WebKitSPI.isSuspendedOrSuspending(webView) {
+            return false
+        }
+        return await withCheckedContinuation { continuation in
+            let dispatched = WebKitSPI.performSafely("requestMediaPlaybackState") {
+                webView.requestMediaPlaybackState { state in
+                    continuation.resume(returning: state == .playing)
+                }
+            }
+            if !dispatched {
+                continuation.resume(returning: false)
             }
         }
     }
@@ -406,7 +495,7 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
         guard let idData = try? JSONEncoder().encode(requestId),
               let idLiteral = String(data: idData, encoding: .utf8) else { return }
         let js = "window.__archWebAuthnResolve && window.__archWebAuthnResolve(\(idLiteral), \(resultJSON));"
-        webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+        evaluateClientScriptWhenResumed(js)
     }
 
     public func fillCredentials(username: String, password: String) {
@@ -415,7 +504,7 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
               let uLit = String(data: uData, encoding: .utf8),
               let pLit = String(data: pData, encoding: .utf8) else { return }
         let js = "window.__archFillCredentials && window.__archFillCredentials(\(uLit), \(pLit));"
-        webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+        evaluateClientScriptWhenResumed(js)
     }
 
     private func setupObservations() {
@@ -466,8 +555,11 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
         ]
     }
 
-    // MARK: - WKNavigationDelegate
+}
 
+// MARK: - WKNavigationDelegate
+
+extension ManagedWebTab: WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         runtime.blockedCount = 0
         runtime.hasLoginInput = false
@@ -494,9 +586,11 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
         }
         decisionHandler(.allow)
     }
+}
 
-    // MARK: - WKUIDelegate
+// MARK: - WKUIDelegate
 
+extension ManagedWebTab: WKUIDelegate {
     public func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -544,7 +638,7 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
         _ webView: WKWebView,
         runJavaScriptConfirmPanelWithMessage message: String,
         initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping @MainActor @Sendable (Bool) -> Void
+        completionHandler: @escaping @Sendable (Bool) -> Void
     ) {
         let alert = NSAlert()
         alert.messageText = frame.request.url?.host ?? "Arch"
@@ -562,8 +656,11 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
             completionHandler(false)
         }
     }
+}
 
-    // MARK: - WKScriptMessageHandler
+// MARK: - WKScriptMessageHandler
+
+extension ManagedWebTab: WKScriptMessageHandler {
 
     public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "archAdBlock",
@@ -577,9 +674,10 @@ public final class ManagedWebTab: NSObject, WKNavigationDelegate, WKUIDelegate, 
            let body = message.body as? [String: Any],
            let rawHost = body["host"] as? String,
            let href = body["href"] as? String,
-           let url = URL(string: href) {
-            let normalized = rawHost.lowercased().hasPrefix("www.") ? String(rawHost.lowercased().dropFirst(4)) : rawHost.lowercased()
+           let url = URL(string: href),
+           let normalized = URLResolver.normalizeHost(rawHost) {
             FaviconCache.shared.registerLiveIconURL(url, forHost: normalized)
+            onFaviconChanged?(tabID, url.absoluteString)
             return
         }
 

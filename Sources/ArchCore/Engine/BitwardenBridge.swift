@@ -165,28 +165,24 @@ public struct BitwardenVaultItem: Codable, Equatable, Identifiable, Sendable {
     }
 
     public func matchesHost(_ rawHost: String?) -> Bool {
-        guard let host = rawHost?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty else {
+        guard let cleanHost = URLResolver.normalizeHost(rawHost) else {
             return false
         }
-        let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         if let uris = login?.uris {
             for entry in uris {
                 guard let uriStr = entry.uri, !uriStr.isEmpty else { continue }
-                let itemHost: String
-                if let parsed = URL(string: uriStr)?.host ?? URL(string: "https://\(uriStr)")?.host {
-                    let h = parsed.lowercased()
-                    itemHost = h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
-                } else {
-                    itemHost = uriStr.lowercased()
-                }
+                let parsedHost = URLResolver.host(for: URL(string: uriStr))
+                    ?? URLResolver.host(for: URL(string: "https://\(uriStr)"))
+                    ?? URLResolver.normalizeHost(uriStr)
+                guard let itemHost = parsedHost else { continue }
                 if cleanHost == itemHost || cleanHost.hasSuffix("." + itemHost) || itemHost.hasSuffix("." + cleanHost) {
                     return true
                 }
             }
         }
         for cred in passkeys {
-            let rp = cred.rpId.lowercased()
-            if cleanHost == rp || cleanHost.hasSuffix("." + rp) {
+            if let rp = URLResolver.normalizeHost(cred.rpId),
+               (cleanHost == rp || cleanHost.hasSuffix("." + rp)) {
                 return true
             }
         }
@@ -518,59 +514,122 @@ public enum BitwardenBridge {
         }
     }
 
-    // MARK: - Subprocess Runner
+    // MARK: - Subprocess Runner (Concurrent Pipe Drain + Non-Interactive Guard + Timeout)
 
     private static func runBW(
         cliPath: String,
         args: [String],
         session: String?,
-        stdinText: String? = nil
+        stdinText: String? = nil,
+        timeoutSeconds: TimeInterval = 30
     ) async throws -> String {
-        try await Task.detached(priority: .userInitiated) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: cliPath)
-            process.arguments = args
-
-            var env = ProcessInfo.processInfo.environment
-            // Ensure Homebrew/Node paths are available when launched as a macOS .app bundle
-            let extraPaths = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-            env["PATH"] = extraPaths + (env["PATH"].map { ":" + $0 } ?? "")
-            if let session, !session.isEmpty {
-                env["BW_SESSION"] = session
-            }
-            process.environment = env
-
-            let outPipe = Pipe()
-            let errPipe = Pipe()
-            process.standardOutput = outPipe
-            process.standardError = errPipe
-
-            if let stdinText {
-                let inPipe = Pipe()
-                process.standardInput = inPipe
-                try process.run()
-                if let data = stdinText.data(using: .utf8) {
-                    inPipe.fileHandleForWriting.write(data)
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let output = try runBWSync(
+                        cliPath: cliPath,
+                        args: args,
+                        session: session,
+                        stdinText: stdinText,
+                        timeoutSeconds: timeoutSeconds
+                    )
+                    continuation.resume(returning: output)
+                } catch {
+                    continuation.resume(throwing: error)
                 }
-                try? inPipe.fileHandleForWriting.close()
-            } else {
-                try process.run()
             }
+        }
+    }
 
-            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
+    private static func runBWSync(
+        cliPath: String,
+        args: [String],
+        session: String?,
+        stdinText: String?,
+        timeoutSeconds: TimeInterval
+    ) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: cliPath)
+        process.arguments = args
 
-            let stdout = String(data: outData, encoding: .utf8) ?? ""
-            let stderr = String(data: errData, encoding: .utf8) ?? ""
+        var env = ProcessInfo.processInfo.environment
+        // Ensure Homebrew/Node paths are available when launched as a macOS .app bundle
+        let extraPaths = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        env["PATH"] = extraPaths + (env["PATH"].map { ":" + $0 } ?? "")
+        // Prevent `bw` from ever blocking on interactive TTY prompts inside a GUI app
+        env["BW_NOINTERACTION"] = "true"
+        if let session, !session.isEmpty {
+            env["BW_SESSION"] = session
+        }
+        process.environment = env
 
-            guard process.terminationStatus == 0 else {
-                let msg = stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                    : stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                throw BitwardenError.commandFailed(msg)
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+
+        if let stdinText {
+            let inPipe = Pipe()
+            process.standardInput = inPipe
+            try process.run()
+            if let data = stdinText.data(using: .utf8) {
+                try? inPipe.fileHandleForWriting.write(contentsOf: data)
             }
-            return stdout
-        }.value
+            try? inPipe.fileHandleForWriting.close()
+        } else {
+            process.standardInput = FileHandle.nullDevice
+            try process.run()
+        }
+
+        final class PipeBuffer: @unchecked Sendable {
+            var data = Data()
+            var timedOut = false
+        }
+        let stdoutBox = PipeBuffer()
+        let stderrBox = PipeBuffer()
+        let timeoutBox = PipeBuffer()
+
+        let watchdog = DispatchWorkItem {
+            if process.isRunning {
+                timeoutBox.timedOut = true
+                process.terminate()
+            }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(
+            deadline: .now() + timeoutSeconds,
+            execute: watchdog
+        )
+
+        // Drain stdout & stderr concurrently on GCD threads so large vault outputs (>64KB) never deadlock pipe buffers
+        let pipeGroup = DispatchGroup()
+        pipeGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stdoutBox.data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            pipeGroup.leave()
+        }
+        pipeGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stderrBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+            pipeGroup.leave()
+        }
+
+        pipeGroup.wait()
+        process.waitUntilExit()
+        watchdog.cancel()
+
+        if timeoutBox.timedOut {
+            throw BitwardenError.commandFailed("Bitwarden CLI timed out after \(Int(timeoutSeconds))s.")
+        }
+
+        let stdout = String(data: stdoutBox.data, encoding: .utf8) ?? ""
+        let stderr = String(data: stderrBox.data, encoding: .utf8) ?? ""
+
+        guard process.terminationStatus == 0 else {
+            let msg = stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                : stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw BitwardenError.commandFailed(msg)
+        }
+        return stdout
     }
 }
