@@ -295,8 +295,9 @@ public struct SidebarView: View {
     }
 
     /// Sidebar tab & folder icon size matched cleanly to the sidebar text height.
+    /// 18 pt floor matches Arc's measured favicon size.
     private var rowIconSize: CGFloat {
-        max(13.0, (fontSize * 1.05).rounded())
+        max(18.0, (fontSize * 1.05).rounded())
     }
 
     private var palette: SidebarThemePalette {
@@ -467,7 +468,7 @@ public struct SidebarView: View {
         let topPinned = store.activeSpace.topLevelPinnedTabs
         let rootFolders = store.activeSpace.childFolders(of: nil)
 
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 2) {
             ForEach(topPinned) { tab in
                 SidebarTabRowView(
                     store: store,
@@ -556,7 +557,7 @@ public struct SidebarView: View {
     }
 
     private func todaySection(palette: SidebarThemePalette) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 2) {
             ForEach(store.activeSpace.todayTabs) { tab in
                 SidebarTabRowView(
                     store: store,
@@ -1140,6 +1141,13 @@ private struct SidebarTabRowView: View {
         dragSession.draggingTabID == tab.id
     }
 
+    /// Row height floor of 35 pt: halfway between the previous formula's
+    /// ~29 pt at default settings and Arc's measured 40 pt. Larger font
+    /// settings still grow the row through the formula.
+    private var rowHeight: CGFloat {
+        max(35, fontSize + 12 * uiScale)
+    }
+
     private var runtime: TabRuntimeState? {
         store.runtimeState(for: tab.id)
     }
@@ -1158,7 +1166,7 @@ private struct SidebarTabRowView: View {
                             .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                             .foregroundStyle(palette.primaryText.opacity(0.2))
                     )
-                    .frame(height: max(28, fontSize + 12 * uiScale))
+                    .frame(height: rowHeight)
                     .padding(.leading, CGFloat(indentLevel * 14))
             } else {
                 tabRowBody(indent: indentLevel, selected: isSelected, hovered: isHovered)
@@ -1259,6 +1267,7 @@ private struct SidebarTabRowView: View {
         .padding(.leading, CGFloat(8 + indent * 14))
         .padding(.trailing, 7)
         .padding(.vertical, 6 * uiScale)
+        .frame(minHeight: rowHeight)
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(selected ? palette.activeSurfaceFill : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
@@ -1362,8 +1371,13 @@ private struct FolderTreeView: View {
         store.inlineRenamingFolderID == folder.id
     }
 
+    /// Same row height as tab rows, so folders and tabs share one pitch.
+    private var rowHeight: CGFloat {
+        max(35, fontSize + 12 * uiScale)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             ZStack {
                 if isLifted {
                     RoundedRectangle(cornerRadius: 8)
@@ -1373,7 +1387,7 @@ private struct FolderTreeView: View {
                                 .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                                 .foregroundStyle(palette.primaryText.opacity(0.2))
                         )
-                        .frame(height: max(28, fontSize + 12 * uiScale))
+                        .frame(height: rowHeight)
                         .padding(.leading, CGFloat(depth * 14))
                 } else {
                     folderRowBody(indent: depth)
@@ -1514,6 +1528,7 @@ private struct FolderTreeView: View {
         .padding(.leading, CGFloat(8 + indent * 14))
         .padding(.trailing, 7)
         .padding(.vertical, 6 * uiScale)
+        .frame(minHeight: rowHeight)
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(isDropTargeted ? Color.accentColor.opacity(0.28) : (isHovered ? palette.surfaceFill.opacity(0.7) : .clear))
