@@ -1,0 +1,540 @@
+import AppKit
+import Foundation
+@preconcurrency import Translation
+@preconcurrency import WebKit
+
+extension BrowserStore {
+    // MARK: - AdBlocker Controls
+
+    public func updateAdBlockSettings(_ mutate: (inout AdBlockSettings) -> Void, reloadActive: Bool = true) {
+        mutate(&adBlockSettings)
+        scheduleSave()
+        Task { @MainActor [weak self] in
+            await self?.recompileAdBlocker(reloadActive: reloadActive)
+        }
+    }
+
+    public func toggleAdBlockForCurrentSite() {
+        guard let host = activeHost else {
+            updateAdBlockSettings { $0.isEnabled.toggle() }
+            return
+        }
+        let cleanHost = AdBlockSettings.normalizeHost(host)
+        updateAdBlockSettings { settings in
+            if settings.isDomainDisabled(cleanHost) {
+                settings.disabledDomains = Set(
+                    settings.disabledDomains.filter { entry in
+                        let d = AdBlockSettings.normalizeHost(entry)
+                        return !(cleanHost == d || cleanHost.hasSuffix("." + d))
+                    }
+                )
+            } else if !cleanHost.isEmpty {
+                settings.disabledDomains.insert(cleanHost)
+            }
+        }
+        let active = adBlockSettings.isActive(forHost: host)
+        showToast(active ? "AdBlock enabled on \(host)" : "AdBlock paused on \(host)")
+    }
+
+    public func recompileAdBlocker(reloadActive: Bool) async {
+        let (ruleList, compiled) = await AdBlockEngine.compileContentRuleList(from: adBlockSettings)
+        self.compiledContentRuleList = ruleList
+        self.compiledAdBlockRules = compiled
+        self.compiledRuleCount = compiled.ruleCount
+
+        for managed in managedTabs.values {
+            managed.updateContentRules(
+                contentRuleList: ruleList,
+                adBlockSettings: adBlockSettings,
+                compiledAdBlock: compiled,
+                darkModeSettings: darkModeSettings,
+                useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
+                webFontConfig: appearanceSettings.webFontConfig,
+                bitwardenSettings: bitwardenSettings
+            )
+        }
+        if reloadActive {
+            loadedActiveManagedTab?.reload()
+        }
+    }
+
+    // MARK: - Dark Mode Controls (Live update without reload; deferred safely for suspended tabs)
+
+    public var isDarkModeActiveForCurrentSite: Bool {
+        darkModeSettings.effectiveConfig(forHost: activeHost).isActive(systemIsDark: isSystemDarkMode)
+    }
+
+    public func updateDarkModeGlobal(_ mutate: (inout DarkModeSiteConfig) -> Void) {
+        mutate(&darkModeSettings.global)
+        applyDarkModeEverywhere()
+        scheduleSave()
+    }
+
+    public func updateDarkModeForCurrentSite(_ mutate: (inout DarkModeSiteConfig) -> Void) {
+        guard let host = activeHost else {
+            updateDarkModeGlobal(mutate)
+            return
+        }
+        var current = darkModeSettings.siteOverrides[host] ?? darkModeSettings.global
+        mutate(&current)
+        darkModeSettings.siteOverrides[host] = current
+        applyDarkModeEverywhere()
+        scheduleSave()
+    }
+
+    public func setDarkModeActivationForCurrentContext(_ activation: DarkModeActivation) {
+        if let host = activeHost, darkModeSettings.hasOverride(forHost: host) {
+            updateDarkModeForCurrentSite { $0.activation = activation }
+        } else {
+            updateDarkModeGlobal { $0.activation = activation }
+        }
+    }
+
+    public func resetDarkModeOverrideForCurrentSite() {
+        guard let host = activeHost else { return }
+        darkModeSettings.siteOverrides.removeValue(forKey: host)
+        applyDarkModeEverywhere()
+        scheduleSave()
+        showToast("Using global Dark Mode for \(host)")
+    }
+
+    public func toggleDarkModeQuick() {
+        let nextActivation: (DarkModeActivation) -> DarkModeActivation = { current in
+            switch current {
+            case .off: return .auto
+            case .auto: return .on
+            case .on: return .off
+            }
+        }
+        if let host = activeHost, darkModeSettings.hasOverride(forHost: host) {
+            updateDarkModeForCurrentSite { $0.activation = nextActivation($0.activation) }
+            let mode = darkModeSettings.effectiveConfig(forHost: host).activation
+            showToast("Dark Mode: \(mode.rawValue) (\(host))")
+        } else {
+            updateDarkModeGlobal { $0.activation = nextActivation($0.activation) }
+            let mode = darkModeSettings.global.activation
+            let suffix = mode == .auto ? " (Follow System)" : ""
+            showToast("Dark Mode: \(mode.rawValue)\(suffix)")
+        }
+    }
+
+    internal func applyDarkModeEverywhere() {
+        for managed in managedTabs.values {
+            managed.updateUserScripts(
+                adBlockSettings: adBlockSettings,
+                compiledAdBlock: compiledAdBlockRules,
+                darkModeSettings: darkModeSettings,
+                useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
+                webFontConfig: appearanceSettings.webFontConfig,
+                bitwardenSettings: bitwardenSettings
+            )
+            managed.applyDarkModeLive(settings: darkModeSettings)
+        }
+    }
+
+    internal func applyOverlayScrollbarEverywhere() {
+        let enabled = appearanceSettings.useOverlayScrollbars
+        let webFontConfig = appearanceSettings.webFontConfig
+        for managed in managedTabs.values {
+            managed.updateUserScripts(
+                adBlockSettings: adBlockSettings,
+                compiledAdBlock: compiledAdBlockRules,
+                darkModeSettings: darkModeSettings,
+                useOverlayScrollbars: enabled,
+                webFontConfig: webFontConfig,
+                bitwardenSettings: bitwardenSettings
+            )
+            managed.applyOverlayScrollbarLive(isEnabled: enabled)
+        }
+    }
+
+    internal func applyWebFontEverywhere() {
+        let webFontConfig = appearanceSettings.webFontConfig
+        for managed in managedTabs.values {
+            managed.updateUserScripts(
+                adBlockSettings: adBlockSettings,
+                compiledAdBlock: compiledAdBlockRules,
+                darkModeSettings: darkModeSettings,
+                useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
+                webFontConfig: webFontConfig,
+                bitwardenSettings: bitwardenSettings
+            )
+            managed.applyWebFontLive(config: webFontConfig)
+        }
+    }
+
+    // MARK: - On-Device Page Translation (Apple Translation.framework)
+
+    public var activeTabTranslationStatus: PageTranslationStatus {
+        guard let tabID = activeTab?.id else { return .idle }
+        return tabTranslationStates[tabID] ?? .idle
+    }
+
+    public var activeTabDetectedLanguage: String? {
+        guard let tabID = activeTab?.id else { return nil }
+        return tabDetectedLanguages[tabID]
+    }
+
+    /// Shows the translate button in the URL bar when a foreign language is detected or translation is active/done.
+    public var shouldShowURLBarTranslateIcon: Bool {
+        guard activeTab != nil else { return false }
+        if activeTabTranslationStatus != .idle {
+            return true
+        }
+        guard let detected = activeTabDetectedLanguage else { return false }
+        let target = PageTranslationEngine.normalizeLanguageCode(translationSettings.targetLanguage)
+        return detected.lowercased() != target.lowercased()
+    }
+
+    public func updateTranslationSettings(_ mutate: (inout TranslationSettings) -> Void) {
+        mutate(&translationSettings)
+        scheduleSave()
+    }
+
+    public func setSiteTranslationRule(_ rule: SiteTranslationRule, forHost rawHost: String?) {
+        guard let host = URLResolver.normalizeHost(rawHost) else { return }
+        updateTranslationSettings { $0.setRule(rule, forHost: host) }
+        switch rule {
+        case .alwaysTranslate:
+            dismissedPromptDomains.remove(host)
+            showToast("Always translate \(host)")
+            if activeHost == host {
+                requestPageTranslation()
+            }
+        case .neverTranslate:
+            isTranslationPopoverPresented = false
+            if let tabID = activeTab?.id {
+                tabDetectedLanguages.removeValue(forKey: tabID)
+            }
+            showToast("Never translate \(host)")
+        case .inheritDefault:
+            showToast("Using default translation rule for \(host)")
+        }
+    }
+
+    public func cancelTranslationPrompt() {
+        isTranslationPopoverPresented = false
+        if let host = activeHost {
+            dismissedPromptDomains.insert(host)
+        }
+    }
+
+    internal func handleTabDidFinishLoad(tabID: UUID, url: URL?) {
+        if tabsAwaitingFaviconAfterHostChange.contains(tabID) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(750))
+                self?.clearTabFaviconIfUnreported(tabID: tabID)
+            }
+        }
+
+        let host = URLResolver.host(for: url)
+        let effective = translationSettings.effectiveBehavior(forHost: host)
+        guard effective != .off else {
+            tabDetectedLanguages.removeValue(forKey: tabID)
+            return
+        }
+        guard managedTabs[tabID] != nil else { return }
+
+        Task { @MainActor [weak self] in
+            // Wait briefly for SPA hydration before sampling text
+            try? await Task.sleep(for: .milliseconds(450))
+            guard let self, let liveManaged = self.managedTabs[tabID] else { return }
+            // Never wake or evaluate JS on a tab that was deep-suspended in the background during the 450ms delay
+            let isCurrentlyActive = (self.activeTab?.id == tabID)
+            guard let sample = try? await liveManaged.evaluateJSInClientWorld(
+                PageTranslationEngine.sampleTextForDetectionJS,
+                wakeIfSuspended: isCurrentlyActive
+            ),
+                  let detected = PageTranslationEngine.detectLanguageCode(fromText: sample) else {
+                self.tabDetectedLanguages.removeValue(forKey: tabID)
+                return
+            }
+
+            let target = PageTranslationEngine.normalizeLanguageCode(self.translationSettings.targetLanguage)
+            if detected.lowercased() == target.lowercased() {
+                self.tabDetectedLanguages.removeValue(forKey: tabID)
+                return
+            }
+
+            self.tabDetectedLanguages[tabID] = detected
+
+            let currentHost = URLResolver.host(for: liveManaged.webView.url ?? url)
+            let behavior = self.translationSettings.effectiveBehavior(forHost: currentHost)
+            switch behavior {
+            case .autoTranslate:
+                if self.tabTranslationStates[tabID] == nil || self.tabTranslationStates[tabID] == .idle {
+                    self.requestPageTranslation(
+                        forTabID: tabID,
+                        sourceLanguageCode: detected,
+                        targetLanguageCode: target
+                    )
+                }
+            case .prompt:
+                if NSApp?.isActive == true,
+                   self.activeTab?.id == tabID,
+                   let currentHost,
+                   !self.dismissedPromptDomains.contains(currentHost),
+                   !self.isCommandBarPresented,
+                   !self.isHistoryDrawerPresented,
+                   !self.isSiteControlPresented {
+                    self.isTranslationPopoverPresented = true
+                }
+            case .iconOnly, .off:
+                break
+            }
+        }
+    }
+
+    public func toggleOrTranslateActiveTab(sourceLanguageCode: String? = nil, targetLanguageCode: String? = nil) {
+        guard let tab = activeTab else { return }
+        if case .translated = tabTranslationStates[tab.id],
+           sourceLanguageCode == nil,
+           targetLanguageCode == nil {
+            restoreOriginalActiveTab()
+            return
+        }
+        requestPageTranslation(
+            forTabID: tab.id,
+            sourceLanguageCode: sourceLanguageCode,
+            targetLanguageCode: targetLanguageCode ?? translationSettings.targetLanguage
+        )
+    }
+
+    public func requestPageTranslation(
+        forTabID explicitTabID: UUID? = nil,
+        sourceLanguageCode: String? = nil,
+        targetLanguageCode: String? = nil
+    ) {
+        guard let tabID = explicitTabID ?? activeTab?.id,
+              let managed = managedTabs[tabID] ?? activeManagedTab else { return }
+
+        let targetCode = targetLanguageCode ?? translationSettings.targetLanguage
+        tabTranslationStates[tabID] = .extracting
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let jsonString = try await managed.evaluateJSInClientWorld(PageTranslationEngine.extractSegmentsJS)
+                guard let jsonString,
+                      let data = jsonString.data(using: .utf8),
+                      let segments = try? JSONDecoder().decode([ExtractedTextSegment].self, from: data),
+                      !segments.isEmpty else {
+                    self.tabTranslationStates[tabID] = .idle
+                    self.showToast("No translatable text found")
+                    return
+                }
+
+                let detectedSource = sourceLanguageCode
+                    .map { PageTranslationEngine.normalizeLanguageCode($0) }
+                    ?? PageTranslationEngine.detectLanguageCode(from: segments)
+                let normalizedTarget = PageTranslationEngine.normalizeLanguageCode(targetCode)
+
+                self.tabDetectedLanguages[tabID] = detectedSource
+
+                if detectedSource.lowercased() == normalizedTarget.lowercased() {
+                    self.tabTranslationStates[tabID] = .idle
+                    let langName = PageTranslationEngine.languageDisplayName(for: normalizedTarget)
+                    self.showToast("Page is already in \(langName)")
+                    return
+                }
+
+                self.pendingTranslationJob = PendingTranslationJob(
+                    tabID: tabID,
+                    segments: segments,
+                    sourceCode: detectedSource,
+                    targetCode: normalizedTarget
+                )
+
+                let sourceLang = Locale.Language(identifier: detectedSource)
+                let targetLang = Locale.Language(identifier: normalizedTarget)
+                self.tabTranslationStates[tabID] = .translating(
+                    completed: 0,
+                    total: segments.count,
+                    sourceCode: detectedSource,
+                    targetCode: normalizedTarget
+                )
+
+                if var existing = self.translationConfiguration,
+                   existing.source == sourceLang,
+                   existing.target == targetLang {
+                    existing.invalidate()
+                    self.translationConfiguration = existing
+                } else {
+                    self.translationConfiguration = TranslationSession.Configuration(
+                        source: sourceLang,
+                        target: targetLang
+                    )
+                }
+            } catch {
+                self.tabTranslationStates[tabID] = .failed("Failed to read page text")
+                self.showToast("Translation failed")
+            }
+        }
+    }
+
+    public func runPendingTranslation(using session: TranslationSession) async {
+        guard let job = pendingTranslationJob else { return }
+        pendingTranslationJob = nil
+
+        guard let managed = managedTabs[job.tabID] else {
+            tabTranslationStates[job.tabID] = .idle
+            return
+        }
+
+        do {
+            try await session.prepareTranslation()
+
+            let chunkSize = 80
+            var translatedCount = 0
+            let total = job.segments.count
+
+            var start = 0
+            while start < total {
+                let end = min(start + chunkSize, total)
+                let slice = Array(job.segments[start..<end])
+                let translated = try await PageTranslationEngine.translateChunk(slice, using: session)
+                let pairs = translated.map { (id: $0.id, translated: $0.translated) }
+
+                let patchJS = PageTranslationEngine.applyTranslationsJS(pairs)
+                if !patchJS.isEmpty {
+                    _ = try? await managed.evaluateJSInClientWorld(patchJS)
+                }
+
+                translatedCount += pairs.count
+                tabTranslationStates[job.tabID] = .translating(
+                    completed: min(end, total),
+                    total: total,
+                    sourceCode: job.sourceCode,
+                    targetCode: job.targetCode
+                )
+                start = end
+            }
+
+            tabTranslationStates[job.tabID] = .translated(
+                sourceCode: job.sourceCode,
+                targetCode: job.targetCode,
+                count: translatedCount
+            )
+            showToast("Translated (\(job.sourceCode.uppercased()) → \(job.targetCode.uppercased()))")
+        } catch {
+            tabTranslationStates[job.tabID] = .failed(error.localizedDescription)
+            showToast("Translation unavailable: check language pack")
+        }
+    }
+
+    public func restoreOriginalActiveTab() {
+        guard let tab = activeTab, let managed = managedTabs[tab.id] else { return }
+        managed.evaluateClientScriptWhenResumed(PageTranslationEngine.restoreOriginalJS)
+        tabTranslationStates[tab.id] = .idle
+        showToast("Restored original text")
+    }
+
+    public func dismissTranslationBannerForActiveTab() {
+        guard let tab = activeTab else { return }
+        tabTranslationStates[tab.id] = .idle
+    }
+
+    // MARK: - Page Zoom (Cmd+ / Cmd- / Cmd+0)
+
+    public static let zoomSteps: [Double] = [
+        0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0
+    ]
+
+    public func effectivePageZoom(forHost host: String?) -> Double {
+        if let normalized = URLResolver.normalizeHost(host), let custom = siteZoomLevels[normalized] {
+            return custom
+        }
+        return appearanceSettings.defaultPageZoom
+    }
+
+    public var activePageZoom: Double {
+        effectivePageZoom(forHost: activeHost)
+    }
+
+    public func zoomInActiveTab() {
+        let current = activePageZoom
+        let next = Self.zoomSteps.first(where: { $0 > current + 0.01 }) ?? Self.zoomSteps.last!
+        setZoomForActiveSite(next)
+    }
+
+    public func zoomOutActiveTab() {
+        let current = activePageZoom
+        let next = Self.zoomSteps.last(where: { $0 < current - 0.01 }) ?? Self.zoomSteps.first!
+        setZoomForActiveSite(next)
+    }
+
+    public func resetZoomActiveTab() {
+        if let host = activeHost {
+            siteZoomLevels.removeValue(forKey: host)
+        }
+        let target = appearanceSettings.defaultPageZoom
+        applyZoomToMatchingTabs(host: activeHost, zoom: target)
+        scheduleSave()
+        showToast("Zoom \(Int((target * 100).rounded()))%")
+    }
+
+    public func setZoomForActiveSite(_ zoom: Double) {
+        let clamped = max(0.5, min(3.0, zoom))
+        if let host = activeHost {
+            if abs(clamped - appearanceSettings.defaultPageZoom) < 0.005 {
+                siteZoomLevels.removeValue(forKey: host)
+            } else {
+                siteZoomLevels[host] = clamped
+            }
+            applyZoomToMatchingTabs(host: host, zoom: clamped)
+        } else {
+            appearanceSettings.defaultPageZoom = clamped
+            applyZoomEverywhere()
+        }
+        scheduleSave()
+        showToast("Zoom \(Int((clamped * 100).rounded()))%")
+    }
+
+    private func applyZoomToMatchingTabs(host: String?, zoom: Double) {
+        guard let normalized = URLResolver.normalizeHost(host) else {
+            activeManagedTab?.setPageZoom(zoom)
+            return
+        }
+        for managed in managedTabs.values {
+            let tabHost = URLResolver.host(for: managed.webView.url ?? managed.runtime.url)
+            if tabHost == normalized {
+                managed.setPageZoom(zoom)
+            }
+        }
+    }
+
+    internal func applyZoomEverywhere() {
+        for managed in managedTabs.values {
+            let tabHost = URLResolver.host(for: managed.webView.url ?? managed.runtime.url)
+            managed.setPageZoom(effectivePageZoom(forHost: tabHost))
+        }
+    }
+
+    // MARK: - Appearance Settings
+
+    public func updateAppearance(_ mutate: (inout AppearanceSettings) -> Void) {
+        let previousDefaultZoom = appearanceSettings.defaultPageZoom
+        let previousOverlayScrollbar = appearanceSettings.useOverlayScrollbars
+        let previousWebFontConfig = appearanceSettings.webFontConfig
+        mutate(&appearanceSettings)
+        if abs(previousDefaultZoom - appearanceSettings.defaultPageZoom) > 0.001 {
+            applyZoomEverywhere()
+        }
+        if previousOverlayScrollbar != appearanceSettings.useOverlayScrollbars {
+            applyOverlayScrollbarEverywhere()
+        }
+        if previousWebFontConfig != appearanceSettings.webFontConfig {
+            applyWebFontEverywhere()
+        }
+        scheduleSave()
+    }
+
+    public func resetAppearanceToDefaults() {
+        appearanceSettings = AppearanceSettings()
+        applyZoomEverywhere()
+        applyOverlayScrollbarEverywhere()
+        applyWebFontEverywhere()
+        scheduleSave()
+        showToast("Reset appearance to defaults")
+    }
+}

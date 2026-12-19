@@ -1,0 +1,211 @@
+import Foundation
+
+public struct PersistedBrowserState: Codable, Sendable {
+    public var spaces: [Space]
+    public var activeSpaceID: UUID?
+    public var isSidebarVisible: Bool
+    public var sidebarWidth: Double
+    public var adBlockSettings: AdBlockSettings
+    public var darkModeSettings: DarkModeSettings
+    public var appearanceSettings: AppearanceSettings
+    public var translationSettings: TranslationSettings
+    public var powerSettings: PowerSettings
+    public var experimentalSettings: ExperimentalEngineSettings
+    public var bitwardenSettings: BitwardenSettings
+    public var siteZoomLevels: [String: Double]
+
+    public init(
+        spaces: [Space],
+        activeSpaceID: UUID?,
+        isSidebarVisible: Bool,
+        sidebarWidth: Double = 224,
+        adBlockSettings: AdBlockSettings,
+        darkModeSettings: DarkModeSettings,
+        appearanceSettings: AppearanceSettings = AppearanceSettings(),
+        translationSettings: TranslationSettings = TranslationSettings(),
+        powerSettings: PowerSettings = PowerSettings(),
+        experimentalSettings: ExperimentalEngineSettings = ExperimentalEngineSettings(),
+        bitwardenSettings: BitwardenSettings = BitwardenSettings(),
+        siteZoomLevels: [String: Double] = [:]
+    ) {
+        self.spaces = spaces
+        self.activeSpaceID = activeSpaceID
+        self.isSidebarVisible = isSidebarVisible
+        self.sidebarWidth = sidebarWidth
+        self.adBlockSettings = adBlockSettings
+        self.darkModeSettings = darkModeSettings
+        self.appearanceSettings = appearanceSettings
+        self.translationSettings = translationSettings
+        self.powerSettings = powerSettings
+        self.experimentalSettings = experimentalSettings
+        self.bitwardenSettings = bitwardenSettings
+        self.siteZoomLevels = siteZoomLevels
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case spaces, activeSpaceID, isSidebarVisible, sidebarWidth, adBlockSettings, darkModeSettings, appearanceSettings, translationSettings, powerSettings, experimentalSettings, bitwardenSettings, siteZoomLevels
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        spaces = try c.decode([Space].self, forKey: .spaces)
+        activeSpaceID = try c.decodeIfPresent(UUID.self, forKey: .activeSpaceID)
+        isSidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .isSidebarVisible) ?? true
+        sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 224
+        adBlockSettings = try c.decodeIfPresent(AdBlockSettings.self, forKey: .adBlockSettings) ?? AdBlockSettings()
+        darkModeSettings = try c.decodeIfPresent(DarkModeSettings.self, forKey: .darkModeSettings) ?? DarkModeSettings()
+        let decodedAppearance = try c.decodeIfPresent(AppearanceSettings.self, forKey: .appearanceSettings) ?? AppearanceSettings()
+        appearanceSettings = decodedAppearance
+        translationSettings = try c.decodeIfPresent(TranslationSettings.self, forKey: .translationSettings)
+            ?? TranslationSettings(targetLanguage: decodedAppearance.legacyTranslationTargetLanguage ?? "ja")
+        powerSettings = try c.decodeIfPresent(PowerSettings.self, forKey: .powerSettings) ?? PowerSettings()
+        experimentalSettings = try c.decodeIfPresent(ExperimentalEngineSettings.self, forKey: .experimentalSettings) ?? ExperimentalEngineSettings()
+        bitwardenSettings = try c.decodeIfPresent(BitwardenSettings.self, forKey: .bitwardenSettings) ?? BitwardenSettings()
+        siteZoomLevels = try c.decodeIfPresent([String: Double].self, forKey: .siteZoomLevels) ?? [:]
+    }
+}
+
+extension BrowserStore {
+    /// Dedicated serial background queue so JSON encoding & atomic fsync/rename writes
+    /// for `state.json` and 2,000-entry `history.json` never stall `@MainActor` UI responsiveness.
+    private static let persistenceQueue = DispatchQueue(
+        label: "dev.arch.browser.persistence",
+        qos: .utility
+    )
+
+    internal func makePersistedSnapshot() -> PersistedBrowserState {
+        PersistedBrowserState(
+            spaces: spaces,
+            activeSpaceID: activeSpaceID,
+            isSidebarVisible: isSidebarVisible,
+            sidebarWidth: Double(sidebarWidth),
+            adBlockSettings: adBlockSettings,
+            darkModeSettings: darkModeSettings,
+            appearanceSettings: appearanceSettings,
+            translationSettings: translationSettings,
+            powerSettings: powerSettings,
+            experimentalSettings: experimentalSettings,
+            bitwardenSettings: bitwardenSettings,
+            siteZoomLevels: siteZoomLevels
+        )
+    }
+
+    internal func scheduleSave() {
+        saveWorkItem?.cancel()
+        let item = Self.makeStateSaveWorkItem(snapshot: makePersistedSnapshot(), url: stateFileURL)
+        saveWorkItem = item
+        Self.persistenceQueue.asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
+
+    public func saveImmediately() {
+        saveWorkItem?.cancel()
+        saveWorkItem = nil
+        historySaveWorkItem?.cancel()
+        historySaveWorkItem = nil
+
+        let snapshot = makePersistedSnapshot()
+        let historySnapshot = history
+        let sURL = stateFileURL
+        let hURL = historyFileURL
+
+        Self.persistenceQueue.sync {
+            Self.saveState(snapshot, to: sURL)
+            Self.saveHistory(historySnapshot, to: hURL)
+        }
+        FaviconCache.shared.flushPersistence()
+    }
+
+    internal func scheduleHistorySave() {
+        historySaveWorkItem?.cancel()
+        let item = Self.makeHistorySaveWorkItem(entries: history, url: historyFileURL)
+        historySaveWorkItem = item
+        Self.persistenceQueue.asyncAfter(deadline: .now() + 0.5, execute: item)
+    }
+
+    nonisolated private static func makeStateSaveWorkItem(
+        snapshot: PersistedBrowserState,
+        url: URL
+    ) -> DispatchWorkItem {
+        DispatchWorkItem {
+            saveState(snapshot, to: url)
+        }
+    }
+
+    nonisolated private static func makeHistorySaveWorkItem(
+        entries: [HistoryEntry],
+        url: URL
+    ) -> DispatchWorkItem {
+        DispatchWorkItem {
+            saveHistory(entries, to: url)
+        }
+    }
+
+    internal static func loadHistory(from url: URL) -> [HistoryEntry] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([HistoryEntry].self, from: data)) ?? []
+    }
+
+    nonisolated private static func saveHistory(_ entries: [HistoryEntry], to url: URL) {
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(entries) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    internal static func defaultStateFileURL() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return appSupport
+            .appendingPathComponent("Arch", isDirectory: true)
+            .appendingPathComponent("state.json")
+    }
+
+    internal static func loadState(from url: URL) -> PersistedBrowserState? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(PersistedBrowserState.self, from: data)
+    }
+
+    nonisolated private static func saveState(_ state: PersistedBrowserState, to url: URL) {
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(state) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    internal static func makeDefaultSpaces() -> [Space] {
+        let mainFolder = TabFolder(name: "Main", isExpanded: false)
+        let personalTabs = [
+            BrowserTab(title: "YouTube", urlString: "https://www.youtube.com", isFavorite: true),
+            BrowserTab(title: "GitHub", urlString: "https://github.com", isFavorite: true),
+            BrowserTab(title: "Wikipedia", urlString: "https://www.wikipedia.org", isPinned: true),
+            BrowserTab(title: "Apple Developer", urlString: "https://developer.apple.com", isPinned: true, folderID: mainFolder.id),
+            BrowserTab(title: "Google", urlString: "https://www.google.com")
+        ]
+        let personal = Space(
+            name: "Space 1",
+            iconName: "sparkles",
+            primaryColor: RGBAColor.presets[0].primary,
+            secondaryColor: RGBAColor.presets[0].secondary,
+            folders: [mainFolder],
+            tabs: personalTabs
+        )
+
+        let workTabs = [
+            BrowserTab(title: "Apple Developer", urlString: "https://developer.apple.com/documentation/webkit", isPinned: true),
+            BrowserTab(title: "Swift.org", urlString: "https://www.swift.org")
+        ]
+        let work = Space(
+            name: "Work",
+            iconName: "briefcase.fill",
+            primaryColor: RGBAColor.presets[2].primary,
+            secondaryColor: RGBAColor.presets[2].secondary,
+            folders: [],
+            tabs: workTabs
+        )
+        return [personal, work]
+    }
+}

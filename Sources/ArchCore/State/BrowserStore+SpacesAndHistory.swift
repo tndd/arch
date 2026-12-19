@@ -1,0 +1,269 @@
+import Foundation
+
+extension BrowserStore {
+    // MARK: - Browsing History
+
+    public func recordHistory(title: String, urlString: String, spaceID: UUID? = nil) {
+        guard urlString.hasPrefix("http://") || urlString.hasPrefix("https://") else { return }
+
+        // If the most recent entry has the exact same URL within the last 2 minutes, update its title in place
+        if let first = history.first,
+           first.urlString == urlString,
+           Date().timeIntervalSince(first.visitedAt) < 120 {
+            if !title.isEmpty && first.title != title {
+                history[0].title = title
+                scheduleHistorySave()
+            }
+            return
+        }
+
+        let entry = HistoryEntry(
+            title: title,
+            urlString: urlString,
+            visitedAt: Date(),
+            spaceID: spaceID ?? activeSpaceID
+        )
+        history.insert(entry, at: 0)
+        if history.count > 2000 {
+            history.removeLast(history.count - 2000)
+        }
+        scheduleHistorySave()
+    }
+
+    public func deleteHistoryEntry(_ id: UUID) {
+        history.removeAll { $0.id == id }
+        scheduleHistorySave()
+    }
+
+    public func clearHistory() {
+        history.removeAll()
+        scheduleHistorySave()
+        showToast("Cleared browsing history")
+    }
+
+    public func toggleHistoryDrawer() {
+        dismissTransientPopovers()
+        if isHistoryDrawerPresented && activeLibrarySection == .history {
+            isHistoryDrawerPresented = false
+        } else {
+            activeLibrarySection = .history
+            isHistoryDrawerPresented = true
+        }
+    }
+
+    public func toggleLibraryDrawer(section: LibrarySection? = nil) {
+        dismissTransientPopovers()
+        if let section {
+            if isHistoryDrawerPresented && activeLibrarySection == section {
+                isHistoryDrawerPresented = false
+            } else {
+                activeLibrarySection = section
+                isHistoryDrawerPresented = true
+            }
+        } else {
+            isHistoryDrawerPresented.toggle()
+        }
+    }
+
+    // MARK: - Space Management
+
+    public func selectSpace(_ spaceID: UUID) {
+        guard let idx = spaces.firstIndex(where: { $0.id == spaceID }) else { return }
+        let previousSpaceID = activeSpaceID
+        let previousActiveTabID = activeTab?.id
+        let now = Date()
+
+        if previousSpaceID != spaceID {
+            dismissTransientPopovers()
+        }
+
+        if let previousActiveTabID {
+            touchLastAccessed(tabID: previousActiveTabID, at: now)
+        }
+
+        if spaces[idx].isArchived {
+            spaces[idx].isArchived = false
+            spaces[idx].archivedAt = nil
+        }
+        activeSpaceID = spaceID
+
+        let newActiveTabID = activeTab?.id
+        if let newActiveTabID {
+            touchLastAccessed(tabID: newActiveTabID, at: now)
+            managedTabs[newActiveTabID]?.setBackgroundPowerState(false, settings: experimentalSettings)
+            managedTabs[newActiveTabID]?.setMediaPlaybackSuspended(false)
+        }
+
+        if previousSpaceID != spaceID {
+            if powerSettings.sleepHiddenSpacesOnSwitch {
+                sleepTabs(inSpaceID: previousSpaceID, preservingTabID: newActiveTabID)
+            } else if let previousActiveTabID, previousActiveTabID != newActiveTabID {
+                suspendBackgroundedTab(previousActiveTabID, at: now)
+            }
+        }
+        scheduleSave()
+    }
+
+    public func selectSpaceAtIndex(_ oneBasedIndex: Int) {
+        let visible = activeSpaces
+        guard oneBasedIndex >= 1, oneBasedIndex <= visible.count else { return }
+        selectSpace(visible[oneBasedIndex - 1].id)
+    }
+
+    public func selectRelativeSpace(offset: Int) {
+        let visible = activeSpaces
+        guard visible.count > 1,
+              let cur = visible.firstIndex(where: { $0.id == activeSpaceID }) else { return }
+        let nextIdx = (cur + offset + visible.count) % visible.count
+        selectSpace(visible[nextIdx].id)
+    }
+
+    public func archiveSpace(_ spaceID: UUID) {
+        guard activeSpaces.count > 1,
+              let idx = spaces.firstIndex(where: { $0.id == spaceID }),
+              !spaces[idx].isArchived else {
+            showToast("At least one active Space is required")
+            return
+        }
+        if activeSpaceID == spaceID {
+            dismissTransientPopovers()
+        }
+        for tab in spaces[idx].tabs {
+            unloadWebView(for: tab.id)
+        }
+        let name = spaces[idx].name
+        spaces[idx].isArchived = true
+        spaces[idx].archivedAt = Date()
+
+        if activeSpaceID == spaceID {
+            if let fallback = activeSpaces.first {
+                activeSpaceID = fallback.id
+                resumeActiveTabIfNeeded()
+            }
+        }
+        scheduleSave()
+        showToast("Archived space \"\(name)\"")
+    }
+
+    public func unarchiveSpace(_ spaceID: UUID, activate: Bool = true) {
+        guard let idx = spaces.firstIndex(where: { $0.id == spaceID }),
+              spaces[idx].isArchived else { return }
+        spaces[idx].isArchived = false
+        spaces[idx].archivedAt = nil
+        if activate {
+            dismissTransientPopovers()
+            activeSpaceID = spaceID
+            resumeActiveTabIfNeeded()
+        }
+        scheduleSave()
+        showToast("Restored space \"\(spaces[idx].name)\"")
+    }
+
+    public func toggleActiveSpacePinnedCollapsed() {
+        spaces[activeSpaceIndex].isPinnedSectionCollapsed.toggle()
+        scheduleSave()
+    }
+
+    public func moveSpace(_ spaceID: UUID, offset: Int) {
+        let visibleIDs = activeSpaces.map(\.id)
+        guard let pos = visibleIDs.firstIndex(of: spaceID) else { return }
+        let targetPos = pos + offset
+        guard targetPos >= 0, targetPos < visibleIDs.count else { return }
+        let targetID = visibleIDs[targetPos]
+        guard let srcIdx = spaces.firstIndex(where: { $0.id == spaceID }),
+              let dstIdx = spaces.firstIndex(where: { $0.id == targetID }) else { return }
+        spaces.swapAt(srcIdx, dstIdx)
+        scheduleSave()
+    }
+
+    @discardableResult
+    public func createSpace(
+        name: String,
+        iconName: String,
+        primaryColor: RGBAColor,
+        secondaryColor: RGBAColor
+    ) -> Space {
+        dismissTransientPopovers()
+        let space = Space(
+            name: name.isEmpty ? "Space \(spaces.count + 1)" : name,
+            iconName: iconName,
+            primaryColor: primaryColor,
+            secondaryColor: secondaryColor,
+            folders: [],
+            tabs: []
+        )
+        spaces.append(space)
+        activeSpaceID = space.id
+        scheduleSave()
+        return space
+    }
+
+    public func updateSpace(
+        id: UUID,
+        name: String,
+        iconName: String,
+        primaryColor: RGBAColor,
+        secondaryColor: RGBAColor
+    ) {
+        guard let idx = spaces.firstIndex(where: { $0.id == id }) else { return }
+        spaces[idx].name = name.isEmpty ? spaces[idx].name : name
+        spaces[idx].iconName = iconName
+        spaces[idx].primaryColor = primaryColor
+        spaces[idx].secondaryColor = secondaryColor
+        scheduleSave()
+    }
+
+    public func deleteSpace(_ spaceID: UUID) {
+        guard let idx = spaces.firstIndex(where: { $0.id == spaceID }) else { return }
+        if !spaces[idx].isArchived && activeSpaces.count <= 1 {
+            showToast("At least one active Space is required")
+            return
+        }
+        if activeSpaceID == spaceID {
+            dismissTransientPopovers()
+        }
+        for tab in spaces[idx].tabs {
+            unloadWebView(for: tab.id)
+            tabTranslationStates.removeValue(forKey: tab.id)
+            tabDetectedLanguages.removeValue(forKey: tab.id)
+        }
+        spaces.remove(at: idx)
+        if activeSpaceID == spaceID {
+            activeSpaceID = activeSpaces.first?.id ?? spaces[0].id
+            resumeActiveTabIfNeeded()
+        }
+        scheduleSave()
+    }
+
+    // MARK: - UI Controls
+
+    public func presentCommandBar(mode: CommandBarMode) {
+        dismissTransientPopovers()
+        commandBarMode = mode
+        isCommandBarPresented = true
+    }
+
+    public func toggleSidebar() {
+        dismissTransientPopovers()
+        isSidebarVisible.toggle()
+        scheduleSave()
+    }
+
+    public func setSidebarWidth(_ width: CGFloat) {
+        let clamped = min(380, max(180, width))
+        if abs(sidebarWidth - clamped) > 0.1 {
+            sidebarWidth = clamped
+            scheduleSave()
+        }
+    }
+
+    public func showToast(_ message: String) {
+        toastMessage = message
+        toastTask?.cancel()
+        toastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1800))
+            guard !Task.isCancelled else { return }
+            self?.toastMessage = nil
+        }
+    }
+}
