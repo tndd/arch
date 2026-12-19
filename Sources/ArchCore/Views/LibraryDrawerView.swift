@@ -283,7 +283,19 @@ public struct LibraryDrawerView: View {
                     }
 
                     ForEach(space.childFolders(of: nil)) { folder in
-                        spaceCardFolderTree(folder: folder, space: space, depth: 0)
+                        SpaceCardFolderTreeView(
+                            store: store,
+                            folder: folder,
+                            space: space,
+                            depth: 0,
+                            onSelectTab: { selectedTab in
+                                if space.isArchived {
+                                    store.unarchiveSpace(space.id, activate: true)
+                                }
+                                store.selectTab(selectedTab.id, inSpaceID: space.id)
+                                closeDrawer()
+                            }
+                        )
                     }
 
                     if !space.todayTabs.isEmpty {
@@ -435,6 +447,7 @@ public struct LibraryDrawerView: View {
         HStack(spacing: 9) {
             FaviconView(
                 host: URLResolver.host(for: tab.url),
+                iconURL: tab.faviconURL,
                 fallbackText: tab.displayTitle,
                 size: 15,
                 isDarkBackground: true
@@ -457,31 +470,6 @@ public struct LibraryDrawerView: View {
             store.selectTab(tab.id, inSpaceID: space.id)
             closeDrawer()
         }
-    }
-
-    private func spaceCardFolderTree(folder: TabFolder, space: Space, depth: Int) -> AnyView {
-        AnyView(
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    ArcFolderIconView(isOpen: true, size: 17)
-                    Text(folder.name)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, CGFloat(6 + depth * 14))
-                .padding(.vertical, 4)
-
-                ForEach(space.tabs(inFolder: folder.id)) { tab in
-                    spaceCardTabRow(tab: tab, space: space, indent: depth + 1)
-                }
-
-                ForEach(space.childFolders(of: folder.id)) { sub in
-                    spaceCardFolderTree(folder: sub, space: space, depth: depth + 1)
-                }
-            }
-        )
     }
 
     // MARK: - History Panel (Matches Arc History Screenshot)
@@ -738,6 +726,64 @@ public struct LibraryDrawerView: View {
     private func closeDrawer() {
         withAnimation(.easeInOut(duration: 0.2)) {
             store.isHistoryDrawerPresented = false
+        }
+    }
+}
+
+private struct SpaceCardFolderTreeView: View {
+    let store: BrowserStore
+    let folder: TabFolder
+    let space: Space
+    let depth: Int
+    let onSelectTab: (BrowserTab) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                ArcFolderIconView(isOpen: true, size: 17)
+                Text(folder.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, CGFloat(6 + depth * 14))
+            .padding(.vertical, 4)
+
+            ForEach(space.tabs(inFolder: folder.id)) { tab in
+                HStack(spacing: 9) {
+                    FaviconView(
+                        host: URLResolver.host(for: tab.url),
+                        iconURL: tab.faviconURL,
+                        fallbackText: tab.displayTitle,
+                        size: 15,
+                        isDarkBackground: true
+                    )
+                    Text(tab.displayTitle)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, CGFloat(6 + (depth + 1) * 14))
+                .padding(.trailing, 6)
+                .padding(.vertical, 5)
+                .contentShape(RoundedRectangle(cornerRadius: 6))
+                .onTapGesture {
+                    onSelectTab(tab)
+                }
+            }
+
+            ForEach(space.childFolders(of: folder.id)) { sub in
+                SpaceCardFolderTreeView(
+                    store: store,
+                    folder: sub,
+                    space: space,
+                    depth: depth + 1,
+                    onSelectTab: onSelectTab
+                )
+            }
         }
     }
 }

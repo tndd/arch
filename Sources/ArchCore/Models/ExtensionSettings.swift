@@ -33,10 +33,48 @@ public struct AdBlockSettings: Codable, Equatable, Sendable {
         self.customFilters = customFilters
     }
 
+    public static func normalizeHost(_ rawHost: String?) -> String {
+        guard var clean = rawHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !clean.isEmpty else {
+            return ""
+        }
+        if clean.hasPrefix("www.") {
+            clean = String(clean.dropFirst(4))
+        }
+        while clean.hasSuffix(".") {
+            clean.removeLast()
+        }
+        return clean
+    }
+
+    public var normalizedDisabledDomains: [String] {
+        Array(
+            Set(
+                disabledDomains
+                    .map { Self.normalizeHost($0) }
+                    .filter { !$0.isEmpty && $0.allSatisfy(\.isASCII) }
+            )
+        ).sorted()
+    }
+
+    public func isDomainDisabled(_ rawHost: String?) -> Bool {
+        let host = Self.normalizeHost(rawHost)
+        guard !host.isEmpty else { return false }
+        for disabled in disabledDomains {
+            let d = Self.normalizeHost(disabled)
+            guard !d.isEmpty else { continue }
+            if host == d || host.hasSuffix("." + d) {
+                return true
+            }
+        }
+        return false
+    }
+
     public func isActive(forHost host: String?) -> Bool {
         guard isEnabled else { return false }
-        guard let host = host?.lowercased(), !host.isEmpty else { return true }
-        return !disabledDomains.contains(host)
+        let clean = Self.normalizeHost(host)
+        guard !clean.isEmpty else { return true }
+        return !isDomainDisabled(clean)
     }
 }
 
@@ -274,8 +312,62 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     }
 }
 
+public enum UIFontWeightPreference: String, Codable, CaseIterable, Identifiable, Sendable {
+    case light = "Light"
+    case regular = "Regular"
+    case medium = "Medium"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .light: return "Light"
+        case .regular: return "Regular (Zen / Arc)"
+        case .medium: return "Medium (Classic)"
+        }
+    }
+
+    public enum Role: Sendable {
+        case body
+        case emphasis
+        case label
+        case heavy
+    }
+}
+
+public enum WebFontRenderingMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case crisp = "Crisp"
+    case system = "System"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .crisp: return "Zen / Arc (Crisp)"
+        case .system: return "Safari (System)"
+        }
+    }
+}
+
+public struct WebFontConfig: Equatable, Sendable {
+    public var rendering: WebFontRenderingMode
+    public var fontFamily: String
+
+    public init(rendering: WebFontRenderingMode = .crisp, fontFamily: String = "") {
+        self.rendering = rendering
+        self.fontFamily = fontFamily
+    }
+
+    public var needsInjection: Bool {
+        rendering == .crisp || !fontFamily.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 public struct AppearanceSettings: Codable, Equatable, Sendable {
     public static let currentCalibrationVersion = 2
+    public static let systemFontIdentifier = ""
+    public static let roundedSystemFontIdentifier = "__system_rounded__"
+    public static let webSystemFontIdentifier = "__web_system__"
 
     /// Sidebar tab/folder label font size in points (default 15.0pt, range 11...20).
     public var sidebarFontSize: Double
@@ -289,10 +381,22 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
     public var defaultPageZoom: Double
     /// Use floating overlay scrollbars instead of dedicated scrollbar lanes on web pages.
     public var useOverlayScrollbars: Bool
-    /// Default target language code for on-device page translation (e.g. "ja", "en").
-    public var translationTargetLanguage: String
+    /// Browser UI font family name (`""` = macOS System SF Pro, `"__system_rounded__"` = SF Pro Rounded, or any installed font family).
+    public var uiFontFamily: String
+    /// Browser UI font weight preset (default `.regular` for Zen / Arc-like slim typography).
+    public var uiFontWeight: UIFontWeightPreference
+    /// Web page font smoothing mode (default `.crisp` for Zen / Arc-like grayscale antialiasing).
+    public var webFontRendering: WebFontRenderingMode
+    /// Optional web page font family override (`""` = Site Default, `"__web_system__"` = System SF Pro, or any installed font family).
+    public var webFontFamily: String
     /// Tracks UI scale calibration migrations so old saved states automatically adopt the new 100% baseline.
     public var calibrationVersion: Int
+    /// Decoded only from legacy `state.json` files that predated `TranslationSettings`.
+    internal var legacyTranslationTargetLanguage: String?
+
+    public var webFontConfig: WebFontConfig {
+        WebFontConfig(rendering: webFontRendering, fontFamily: webFontFamily)
+    }
 
     public init(
         sidebarFontSize: Double = 15.0,
@@ -301,7 +405,10 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         bezelThickness: Double = 6.0,
         defaultPageZoom: Double = 1.0,
         useOverlayScrollbars: Bool = true,
-        translationTargetLanguage: String = "ja",
+        uiFontFamily: String = AppearanceSettings.systemFontIdentifier,
+        uiFontWeight: UIFontWeightPreference = .regular,
+        webFontRendering: WebFontRenderingMode = .crisp,
+        webFontFamily: String = "",
         calibrationVersion: Int = AppearanceSettings.currentCalibrationVersion
     ) {
         self.sidebarFontSize = sidebarFontSize
@@ -310,12 +417,18 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         self.bezelThickness = bezelThickness
         self.defaultPageZoom = defaultPageZoom
         self.useOverlayScrollbars = useOverlayScrollbars
-        self.translationTargetLanguage = translationTargetLanguage
+        self.uiFontFamily = uiFontFamily
+        self.uiFontWeight = uiFontWeight
+        self.webFontRendering = webFontRendering
+        self.webFontFamily = webFontFamily
         self.calibrationVersion = calibrationVersion
+        self.legacyTranslationTargetLanguage = nil
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sidebarFontSize, uiScale, favoriteColumns, bezelThickness, defaultPageZoom, useOverlayScrollbars, translationTargetLanguage, calibrationVersion
+        case sidebarFontSize, uiScale, favoriteColumns, bezelThickness, defaultPageZoom, useOverlayScrollbars
+        case uiFontFamily, uiFontWeight, webFontRendering, webFontFamily
+        case translationTargetLanguage, calibrationVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -339,8 +452,27 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         self.bezelThickness = try c.decodeIfPresent(Double.self, forKey: .bezelThickness) ?? 6.0
         self.defaultPageZoom = try c.decodeIfPresent(Double.self, forKey: .defaultPageZoom) ?? 1.0
         self.useOverlayScrollbars = try c.decodeIfPresent(Bool.self, forKey: .useOverlayScrollbars) ?? true
-        self.translationTargetLanguage = try c.decodeIfPresent(String.self, forKey: .translationTargetLanguage) ?? "ja"
+        self.uiFontFamily = try c.decodeIfPresent(String.self, forKey: .uiFontFamily) ?? Self.systemFontIdentifier
+        self.uiFontWeight = try c.decodeIfPresent(UIFontWeightPreference.self, forKey: .uiFontWeight) ?? .regular
+        self.webFontRendering = try c.decodeIfPresent(WebFontRenderingMode.self, forKey: .webFontRendering) ?? .crisp
+        self.webFontFamily = try c.decodeIfPresent(String.self, forKey: .webFontFamily) ?? ""
+        self.legacyTranslationTargetLanguage = try c.decodeIfPresent(String.self, forKey: .translationTargetLanguage)
         self.calibrationVersion = Self.currentCalibrationVersion
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(sidebarFontSize, forKey: .sidebarFontSize)
+        try c.encode(uiScale, forKey: .uiScale)
+        try c.encode(favoriteColumns, forKey: .favoriteColumns)
+        try c.encode(bezelThickness, forKey: .bezelThickness)
+        try c.encode(defaultPageZoom, forKey: .defaultPageZoom)
+        try c.encode(useOverlayScrollbars, forKey: .useOverlayScrollbars)
+        try c.encode(uiFontFamily, forKey: .uiFontFamily)
+        try c.encode(uiFontWeight, forKey: .uiFontWeight)
+        try c.encode(webFontRendering, forKey: .webFontRendering)
+        try c.encode(webFontFamily, forKey: .webFontFamily)
+        try c.encode(calibrationVersion, forKey: .calibrationVersion)
     }
 }
 

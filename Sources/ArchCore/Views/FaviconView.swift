@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CryptoKit
 import Foundation
 import SwiftUI
 @preconcurrency import WebKit
@@ -12,6 +13,7 @@ private final class OffscreenSVGRenderer: NSObject, WKNavigationDelegate {
 
     private var webView: WKWebView?
     private var continuation: CheckedContinuation<Void, Never>?
+    private var loadTimeoutTask: Task<Void, Never>?
     private var isBusy = false
     private var waitQueue: [CheckedContinuation<Void, Never>] = []
     private var idleTeardownTask: Task<Void, Never>?
@@ -117,7 +119,15 @@ private final class OffscreenSVGRenderer: NSObject, WKNavigationDelegate {
 
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             self.continuation = cont
-            wv.loadHTMLString(html, baseURL: nil)
+            self.loadTimeoutTask?.cancel()
+            self.loadTimeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                self?.finishCurrentLoad()
+            }
+            _ = WebKitSPI.performSafely("OffscreenSVG.loadHTML") {
+                wv.loadHTMLString(html, baseURL: nil)
+            }
         }
 
         let snapConfig = WKSnapshotConfiguration()
@@ -127,19 +137,25 @@ private final class OffscreenSVGRenderer: NSObject, WKNavigationDelegate {
         return try? await wv.takeSnapshot(configuration: snapConfig)
     }
 
+    private func finishCurrentLoad() {
+        loadTimeoutTask?.cancel()
+        loadTimeoutTask = nil
+        if let cont = continuation {
+            continuation = nil
+            cont.resume()
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        continuation?.resume()
-        continuation = nil
+        finishCurrentLoad()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        continuation?.resume()
-        continuation = nil
+        finishCurrentLoad()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        continuation?.resume()
-        continuation = nil
+        finishCurrentLoad()
     }
 }
 
@@ -457,30 +473,163 @@ public enum FaviconImageProcessor {
 public final class FaviconCache {
     public static let shared = FaviconCache()
 
+    private static let persistenceQueue = DispatchQueue(
+        label: "dev.arch.favicon.persistence",
+        qos: .utility
+    )
+
     private struct CacheKey: Hashable {
         let host: String
+        let iconURLString: String?
         let isDark: Bool
     }
 
+    private let cacheDirectory: URL
+    private let imagesDirectory: URL
+    private let liveIconsManifestURL: URL
+
     private var images: [CacheKey: NSImage] = [:]
     private var accentColors: [CacheKey: Color] = [:]
-    /// Live `<link rel="icon">` URLs reported directly from loaded WKWebView pages (highest fidelity).
+    /// Live `<link rel="icon">` URLs reported directly from loaded WKWebView pages (highest fidelity),
+    /// persisted to disk so redirect-heavy sites (e.g. Gmail) keep their true icon across restarts.
     private var liveIconURLsByHost: [String: URL] = [:]
     private var inFlight: [CacheKey: Task<NSImage?, Never>] = [:]
     public private(set) var revision: Int = 0
 
-    private init() {}
-
-    public func cachedImage(forHost host: String, isDarkBackground: Bool) -> NSImage? {
-        images[CacheKey(host: host.lowercased(), isDark: isDarkBackground)]
+    public init(cacheDirectory: URL? = nil) {
+        let resolvedDir = cacheDirectory ?? Self.defaultCacheDirectory()
+        self.cacheDirectory = resolvedDir
+        self.imagesDirectory = resolvedDir.appendingPathComponent("images", isDirectory: true)
+        self.liveIconsManifestURL = resolvedDir.appendingPathComponent("live-icons.json")
+        self.liveIconURLsByHost = Self.loadLiveIconManifest(from: liveIconsManifestURL)
     }
 
-    public func accentColor(forHost host: String, isDarkBackground: Bool) -> Color? {
-        let key = CacheKey(host: host.lowercased(), isDark: isDarkBackground)
+    private static func defaultCacheDirectory() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return appSupport
+            .appendingPathComponent("Arch", isDirectory: true)
+            .appendingPathComponent("favicons", isDirectory: true)
+    }
+
+    public func liveIconURL(forHost rawHost: String) -> URL? {
+        let host = rawHost.lowercased()
+        guard !host.isEmpty else { return nil }
+        return liveIconURLsByHost[host]
+    }
+
+    private func normalizedKey(host rawHost: String, iconURL: URL?, isDarkBackground: Bool) -> CacheKey {
+        let host = rawHost.lowercased()
+        let effectiveURL = iconURL ?? liveIconURLsByHost[host]
+        return CacheKey(host: host, iconURLString: effectiveURL?.absoluteString, isDark: isDarkBackground)
+    }
+
+    private func diskFileURL(forCacheIdentifier identifier: String) -> URL {
+        let digest = SHA256.hash(data: Data(identifier.utf8))
+        let hex = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        return imagesDirectory.appendingPathComponent("\(hex).png")
+    }
+
+    private func diskIdentifier(for key: CacheKey) -> String {
+        if let iconURLString = key.iconURLString, !iconURLString.isEmpty {
+            return "url:\(iconURLString)|dark:\(key.isDark ? 1 : 0)"
+        }
+        return "host:\(key.host)|dark:\(key.isDark ? 1 : 0)"
+    }
+
+    private func loadDiskImage(for key: CacheKey) -> NSImage? {
+        let fileURL = diskFileURL(forCacheIdentifier: diskIdentifier(for: key))
+        guard let data = try? Data(contentsOf: fileURL),
+              let image = NSImage(data: data),
+              image.size.width > 1, image.size.height > 1 else {
+            return nil
+        }
+        return image
+    }
+
+    private func saveDiskImage(_ image: NSImage, for key: CacheKey) {
+        guard let pngData = Self.encodePNG(image) else { return }
+        let dir = imagesDirectory
+        let fileURL = diskFileURL(forCacheIdentifier: diskIdentifier(for: key))
+        Self.persistenceQueue.async {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? pngData.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    private func removeHostFallbackDiskImages(forHost host: String) {
+        let darkURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:1")
+        let lightURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:0")
+        Self.persistenceQueue.async {
+            try? FileManager.default.removeItem(at: darkURL)
+            try? FileManager.default.removeItem(at: lightURL)
+        }
+    }
+
+    private static func encodePNG(_ image: NSImage) -> Data? {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else {
+            return nil
+        }
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    private static func loadLiveIconManifest(from url: URL) -> [String: URL] {
+        guard let data = try? Data(contentsOf: url),
+              let raw = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        var result: [String: URL] = [:]
+        for (host, href) in raw {
+            if let parsed = URL(string: href) {
+                result[host.lowercased()] = parsed
+            }
+        }
+        return result
+    }
+
+    private func persistLiveIconManifest() {
+        let snapshot = liveIconURLsByHost.mapValues(\.absoluteString)
+        let dir = cacheDirectory
+        let url = liveIconsManifestURL
+        Self.persistenceQueue.async {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let data = try? encoder.encode(snapshot) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// Rejects HTML `<link rel="icon">` results when an unauthenticated request redirected to a different host
+    /// (e.g. `mail.google.com` or `gmail.com` redirecting to `accounts.google.com` sign-in), preventing login-page
+    /// favicons from overwriting the real site icon.
+    public static func shouldAcceptHTMLIconDiscovery(requestedURL: URL, finalURL: URL) -> Bool {
+        guard let requestedHost = URLResolver.host(for: requestedURL),
+              let finalHost = URLResolver.host(for: finalURL) else {
+            return false
+        }
+        return requestedHost == finalHost
+    }
+
+    public func cachedImage(forHost host: String, iconURL: URL? = nil, isDarkBackground: Bool) -> NSImage? {
+        let key = normalizedKey(host: host, iconURL: iconURL, isDarkBackground: isDarkBackground)
+        if let mem = images[key] {
+            return mem
+        }
+        if let disk = loadDiskImage(for: key) {
+            images[key] = disk
+            return disk
+        }
+        return nil
+    }
+
+    public func accentColor(forHost host: String, iconURL: URL? = nil, isDarkBackground: Bool) -> Color? {
+        let key = normalizedKey(host: host, iconURL: iconURL, isDarkBackground: isDarkBackground)
         if let cached = accentColors[key] {
             return cached
         }
-        if let img = images[key],
+        if let img = cachedImage(forHost: host, iconURL: iconURL, isDarkBackground: isDarkBackground),
            let extracted = FaviconImageProcessor.dominantAccentColor(from: img, isDarkBackground: isDarkBackground) {
             accentColors[key] = extracted
             return extracted
@@ -488,28 +637,34 @@ public final class FaviconCache {
         return nil
     }
 
-    /// Called by ManagedWebTab whenever the live webpage exposes or dynamically updates its `<link rel="icon">` (e.g. GitHub's `favicon-dark.svg`).
+    /// Called by ManagedWebTab whenever the live webpage exposes or dynamically updates its `<link rel="icon">` (e.g. GitHub's `favicon-dark.svg`, Gmail's `favicon_gmail_*.ico`).
     public func registerLiveIconURL(_ iconURL: URL, forHost rawHost: String) {
         let host = rawHost.lowercased()
         guard !host.isEmpty else { return }
         if liveIconURLsByHost[host] == iconURL { return }
         liveIconURLsByHost[host] = iconURL
-        // Invalidate previous cached image for this host so FaviconView refreshes with the live icon
-        images.removeValue(forKey: CacheKey(host: host, isDark: true))
-        images.removeValue(forKey: CacheKey(host: host, isDark: false))
-        accentColors.removeValue(forKey: CacheKey(host: host, isDark: true))
-        accentColors.removeValue(forKey: CacheKey(host: host, isDark: false))
+        persistLiveIconManifest()
+        // Invalidate previous host-level cached images so FaviconView refreshes with the live icon
+        images = images.filter { $0.key.host != host || $0.key.iconURLString == iconURL.absoluteString }
+        accentColors = accentColors.filter { $0.key.host != host || $0.key.iconURLString == iconURL.absoluteString }
+        removeHostFallbackDiskImages(forHost: host)
         revision += 1
         NotificationCenter.default.post(name: .archFaviconDidUpdate, object: host)
     }
 
-    public func loadImage(forHost rawHost: String, isDarkBackground: Bool) async -> NSImage? {
+    /// Flushes pending disk writes (used by tests and clean shutdown).
+    public func flushPersistence() {
+        Self.persistenceQueue.sync {}
+    }
+
+    public func loadImage(forHost rawHost: String, iconURL: URL? = nil, isDarkBackground: Bool) async -> NSImage? {
         let host = rawHost.lowercased()
-        let key = CacheKey(host: host, isDark: isDarkBackground)
-        if let cached = images[key] {
+        let key = normalizedKey(host: host, iconURL: iconURL, isDarkBackground: isDarkBackground)
+        if let cached = cachedImage(forHost: host, iconURL: iconURL, isDarkBackground: isDarkBackground) {
             return cached
         }
-        if host.isEmpty || host == "localhost" || host.hasPrefix("127.") || host.hasPrefix("0.") {
+        let hasDirectIconURL = (key.iconURLString != nil)
+        if !hasDirectIconURL && (host.isEmpty || host == "localhost" || host.hasPrefix("127.") || host.hasPrefix("0.")) {
             return nil
         }
 
@@ -517,12 +672,17 @@ public final class FaviconCache {
             return await existing.value
         }
 
-        let liveURL = liveIconURLsByHost[host]
+        let effectiveIconURL = iconURL ?? liveIconURLsByHost[host]
 
         let task = Task<NSImage?, Never> { @MainActor in
-            // 1. Live DOM-reported `<link rel="icon">` URL (exact same source as Arc/Zen!)
-            if let liveURL, let img = await self.fetchAndRenderIcon(url: liveURL, isDarkBackground: isDarkBackground) {
+            // 1. Live DOM-reported or per-tab persisted `<link rel="icon">` URL (exact same source as Arc/Zen!)
+            if let effectiveIconURL,
+               let img = await self.fetchAndRenderIcon(url: effectiveIconURL, isDarkBackground: isDarkBackground) {
                 return img
+            }
+
+            if host.isEmpty || host == "localhost" || host.hasPrefix("127.") || host.hasPrefix("0.") {
+                return nil
             }
 
             // 2. Fetch page HTML `<head>` directly and parse `<link rel="icon">` (SVG/PNG with dark media query)
@@ -563,6 +723,7 @@ public final class FaviconCache {
         inFlight[key] = nil
         if let result {
             images[key] = result
+            saveDiskImage(result, for: key)
             if let extracted = FaviconImageProcessor.dominantAccentColor(from: result, isDarkBackground: isDarkBackground) {
                 accentColors[key] = extracted
                 NotificationCenter.default.post(name: .archFaviconDidUpdate, object: host)
@@ -580,10 +741,13 @@ public final class FaviconCache {
               (200...299).contains(http.statusCode) else {
             return []
         }
+        let finalBase = http.url ?? pageURL
+        guard Self.shouldAcceptHTMLIconDiscovery(requestedURL: pageURL, finalURL: finalBase) else {
+            return []
+        }
         // Only inspect first 64KB of HTML to keep parsing fast
         let slice = data.prefix(65536)
         let html = String(data: slice, encoding: .utf8) ?? String(data: slice, encoding: .isoLatin1) ?? ""
-        let finalBase = http.url ?? pageURL
         return FaviconImageProcessor.extractIconURLs(fromHTML: html, baseURL: finalBase, isDarkBackground: isDarkBackground)
     }
 
@@ -624,6 +788,7 @@ public extension Notification.Name {
 
 public struct FaviconView: View {
     public let host: String?
+    public let iconURL: URL?
     public let fallbackText: String
     public let size: CGFloat
     public let isDarkBackground: Bool
@@ -631,8 +796,15 @@ public struct FaviconView: View {
     @State private var image: NSImage?
     @State private var refreshNonce: Int = 0
 
-    public init(host: String?, fallbackText: String, size: CGFloat = 15, isDarkBackground: Bool = true) {
+    public init(
+        host: String?,
+        iconURL: URL? = nil,
+        fallbackText: String,
+        size: CGFloat = 15,
+        isDarkBackground: Bool = true
+    ) {
         self.host = host
+        self.iconURL = iconURL
         self.fallbackText = fallbackText
         self.size = size
         self.isDarkBackground = isDarkBackground
@@ -640,16 +812,22 @@ public struct FaviconView: View {
 
     private struct LoadKey: Hashable {
         let host: String?
+        let iconURL: URL?
         let isDark: Bool
         let nonce: Int
     }
 
     private var displayedImage: NSImage? {
-        if let image {
-            return image
+        if let host, !host.isEmpty {
+            if let cached = FaviconCache.shared.cachedImage(forHost: host, iconURL: iconURL, isDarkBackground: isDarkBackground) {
+                return cached
+            }
+        } else if let iconURL {
+            if let cached = FaviconCache.shared.cachedImage(forHost: "", iconURL: iconURL, isDarkBackground: isDarkBackground) {
+                return cached
+            }
         }
-        guard let host, !host.isEmpty else { return nil }
-        return FaviconCache.shared.cachedImage(forHost: host, isDarkBackground: isDarkBackground)
+        return image
     }
 
     public var body: some View {
@@ -667,15 +845,16 @@ public struct FaviconView: View {
                     .background(.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: size * 0.26))
             }
         }
-        .task(id: LoadKey(host: host, isDark: isDarkBackground, nonce: refreshNonce)) {
-            guard let host, !host.isEmpty else {
+        .task(id: LoadKey(host: host, iconURL: iconURL, isDark: isDarkBackground, nonce: refreshNonce)) {
+            let resolvedHost = host ?? ""
+            guard !resolvedHost.isEmpty || iconURL != nil else {
                 image = nil
                 return
             }
-            if let cached = FaviconCache.shared.cachedImage(forHost: host, isDarkBackground: isDarkBackground) {
+            if let cached = FaviconCache.shared.cachedImage(forHost: resolvedHost, iconURL: iconURL, isDarkBackground: isDarkBackground) {
                 image = cached
             } else {
-                image = await FaviconCache.shared.loadImage(forHost: host, isDarkBackground: isDarkBackground)
+                image = await FaviconCache.shared.loadImage(forHost: resolvedHost, iconURL: iconURL, isDarkBackground: isDarkBackground)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .archFaviconDidUpdate)) { notification in

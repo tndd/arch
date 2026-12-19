@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct SettingsView: View {
     @Bindable public var store: BrowserStore
+    @State private var installedFonts: (curated: [String], others: [String]) = AppearanceSettings.installedFontFamilies()
 
     public init(store: BrowserStore) {
         self.store = store
@@ -57,7 +58,47 @@ public struct SettingsView: View {
 
     private var appearanceTab: some View {
         Form {
-            Section("Sidebar Typography & Density") {
+            Section("Browser UI Font") {
+                Picker("UI Font Family", selection: Binding(
+                    get: { store.appearanceSettings.uiFontFamily },
+                    set: { family in store.updateAppearance { $0.uiFontFamily = family } }
+                )) {
+                    Text("System (SF Pro)").tag(AppearanceSettings.systemFontIdentifier)
+                    Text("System Rounded").tag(AppearanceSettings.roundedSystemFontIdentifier)
+                    if !installedFonts.curated.isEmpty {
+                        Divider()
+                        ForEach(installedFonts.curated, id: \.self) { family in
+                            Text(family).tag(family)
+                        }
+                    }
+                    if !installedFonts.others.isEmpty {
+                        Divider()
+                        ForEach(installedFonts.others, id: \.self) { family in
+                            Text(family).tag(family)
+                        }
+                    }
+                }
+
+                Picker("UI Font Weight", selection: Binding(
+                    get: { store.appearanceSettings.uiFontWeight },
+                    set: { weight in store.updateAppearance { $0.uiFontWeight = weight } }
+                )) {
+                    ForEach(UIFontWeightPreference.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                HStack(spacing: 8) {
+                    Text("Preview")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("Arch Browser — タブ・フォルダ表示")
+                        .font(store.appearanceSettings.uiFont(size: CGFloat(store.appearanceSettings.sidebarFontSize), role: .emphasis))
+                        .lineLimit(1)
+                }
+
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Sidebar Font Size")
@@ -92,6 +133,43 @@ public struct SettingsView: View {
                         in: 0.75...1.30,
                         step: 0.05
                     )
+                }
+            }
+
+            Section("Web Page Typography") {
+                Picker("Font Rendering", selection: Binding(
+                    get: { store.appearanceSettings.webFontRendering },
+                    set: { mode in store.updateAppearance { $0.webFontRendering = mode } }
+                )) {
+                    ForEach(WebFontRenderingMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Text("Zen / Arc (Crisp) applies grayscale antialiasing (-webkit-font-smoothing: antialiased) so macOS WebKit text looks slender and sharp instead of overly bold.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Picker("Web Font Family", selection: Binding(
+                    get: { store.appearanceSettings.webFontFamily },
+                    set: { family in store.updateAppearance { $0.webFontFamily = family } }
+                )) {
+                    Text("Site Default").tag("")
+                    Text("System (SF Pro)").tag(AppearanceSettings.webSystemFontIdentifier)
+                    Text("System Rounded").tag(AppearanceSettings.roundedSystemFontIdentifier)
+                    if !installedFonts.curated.isEmpty {
+                        Divider()
+                        ForEach(installedFonts.curated, id: \.self) { family in
+                            Text(family).tag(family)
+                        }
+                    }
+                    if !installedFonts.others.isEmpty {
+                        Divider()
+                        ForEach(installedFonts.others, id: \.self) { family in
+                            Text(family).tag(family)
+                        }
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 6) {

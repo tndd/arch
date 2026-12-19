@@ -98,6 +98,7 @@ public struct SiteControlPopoverView: View {
             HStack(spacing: 10) {
                 FaviconView(
                     host: activeHost,
+                    iconURL: store.activeTab?.faviconURL,
                     fallbackText: store.activeTab?.displayTitle ?? "A",
                     size: 20
                 )
