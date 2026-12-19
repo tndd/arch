@@ -97,6 +97,12 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     public var urlString: String
     /// Original URL remembered when pinned/favorited so Arc-style reset works.
     public var pinnedURLString: String?
+    /// Original title remembered when pinned/favorited so reset restores the home title.
+    public var pinnedTitle: String?
+    /// Original favicon URL remembered when pinned/favorited so reset restores the home icon.
+    public var pinnedFaviconURLString: String?
+    /// Last live `<link rel="icon">` URL reported by the loaded webpage, persisted so redirect-heavy sites (e.g. Gmail) keep their true icon across restarts.
+    public var faviconURLString: String?
     public var isPinned: Bool
     public var isFavorite: Bool
     /// When set, this pinned tab belongs inside a Space folder.
@@ -109,17 +115,25 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         title: String = "New Tab",
         urlString: String = "https://www.google.com",
         pinnedURLString: String? = nil,
+        pinnedTitle: String? = nil,
+        pinnedFaviconURLString: String? = nil,
+        faviconURLString: String? = nil,
         isPinned: Bool = false,
         isFavorite: Bool = false,
         folderID: UUID? = nil,
         createdAt: Date = Date(),
         lastAccessedAt: Date = Date()
     ) {
+        let resolvedPinned = isPinned || (folderID != nil)
+        let isPersistent = resolvedPinned || isFavorite
         self.id = id
         self.title = title
         self.urlString = urlString
-        self.pinnedURLString = pinnedURLString ?? ((isPinned || isFavorite) ? urlString : nil)
-        self.isPinned = isPinned || (folderID != nil)
+        self.pinnedURLString = pinnedURLString ?? (isPersistent ? urlString : nil)
+        self.pinnedTitle = pinnedTitle ?? (isPersistent ? title : nil)
+        self.pinnedFaviconURLString = pinnedFaviconURLString ?? (isPersistent ? faviconURLString : nil)
+        self.faviconURLString = faviconURLString
+        self.isPinned = resolvedPinned
         self.isFavorite = isFavorite
         self.folderID = folderID
         self.createdAt = createdAt
@@ -127,7 +141,7 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, urlString, pinnedURLString, isPinned, isFavorite, folderID, createdAt, lastAccessedAt
+        case id, title, urlString, pinnedURLString, pinnedTitle, pinnedFaviconURLString, faviconURLString, isPinned, isFavorite, folderID, createdAt, lastAccessedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,8 +152,14 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
         folderID = try c.decodeIfPresent(UUID.self, forKey: .folderID)
+        let isPersistent = isPinned || isFavorite
         pinnedURLString = try c.decodeIfPresent(String.self, forKey: .pinnedURLString)
-            ?? ((isPinned || isFavorite) ? urlString : nil)
+            ?? (isPersistent ? urlString : nil)
+        pinnedTitle = try c.decodeIfPresent(String.self, forKey: .pinnedTitle)
+            ?? (isPersistent ? title : nil)
+        faviconURLString = try c.decodeIfPresent(String.self, forKey: .faviconURLString)
+        pinnedFaviconURLString = try c.decodeIfPresent(String.self, forKey: .pinnedFaviconURLString)
+            ?? (isPersistent ? faviconURLString : nil)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         lastAccessedAt = try c.decodeIfPresent(Date.self, forKey: .lastAccessedAt) ?? Date()
     }
@@ -150,6 +170,16 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
 
     public var homeURL: URL? {
         URL(string: pinnedURLString ?? urlString)
+    }
+
+    public var faviconURL: URL? {
+        guard let faviconURLString, !faviconURLString.isEmpty else { return nil }
+        return URL(string: faviconURLString)
+    }
+
+    public var pinnedFaviconURL: URL? {
+        guard let pinnedFaviconURLString, !pinnedFaviconURLString.isEmpty else { return nil }
+        return URL(string: pinnedFaviconURLString)
     }
 
     public var displayHost: String {
@@ -165,10 +195,48 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var canResetToPinnedURL: Bool {
+        isAwayFromPinnedURL(currentURLString: urlString)
+    }
+
+    /// Returns true when this pinned/favorite tab has navigated away from its fixed home URL,
+    /// ignoring trivial trailing-slash or host-casing differences.
+    public func isAwayFromPinnedURL(currentURLString: String?) -> Bool {
         guard (isPinned || isFavorite), let pinned = pinnedURLString, !pinned.isEmpty else {
             return false
         }
-        return pinned != urlString
+        guard let current = currentURLString, !current.isEmpty else {
+            return false
+        }
+        return Self.normalizedURLKey(pinned) != Self.normalizedURLKey(current)
+    }
+
+    private static func normalizedURLKey(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: trimmed) else {
+            return trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+        }
+        components.scheme = components.scheme?.lowercased()
+        components.host = components.host?.lowercased()
+        if components.path == "/" {
+            components.path = ""
+        } else if components.path.hasSuffix("/") {
+            components.path = String(components.path.dropLast())
+        }
+        return components.string ?? trimmed
+    }
+
+    /// Resets a pinned or favorite tab back to its fixed home URL, title, and favicon.
+    public mutating func resetToPinnedHome() {
+        guard isPinned || isFavorite else { return }
+        if let pinnedURL = pinnedURLString, !pinnedURL.isEmpty {
+            urlString = pinnedURL
+        }
+        if let pinnedTitle, !pinnedTitle.isEmpty {
+            title = pinnedTitle
+        }
+        if let pinnedFaviconURLString, !pinnedFaviconURLString.isEmpty {
+            faviconURLString = pinnedFaviconURLString
+        }
     }
 }
 

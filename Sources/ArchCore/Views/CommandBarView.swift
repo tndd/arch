@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 private enum CommandSuggestion: Identifiable {
@@ -156,7 +157,8 @@ public struct CommandBarView: View {
 
     public var body: some View {
         ZStack(alignment: .top) {
-            Color.black.opacity(0.28)
+            (store.activeTab == nil ? Color.clear : Color.black.opacity(0.28))
+                .contentShape(Rectangle())
                 .ignoresSafeArea()
                 .onTapGesture {
                     dismiss()
@@ -166,12 +168,12 @@ public struct CommandBarView: View {
                 // Arc-style generous single-row search input
                 HStack(spacing: 13) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16.5, weight: .medium))
+                        .font(store.appearanceSettings.uiSymbolFont(size: 16.5, role: .emphasis))
                         .foregroundStyle(.secondary)
 
                     TextField(placeholderText, text: $query)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 17.5, weight: .regular))
+                        .font(store.appearanceSettings.uiFont(size: 17.5, role: .body))
                         .focused($isInputFocused)
                         .onSubmit {
                             executeSelected()
@@ -242,6 +244,11 @@ public struct CommandBarView: View {
                 isInputFocused = true
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            DispatchQueue.main.async {
+                isInputFocused = true
+            }
+        }
         .onKeyPress(.escape) {
             dismiss()
             return .handled
@@ -271,7 +278,7 @@ public struct CommandBarView: View {
                     .frame(width: 24, height: 24)
 
                 Text(displayURL)
-                    .font(.system(size: 15, weight: isSelected ? .medium : .regular))
+                    .font(store.appearanceSettings.uiFont(size: 15, role: isSelected ? .emphasis : .body))
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -287,7 +294,7 @@ public struct CommandBarView: View {
                     .frame(width: 24, height: 24)
 
                 Text(text)
-                    .font(.system(size: 15, weight: isSelected ? .medium : .regular))
+                    .font(store.appearanceSettings.uiFont(size: 15, role: isSelected ? .emphasis : .body))
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                     .lineLimit(1)
 
@@ -298,6 +305,7 @@ public struct CommandBarView: View {
             case .switchTab(_, let tab):
                 FaviconView(
                     host: URLResolver.host(for: tab.url),
+                    iconURL: tab.faviconURL,
                     fallbackText: tab.displayTitle,
                     size: 18,
                     isDarkBackground: true
@@ -305,7 +313,7 @@ public struct CommandBarView: View {
                 .frame(width: 24, height: 24)
 
                 Text(tab.displayTitle)
-                    .font(.system(size: 15, weight: isSelected ? .medium : .regular))
+                    .font(store.appearanceSettings.uiFont(size: 15, role: isSelected ? .emphasis : .body))
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -321,7 +329,7 @@ public struct CommandBarView: View {
                     .frame(width: 24, height: 24)
 
                 Text(title)
-                    .font(.system(size: 15, weight: isSelected ? .medium : .regular))
+                    .font(store.appearanceSettings.uiFont(size: 15, role: isSelected ? .emphasis : .body))
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                     .lineLimit(1)
 
@@ -339,11 +347,11 @@ public struct CommandBarView: View {
     private func trailingPill(label: String, isSelected: Bool) -> some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(.system(size: 13.5, weight: isSelected ? .medium : .regular))
+                .font(store.appearanceSettings.uiFont(size: 13.5, role: isSelected ? .emphasis : .body))
                 .foregroundStyle(isSelected ? .white.opacity(0.95) : .secondary.opacity(0.75))
 
             Image(systemName: "arrow.right")
-                .font(.system(size: 12, weight: .bold))
+                .font(store.appearanceSettings.uiSymbolFont(size: 12, role: .label))
                 .foregroundStyle(isSelected ? Self.arcSelectionBlue : .secondary)
                 .frame(width: 24, height: 24)
                 .background(

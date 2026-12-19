@@ -387,7 +387,7 @@ public struct SidebarView: View {
                     .frame(height: tileHeight)
                     .overlay {
                         Text("Drop to add to Favorites")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(store.appearanceSettings.uiFont(size: 11, role: .emphasis))
                             .foregroundStyle(palette.secondaryText)
                     }
             } else {
@@ -451,8 +451,9 @@ public struct SidebarView: View {
     }
 
     private func favoriteTileContent(tab: BrowserTab, isSelected: Bool, tileHeight: CGFloat, iconSize: CGFloat, palette: SidebarThemePalette) -> some View {
-        FavoriteTileCardView(
-            host: URLResolver.host(for: tab.url),
+        return FavoriteTileCardView(
+            host: URLResolver.host(for: tab.homeURL ?? tab.url),
+            iconURL: tab.pinnedFaviconURL ?? tab.faviconURL,
             fallbackText: tab.displayTitle,
             isSelected: isSelected,
             tileHeight: tileHeight,
@@ -525,7 +526,7 @@ public struct SidebarView: View {
                 Button("Clear") {
                     store.clearTodayTabs()
                 }
-                .font(.system(size: max(10, fontSize - 2.5), weight: .medium))
+                .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .emphasis))
                 .foregroundStyle(palette.secondaryText)
                 .buttonStyle(.plain)
                 .help("Clear unpinned Today tabs (⌘⇧K)")
@@ -541,10 +542,10 @@ public struct SidebarView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "plus")
-                    .font(.system(size: max(11, fontSize * 0.85), weight: .semibold))
+                    .font(store.appearanceSettings.uiSymbolFont(size: max(11, fontSize * 0.85), role: .label))
                     .frame(width: rowIconSize, height: rowIconSize)
                 Text("New Tab")
-                    .font(.system(size: fontSize, weight: .regular))
+                    .font(store.appearanceSettings.uiFont(size: fontSize, role: .body))
                 Spacer()
             }
             .foregroundStyle(palette.secondaryText)
@@ -628,7 +629,7 @@ public struct SidebarView: View {
                     } label: {
                         if isSelected {
                             Image(systemName: space.iconName)
-                                .font(.system(size: 11.5 * uiScale, weight: .semibold))
+                                .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
                                 .foregroundStyle(palette.primaryText)
                                 .frame(width: 22, height: 22)
                                 .background(palette.activeSurfaceFill.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
@@ -668,7 +669,7 @@ public struct SidebarView: View {
                     }
                 } label: {
                     Image(systemName: "archivebox")
-                        .font(.system(size: 12.5 * uiScale, weight: .medium))
+                        .font(store.appearanceSettings.uiSymbolFont(size: 12.5 * uiScale, role: .emphasis))
                         .foregroundStyle(store.isHistoryDrawerPresented ? palette.primaryText : palette.secondaryText)
                         .frame(width: 24, height: 22)
                         .background(
@@ -687,7 +688,7 @@ public struct SidebarView: View {
                     store.isSpaceEditorPresented = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 12.5 * uiScale, weight: .medium))
+                        .font(store.appearanceSettings.uiSymbolFont(size: 12.5 * uiScale, role: .emphasis))
                         .foregroundStyle(palette.secondaryText)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
@@ -765,7 +766,7 @@ private struct SidebarHeaderBarView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 11.5 * uiScale, weight: .medium))
+                .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .emphasis))
                 .foregroundStyle(disabled ? secondaryText.opacity(0.32) : secondaryText)
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
@@ -806,12 +807,12 @@ private struct SidebarURLBarView: View {
             default: return false
             }
         }()
-        let showKey = shouldShowKeyIcon
-        let showTranslate = store.shouldShowURLBarTranslateIcon
+        let showKey = shouldShowKeyIcon || (store.isSiteControlPresented && store.siteControlActiveTab == .passwords)
+        let showTranslate = store.shouldShowURLBarTranslateIcon || store.isTranslationPopoverPresented
 
         HStack(spacing: 3) {
             Text(store.activeHost ?? (store.activeURLString.isEmpty ? "Search or enter URL..." : store.activeURLString))
-                .font(.system(size: max(11, fontSize - 0.5), weight: .regular))
+                .font(store.appearanceSettings.uiFont(size: max(11, fontSize - 0.5), role: .body))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .foregroundStyle(store.activeURLString.isEmpty ? palette.secondaryText : palette.primaryText.opacity(0.9))
@@ -833,7 +834,7 @@ private struct SidebarURLBarView: View {
                 } label: {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 11.5 * uiScale, weight: .medium))
+                            .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .emphasis))
                             .foregroundStyle(
                                 (store.isSiteControlPresented && store.siteControlActiveTab != .passwords) || isDarkActive
                                     ? palette.primaryText
@@ -869,7 +870,7 @@ private struct SidebarURLBarView: View {
                         }
                     } label: {
                         Image(systemName: store.isBitwardenUnlocked ? "key.fill" : "key")
-                            .font(.system(size: 11 * uiScale, weight: .medium))
+                            .font(store.appearanceSettings.uiSymbolFont(size: 11 * uiScale, role: .emphasis))
                             .foregroundStyle(
                                 (store.isSiteControlPresented && store.siteControlActiveTab == .passwords) || store.isBitwardenUnlocked
                                     ? palette.primaryText
@@ -904,7 +905,7 @@ private struct SidebarURLBarView: View {
                                 .controlSize(.mini)
                         } else {
                             Image(systemName: "translate")
-                                .font(.system(size: 11 * uiScale, weight: .medium))
+                                .font(store.appearanceSettings.uiSymbolFont(size: 11 * uiScale, role: .emphasis))
                                 .foregroundStyle(
                                     isTranslated
                                         ? Color.accentColor
@@ -940,6 +941,7 @@ private struct SidebarURLBarView: View {
 
 private struct FavoriteTileCardView: View {
     let host: String?
+    let iconURL: URL?
     let fallbackText: String
     let isSelected: Bool
     let tileHeight: CGFloat
@@ -953,7 +955,7 @@ private struct FavoriteTileCardView: View {
             return accentColor
         }
         if let host, !host.isEmpty,
-           let cached = FaviconCache.shared.accentColor(forHost: host, isDarkBackground: palette.isDarkTheme) {
+           let cached = FaviconCache.shared.accentColor(forHost: host, iconURL: iconURL, isDarkBackground: palette.isDarkTheme) {
             return cached
         }
         return palette.primaryText.opacity(palette.isDarkTheme ? 0.52 : 0.36)
@@ -964,6 +966,7 @@ private struct FavoriteTileCardView: View {
 
         FaviconView(
             host: host,
+            iconURL: iconURL,
             fallbackText: fallbackText,
             size: iconSize,
             isDarkBackground: palette.isDarkTheme
@@ -994,6 +997,9 @@ private struct FavoriteTileCardView: View {
         .onChange(of: host) { _, _ in
             refreshAccentColor()
         }
+        .onChange(of: iconURL) { _, _ in
+            refreshAccentColor()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .archFaviconDidUpdate)) { notification in
             if let updatedHost = notification.object as? String,
                let currentHost = host?.lowercased(),
@@ -1008,7 +1014,7 @@ private struct FavoriteTileCardView: View {
             accentColor = nil
             return
         }
-        accentColor = FaviconCache.shared.accentColor(forHost: host, isDarkBackground: palette.isDarkTheme)
+        accentColor = FaviconCache.shared.accentColor(forHost: host, iconURL: iconURL, isDarkBackground: palette.isDarkTheme)
     }
 }
 
@@ -1040,14 +1046,14 @@ private struct SidebarSpaceHeaderRowView: View {
                 HStack(spacing: 5) {
                     if showChevron {
                         Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                            .font(.system(size: max(9.5, fontSize - 4.0), weight: .semibold))
+                            .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize - 4.0), role: .label))
                             .foregroundStyle(palette.secondaryText.opacity(isCollapsed ? 0.9 : 0.85))
                             .frame(width: 11, alignment: .center)
                             .transition(.opacity.combined(with: .scale(scale: 0.85)))
                     }
 
                     Text(store.activeSpace.name)
-                        .font(.system(size: max(11, fontSize - 1.5), weight: .semibold))
+                        .font(store.appearanceSettings.uiFont(size: max(11, fontSize - 1.5), role: .label))
                         .foregroundStyle(palette.secondaryText)
                         .lineLimit(1)
 
@@ -1089,7 +1095,7 @@ private struct SidebarSpaceHeaderRowView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 11.5 * uiScale, weight: .semibold))
+                    .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
                     .foregroundStyle(palette.secondaryText)
                     .frame(width: 22, height: 18)
                     .contentShape(Rectangle())
@@ -1165,6 +1171,7 @@ private struct SidebarTabRowView: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 8))
+        .transition(.identity)
         .matchedGeometryEffect(id: tab.id, in: tabFlightNamespace)
         .onTapGesture {
             store.selectTab(tab.id)
@@ -1197,24 +1204,47 @@ private struct SidebarTabRowView: View {
     private func tabRowBody(indent: Int, selected: Bool, hovered: Bool) -> some View {
         let rt = runtime
         let loaded = isLoaded
+        let isAwayFromPinned = tab.isPinned && tab.isAwayFromPinnedURL(currentURLString: rt?.url?.absoluteString ?? tab.urlString)
+        let rowTitle: String = {
+            if isAwayFromPinned {
+                if let liveTitle = rt?.title, !liveTitle.isEmpty {
+                    return liveTitle
+                }
+                return tab.displayTitle
+            }
+            if tab.isPinned, let pinnedTitle = tab.pinnedTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !pinnedTitle.isEmpty {
+                return pinnedTitle
+            }
+            if let liveTitle = rt?.title, !liveTitle.isEmpty {
+                return liveTitle
+            }
+            return tab.displayTitle
+        }()
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: isAwayFromPinned ? 6 : 8) {
             if rt?.isLoading == true {
                 ProgressView()
                     .controlSize(.mini)
                     .frame(width: rowIconSize, height: rowIconSize)
             } else {
                 FaviconView(
-                    host: URLResolver.host(for: rt?.url ?? tab.url),
-                    fallbackText: tab.displayTitle,
+                    host: URLResolver.host(for: tab.isPinned ? (tab.homeURL ?? tab.url) : (rt?.url ?? tab.url)),
+                    iconURL: tab.isPinned ? (tab.pinnedFaviconURL ?? tab.faviconURL) : tab.faviconURL,
+                    fallbackText: rowTitle,
                     size: rowIconSize,
                     isDarkBackground: palette.isDarkTheme
                 )
                 .opacity((tab.isPinned && !loaded && !selected) ? 0.72 : 1.0)
             }
 
-            Text(rt?.title.isEmpty == false ? (rt?.title ?? tab.displayTitle) : tab.displayTitle)
-                .font(.system(size: fontSize, weight: selected ? .medium : .regular))
+            if isAwayFromPinned {
+                Text("/")
+                    .font(.system(size: max(12, fontSize * 1.04), weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.secondaryText.opacity(0.75))
+            }
+
+            Text(rowTitle)
+                .font(store.appearanceSettings.uiFont(size: fontSize, role: selected ? .emphasis : .body))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .foregroundStyle(
@@ -1225,35 +1255,46 @@ private struct SidebarTabRowView: View {
 
             Spacer(minLength: 4)
 
-            if hovered || selected {
-                if tab.canResetToPinnedURL {
-                    Button {
-                        store.resetTabToPinnedURL(tabID: tab.id)
-                    } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: max(9.5, fontSize * 0.72), weight: .semibold))
-                            .foregroundStyle(palette.secondaryText)
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Return to pinned URL")
-                }
-
-                Button {
-                    if tab.isPinned && loaded {
-                        store.closeOrSleepTab(tab.id)
+            if tab.isPinned {
+                if hovered {
+                    if loaded || isAwayFromPinned {
+                        Button {
+                            store.closeOrSleepTab(tab.id)
+                        } label: {
+                            Image(systemName: "minus")
+                                .font(store.appearanceSettings.uiSymbolFont(size: max(11, fontSize * 0.82), role: .emphasis))
+                                .foregroundStyle(palette.secondaryText.opacity(0.9))
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Return to pinned URL (⌘W)")
                     } else {
-                        store.deleteTab(tab.id)
+                        Button {
+                            store.deleteTab(tab.id)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize * 0.72), role: .heavy))
+                                .foregroundStyle(palette.secondaryText)
+                                .frame(width: 18, height: 18)
+                                .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Remove Tab")
                     }
+                }
+            } else if hovered || selected {
+                Button {
+                    store.deleteTab(tab.id)
                 } label: {
-                    Image(systemName: (tab.isPinned && loaded) ? "minus" : "xmark")
-                        .font(.system(size: max(9.5, fontSize * 0.72), weight: .bold))
+                    Image(systemName: "xmark")
+                        .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize * 0.72), role: .heavy))
                         .foregroundStyle(palette.secondaryText)
                         .frame(width: 18, height: 18)
                         .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                 }
                 .buttonStyle(.plain)
-                .help((tab.isPinned && loaded) ? "Unload Tab (⌘W)" : "Remove Tab")
+                .help("Remove Tab")
             }
         }
         .padding(.leading, CGFloat(8 + indent * 14))
@@ -1434,7 +1475,7 @@ private struct FolderTreeView: View {
 
                 if childTabs.isEmpty && childFolders.isEmpty {
                     Text("Empty folder — drag tabs here")
-                        .font(.system(size: max(10, fontSize - 2.5)))
+                        .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .body))
                         .foregroundStyle(palette.secondaryText.opacity(0.55))
                         .padding(.leading, CGFloat(28 + depth * 14))
                         .padding(.vertical, 3)
@@ -1491,7 +1532,7 @@ private struct FolderTreeView: View {
                 .frame(height: fontSize + 6)
             } else {
                 Text(folder.name)
-                    .font(.system(size: fontSize, weight: .medium))
+                    .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
                     .lineLimit(1)
                     .foregroundStyle(palette.primaryText.opacity(0.92))
             }
@@ -1503,7 +1544,7 @@ private struct FolderTreeView: View {
                     store.presentCommandBar(mode: .newTabInFolder(folder.id))
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: max(10, fontSize * 0.75), weight: .semibold))
+                        .font(store.appearanceSettings.uiSymbolFont(size: max(10, fontSize * 0.75), role: .label))
                         .foregroundStyle(palette.secondaryText)
                         .frame(width: 17, height: 17)
                 }

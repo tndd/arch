@@ -79,9 +79,6 @@ public struct MainWindowView: View {
         .sheet(isPresented: $store.isSpaceEditorPresented) {
             SpaceEditorSheet(store: store)
         }
-        .sheet(isPresented: $store.isFolderEditorPresented) {
-            FolderEditorSheet(store: store)
-        }
         .translationTask(store.translationConfiguration) { session in
             await store.runPendingTranslation(using: session)
         }
@@ -123,10 +120,13 @@ private struct WebCanvasSectionView: View {
             VStack(spacing: 0) {
                 DRMBannerContainerView(store: store)
 
-                if let managed = store.activeManagedTab {
+                if let managed = store.loadedActiveManagedTab {
                     // Hardware CALayer cornerRadius on OpaqueWebHostNSView + .equatable() guard
                     WebViewContainer(managedTab: managed, cornerRadius: hasDRMBanner ? 0 : 8)
                         .equatable()
+                } else if store.activeTab != nil {
+                    RoundedRectangle(cornerRadius: hasDRMBanner ? 0 : 8, style: .continuous)
+                        .fill(Color(nsColor: .windowBackgroundColor))
                 } else {
                     EmptyCanvasView(store: store)
                 }
@@ -144,7 +144,7 @@ private struct WebCanvasSectionView: View {
                         }
                     } label: {
                         Image(systemName: "sidebar.left")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(store.appearanceSettings.uiSymbolFont(size: 11.5, role: .label))
                             .foregroundStyle(.white.opacity(0.92))
                             .padding(6)
                             .background(
@@ -175,6 +175,15 @@ private struct WebCanvasSectionView: View {
         .padding(.bottom, bezel)
         .padding(.trailing, bezel)
         .padding(.leading, store.isSidebarVisible ? 0 : bezel)
+        .onAppear {
+            store.ensureActiveTabLoaded()
+        }
+        .onChange(of: store.activeTab?.id) { _, _ in
+            store.ensureActiveTabLoaded()
+        }
+        .onChange(of: store.activeSpaceID) { _, _ in
+            store.ensureActiveTabLoaded()
+        }
     }
 }
 
@@ -211,7 +220,7 @@ private struct DRMBannerContainerView: View {
                     .foregroundStyle(.orange)
 
                 Text("\(match.serviceName) uses DRM video protection. If playback fails in WKWebView, hand off to Safari or Chrome:")
-                    .font(.system(size: 11.5))
+                    .font(store.appearanceSettings.uiFont(size: 11.5, role: .body))
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -253,24 +262,13 @@ private struct EmptyCanvasView: View {
     let store: BrowserStore
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor))
-            VStack(spacing: 14) {
-                Image(systemName: store.activeSpace.iconName)
-                    .font(.system(size: 38, weight: .light))
-                    .foregroundStyle(.secondary)
-                Text(store.activeSpace.name)
-                    .font(.title2.weight(.semibold))
-                Text("Press ⌘T to open a tab or ⌘D to pin tabs into your sidebar.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Button("Open Command Bar (⌘T)") {
-                    store.presentCommandBar(mode: .newTab)
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
+        let isDark = store.activeSpace.primaryColor.isDark
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(isDark ? Color.white.opacity(0.05) : Color.white.opacity(0.24))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.08), lineWidth: 0.75)
+            )
     }
 }
 
@@ -283,7 +281,7 @@ private struct ToastOverlayView: View {
                 VStack {
                     Spacer()
                     Text(toast)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(store.appearanceSettings.uiFont(size: 12.5, role: .emphasis))
                         .foregroundStyle(.white.opacity(0.95))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
