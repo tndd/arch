@@ -48,7 +48,7 @@ struct ArchCheck {
         check("AdBlock parses ||domain^ custom rule", compiled.contentRuleListJSON.contains("custom-ad\\\\.test"))
         check("AdBlock encodes unless-domain whitelist", compiled.contentRuleListJSON.contains("*example.com"))
         check("AdBlock whitelist check active", adSettings.isActive(forHost: "other.com") == true)
-        check("AdBlock whitelist check disabled", adSettings.isActive(forHost: "example.com") == false)
+        check("AdBlock whitelist check disabled (exact, www, and subdomain)", adSettings.isActive(forHost: "example.com") == false && adSettings.isActive(forHost: "www.example.com") == false && adSettings.isActive(forHost: "sub.example.com") == false)
 
         // 3. Real WebKit WKContentRuleList compilation check (including YouTube specialized rules)
         let (ruleList, _) = await AdBlockEngine.compileContentRuleList(from: adSettings)
@@ -59,6 +59,7 @@ struct ArchCheck {
         check("YouTube AdBlocker avoids idle 120ms polling and uses MutationObserver", !ytScript.contains("setInterval(handleYouTubePlayerAd, 120)") && ytScript.contains("MutationObserver") && ytScript.contains("visibilitychange"))
         check("AdBlock avoids tripping YouTube anti-adblock network canaries", !compiled.contentRuleListJSON.contains("ctier=L") && !compiled.contentRuleListJSON.contains("log_event") && compiled.contentRuleListJSON.contains("*youtube.com"))
         check("YouTube AdBlocker avoids #player-ads honeypot and includes uBO anti-stall hooks", !compiled.contentRuleListJSON.contains("#player-ads") && ytScript.contains("onAbnormalityDetected") && ytScript.contains("onSnackbarMessage") && ytScript.contains("get_watch"))
+        check("YouTube AdBlocker collapses parent rich-item/section ad wrappers (Polymer + 2026 Wiz)", ytScript.contains("ytwAdSlotRendererHost") && ytScript.contains("ytdRichItemRendererHighlightBorder") && ytScript.contains("ytd-rich-section-renderer:not(:has(ytd-rich-shelf-renderer))"))
 
         // 4. Dark Mode CSS & Per-Site Overrides
         var darkSettings = DarkModeSettings()
@@ -261,6 +262,20 @@ struct ArchCheck {
         check(
             "OverlayScrollbarEngine emits Shadow DOM overlay and cleanup scripts",
             enabledSB.contains("attachShadow") && enabledSB.contains("scrollbar-width: none") && disabledSB.contains("remove()")
+        )
+
+        // 9b. WebFontEngine generates crisp Zen/Arc smoothing, sanitized custom font family CSS, and cleanup script
+        let crispWebFont = WebFontEngine.scriptSource(config: WebFontConfig(rendering: .crisp, fontFamily: ""))
+        let customWebFont = WebFontEngine.cssSource(for: WebFontConfig(rendering: .crisp, fontFamily: "Inter\"; body{color:red}"))
+        let systemWebFont = WebFontEngine.scriptSource(config: WebFontConfig(rendering: .system, fontFamily: ""))
+        check(
+            "WebFontEngine emits crisp antialiasing, sanitizes custom font families, and removes style on system default",
+            crispWebFont.contains("-webkit-font-smoothing: antialiased")
+                && customWebFont.contains("\"Inter bodycolor:red\"")
+                && !customWebFont.contains("color:red}")
+                && systemWebFont.contains("remove()")
+                && migratedAppearance?.uiFontWeight == .regular
+                && migratedAppearance?.webFontRendering == .crisp
         )
 
         // 10. On-device language detection & DOM translation patch generation
@@ -641,9 +656,647 @@ struct ArchCheck {
         check("FaviconImageProcessor extracts dominant accent color for colorful icons and returns nil for monochrome", accentColorOK)
         check("ManagedWebTab detects login/password inputs dynamically for contextual URL bar Key icon", loginDetectOK)
 
+        // 20. ObjC exception firewall, _suspendPage: deep-suspend torture test (selectTab/DarkMode/Media/Zoom/rapid races), & pure loadedActiveManagedTab
+        let (objcFirewallOK, deepSuspendTortureOK, pureBodyAndPopoverDismissOK) = await Task { @MainActor () -> (Bool, Bool, Bool) in
+            let caughtExceptionCleanly = !WebKitSPI.performSafely("testException") {
+                NSException(name: .internalInconsistencyException, reason: "Simulated WKWebView suspended exception", userInfo: nil).raise()
+            }
+
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arch-deep-suspend-\(UUID().uuidString)", isDirectory: true)
+            let stateURL = tempDir.appendingPathComponent("state.json")
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+
+            let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+            store.updateExperimentalSettings {
+                $0.masterSPIEnabled = true
+                $0.enableDeepPageSuspend = true
+                $0.enableBackgroundAnimationFreeze = true
+            }
+            store.updatePowerSettings {
+                $0.pauseMediaInBackgroundTabs = true
+            }
+
+            // Pure `loadedActiveManagedTab` must NOT instantiate WKWebView or mutate `loadedTabIDs` during View.body reads
+            let tabA = store.openTab(url: URL(string: "https://a.example")!, activate: true)
+            let pureBeforeLoad = (store.loadedActiveManagedTab == nil) && !store.isTabLoaded(tabA.id)
+            store.ensureActiveTabLoaded()
+            let loadedAfterHook = (store.loadedActiveManagedTab != nil) && store.isTabLoaded(tabA.id)
+
+            guard let managedA = store.loadedActiveManagedTab else {
+                return (caughtExceptionCleanly, false, false)
+            }
+            let tabB = store.openTab(url: URL(string: "https://b.example")!, activate: false)
+            let managedB = store.ensureManagedTab(for: tabB, in: store.activeSpace)
+
+            var finishA = false
+            var finishB = false
+            managedA.onDidFinishLoad = { _, _ in finishA = true }
+            managedB.onDidFinishLoad = { _, _ in finishB = true }
+            managedA.webView.loadHTMLString("<html><head><title>TabA</title></head><body>Hello A</body></html>", baseURL: URL(string: "https://a.example"))
+            managedB.webView.loadHTMLString("<html><head><title>TabB</title></head><body>Hello B</body></html>", baseURL: URL(string: "https://b.example"))
+            let loadDeadline = Date().addingTimeInterval(2.5)
+            while (!finishA || !finishB) && Date() < loadDeadline {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+
+            // Open transient popovers and verify switching tabs automatically closes them (preventing orphaned NSPopovers)
+            store.isTranslationPopoverPresented = true
+            store.isSiteControlPresented = true
+            store.selectTab(tabB.id)
+            let popoversDismissed = !store.isTranslationPopoverPresented && !store.isSiteControlPresented
+
+            // Wait for Tab A's _suspendPage: transition to complete
+            let suspendDeadline = Date().addingTimeInterval(2.0)
+            while !WebKitSPI.isPageSuspended(managedA.webView) && Date() < suspendDeadline {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+            let tabASuspended = WebKitSPI.isPageSuspended(managedA.webView)
+
+            // Exercise every operation that previously threw NSInternalInconsistencyException ("The WKWebView is suspended")
+            store.updateDarkModeGlobal { $0.activation = .on }
+            store.updateAppearance {
+                $0.useOverlayScrollbars = false
+                $0.defaultPageZoom = 1.15
+            }
+            managedA.stopLoading()
+            let mediaWhileSuspended = await managedA.isMediaPlaying()
+            let passiveJSWhileSuspended = try? await managedA.evaluateJSInClientWorld("document.title", wakeIfSuspended: false)
+            let stayedSuspendedInBackground = WebKitSPI.isPageSuspended(managedA.webView)
+                && !mediaWhileSuspended
+                && (passiveJSWhileSuspended == nil)
+
+            // Rapid tab bounce (A -> B -> A) + app activation while _suspendPage: / _resumePage: transitions are in flight
+            store.selectTab(tabA.id)
+            store.selectTab(tabB.id)
+            store.selectTab(tabA.id)
+            store.handleAppDidBecomeActive()
+
+            let resumeDeadline = Date().addingTimeInterval(2.0)
+            while WebKitSPI.isPageSuspended(managedA.webView) && Date() < resumeDeadline {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+            // Allow queued deferred actions (darkMode, pageZoom, mediaPlaybackSuspended) to flush
+            try? await Task.sleep(for: .milliseconds(80))
+
+            let resumedCleanly = !WebKitSPI.isPageSuspended(managedA.webView)
+            let deferredZoomApplied = abs(managedA.webView.pageZoom - 1.15) < 0.001
+            let darkStylePresent = (try? await managedA.evaluateJSInClientWorld(
+                "String(document.getElementById('\(DarkModeEngine.styleElementID)') !== null)"
+            )) == "true"
+
+            return (
+                caughtExceptionCleanly,
+                tabASuspended && stayedSuspendedInBackground && resumedCleanly && deferredZoomApplied && darkStylePresent,
+                pureBeforeLoad && loadedAfterHook && popoversDismissed
+            )
+        }.value
+        check("ObjC exception firewall traps NSInternalInconsistencyException without unwinding Swift frames", objcFirewallOK)
+        check("Deep Page Suspend (_suspendPage:) handles DarkMode, Media, Zoom, JS, and rapid tab switches with zero exceptions", deepSuspendTortureOK)
+        check("loadedActiveManagedTab avoids View.body state mutations and tab switches dismiss transient popovers", pureBodyAndPopoverDismissOK)
+
+        // 21. Real WKWebView YouTube 2026 Wiz + Polymer hollow-card layout detector & 3-layer ad-collapsing regression test
+        let (detectorCatchesHollowCards, fullAdBlockCollapsesCleanly, feedJSONPrunedOK) = await runYouTubeHollowCardRegressionSuite()
+        check("YouTubeLayoutAudit detector catches hollow HighlightBorder/ytwAdSlot placeholder boxes & column holes", detectorCatchesHollowCards)
+        check("AdBlockEngine collapses 2026 Wiz (.ytwAdSlotRendererHost / HighlightBorder) & Polymer ad cards without gaps", fullAdBlockCollapsesCleanly)
+        check("AdBlockEngine strips feed adSlotRenderer/statementBannerRenderer items from ytInitialData & JSON.parse", feedJSONPrunedOK)
+
+        // 22. Refactored AdBlock stealth cosmetic engine (zero data-arch-* DOM leakage, malformed selector resilience, disabled domain custom filter suppression, & YouTube custom :has() filters)
+        let refactoredAdBlockOK = await runRefactoredAdBlockStealthAndResilienceCheck()
+        check("Refactored AdBlock hides ads without data-arch-* DOM attributes, tolerates malformed selectors, and supports custom YouTube :has() rules", refactoredAdBlockOK)
+
+        // 23. Favicon persistence across restarts & cross-host redirect guard (Gmail-style auth redirects)
+        let (redirectGuardOK, faviconDiskPersistOK, tabFaviconPersistOK) = await Task { @MainActor () -> (Bool, Bool, Bool) in
+            let rejectAuthRedirect = !FaviconCache.shouldAcceptHTMLIconDiscovery(
+                requestedURL: URL(string: "https://mail.google.com/")!,
+                finalURL: URL(string: "https://accounts.google.com/v3/signin/identifier")!
+            )
+            let rejectGmailRootRedirect = !FaviconCache.shouldAcceptHTMLIconDiscovery(
+                requestedURL: URL(string: "https://gmail.com/")!,
+                finalURL: URL(string: "https://accounts.google.com/ServiceLogin")!
+            )
+            let allowWWWRedirect = FaviconCache.shouldAcceptHTMLIconDiscovery(
+                requestedURL: URL(string: "https://github.com/")!,
+                finalURL: URL(string: "https://www.github.com/explore")!
+            )
+            let guardOK = rejectAuthRedirect && rejectGmailRootRedirect && allowWWWRedirect
+
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arch-favicon-persist-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+
+            let gmailIconURL = URL(string: "https://ssl.gstatic.com/ui/v1/icons/mail/images/favicon_gmail_2026_v2.ico")!
+            let cache1 = FaviconCache(cacheDirectory: tempDir.appendingPathComponent("favicons", isDirectory: true))
+            cache1.registerLiveIconURL(gmailIconURL, forHost: "mail.google.com")
+            cache1.flushPersistence()
+
+            // Simulate app restart with a fresh FaviconCache pointing at the same directory
+            let cache2 = FaviconCache(cacheDirectory: tempDir.appendingPathComponent("favicons", isDirectory: true))
+            let diskOK = (cache2.liveIconURL(forHost: "mail.google.com") == gmailIconURL)
+
+            // Simulate app restart with BrowserTab.faviconURLString persisted in state.json
+            let stateURL = tempDir.appendingPathComponent("state.json")
+            let store1 = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+            let gmailTab = BrowserTab(
+                title: "Inbox - Gmail",
+                urlString: "https://mail.google.com/mail/u/0/#inbox",
+                pinnedURLString: "https://gmail.com",
+                faviconURLString: gmailIconURL.absoluteString,
+                isFavorite: true
+            )
+            store1.spaces[store1.activeSpaceIndex].tabs.append(gmailTab)
+            store1.saveImmediately()
+
+            let store2 = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+            let restoredTab = store2.spaces.flatMap(\.tabs).first(where: { $0.id == gmailTab.id })
+            let tabPersistOK = (restoredTab?.faviconURL == gmailIconURL) && (restoredTab?.pinnedURLString == "https://gmail.com")
+
+            return (guardOK, diskOK, tabPersistOK)
+        }.value
+        check("FaviconCache rejects HTML icon discovery after cross-host auth redirects (e.g. mail.google.com -> accounts.google.com)", redirectGuardOK)
+        check("FaviconCache persists live icon URLs to disk across app restarts", faviconDiskPersistOK)
+        check("BrowserTab persists faviconURLString in state.json across app restarts", tabFaviconPersistOK)
+
+        // 23. Pinned/Favorite Cmd+W reset, restart reset to fixed home URL, and empty-canvas + Cmd+T CommandBar launch state
+        let pinnedLifecycleOK = await MainActor.run { () -> Bool in
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arch-pinned-reset-\(UUID().uuidString)", isDirectory: true)
+            let stateURL = tempDir.appendingPathComponent("state.json")
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+
+            let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+            let freshLaunchOK = (store.activeTab == nil)
+                && store.isCommandBarPresented
+                && (store.commandBarMode == .newTab)
+
+            let space = store.createSpace(
+                name: "PinTest",
+                iconName: "pin.fill",
+                primaryColor: RGBAColor.presets[0].primary,
+                secondaryColor: RGBAColor.presets[0].secondary
+            )
+            let pinnedTab = store.openTab(url: URL(string: "https://www.amazon.co.jp")!, inSpaceID: space.id, activate: true, isPinned: true)
+            let favTab = store.openTab(url: URL(string: "https://www.youtube.com")!, inSpaceID: space.id, activate: false, isFavorite: true)
+
+            // Simulate navigating both pinned & favorite tabs away from their fixed home URLs
+            _ = store.ensureManagedTab(for: pinnedTab, in: store.activeSpace)
+            store.selectTab(pinnedTab.id)
+            let trailingSlashSameOK = !pinnedTab.isAwayFromPinnedURL(currentURLString: "https://www.amazon.co.jp/")
+            let awayPathDetectedOK = pinnedTab.isAwayFromPinnedURL(currentURLString: "https://www.amazon.co.jp/dp/B001")
+            if let tIdx = store.spaces[store.activeSpaceIndex].tabs.firstIndex(where: { $0.id == pinnedTab.id }) {
+                store.spaces[store.activeSpaceIndex].tabs[tIdx].urlString = "https://www.amazon.co.jp/dp/B001"
+                store.spaces[store.activeSpaceIndex].tabs[tIdx].title = "Amazon Product Page"
+            }
+
+            // Cmd+W on pinned tab should unload WebView, restore fixed home URL/title, and fall back to empty canvas
+            store.closeActiveTab()
+            let afterClosePinned = store.activeSpace.tabs.first(where: { $0.id == pinnedTab.id })
+            let cmdWResetOK = trailingSlashSameOK
+                && awayPathDetectedOK
+                && !store.isTabLoaded(pinnedTab.id)
+                && afterClosePinned?.urlString == "https://www.amazon.co.jp"
+                && afterClosePinned?.title == "amazon.co.jp"
+                && store.activeTab == nil
+
+            // Navigate both pinned and favorite tabs away again, then simulate app restart
+            store.selectTab(pinnedTab.id)
+            if let pIdx = store.spaces[store.activeSpaceIndex].tabs.firstIndex(where: { $0.id == pinnedTab.id }) {
+                store.spaces[store.activeSpaceIndex].tabs[pIdx].urlString = "https://www.amazon.co.jp/cart"
+                store.spaces[store.activeSpaceIndex].tabs[pIdx].title = "Cart"
+            }
+            if let fIdx = store.spaces[store.activeSpaceIndex].tabs.firstIndex(where: { $0.id == favTab.id }) {
+                store.spaces[store.activeSpaceIndex].tabs[fIdx].urlString = "https://www.youtube.com/watch?v=abc"
+                store.spaces[store.activeSpaceIndex].tabs[fIdx].title = "Some Video"
+            }
+            store.saveImmediately()
+
+            let restarted = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+            let restartedPinned = restarted.activeSpace.tabs.first(where: { $0.id == pinnedTab.id })
+            let restartedFav = restarted.activeSpace.tabs.first(where: { $0.id == favTab.id })
+            let restartOK = (restarted.activeTab == nil)
+                && restarted.isCommandBarPresented
+                && (restarted.commandBarMode == .newTab)
+                && restartedPinned?.urlString == "https://www.amazon.co.jp"
+                && restartedPinned?.title == "amazon.co.jp"
+                && restartedFav?.urlString == "https://www.youtube.com"
+                && restartedFav?.title == "youtube.com"
+
+            return freshLaunchOK && cmdWResetOK && restartOK
+        }
+        check("Pinned & Favorite tabs reset to home URL on Cmd+W and app restart, launching on empty canvas with Cmd+T CommandBar", pinnedLifecycleOK)
+
+        if CommandLine.arguments.contains("--live-youtube") {
+            print("\nRunning live YouTube E2E layout & hollow-card audit...")
+            let liveOK = await runLiveYouTubeAudit()
+            check("Live YouTube search & rich-grid pages pass YouTubeLayoutAudit with zero hollow cards or ad leaks", liveOK)
+        }
+
         print("Summary: \(passed) passed, \(failed) failed")
         if failed > 0 {
             Foundation.exit(1)
         }
+    }
+
+    /// Real WKWebView layout geometry test suite reproducing YouTube's 2026 Wiz (`.ytdRichItemRendererHighlightBorder` +
+    /// `ad-slot-renderer.ytwAdSlotRendererHost`) & Polymer (`ytd-ad-slot-renderer`) 3-column grid.
+    @MainActor
+    private static func runYouTubeHollowCardRegressionSuite() async -> (Bool, Bool, Bool) {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-yt-layout-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let youtubeFixtureCSS = """
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { background: #0f0f0f; color: #f1f1f1; font-family: -apple-system, sans-serif; width: 1200px; }
+        ytd-rich-grid-renderer { display: block; width: 1200px; }
+        #contents.ytd-rich-grid-renderer { display: flex; flex-wrap: wrap; width: 1200px; }
+        ytd-rich-item-renderer, .ytdRichItemRendererHost {
+            display: flex;
+            align-items: flex-start;
+            justify-content: center;
+            position: relative;
+            margin: 0 8px 32px 8px;
+            width: calc(100% / 3 - 16px);
+            min-height: 270px;
+        }
+        .ytdRichItemRendererHighlightBorder,
+        ytd-rich-item-renderer.ytd-rich-item-renderer-highlight-border {
+            border-radius: 8px;
+            outline: 1px solid rgba(255, 255, 255, 0.16);
+            outline-offset: 10px;
+        }
+        #content.ytd-rich-item-renderer { width: 100%; height: 100%; display: flex; flex-direction: column; }
+        .ytwAdSlotRendererHost { display: block; width: 100%; height: 100%; }
+        .thumb { display: block; width: 100%; height: 200px; background: #272727; border-radius: 12px; }
+        .meta { padding-top: 10px; font-size: 14px; line-height: 20px; }
+        ytd-rich-section-renderer { display: block; width: 100%; margin-bottom: 24px; }
+        .promo-banner { width: 100%; height: 96px; background: #222; }
+        .shorts-shelf { width: 100%; height: 180px; background: #181818; padding: 12px; }
+        """
+
+        let youtubeGridMarkup = """
+        <script>
+        window.ytInitialData = {
+            adSlots: [{ adSlotRenderer: { id: "top-slot" } }],
+            masthead: { adSlotRenderer: { id: "masthead-slot" } },
+            contents: {
+                twoColumnBrowseResultsRenderer: {
+                    tabs: [{
+                        tabRenderer: {
+                            content: {
+                                richGridRenderer: {
+                                    contents: [
+                                        { richItemRenderer: { content: { adSlotRenderer: { adId: "ad-col-1" } } } },
+                                        { richItemRenderer: { content: { lockupViewModel: { contentId: "vid-1" } } } },
+                                        { richSectionRenderer: { content: { statementBannerRenderer: { id: "banner-1" } } } },
+                                        { richSectionRenderer: { content: { richShelfRenderer: { title: "ショート" } } } },
+                                        { richItemRenderer: { content: { videoRenderer: { videoId: "vid-2" } } } }
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        };
+        window.__parsedBrowseContinuation = JSON.parse(JSON.stringify({
+            onResponseReceivedActions: [{
+                appendContinuationItemsAction: {
+                    continuationItems: [
+                        { richItemRenderer: { content: { inFeedAdLayoutRenderer: { adId: "ad-cont" } } } },
+                        { richItemRenderer: { content: { videoRenderer: { videoId: "vid-cont-1" } } } }
+                    ]
+                }
+            }]
+        }));
+        </script>
+        <ytd-rich-grid-renderer>
+          <div id="contents" class="ytd-rich-grid-renderer">
+            <!-- Case A (Screenshot 2): Column 1 Wiz ad card with .ytdRichItemRendererHighlightBorder + ad-slot-renderer.ytwAdSlotRendererHost -->
+            <ytd-rich-item-renderer class="ytdRichItemRendererHost ytdRichItemRendererHighlightBorder">
+              <div id="content" class="ytd-rich-item-renderer">
+                <ad-slot-renderer class="ytwAdSlotRendererHost">
+                  <div class="ytwAdGridCardImageFullMetadataButtonedViewModelHost">Sponsored Wiz Card</div>
+                </ad-slot-renderer>
+              </div>
+            </ytd-rich-item-renderer>
+
+            <!-- Organic Video 1 -->
+            <ytd-rich-item-renderer class="ytdRichItemRendererHost">
+              <div id="content" class="ytd-rich-item-renderer">
+                <yt-lockup-view-model>
+                  <yt-thumbnail-view-model class="thumb"><a href="/watch?v=vid1" style="display:block;width:100%;height:200px;"></a></yt-thumbnail-view-model>
+                  <div class="meta"><h3><a href="/watch?v=vid1">最強の朽ちていない武器7選</a></h3></div>
+                </yt-lockup-view-model>
+              </div>
+            </ytd-rich-item-renderer>
+
+            <!-- Organic Video 2 -->
+            <ytd-rich-item-renderer class="ytdRichItemRendererHost">
+              <div id="content" class="ytd-rich-item-renderer">
+                <yt-lockup-view-model>
+                  <yt-thumbnail-view-model class="thumb"><a href="/watch?v=vid2" style="display:block;width:100%;height:200px;"></a></yt-thumbnail-view-model>
+                  <div class="meta"><h3><a href="/watch?v=vid2">爆炒藍色大肥魚</a></h3></div>
+                </yt-lockup-view-model>
+              </div>
+            </ytd-rich-item-renderer>
+
+            <!-- Case B (Screenshot 1): Column 3 Polymer ytd-ad-slot-renderer > ytd-in-feed-ad-layout-renderer inside bordered card -->
+            <ytd-rich-item-renderer class="ytdRichItemRendererHost ytd-rich-item-renderer-highlight-border">
+              <div id="content" class="ytd-rich-item-renderer">
+                <ytd-ad-slot-renderer>
+                  <ytd-in-feed-ad-layout-renderer>In-Feed Polymer Ad</ytd-in-feed-ad-layout-renderer>
+                </ytd-ad-slot-renderer>
+              </div>
+            </ytd-rich-item-renderer>
+
+            <!-- Case C: Wiz Lockup Sponsored card with .ytwFeedAdMetadataViewModelHost & badge-shape.yt-badge-shape--ad -->
+            <ytd-rich-item-renderer class="ytdRichItemRendererHost">
+              <div id="content" class="ytd-rich-item-renderer">
+                <yt-lockup-view-model>
+                  <div class="ytwFeedAdMetadataViewModelHost">
+                    <badge-shape class="yt-badge-shape yt-badge-shape--ad">スポンサー</badge-shape>
+                    <a href="/watch?v=sponsored999">Promoted Lockup Video</a>
+                  </div>
+                </yt-lockup-view-model>
+              </div>
+            </ytd-rich-item-renderer>
+
+            <!-- Case D: Hollow bordered ad shell whose inner ad failed/unhydrated -->
+            <ytd-rich-item-renderer class="ytdRichItemRendererHost ytdRichItemRendererHighlightBorder">
+              <div id="content" class="ytd-rich-item-renderer"></div>
+            </ytd-rich-item-renderer>
+
+            <!-- Organic Video 3 (should shift up into Row 1 Column 3!) -->
+            <ytd-rich-item-renderer class="ytdRichItemRendererHost">
+              <div id="content" class="ytd-rich-item-renderer">
+                <yt-lockup-view-model>
+                  <yt-thumbnail-view-model class="thumb"><a href="/watch?v=vid3" style="display:block;width:100%;height:200px;"></a></yt-thumbnail-view-model>
+                  <div class="meta"><h3><a href="/watch?v=vid3">3本目の通常動画</a></h3></div>
+                </yt-lockup-view-model>
+              </div>
+            </ytd-rich-item-renderer>
+
+            <!-- Case E: Rich section promo banner (must collapse completely) -->
+            <ytd-rich-section-renderer id="promo-section">
+              <div id="content">
+                <ytd-statement-banner-renderer class="promo-banner">Statement Promo</ytd-statement-banner-renderer>
+              </div>
+            </ytd-rich-section-renderer>
+
+            <!-- Organic Shorts shelf section (must NOT be hidden!) -->
+            <ytd-rich-section-renderer id="shorts-section">
+              <div id="content">
+                <ytd-rich-shelf-renderer class="shorts-shelf">
+                  <h2>ショート</h2>
+                  <a href="/shorts/abc" style="display:inline-block;width:140px;height:120px;">Short 1</a>
+                </ytd-rich-shelf-renderer>
+              </div>
+            </ytd-rich-section-renderer>
+          </div>
+        </ytd-rich-grid-renderer>
+        """
+
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 900),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        defer { win.orderOut(nil) }
+
+        // Part 1: Negative control — simulate the broken "inner-only hide" bug (only hiding inner ad tags while leaving outer ytd-rich-item-renderer visible)
+        // and verify YouTubeLayoutAudit catches the hollow placeholder boxes!
+        let brokenHTML = """
+        <!doctype html><html><head><style>
+        \(youtubeFixtureCSS)
+        ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, .ytwAdGridCardImageFullMetadataButtonedViewModelHost { display: none !important; }
+        </style></head><body>\(youtubeGridMarkup)</body></html>
+        """
+        let plainWV = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 900))
+        win.contentView = plainWV
+        plainWV.loadHTMLString(brokenHTML, baseURL: URL(string: "https://www.youtube.com/")!)
+        try? await Task.sleep(for: .milliseconds(450))
+
+        var detectorCaughtHollow = false
+        if let rawBroken = try? await plainWV.evaluateJavaScript(AdBlockEngine.youtubeLayoutAuditScriptSource()) as? String,
+           let brokenReport = AdBlockEngine.decodeYouTubeLayoutAudit(rawBroken) {
+            let hollowCount = brokenReport.anomalies.filter { $0.kind == "hollow-grid-card" }.count
+            detectorCaughtHollow = !brokenReport.isClean && hollowCount >= 3
+        }
+
+        // Part 2: Positive verification — run full BrowserStore + ManagedWebTab + WKContentRuleList + youtubePageUserScriptSource
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        await store.recompileAdBlocker(reloadActive: false)
+        let tab = BrowserTab(title: "YT Layout Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 1200, height: 900)
+        win.contentView = managed.webView
+
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        let fullHTML = "<!doctype html><html><head><style>\(youtubeFixtureCSS)</style></head><body>\(youtubeGridMarkup)</body></html>"
+        managed.webView.loadHTMLString(fullHTML, baseURL: URL(string: "https://www.youtube.com/")!)
+        let deadline = Date().addingTimeInterval(3.0)
+        while !finished && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+
+        var layoutCleanOK = false
+        if let rawClean = try? await managed.evaluateJSInPageWorld(AdBlockEngine.youtubeLayoutAuditScriptSource()),
+           let cleanReport = AdBlockEngine.decodeYouTubeLayoutAudit(rawClean) {
+            let shortsPreserved = (try? await managed.evaluateJSInPageWorld(
+                "String((document.getElementById('shorts-section')?.getBoundingClientRect().height || 0) > 50 && getComputedStyle(document.getElementById('promo-section')).display === 'none')"
+            )) == "true"
+
+            // All 4 ad grid cards must be hidden (display:none), all 3 organic videos must be visible & packed into Row 1 [Col1, Col2, Col3]
+            layoutCleanOK = cleanReport.isClean
+                && cleanReport.hasInjectedStyle
+                && cleanReport.visibleGridCards == 3
+                && cleanReport.hiddenGridCards == 4
+                && cleanReport.firstRowXPositions.count == 3
+                && cleanReport.firstRowXPositions[0] < 30
+                && shortsPreserved
+            if !layoutCleanOK {
+                print("    [DEBUG] cleanReport = \(rawClean), shortsPreserved = \(shortsPreserved)")
+            }
+        }
+
+        // Part 3: Verify Layer 1 JSON pruning stripped adSlotRenderer & statementBannerRenderer from ytInitialData & JSON.parse while keeping videos + Shorts shelf
+        let jsonPruneProbe = try? await managed.evaluateJSInPageWorld(#"""
+        JSON.stringify({
+            hasAdSlots: 'adSlots' in window.ytInitialData,
+            hasMasthead: 'masthead' in window.ytInitialData,
+            gridKeys: window.ytInitialData.contents.twoColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.richGridRenderer.contents.map(
+                c => Object.keys(c.richItemRenderer?.content || c.richSectionRenderer?.content || {})[0]
+            ),
+            contKeys: window.__parsedBrowseContinuation.onResponseReceivedActions[0].appendContinuationItemsAction.continuationItems.map(
+                c => Object.keys(c.richItemRenderer?.content || {})[0]
+            )
+        })
+        """#)
+        let jsonPrunedOK = (jsonPruneProbe?.contains("\"hasAdSlots\":false") == true)
+            && (jsonPruneProbe?.contains("\"hasMasthead\":false") == true)
+            && (jsonPruneProbe?.contains("[\"lockupViewModel\",\"richShelfRenderer\",\"videoRenderer\"]") == true)
+            && (jsonPruneProbe?.contains("[\"videoRenderer\"]") == true)
+        if !jsonPrunedOK {
+            print("    [DEBUG] jsonPruneProbe = \(jsonPruneProbe ?? "nil")")
+        }
+
+        return (detectorCaughtHollow, layoutCleanOK, jsonPrunedOK)
+    }
+
+    @MainActor
+    private static func runRefactoredAdBlockStealthAndResilienceCheck() async -> Bool {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-adblock-refactor-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.adBlockSettings.disabledDomains = ["paused.example"]
+        store.adBlockSettings.customFilters = """
+        ||ads.tracker.test^$third-party
+        ##div[broken-unclosed-selector
+        ##.valid-custom-ad
+        paused.example##.should-not-compile
+        youtube.com##.custom-yt-promo:has(.promo-chip)
+        youtube.com###player-ads
+        """
+        let rules = AdBlockEngine.buildRules(from: store.adBlockSettings)
+        let suppressedDisabledDomain = (rules.domainCosmeticSelectors["paused.example"] == nil)
+            && !rules.contentRuleListJSON.contains("should-not-compile")
+        let strippedModifierDomain = rules.contentRuleListJSON.contains("ads\\\\.tracker\\\\.test")
+
+        await store.recompileAdBlocker(reloadActive: false)
+
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        defer { win.orderOut(nil) }
+
+        // A) General page: broken selector must NOT break `.valid-custom-ad`, and zero `data-arch-*` attributes may leak into DOM
+        let tab = BrowserTab(title: "Stealth Cosmetic Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        win.contentView = managed.webView
+
+        var loaded1 = false
+        managed.onDidFinishLoad = { _, _ in loaded1 = true }
+        managed.webView.loadHTMLString(
+            "<html><body><div id='ad1' class='valid-custom-ad' style='width:200px;height:80px'>Ad</div><p id='article'>Content</p></body></html>",
+            baseURL: URL(string: "https://news.example/story")!
+        )
+        let d1 = Date().addingTimeInterval(2.5)
+        while !loaded1 && Date() < d1 {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+
+        let generalProbe = try? await managed.evaluateJSInPageWorld(
+            "JSON.stringify({ adDisplay: getComputedStyle(document.getElementById('ad1')).display, articleDisplay: getComputedStyle(document.getElementById('article')).display, dataArchAttrs: Array.from(document.querySelectorAll('*')).some(el => Object.keys(el.dataset || {}).some(k => k.toLowerCase().includes('arch'))) })"
+        )
+        let generalOK = (generalProbe?.contains("\"adDisplay\":\"none\"") == true)
+            && (generalProbe?.contains("\"articleDisplay\":\"block\"") == true)
+            && (generalProbe?.contains("\"dataArchAttrs\":false") == true)
+            && (managed.runtime.blockedCount >= 1)
+
+        // B) YouTube page: custom `youtube.com##.custom-yt-promo:has(.promo-chip)` hides target, while `#player-ads` honeypot stays unhidden
+        var loaded2 = false
+        managed.onDidFinishLoad = { _, _ in loaded2 = true }
+        managed.webView.loadHTMLString(
+            "<html><body><div id='player-ads' style='width:10px;height:10px'></div><div id='ytpromo' class='custom-yt-promo'><span class='promo-chip'>Promo</span></div></body></html>",
+            baseURL: URL(string: "https://www.youtube.com/")!
+        )
+        let d2 = Date().addingTimeInterval(2.5)
+        while !loaded2 && Date() < d2 {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+
+        let ytCustomProbe = try? await managed.evaluateJSInPageWorld(
+            "JSON.stringify({ promoDisplay: getComputedStyle(document.getElementById('ytpromo')).display, honeypotDisplay: getComputedStyle(document.getElementById('player-ads')).display })"
+        )
+        let ytCustomOK = (ytCustomProbe?.contains("\"promoDisplay\":\"none\"") == true)
+            && (ytCustomProbe?.contains("\"honeypotDisplay\":\"block\"") == true)
+
+        if !(suppressedDisabledDomain && strippedModifierDomain && generalOK && ytCustomOK) {
+            print("    [DEBUG] suppressed=\(suppressedDisabledDomain), stripped=\(strippedModifierDomain), generalProbe=\(generalProbe ?? "nil"), blocked=\(managed.runtime.blockedCount), ytCustomProbe=\(ytCustomProbe ?? "nil")")
+        }
+        return suppressedDisabledDomain && strippedModifierDomain && generalOK && ytCustomOK
+    }
+
+    @MainActor
+    private static func runLiveYouTubeAudit() async -> Bool {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-live-yt-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        await store.recompileAdBlocker(reloadActive: false)
+
+        let tab = store.openTab(url: URL(string: "https://www.youtube.com/results?search_query=%E8%BB%A2%E8%81%B7+SaaS+AI")!, activate: true)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 900),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        defer { win.orderOut(nil) }
+        win.contentView = managed.webView
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 1280, height: 900)
+
+        // 1. Live commercial search page audit
+        let searchDeadline = Date().addingTimeInterval(12.0)
+        while Date() < searchDeadline {
+            try? await Task.sleep(for: .milliseconds(500))
+            if let cStr = try? await managed.evaluateJSInPageWorld("String(document.querySelectorAll('ytd-video-renderer').length)"),
+               let c = Int(cStr), c >= 2 {
+                break
+            }
+        }
+        guard let searchRaw = try? await managed.evaluateJSInPageWorld(AdBlockEngine.youtubeLayoutAuditScriptSource()),
+              let searchReport = AdBlockEngine.decodeYouTubeLayoutAudit(searchRaw) else {
+            return false
+        }
+        print("    [LIVE YT SEARCH AUDIT] clean=\(searchReport.isClean), anomalies=\(searchReport.anomalies.count)")
+        if !searchReport.isClean {
+            print("    [LIVE YT SEARCH ANOMALIES] \(searchRaw)")
+            return false
+        }
+
+        // 2. Live rich-grid page audit
+        managed.webView.load(URLRequest(url: URL(string: "https://www.youtube.com/@YouTube/videos")!))
+        let gridDeadline = Date().addingTimeInterval(12.0)
+        while Date() < gridDeadline {
+            try? await Task.sleep(for: .milliseconds(500))
+            if let cStr = try? await managed.evaluateJSInPageWorld("String(document.querySelectorAll('ytd-rich-item-renderer').length)"),
+               let c = Int(cStr), c >= 2 {
+                break
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+        guard let gridRaw = try? await managed.evaluateJSInPageWorld(AdBlockEngine.youtubeLayoutAuditScriptSource()),
+              let gridReport = AdBlockEngine.decodeYouTubeLayoutAudit(gridRaw) else {
+            return false
+        }
+        print("    [LIVE YT GRID AUDIT] clean=\(gridReport.isClean), visibleCards=\(gridReport.visibleGridCards), firstRowX=\(gridReport.firstRowXPositions), anomalies=\(gridReport.anomalies.count)")
+        if !gridReport.isClean {
+            print("    [LIVE YT GRID ANOMALIES] \(gridRaw)")
+        }
+        return gridReport.isClean && gridReport.visibleGridCards >= 2
     }
 }
