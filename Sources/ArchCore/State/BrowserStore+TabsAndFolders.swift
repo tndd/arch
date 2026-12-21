@@ -28,7 +28,26 @@ extension BrowserStore {
             isFavorite: isFavorite,
             folderID: folderID
         )
-        spaces[sIdx].tabs.append(tab)
+        // A new tab enters at the top of its own section (Favorites, its folder,
+        // top-level Pinned, or Today), so it appears at the top of the sidebar
+        // list rather than the bottom. Existing tabs keep their relative order.
+        let insertIndex = spaces[sIdx].tabs.firstIndex(where: { existing in
+            if tab.isFavorite {
+                return existing.isFavorite
+            }
+            if let folderID = tab.folderID {
+                return existing.isPinned && !existing.isFavorite && existing.folderID == folderID
+            }
+            if tab.isPinned {
+                return existing.isPinned && !existing.isFavorite && existing.folderID == nil
+            }
+            return !existing.isPinned && !existing.isFavorite
+        })
+        if let insertIndex {
+            spaces[sIdx].tabs.insert(tab, at: insertIndex)
+        } else {
+            spaces[sIdx].tabs.append(tab)
+        }
         logBehavior("tabOpened", tabID: tab.id, spaceID: targetSpaceID, url: tab.urlString, title: tab.title, detail: activate ? "active" : "background")
         if let folderID, let fIdx = spaces[sIdx].folders.firstIndex(where: { $0.id == folderID }) {
             spaces[sIdx].folders[fIdx].isExpanded = true
