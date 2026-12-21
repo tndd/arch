@@ -138,7 +138,11 @@ def convert_pattern(pattern: str):
 
 
 def parse_options(option_text: str):
-    """Parse the $option list. Returns (trigger_extras, drop_reason)."""
+    """Parse the $option list. Returns (trigger_extras, drop_reason, notes).
+
+    Notes are non-fatal losses (counted in the report like drops, but the
+    rule itself is kept).
+    """
     trigger = {}
     load_types = []
     resource_types = []
@@ -177,26 +181,32 @@ def parse_options(option_text: str):
             # covers the practical cases. Flag is ignored, not dropped.
             continue
         elif name in UNSUPPORTED_OPTIONS or negated and name in RESOURCE_TYPE_MAP:
-            return None, f"unsupported option ${opt}"
+            return None, f"unsupported option ${opt}", []
         elif "=" in name:
-            return None, f"unsupported option ${opt}"
+            return None, f"unsupported option ${opt}", []
         elif name in ("all",):
             continue
         else:
-            return None, f"unsupported option ${opt}"
+            return None, f"unsupported option ${opt}", []
     if load_types:
         trigger["load-type"] = sorted(set(load_types))
     if resource_types:
         trigger["resource-type"] = sorted(set(resource_types))
+    notes = []
     if if_domains:
         trigger["if-domain"] = if_domains
-    if unless_domains:
+        if unless_domains:
+            # WebKit rejects triggers combining if-domain with
+            # unless-domain. Keep the positive restriction and drop the
+            # negations; the caller counts this in the report.
+            notes.append("unless-domain dropped (combined with if-domain)")
+    elif unless_domains:
         trigger["unless-domain"] = unless_domains
-    return trigger, None
+    return trigger, None, notes
 
 
 def convert_network_rule(line: str):
-    """Returns (rule_dict, is_exception, drop_reason)."""
+    """Returns (rule_dict, is_exception, drop_reason, notes)."""
     is_exception = line.startswith("@@")
     body = line[2:] if is_exception else line
     if "$" in body:
@@ -204,18 +214,19 @@ def convert_network_rule(line: str):
     else:
         pattern, option_text = body, ""
     if pattern.startswith("/") and pattern.endswith("/") and len(pattern) > 2:
-        return None, is_exception, "regex filter"
+        return None, is_exception, "regex filter", []
     url_filter = convert_pattern(pattern)
     if url_filter is None:
-        return None, is_exception, "unconvertible pattern"
+        return None, is_exception, "unconvertible pattern", []
     trigger = {"url-filter": url_filter}
+    notes = []
     if option_text:
-        extras, reason = parse_options(option_text)
+        extras, reason, notes = parse_options(option_text)
         if reason:
-            return None, is_exception, reason
+            return None, is_exception, reason, []
         trigger.update(extras)
     action = {"type": "ignore-previous-rules"} if is_exception else {"type": "block"}
-    return {"trigger": trigger, "action": action}, is_exception, None
+    return {"trigger": trigger, "action": action}, is_exception, None, notes
 
 
 def split_cosmetic(line: str):
@@ -291,10 +302,12 @@ def convert_source(name: str, text: str):
                 note_drop("cosmetic with exception domains only", line)
             continue
 
-        rule, is_exception, reason = convert_network_rule(line)
+        rule, is_exception, reason, notes = convert_network_rule(line)
         if reason:
             note_drop(reason, line)
             continue
+        for note in notes:
+            note_drop(note, line)
         if is_exception:
             exception_rules.append(rule)
             stats["network_exceptions"] += 1

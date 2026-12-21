@@ -80,6 +80,20 @@ struct AdBlockEngineTests {
         #expect(compiled.contentRuleListJSON.contains("custom-ad\\\\.test"))
     }
 
+    @Test("No compiled trigger combines if-domain with unless-domain")
+    func noTriggerCombinesIfAndUnlessDomain() {
+        // WebKit rejects such triggers outright, and a single one fails
+        // the whole list compilation. The bundled lists contain
+        // if-domain rules, so layering the user's disabled domains into
+        // them as unless-domain must never produce the combination.
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        let offenders = parsedRules(compiled).filter { rule in
+            guard let trigger = rule["trigger"] as? [String: Any] else { return false }
+            return trigger["if-domain"] != nil && trigger["unless-domain"] != nil
+        }
+        #expect(offenders.isEmpty)
+    }
+
     @Test("AdBlock encodes unless-domain whitelist")
     func encodesUnlessDomainWhitelist() {
         let compiled = AdBlockEngine.buildRules(from: makeSettings())

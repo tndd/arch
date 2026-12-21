@@ -246,12 +246,27 @@ public enum AdBlockEngine {
                 var rule = original
                 if !unlessDomains.isEmpty,
                    var trigger = rule["trigger"] as? [String: Any] {
-                    var excluded = trigger["unless-domain"] as? [String] ?? []
-                    for d in unlessDomains where !excluded.contains(d) {
-                        excluded.append(d)
+                    if var ifDomains = trigger["if-domain"] as? [String] {
+                        // WebKit rejects any trigger that combines
+                        // if-domain with unless-domain, so the disabled
+                        // domains cannot be layered into such a rule.
+                        // Remove them from if-domain instead, and drop
+                        // the rule when no enabled domain remains.
+                        let disabledPatterns = Set(unlessDomains)
+                        ifDomains.removeAll { disabledPatterns.contains($0) }
+                        if ifDomains.isEmpty {
+                            continue
+                        }
+                        trigger["if-domain"] = ifDomains
+                        rule["trigger"] = trigger
+                    } else {
+                        var excluded = trigger["unless-domain"] as? [String] ?? []
+                        for d in unlessDomains where !excluded.contains(d) {
+                            excluded.append(d)
+                        }
+                        trigger["unless-domain"] = excluded
+                        rule["trigger"] = trigger
                     }
-                    trigger["unless-domain"] = excluded
-                    rule["trigger"] = trigger
                 }
                 if let action = rule["action"] as? [String: Any],
                    action["type"] as? String == "ignore-previous-rules" {
