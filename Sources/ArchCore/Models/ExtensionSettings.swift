@@ -557,8 +557,6 @@ public struct ExperimentalEngineSettings: Codable, Equatable, Sendable {
     public var enableNearSuspendedAssertions: Bool
     /// `_WKFeature`: `ForceWebGLUsesLowPower` (forces low-power GPU path for WebGL).
     public var enableLowPowerWebGL: Bool
-    /// `_setInvisibleMediaAutoplayNotPermitted:` (blocks autoplay in hidden/background tabs at engine level).
-    public var enableInvisibleAutoplayBlock: Bool
     /// `_setAggressiveTileRetentionEnabled:(false)` (reduces off-viewport tile VRAM retention).
     public var disableAggressiveTileRetention: Bool
     /// `_pauseAllAnimationsWithCompletionHandler:` / `_playAllAnimationsWithCompletionHandler:` on tab backgrounding.
@@ -578,7 +576,6 @@ public struct ExperimentalEngineSettings: Codable, Equatable, Sendable {
         inactiveSchedulingPolicy: InactiveSchedulingPolicyOption = .suspend,
         enableNearSuspendedAssertions: Bool = true,
         enableLowPowerWebGL: Bool = true,
-        enableInvisibleAutoplayBlock: Bool = true,
         disableAggressiveTileRetention: Bool = true,
         enableBackgroundAnimationFreeze: Bool = true,
         enableDeepPageSuspend: Bool = false,
@@ -591,7 +588,6 @@ public struct ExperimentalEngineSettings: Codable, Equatable, Sendable {
         self.inactiveSchedulingPolicy = inactiveSchedulingPolicy
         self.enableNearSuspendedAssertions = enableNearSuspendedAssertions
         self.enableLowPowerWebGL = enableLowPowerWebGL
-        self.enableInvisibleAutoplayBlock = enableInvisibleAutoplayBlock
         self.disableAggressiveTileRetention = disableAggressiveTileRetention
         self.enableBackgroundAnimationFreeze = enableBackgroundAnimationFreeze
         self.enableDeepPageSuspend = enableDeepPageSuspend

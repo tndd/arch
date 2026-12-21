@@ -289,7 +289,6 @@ public enum WebKitSPI {
 
         guard settings.masterSPIEnabled, !isSafeModeActive else { return }
 
-        setBool(settings.enableInvisibleAutoplayBlock, on: config, selectorName: "_setInvisibleAutoplayNotPermitted:")
         applyPreferences(config.preferences, settings: settings)
     }
 
@@ -315,13 +314,11 @@ public enum WebKitSPI {
             requestResume(for: webView)
         }
 
-        setBool(settings.enableInvisibleAutoplayBlock, on: webView.configuration, selectorName: "_setInvisibleAutoplayNotPermitted:")
         applyPreferences(webView.configuration.preferences, settings: settings)
     }
 
     private static func applyPreferences(_ prefs: WKPreferences, settings: ExperimentalEngineSettings) {
         setBool(settings.enableEscalatingTimerThrottling, on: prefs, selectorName: "_setHiddenPageDOMTimerThrottlingAutoIncreases:")
-        setBool(settings.enableInvisibleAutoplayBlock, on: prefs, selectorName: "_setInvisibleMediaAutoplayNotPermitted:")
         setBool(!settings.disableAggressiveTileRetention, on: prefs, selectorName: "_setAggressiveTileRetentionEnabled:")
 
         // Live WebKit debug HUDs
@@ -726,8 +723,6 @@ public enum WebKitSPI {
         // Power & Throttling SPIs
         probeMethod(WKPreferences.self, "_setHiddenPageDOMTimerThrottlingAutoIncreases:", category: "Power", note: "Escalating hidden DOM timer throttle")
         probeMethod(WKPreferences.self, "setInactiveSchedulingPolicy:", category: "Power", note: "Public macOS 14+ inactive tab policy")
-        probeMethod(WKPreferences.self, "_setInvisibleMediaAutoplayNotPermitted:", category: "Power", note: "Block hidden tab media autoplay")
-        probeMethod(WKWebViewConfiguration.self, "_setInvisibleAutoplayNotPermitted:", category: "Power", note: "Config-level hidden autoplay block")
         probeMethod(WKPreferences.self, "_setAggressiveTileRetentionEnabled:", category: "Memory", note: "Control offscreen CA tile VRAM retention")
         probeMethod(WKWebView.self, "_pauseAllAnimationsWithCompletionHandler:", category: "Power", note: "Freeze CSS/Web animations in background")
         probeMethod(WKWebView.self, "_playAllAnimationsWithCompletionHandler:", category: "Power", note: "Resume CSS/Web animations in foreground")
