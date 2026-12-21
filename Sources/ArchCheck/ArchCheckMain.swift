@@ -343,6 +343,51 @@ struct ArchCheck {
         }.value
         check("PowerSettings persists and auto-sleeps idle background tabs without affecting active tab", powerOK)
 
+        // 11b. PowerSettings backward compatibility: state.json written before quitOnSystemSleep existed must still decode
+        let legacyPowerOK: Bool = {
+            let legacy = #"{"autoSleepIdleTabs":false,"idleSleepMinutes":15,"pauseMediaInBackgroundTabs":true,"sleepHiddenSpacesOnSwitch":true}"#
+            guard let decoded = try? JSONDecoder().decode(PowerSettings.self, from: Data(legacy.utf8)) else { return false }
+            return decoded.quitOnSystemSleep == true
+                && decoded.autoSleepIdleTabs == false
+                && decoded.idleSleepMinutes == 15
+                && decoded.pauseMediaInBackgroundTabs == true
+                && decoded.sleepHiddenSpacesOnSwitch == true
+        }()
+        check("PowerSettings decodes legacy JSON without quitOnSystemSleep, defaulting it on", legacyPowerOK)
+
+        // 11c. PowerSettings backward compatibility for behaviorLogEnabled (added after quitOnSystemSleep)
+        let legacyBehaviorLogOK: Bool = {
+            let legacy = #"{"autoSleepIdleTabs":true,"idleSleepMinutes":20,"pauseMediaInBackgroundTabs":false,"sleepHiddenSpacesOnSwitch":false,"quitOnSystemSleep":false}"#
+            guard let decoded = try? JSONDecoder().decode(PowerSettings.self, from: Data(legacy.utf8)) else { return false }
+            return decoded.behaviorLogEnabled == true && decoded.quitOnSystemSleep == false
+        }()
+        check("PowerSettings decodes legacy JSON without behaviorLogEnabled, defaulting it on", legacyBehaviorLogOK)
+
+        // 11d. BehaviorLogger appends one decodable JSONL event per line to a dated file
+        let behaviorLogOK = await Task { @MainActor () async -> Bool in
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arch-behaviorlog-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+            let logger = BehaviorLogger(directory: tempDir)
+            let tabID = UUID()
+            logger.log(kind: "navigation", tabID: tabID, url: "https://example.com", title: "Example", detail: "typed")
+            logger.close()
+            guard let files = try? FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil),
+                  files.count == 1,
+                  files[0].lastPathComponent.hasPrefix("behavior-"),
+                  files[0].pathExtension == "jsonl",
+                  let text = try? String(contentsOf: files[0], encoding: .utf8) else { return false }
+            let lines = text.split(separator: "\n")
+            guard lines.count == 1,
+                  let event = try? JSONDecoder().decode(BehaviorLogEvent.self, from: Data(lines[0].utf8)) else { return false }
+            return event.kind == "navigation"
+                && event.tab == tabID.uuidString
+                && event.url == "https://example.com"
+                && event.epoch > 0
+                && !event.ts.isEmpty
+        }.value
+        check("BehaviorLogger appends a decodable JSONL event with ISO + epoch timestamps", behaviorLogOK)
+
         // 12. Phase A rendering pipeline checks: opaque WebView/host layer, hardware cornerCurve, Equatable container, folder icon cache
         let pipelineOK = await MainActor.run { () -> Bool in
             let host = OpaqueWebHostNSView(cornerRadius: 8)

@@ -485,6 +485,13 @@ public struct PowerSettings: Codable, Equatable, Sendable {
     public var pauseMediaInBackgroundTabs: Bool
     /// Immediately sleep background tabs belonging to hidden Spaces when switching Spaces.
     public var sleepHiddenSpacesOnSwitch: Bool
+    /// Quit Arch automatically when the Mac goes to sleep, so no WebContent stays resident across sleep / DarkWake cycles.
+    /// State is saved through the normal termination path and tabs restore on next launch.
+    public var quitOnSystemSleep: Bool
+    /// Record the whole-browser behavior log ("strong history": navigations, tab/space
+    /// lifecycle, audio and power decisions, app milestones) as local append-only JSONL,
+    /// so what each tab did can be reconstructed by time afterwards. Local only, never sent.
+    public var behaviorLogEnabled: Bool
 
     public static let idleMinuteOptions: [Int] = [5, 10, 15, 20, 30, 60]
 
@@ -492,12 +499,32 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         autoSleepIdleTabs: Bool = true,
         idleSleepMinutes: Int = 20,
         pauseMediaInBackgroundTabs: Bool = false,
-        sleepHiddenSpacesOnSwitch: Bool = false
+        sleepHiddenSpacesOnSwitch: Bool = false,
+        quitOnSystemSleep: Bool = true,
+        behaviorLogEnabled: Bool = true
     ) {
         self.autoSleepIdleTabs = autoSleepIdleTabs
         self.idleSleepMinutes = idleSleepMinutes
         self.pauseMediaInBackgroundTabs = pauseMediaInBackgroundTabs
         self.sleepHiddenSpacesOnSwitch = sleepHiddenSpacesOnSwitch
+        self.quitOnSystemSleep = quitOnSystemSleep
+        self.behaviorLogEnabled = behaviorLogEnabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep, behaviorLogEnabled
+    }
+
+    /// Custom decoder so state.json files written before a field existed still load,
+    /// with each missing field falling back to its default instead of failing the whole decode.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        autoSleepIdleTabs = try c.decodeIfPresent(Bool.self, forKey: .autoSleepIdleTabs) ?? true
+        idleSleepMinutes = try c.decodeIfPresent(Int.self, forKey: .idleSleepMinutes) ?? 20
+        pauseMediaInBackgroundTabs = try c.decodeIfPresent(Bool.self, forKey: .pauseMediaInBackgroundTabs) ?? false
+        sleepHiddenSpacesOnSwitch = try c.decodeIfPresent(Bool.self, forKey: .sleepHiddenSpacesOnSwitch) ?? false
+        quitOnSystemSleep = try c.decodeIfPresent(Bool.self, forKey: .quitOnSystemSleep) ?? true
+        behaviorLogEnabled = try c.decodeIfPresent(Bool.self, forKey: .behaviorLogEnabled) ?? true
     }
 }
 

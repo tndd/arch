@@ -7,6 +7,9 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate {
     var onWillTerminate: (() -> Void)?
     var onWillResignActive: (() -> Void)?
     var onDidBecomeActive: (() -> Void)?
+    var onWillSleep: (() -> Void)?
+
+    private var willSleepObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Ensure SwiftPM-launched executable behaves like a foreground macOS GUI app
@@ -23,6 +26,16 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         NSApp.activate(ignoringOtherApps: true)
+
+        willSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.onWillSleep?()
+            }
+        }
     }
 
     func applicationWillResignActive(_ notification: Notification) {
@@ -54,6 +67,7 @@ struct ArchApp: App {
             MainWindowView(store: store)
                 .onAppear {
                     appDelegate.onWillTerminate = { [store] in
+                        store.logAppTerminating()
                         store.saveImmediately()
                     }
                     appDelegate.onWillResignActive = { [store] in
@@ -61,6 +75,9 @@ struct ArchApp: App {
                     }
                     appDelegate.onDidBecomeActive = { [store] in
                         store.handleAppDidBecomeActive()
+                    }
+                    appDelegate.onWillSleep = { [store] in
+                        store.handleSystemWillSleep()
                     }
                 }
         }

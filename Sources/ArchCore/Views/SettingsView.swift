@@ -340,7 +340,23 @@ public struct SettingsView: View {
                     set: { enabled in store.updatePowerSettings { $0.sleepHiddenSpacesOnSwitch = enabled } }
                 ))
 
-                Text("Leave \"Suspend Media\" off to keep YouTube or music playing in background tabs; active audio tabs are also skipped by Auto-Sleep.")
+                Toggle("Quit Arch When the Mac Sleeps", isOn: Binding(
+                    get: { store.powerSettings.quitOnSystemSleep },
+                    set: { enabled in store.updatePowerSettings { $0.quitOnSystemSleep = enabled } }
+                ))
+
+                Text("Tabs that are playing audio are never suspended or put to sleep, so YouTube or music keeps playing in background tabs. When the Mac sleeps, Arch quits (tabs are restored on next launch).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Behavior Log") {
+                Toggle("Record Behavior Log (Strong History)", isOn: Binding(
+                    get: { store.powerSettings.behaviorLogEnabled },
+                    set: { enabled in store.updatePowerSettings { $0.behaviorLogEnabled = enabled } }
+                ))
+
+                Text("Records navigations, tab and Space lifecycle, audio and power decisions, and app milestones as a local append-only log (kept 14 days), so what each tab did can be lined up against battery data by time. Stored only on this Mac, never sent anywhere.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

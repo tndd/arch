@@ -375,7 +375,8 @@ public enum WebKitSPI {
     public static func setBackgroundState(
         isBackground: Bool,
         for webView: WKWebView,
-        settings: ExperimentalEngineSettings
+        settings: ExperimentalEngineSettings,
+        isAudible: Bool = false
     ) {
         if !isBackground {
             let shouldResumeAnimations = settings.masterSPIEnabled
@@ -402,8 +403,11 @@ public enum WebKitSPI {
         }
 
         if settings.enableDeepPageSuspend {
-            // Skip suspending if actively playing audio (keeps BGM/YouTube alive)
-            if !getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false) {
+            // Skip suspending an audible tab (keeps BGM/YouTube alive). The caller passes
+            // `isAudible` from BrowserStore's unified check, which includes the grace period
+            // past the last observed sound; the instant `_isPlayingAudio` probe below stays
+            // as a second line of defense for callers that cannot know the grace state.
+            if !isAudible && !getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false) {
                 let ctrl = controller(for: webView)
                 ctrl.desiredState = .suspended
                 driveTransition(for: webView)
