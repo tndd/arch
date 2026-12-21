@@ -455,6 +455,34 @@ struct ArchCheck {
         }()
         check("BehaviorLogReader lists days and parses events newest-first, skipping corrupt lines", behaviorLogReaderOK)
 
+        // 11g. ManagedWebTab's WKUIDelegate must answer the open-panel request;
+        // without it, <input type=file> clicks never reach a Finder panel
+        let openPanelOK = await Task { @MainActor () -> Bool in
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arch-openpanel-\(UUID().uuidString)", isDirectory: true)
+            let tempURL = tempDir.appendingPathComponent("state.json")
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+
+            let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+            let tab = store.openTab(url: URL(string: "https://example.com")!)
+            let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+            let selector = NSSelectorFromString("webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:")
+            return managed.webView.uiDelegate === managed
+                && managed.responds(to: selector)
+        }.value
+        check("ManagedWebTab answers runOpenPanel so file inputs open a Finder panel", openPanelOK)
+
+        // 11h. ExperimentalEngineSettings backward compatibility: state.json written while
+        // enableInvisibleAutoplayBlock existed must still decode after its removal
+        let legacyExperimentalOK: Bool = {
+            let legacy = #"{"masterSPIEnabled":true,"enableEscalatingTimerThrottling":true,"inactiveSchedulingPolicy":0,"enableNearSuspendedAssertions":true,"enableLowPowerWebGL":true,"enableInvisibleAutoplayBlock":true,"disableAggressiveTileRetention":true,"enableBackgroundAnimationFreeze":true,"enableDeepPageSuspend":false,"prefer60FPS":true,"showResourceUsageOverlay":false,"showCompositingBorders":false}"#
+            guard let decoded = try? JSONDecoder().decode(ExperimentalEngineSettings.self, from: Data(legacy.utf8)) else { return false }
+            return decoded.masterSPIEnabled == true
+                && decoded.inactiveSchedulingPolicy == .suspend
+                && decoded.enableDeepPageSuspend == false
+        }()
+        check("ExperimentalEngineSettings decodes legacy JSON containing the retired autoplay flag", legacyExperimentalOK)
+
         // 12. Phase A rendering pipeline checks: opaque WebView/host layer, hardware cornerCurve, Equatable container, folder icon cache
         let pipelineOK = await MainActor.run { () -> Bool in
             let host = OpaqueWebHostNSView(cornerRadius: 8)
