@@ -3,14 +3,14 @@ import Testing
 import WebKit
 import ArchCore
 
-// TEMPORARY diagnostic round 4 (Issue #1): single-rule isolation battery.
-// Each case is one rule compiled on its own, in a fixed order, so the
-// pass/fail pattern names the toxic ingredient (url-filter shape,
-// load-type, resource-type, unless-domain, or a combination).
+// TEMPORARY diagnostic round 5 (Issue #1): decompose the failing host
+// filter feature by feature, and repeat key cases to detect
+// non-determinism in the compiler service.
 @Suite("ChunkCompileDiagnostic")
 struct ChunkCompileDiagnosticTests {
     @MainActor
-    private func tryCompile(_ rules: [[String: Any]], _ label: String) async {
+    private func tryCompile(_ filter: String, _ label: String) async {
+        let rules: [[String: Any]] = [["trigger": ["url-filter": filter], "action": ["type": "block"]]]
         guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
               let json = String(data: data, encoding: .utf8),
               let store = WKContentRuleListStore.default() else {
@@ -30,35 +30,21 @@ struct ChunkCompileDiagnosticTests {
         print("DIAG \(label): ok=\(ok) \(errorText)")
     }
 
-    private func rule(filter: String, loadType: [String]? = nil, resourceType: [String]? = nil, unless: [String]? = nil) -> [[String: Any]] {
-        var trigger: [String: Any] = ["url-filter": filter]
-        if let loadType { trigger["load-type"] = loadType }
-        if let resourceType { trigger["resource-type"] = resourceType }
-        if let unless { trigger["unless-domain"] = unless }
-        return [["trigger": trigger, "action": ["type": "block"]]]
-    }
-
     @MainActor
-    @Test("Single rule isolation battery")
+    @Test("Filter decomposition battery")
     func battery() async {
-        let hostFilter = "^https?://([^/]+\\.)?microad\\.jp([^a-zA-Z0-9_\\-.%]|$)"
-        let pathFilter = "/openrtb2/auction([^a-zA-Z0-9_\\-.%]|$)"
-        let unlessEx = ["*example.com"]
-
-        // japan-ads rule, exactly as the app builds it (load-type + layered unless-domain)
-        await tryCompile(rule(filter: hostFilter, loadType: ["third-party"], unless: unlessEx), "A host+loadtype+unless")
-        await tryCompile(rule(filter: hostFilter, loadType: ["third-party"]), "B host+loadtype")
-        await tryCompile(rule(filter: hostFilter, unless: unlessEx), "C host+unless")
-        await tryCompile(rule(filter: hostFilter), "D host plain")
-
-        // openrtb rule, exactly as converted (resource-type raw), plus variants
-        await tryCompile(rule(filter: pathFilter, resourceType: ["raw"], unless: unlessEx), "E path+raw+unless")
-        await tryCompile(rule(filter: pathFilter, resourceType: ["raw"]), "F path+raw")
-        await tryCompile(rule(filter: pathFilter, unless: unlessEx), "G path+unless")
-        await tryCompile(rule(filter: pathFilter), "H path plain")
-
-        // control: a trivially simple filter with each extra
-        await tryCompile(rule(filter: "doubleclick\\.net", loadType: ["third-party"], unless: unlessEx), "I simple+loadtype+unless")
-        await tryCompile(rule(filter: "doubleclick\\.net"), "J simple plain")
+        let full = "^https?://([^/]+\\.)?microad\\.jp([^a-zA-Z0-9_\\-.%]|$)"
+        await tryCompile(full, "01 full-D")
+        await tryCompile("^https?://example\\.com/", "02 scheme+host")
+        await tryCompile("^https?://([^/]+\\.)?example\\.com/", "03 subdomain-group")
+        await tryCompile("^https?://([^/]+\\.)?example\\.com", "04 subdomain-group-noend")
+        await tryCompile("example\\.com([^a-zA-Z0-9_\\-.%]|$)", "05 separator-group")
+        await tryCompile("example\\.com[^a-zA-Z0-9_\\-.%]", "06 separator-class-only")
+        await tryCompile("example\\.com(x|$)", "07 alt-dollar-group")
+        await tryCompile("example\\.com$", "08 dollar-end")
+        await tryCompile("^https?://([^/]+\\.)?squidlogic\\.com([^a-zA-Z0-9_\\-.%]|$)", "09 real-easylist-rule")
+        await tryCompile(full, "10 full-D-repeat")
+        await tryCompile("example\\.com(/|$)", "11 slash-or-end")
+        await tryCompile("example\\.com([^/]|$)", "12 negclass-or-end")
     }
 }
