@@ -29,17 +29,23 @@ extension BrowserStore {
             folderID: folderID
         )
         spaces[sIdx].tabs.append(tab)
+        logBehavior("tabOpened", tabID: tab.id, spaceID: targetSpaceID, url: tab.urlString, title: tab.title, detail: activate ? "active" : "background")
         if let folderID, let fIdx = spaces[sIdx].folders.firstIndex(where: { $0.id == folderID }) {
             spaces[sIdx].folders[fIdx].isExpanded = true
         }
         if activate {
             dismissTransientPopovers()
             let previousActiveTabID = activeTab?.id
+            let previousSpaceID = activeSpaceID
             if let previousActiveTabID, previousActiveTabID != tab.id {
                 suspendBackgroundedTab(previousActiveTabID, at: Date())
             }
             spaces[sIdx].activeTabID = tab.id
             activeSpaceID = targetSpaceID
+            if let previousActiveTabID, previousActiveTabID != tab.id {
+                logBehavior("tabHidden", tabID: previousActiveTabID, spaceID: previousSpaceID)
+            }
+            logBehavior("tabShown", tabID: tab.id, spaceID: targetSpaceID, url: tab.urlString, title: tab.title)
         }
         scheduleSave()
         return tab
@@ -49,6 +55,7 @@ extension BrowserStore {
         guard let url = URLResolver.resolve(input) else { return }
         dismissTransientPopovers()
         if let currentTab = activeTab {
+            pendingNavigationKindByTabID[currentTab.id] = ("typed", Date())
             let managed = ensureManagedTab(for: currentTab, in: activeSpace)
             managed.load(url: url)
             updateTabMetadata(tabID: currentTab.id, title: nil, urlString: url.absoluteString)
@@ -66,6 +73,7 @@ extension BrowserStore {
         let targetID = inSpaceID ?? activeSpaceID
         guard let sIdx = spaces.firstIndex(where: { $0.id == targetID }) else { return }
         let previousActiveTabID = activeTab?.id
+        let previousSpaceID = activeSpaceID
         let now = Date()
 
         if previousActiveTabID != tabID || activeSpaceID != targetID {
@@ -80,6 +88,13 @@ extension BrowserStore {
         spaces[sIdx].activeTabID = tabID
         if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
             spaces[sIdx].tabs[tIdx].lastAccessedAt = now
+        }
+        if previousActiveTabID != tabID {
+            if let previousActiveTabID {
+                logBehavior("tabHidden", tabID: previousActiveTabID, spaceID: previousSpaceID)
+            }
+            let tab = tabForLog(tabID)
+            logBehavior("tabShown", tabID: tabID, spaceID: targetID, url: tab?.urlString, title: tab?.title)
         }
         // Order matters: initiate page resume first so deferred media un-suspension flushes cleanly on resume
         silentBackgroundedTabIDs.remove(tabID)
@@ -105,6 +120,7 @@ extension BrowserStore {
             }
             silentBackgroundedTabIDs.insert(tabID)
         }
+        logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: audible ? "backgroundedAudibleExempt" : "backgrounded")
         // Pass the grace-aware judgment down so Deep Page Suspend inside WebKitSPI applies
         // the same exemption instead of re-deciding on an instant `_isPlayingAudio` snapshot.
         managedTabs[tabID]?.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: audible)
@@ -141,7 +157,8 @@ extension BrowserStore {
             if spaces[sIdx].activeTabID == tabID {
                 dismissTransientPopovers()
             }
-            unloadWebView(for: tabID)
+            logBehavior("tabSlept", tabID: tabID, spaceID: spaces[sIdx].id, url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
+            unloadWebView(for: tabID, reason: "closeOrSleepPinned")
             tabTranslationStates.removeValue(forKey: tabID)
             tabDetectedLanguages.removeValue(forKey: tabID)
             spaces[sIdx].tabs[tIdx].resetToPinnedHome()
@@ -174,8 +191,10 @@ extension BrowserStore {
         if wasActive {
             dismissTransientPopovers()
         }
+        let closingTab = spaces[sIdx].tabs[tIdx]
+        logBehavior("tabClosed", tabID: tabID, spaceID: spaces[sIdx].id, url: closingTab.urlString, title: closingTab.title)
         spaces[sIdx].tabs.remove(at: tIdx)
-        unloadWebView(for: tabID)
+        unloadWebView(for: tabID, reason: "tabDeleted")
         tabTranslationStates.removeValue(forKey: tabID)
         tabDetectedLanguages.removeValue(forKey: tabID)
 
@@ -369,7 +388,9 @@ extension BrowserStore {
             dismissTransientPopovers()
         }
         for id in toRemove {
-            unloadWebView(for: id)
+            let tab = tabForLog(id)
+            logBehavior("tabClosed", tabID: id, spaceID: spaces[sIdx].id, url: tab?.urlString, title: tab?.title, detail: "clearToday")
+            unloadWebView(for: id, reason: "clearToday")
             tabTranslationStates.removeValue(forKey: id)
             tabDetectedLanguages.removeValue(forKey: id)
         }
@@ -514,10 +535,16 @@ extension BrowserStore {
     // MARK: - Navigation & DRM Handoff
 
     public func goBack() {
+        if let id = activeTab?.id {
+            pendingNavigationKindByTabID[id] = ("back", Date())
+        }
         activeManagedTab?.goBack()
     }
 
     public func goForward() {
+        if let id = activeTab?.id {
+            pendingNavigationKindByTabID[id] = ("forward", Date())
+        }
         activeManagedTab?.goForward()
     }
 
@@ -526,6 +553,9 @@ extension BrowserStore {
         if managed.runtime.isLoading {
             managed.stopLoading()
         } else {
+            if let id = activeTab?.id {
+                pendingNavigationKindByTabID[id] = ("reload", Date())
+            }
             managed.reload()
         }
     }

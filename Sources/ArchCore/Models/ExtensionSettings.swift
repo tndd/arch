@@ -488,6 +488,10 @@ public struct PowerSettings: Codable, Equatable, Sendable {
     /// Quit Arch automatically when the Mac goes to sleep, so no WebContent stays resident across sleep / DarkWake cycles.
     /// State is saved through the normal termination path and tabs restore on next launch.
     public var quitOnSystemSleep: Bool
+    /// Record the whole-browser behavior log ("strong history": navigations, tab/space
+    /// lifecycle, audio and power decisions, app milestones) as local append-only JSONL,
+    /// so what each tab did can be reconstructed by time afterwards. Local only, never sent.
+    public var behaviorLogEnabled: Bool
 
     public static let idleMinuteOptions: [Int] = [5, 10, 15, 20, 30, 60]
 
@@ -496,17 +500,19 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         idleSleepMinutes: Int = 20,
         pauseMediaInBackgroundTabs: Bool = false,
         sleepHiddenSpacesOnSwitch: Bool = false,
-        quitOnSystemSleep: Bool = true
+        quitOnSystemSleep: Bool = true,
+        behaviorLogEnabled: Bool = true
     ) {
         self.autoSleepIdleTabs = autoSleepIdleTabs
         self.idleSleepMinutes = idleSleepMinutes
         self.pauseMediaInBackgroundTabs = pauseMediaInBackgroundTabs
         self.sleepHiddenSpacesOnSwitch = sleepHiddenSpacesOnSwitch
         self.quitOnSystemSleep = quitOnSystemSleep
+        self.behaviorLogEnabled = behaviorLogEnabled
     }
 
     private enum CodingKeys: String, CodingKey {
-        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep
+        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep, behaviorLogEnabled
     }
 
     /// Custom decoder so state.json files written before a field existed still load,
@@ -518,6 +524,7 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         pauseMediaInBackgroundTabs = try c.decodeIfPresent(Bool.self, forKey: .pauseMediaInBackgroundTabs) ?? false
         sleepHiddenSpacesOnSwitch = try c.decodeIfPresent(Bool.self, forKey: .sleepHiddenSpacesOnSwitch) ?? false
         quitOnSystemSleep = try c.decodeIfPresent(Bool.self, forKey: .quitOnSystemSleep) ?? true
+        behaviorLogEnabled = try c.decodeIfPresent(Bool.self, forKey: .behaviorLogEnabled) ?? true
     }
 }
 

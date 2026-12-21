@@ -155,6 +155,31 @@ public final class BrowserStore {
     /// while the app is inactive.
     @ObservationIgnored
     internal var isAppActive = true
+    /// Append-only behavior log ("strong history") writer. The log files live next to
+    /// state.json in a `BehaviorLog/` folder. Runtime wiring only; events are recorded
+    /// through `logBehavior`, which honors `powerSettings.behaviorLogEnabled`.
+    @ObservationIgnored
+    internal let behaviorLogger: BehaviorLogger
+    /// Tabs playing audio at the last sample, so the log records audio start/stop
+    /// transitions only, never a per-minute steady state. Runtime only.
+    @ObservationIgnored
+    internal var audibleSnapshotTabIDs: Set<UUID> = []
+    /// Tabs holding a WebKit sleep disabler at the last sample, for acquire/release
+    /// transition events in the behavior log. Runtime only.
+    @ObservationIgnored
+    internal var sleepDisablerSnapshotTabIDs: Set<UUID> = []
+    /// Tabs already logged as kept awake by an idle-sleep decision, so the per-minute
+    /// idle monitor logs that decision once per tab instead of every tick. Runtime only.
+    @ObservationIgnored
+    internal var powerKeptLoggedTabIDs: Set<UUID> = []
+    /// Store-initiated navigation kind ("back" / "forward" / "reload" / "typed") waiting
+    /// to label the next URL change of that tab in the behavior log. Runtime only.
+    @ObservationIgnored
+    internal var pendingNavigationKindByTabID: [UUID: (kind: String, at: Date)] = [:]
+    /// Why the app is terminating: "normal", or "sleepQuit" when `handleSystemWillSleep`
+    /// initiated the quit. Read by `logAppTerminating`. Runtime only.
+    @ObservationIgnored
+    internal var terminationDetail = "normal"
     @ObservationIgnored
     internal var compiledContentRuleList: WKContentRuleList?
     @ObservationIgnored
@@ -217,6 +242,11 @@ public final class BrowserStore {
             self.siteZoomLevels = [:]
         }
 
+        self.behaviorLogger = BehaviorLogger(
+            directory: resolvedURL.deletingLastPathComponent()
+                .appendingPathComponent("BehaviorLog", isDirectory: true)
+        )
+
         let initialCompiled = AdBlockEngine.buildRules(from: initialAdBlock)
         self.compiledAdBlockRules = initialCompiled
         self.compiledRuleCount = initialCompiled.ruleCount
@@ -241,6 +271,8 @@ public final class BrowserStore {
             }
             startIdleSleepMonitor()
             startSystemAppearanceObserver()
+            let restoredTabCount = spaces.reduce(0) { $0 + $1.tabs.count }
+            logBehavior("appLaunched", detail: "spaces=\(spaces.count) tabs=\(restoredTabCount)")
         }
     }
 
@@ -286,6 +318,7 @@ public final class BrowserStore {
     public func handleAppWillResignActive() {
         dismissTransientPopovers()
         isAppActive = false
+        logBehavior("appWillResignActive", tabID: activeTab?.id, spaceID: activeSpaceID)
         // The visible tab used to stay fully foreground whenever Arch lost focus (other app,
         // minimised, idle) because backgrounding only ever ran on tab switches. Apply the same
         // background power state to it here; `handleAppDidBecomeActive` resumes it on return.
@@ -311,12 +344,15 @@ public final class BrowserStore {
     /// the normal path (applicationWillTerminate → saveImmediately), so nothing stays resident
     /// across sleep / DarkWake cycles and tabs restore on next launch.
     public func handleSystemWillSleep() {
+        logBehavior("systemWillSleep", detail: powerSettings.quitOnSystemSleep ? "willQuit" : "settingOff")
         guard powerSettings.quitOnSystemSleep else { return }
+        terminationDetail = "sleepQuit"
         NSApp.terminate(nil)
     }
 
     public func handleAppDidBecomeActive() {
         isAppActive = true
+        logBehavior("appDidBecomeActive", tabID: activeTab?.id, spaceID: activeSpaceID)
         refreshSystemDarkMode()
         resumeActiveTabIfNeeded()
         for window in NSApp.windows where window.isVisible && !(window is NSPanel) {
@@ -452,17 +488,28 @@ public final class BrowserStore {
 
         managedTabs[tab.id] = managed
         loadedTabIDs.insert(tab.id)
+        logBehavior("tabWebViewAttached", tabID: tab.id, spaceID: space.id, url: tab.urlString, title: tab.title)
         managed.setPageZoom(effectivePageZoom(forHost: URLResolver.host(for: tab.url)))
         return managed
     }
 
-    internal func unloadWebView(for tabID: UUID) {
+    /// Detaches a tab's WebView. `reason` names the path that decided the unload
+    /// ("idleSleep", "manualSleepAll", "spaceSwitchSleep", "tabDeleted", …) and is
+    /// recorded in the behavior log, so power decisions can be audited afterwards.
+    internal func unloadWebView(for tabID: UUID, reason: String = "other") {
+        if loadedTabIDs.contains(tabID) {
+            let tab = tabForLog(tabID)
+            logBehavior("tabWebViewDetached", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title, detail: reason)
+        }
         if let managed = managedTabs.removeValue(forKey: tabID) {
             managed.teardown()
         }
         loadedTabIDs.remove(tabID)
         lastAudibleAtByTabID.removeValue(forKey: tabID)
         silentBackgroundedTabIDs.remove(tabID)
+        audibleSnapshotTabIDs.remove(tabID)
+        sleepDisablerSnapshotTabIDs.remove(tabID)
+        powerKeptLoggedTabIDs.remove(tabID)
     }
 
     internal func resumeActiveTabIfNeeded() {
@@ -476,6 +523,7 @@ public final class BrowserStore {
     internal func updateTabMetadata(tabID: UUID, title: String?, urlString: String?) {
         var didChange = false
         var didChangeHost = false
+        var didChangeURL = false
         var updatedTitle: String?
         var updatedURL: String?
         var tabSpaceID: UUID?
@@ -495,6 +543,7 @@ public final class BrowserStore {
                 if let urlString, !urlString.isEmpty, spaces[sIdx].tabs[tIdx].urlString != urlString {
                     spaces[sIdx].tabs[tIdx].urlString = urlString
                     didChange = true
+                    didChangeURL = true
                     let nextHost = URLResolver.host(for: URL(string: urlString))
                     didChangeHost = (previousHost != nextHost)
                     if didChangeHost {
@@ -530,6 +579,18 @@ public final class BrowserStore {
                 urlString: finalURL,
                 spaceID: tabSpaceID
             )
+        }
+
+        if didChangeURL, let finalURL = updatedURL, !finalURL.isEmpty {
+            // Label the transition with a store-initiated kind when one is pending
+            // (back / forward / reload / typed); anything else arrived through the
+            // page itself (link click, script, redirect chain).
+            var transitionKind = "linkOrScript"
+            if let pending = pendingNavigationKindByTabID.removeValue(forKey: tabID),
+               Date().timeIntervalSince(pending.at) < 10 {
+                transitionKind = pending.kind
+            }
+            logBehavior("navigation", tabID: tabID, spaceID: tabSpaceID, url: finalURL, title: updatedTitle, detail: transitionKind)
         }
     }
 

@@ -67,6 +67,7 @@ struct ArchApp: App {
             MainWindowView(store: store)
                 .onAppear {
                     appDelegate.onWillTerminate = { [store] in
+                        store.logAppTerminating()
                         store.saveImmediately()
                     }
                     appDelegate.onWillResignActive = { [store] in

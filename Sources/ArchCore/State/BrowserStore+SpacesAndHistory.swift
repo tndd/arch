@@ -88,6 +88,16 @@ extension BrowserStore {
         activeSpaceID = spaceID
 
         let newActiveTabID = activeTab?.id
+        if previousSpaceID != spaceID {
+            logBehavior("spaceSwitched", spaceID: spaceID, detail: "from:\(previousSpaceID.uuidString)")
+            if let previousActiveTabID, previousActiveTabID != newActiveTabID {
+                logBehavior("tabHidden", tabID: previousActiveTabID, spaceID: previousSpaceID)
+            }
+            if let newActiveTabID, newActiveTabID != previousActiveTabID {
+                let tab = tabForLog(newActiveTabID)
+                logBehavior("tabShown", tabID: newActiveTabID, spaceID: spaceID, url: tab?.urlString, title: tab?.title)
+            }
+        }
         if let newActiveTabID {
             touchLastAccessed(tabID: newActiveTabID, at: now)
             managedTabs[newActiveTabID]?.setBackgroundPowerState(false, settings: experimentalSettings)
@@ -129,11 +139,12 @@ extension BrowserStore {
             dismissTransientPopovers()
         }
         for tab in spaces[idx].tabs {
-            unloadWebView(for: tab.id)
+            unloadWebView(for: tab.id, reason: "spaceArchived")
         }
         let name = spaces[idx].name
         spaces[idx].isArchived = true
         spaces[idx].archivedAt = Date()
+        logBehavior("spaceArchived", spaceID: spaceID, detail: name)
 
         if activeSpaceID == spaceID {
             if let fallback = activeSpaces.first {
@@ -150,6 +161,7 @@ extension BrowserStore {
               spaces[idx].isArchived else { return }
         spaces[idx].isArchived = false
         spaces[idx].archivedAt = nil
+        logBehavior("spaceRestored", spaceID: spaceID, detail: spaces[idx].name)
         if activate {
             dismissTransientPopovers()
             activeSpaceID = spaceID
@@ -194,6 +206,7 @@ extension BrowserStore {
         )
         spaces.append(space)
         activeSpaceID = space.id
+        logBehavior("spaceCreated", spaceID: space.id, detail: space.name)
         scheduleSave()
         return space
     }
@@ -223,10 +236,11 @@ extension BrowserStore {
             dismissTransientPopovers()
         }
         for tab in spaces[idx].tabs {
-            unloadWebView(for: tab.id)
+            unloadWebView(for: tab.id, reason: "spaceDeleted")
             tabTranslationStates.removeValue(forKey: tab.id)
             tabDetectedLanguages.removeValue(forKey: tab.id)
         }
+        logBehavior("spaceDeleted", spaceID: spaceID, detail: spaces[idx].name)
         spaces.remove(at: idx)
         if activeSpaceID == spaceID {
             activeSpaceID = activeSpaces.first?.id ?? spaces[0].id

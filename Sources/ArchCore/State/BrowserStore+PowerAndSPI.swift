@@ -46,12 +46,47 @@ extension BrowserStore {
     /// the grace material stays fresh without any new polling: one synchronous probe per
     /// loaded tab per tick.
     internal func sampleAudibleTabs(now: Date = Date()) {
+        var currentlyAudible: Set<UUID> = []
         for (tabID, managed) in managedTabs where managed.isPlayingAudioNow() {
             lastAudibleAtByTabID[tabID] = now
+            currentlyAudible.insert(tabID)
         }
         lastAudibleAtByTabID = lastAudibleAtByTabID.filter { (tabID, last) in
             managedTabs[tabID] != nil && now.timeIntervalSince(last) <= Self.audibleGraceInterval
         }
+        // Behavior log: record audio start/stop as transitions against the previous
+        // sample only, so a tab that keeps playing costs no repeated writes.
+        for tabID in currentlyAudible.subtracting(audibleSnapshotTabIDs) {
+            let tab = tabForLog(tabID)
+            logBehavior("audioStarted", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title)
+        }
+        for tabID in audibleSnapshotTabIDs.subtracting(currentlyAudible) where managedTabs[tabID] != nil {
+            let tab = tabForLog(tabID)
+            logBehavior("audioStopped", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title)
+        }
+        audibleSnapshotTabIDs = currentlyAudible
+        sampleSleepDisablers()
+    }
+
+    /// Samples which tabs currently hold a WebKit sleep disabler (`_hasSleepDisabler`)
+    /// and logs acquire/release transitions. Runs inside the existing 60-second
+    /// sampling, so no new polling is added. This is the evidence per-app energy data
+    /// cannot provide: which tab was keeping the Mac awake, and when.
+    internal func sampleSleepDisablers() {
+        guard experimentalSettings.masterSPIEnabled, !WebKitSPI.isSafeModeActive else { return }
+        var current: Set<UUID> = []
+        for (tabID, managed) in managedTabs where managed.spiDiagnostics().hasSleepDisabler {
+            current.insert(tabID)
+        }
+        for tabID in current.subtracting(sleepDisablerSnapshotTabIDs) {
+            let tab = tabForLog(tabID)
+            logBehavior("sleepDisablerAcquired", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title)
+        }
+        for tabID in sleepDisablerSnapshotTabIDs.subtracting(current) where managedTabs[tabID] != nil {
+            let tab = tabForLog(tabID)
+            logBehavior("sleepDisablerReleased", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title)
+        }
+        sleepDisablerSnapshotTabIDs = current
     }
 
     /// Re-backgrounds the visible tab while the app is inactive. At resign-active time an
@@ -85,6 +120,7 @@ extension BrowserStore {
         scheduleSave()
 
         if previousPauseMedia != powerSettings.pauseMediaInBackgroundTabs {
+            logBehavior("powerDecision", detail: powerSettings.pauseMediaInBackgroundTabs ? "pauseMediaEnabled" : "pauseMediaDisabled")
             sampleAudibleTabs()
             let currentID = activeTab?.id
             for (tabID, managed) in managedTabs {
@@ -110,7 +146,7 @@ extension BrowserStore {
             tabID != currentID && !isAudibleTab(tabID)
         }
         for tabID in targets {
-            unloadWebView(for: tabID)
+            unloadWebView(for: tabID, reason: "manualSleepAll")
         }
         if targets.isEmpty {
             showToast("No background tabs in memory")
@@ -148,15 +184,23 @@ extension BrowserStore {
                 // pages), so never escalate it to a full unload — that two-stage fall killed background
                 // playback that the suspend step itself had frozen by mistake.
                 if WebKitSPI.isSuspendedOrSuspending(managed.webView) {
+                    // Log a kept-awake decision once per tab (the monitor re-evaluates
+                    // every minute; `powerKeptLoggedTabIDs` suppresses the repeats).
+                    if powerKeptLoggedTabIDs.insert(tabID).inserted {
+                        logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: "idleKeptDeepSuspended")
+                    }
                     continue
                 }
                 if await isAudibleTabAsync(tabID, now: now) {
+                    if powerKeptLoggedTabIDs.insert(tabID).inserted {
+                        logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: "idleKeptAudible")
+                    }
                     continue
                 }
             }
             // Re-check active tab after async suspension point
             guard activeTab?.id != tabID, loadedTabIDs.contains(tabID) else { continue }
-            unloadWebView(for: tabID)
+            unloadWebView(for: tabID, reason: "idleSleep")
             sleptCount += 1
         }
         return sleptCount
@@ -168,12 +212,18 @@ extension BrowserStore {
         for tab in space.tabs where tab.id != preservingTabID && loadedTabIDs.contains(tab.id) {
             // Audible tabs (e.g. YouTube in a hidden Space), including tabs inside the grace
             // period after their last observed sound, are kept loaded and audible.
-            if isAudibleTab(tab.id) { continue }
-            unloadWebView(for: tab.id)
+            if isAudibleTab(tab.id) {
+                logBehavior("powerDecision", tabID: tab.id, spaceID: spaceID, detail: "spaceSwitchKeptAudible")
+                continue
+            }
+            unloadWebView(for: tab.id, reason: "spaceSwitchSleep")
         }
     }
 
     internal func touchLastAccessed(tabID: UUID, at date: Date) {
+        // Being touched means the tab is in use again, so a future idle-sleep decision
+        // that keeps it awake is a fresh decision worth logging again.
+        powerKeptLoggedTabIDs.remove(tabID)
         for sIdx in spaces.indices {
             if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
                 spaces[sIdx].tabs[tIdx].lastAccessedAt = date

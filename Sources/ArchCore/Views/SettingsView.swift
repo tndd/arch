@@ -350,6 +350,17 @@ public struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Behavior Log") {
+                Toggle("Record Behavior Log (Strong History)", isOn: Binding(
+                    get: { store.powerSettings.behaviorLogEnabled },
+                    set: { enabled in store.updatePowerSettings { $0.behaviorLogEnabled = enabled } }
+                ))
+
+                Text("Records navigations, tab and Space lifecycle, audio and power decisions, and app milestones as a local append-only log (kept 14 days), so what each tab did can be lined up against battery data by time. Stored only on this Mac, never sent anywhere.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Active Memory Footprint") {
                 HStack {
                     Text("WebViews Loaded in Memory")
