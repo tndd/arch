@@ -85,6 +85,16 @@ public struct MainWindowView: View {
         .frame(minWidth: 860, minHeight: 580)
         .animation(.easeInOut(duration: 0.18), value: store.isHistoryDrawerPresented)
         .animation(.easeInOut(duration: 0.16), value: store.isCommandBarPresented)
+        // Window lifetime drives the "no window, no page work" rule: when the last
+        // main window closes, the store stops every loaded tab; when a window comes
+        // back, the visible tab resumes. The root view exists exactly once per main
+        // window, so appear/disappear is the window count.
+        .onAppear {
+            store.handleMainWindowAppeared()
+        }
+        .onDisappear {
+            store.handleMainWindowDisappeared()
+        }
     }
 }
 

@@ -180,6 +180,16 @@ public final class BrowserStore {
     /// initiated the quit. Read by `logAppTerminating`. Runtime only.
     @ObservationIgnored
     internal var terminationDetail = "normal"
+    /// Number of main windows currently on screen, maintained by
+    /// `handleMainWindowAppeared` / `handleMainWindowDisappeared` (wired to
+    /// `MainWindowView`'s appear/disappear). Runtime only.
+    @ObservationIgnored
+    public private(set) var openMainWindowCount = 0
+    /// True after the last window closed and every loaded tab was stopped
+    /// (`stopAllTabsForWindowClose`); the next window appearance resumes the visible
+    /// tab. Runtime only.
+    @ObservationIgnored
+    public private(set) var stoppedTabsForWindowClose = false
     @ObservationIgnored
     internal var compiledContentRuleList: WKContentRuleList?
     @ObservationIgnored
@@ -360,6 +370,44 @@ public final class BrowserStore {
                 window.ignoresMouseEvents = false
             }
         }
+    }
+
+    /// A main window appeared. When the previous window state was "last window closed,
+    /// all tabs stopped", the visible tab resumes through the same path as app
+    /// activation. App activation alone cannot cover this: closing every window
+    /// leaves Arch the active app, so reopening a window fires no become-active.
+    public func handleMainWindowAppeared() {
+        openMainWindowCount += 1
+        if stoppedTabsForWindowClose {
+            stoppedTabsForWindowClose = false
+            resumeActiveTabIfNeeded()
+        }
+    }
+
+    /// A main window disappeared. Only the last one matters: the app itself stays
+    /// resident (the normal macOS arrangement), but no page work may continue with
+    /// no window to show it in, so every loaded tab is stopped.
+    public func handleMainWindowDisappeared() {
+        openMainWindowCount = max(0, openMainWindowCount - 1)
+        guard openMainWindowCount == 0, !stoppedTabsForWindowClose else { return }
+        stopAllTabsForWindowClose()
+    }
+
+    /// Stops every loaded tab because the last window closed. Unlike the
+    /// backgrounding paths there is no audible exemption: closing the window is the
+    /// user's explicit instruction, so even a playing tab (e.g. a favorite YouTube
+    /// tile left visible — favorites have no close of their own and the visible tab
+    /// is exempt from every other power path) is silenced. Tabs stay loaded and are
+    /// not reset, so a reopened window returns through `resumeActiveTabIfNeeded`
+    /// without a reload.
+    internal func stopAllTabsForWindowClose() {
+        stoppedTabsForWindowClose = true
+        for (tabID, managed) in managedTabs {
+            managed.setMediaPlaybackSuspended(true)
+            managed.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: false)
+            silentBackgroundedTabIDs.insert(tabID)
+        }
+        logBehavior("windowClosed", detail: "stopped \(managedTabs.count) tab\(managedTabs.count == 1 ? "" : "s")")
     }
 
     // MARK: - Computed Properties

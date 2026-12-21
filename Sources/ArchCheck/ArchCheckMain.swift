@@ -388,6 +388,33 @@ struct ArchCheck {
         }.value
         check("BehaviorLogger appends a decodable JSONL event with ISO + epoch timestamps", behaviorLogOK)
 
+        // 11e. Last-window-close: all loaded tabs are stopped in place (never unloaded),
+        // and the next window appearance clears the stopped state so the visible tab resumes
+        let windowCloseOK = await Task { @MainActor () -> Bool in
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arch-winclose-\(UUID().uuidString)", isDirectory: true)
+            let tempURL = tempDir.appendingPathComponent("state.json")
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+
+            let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+            let tab = store.openTab(url: URL(string: "https://example.com")!)
+            _ = store.ensureManagedTab(for: tab, in: store.activeSpace)
+            guard store.isTabLoaded(tab.id), store.openMainWindowCount == 0, !store.stoppedTabsForWindowClose else { return false }
+
+            store.handleMainWindowAppeared()
+            let countedOne = store.openMainWindowCount == 1 && !store.stoppedTabsForWindowClose
+            store.handleMainWindowDisappeared()
+            // Stopped, but the WebView must stay loaded: closing a window is not an unload.
+            let stoppedInPlace = store.openMainWindowCount == 0 && store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
+            // A duplicate disappearance (view teardown noise) must not re-stop or corrupt the count.
+            store.handleMainWindowDisappeared()
+            let idempotent = store.openMainWindowCount == 0 && store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
+            store.handleMainWindowAppeared()
+            let resumed = store.openMainWindowCount == 1 && !store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
+            return countedOne && stoppedInPlace && idempotent && resumed
+        }.value
+        check("Closing the last window stops all tabs in place and the next window appearance resumes", windowCloseOK)
+
         // 12. Phase A rendering pipeline checks: opaque WebView/host layer, hardware cornerCurve, Equatable container, folder icon cache
         let pipelineOK = await MainActor.run { () -> Bool in
             let host = OpaqueWebHostNSView(cornerRadius: 8)
