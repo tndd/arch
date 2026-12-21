@@ -997,6 +997,47 @@ struct ArchCheck {
         }
         check("Pinned & Favorite tabs reset to home URL on Cmd+W and app restart, launching on empty canvas with Cmd+T CommandBar", pinnedLifecycleOK)
 
+        // 24. Display hold: selecting a tab whose WebView has not settled its first load yet
+        // keeps the previously displayed tab on screen (no blank chrome-colored flash), and
+        // the display switches once the new tab's first load settles.
+        let displayHoldOK = await Task { @MainActor () -> Bool in
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arch-display-hold-\(UUID().uuidString)", isDirectory: true)
+            let stateURL = tempDir.appendingPathComponent("state.json")
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+
+            let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+
+            // First tab: load local content and wait until the store marks it content-ready.
+            let tabA = store.openTab(url: URL(string: "https://example.com")!)
+            let managedA = store.ensureManagedTab(for: tabA, in: store.activeSpace)
+            managedA.webView.loadHTMLString("<html><body>First</body></html>", baseURL: URL(string: "https://example.com"))
+            let deadlineA = Date().addingTimeInterval(2.0)
+            while !store.contentReadyTabIDs.contains(tabA.id) && Date() < deadlineA {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            store.ensureActiveTabLoaded()
+            let firstDisplayed = store.contentReadyTabIDs.contains(tabA.id)
+                && store.displayedManagedTab?.tabID == tabA.id
+
+            // Second tab becomes active but has not loaded yet: the first tab stays on screen.
+            let tabB = store.openTab(url: URL(string: "https://example.org")!)
+            let heldWhileLoading = store.activeTab?.id == tabB.id
+                && store.displayedManagedTab?.tabID == tabA.id
+
+            // Once the second tab's first load settles, the display switches to it.
+            let managedB = store.ensureManagedTab(for: tabB, in: store.activeSpace)
+            managedB.webView.loadHTMLString("<html><body>Second</body></html>", baseURL: URL(string: "https://example.org"))
+            let deadlineB = Date().addingTimeInterval(2.0)
+            while !store.contentReadyTabIDs.contains(tabB.id) && Date() < deadlineB {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            let switchedAfterLoad = store.displayedManagedTab?.tabID == tabB.id
+
+            return firstDisplayed && heldWhileLoading && switchedAfterLoad
+        }.value
+        check("Display hold keeps the previous tab on screen until a newly selected tab's WebView settles its first load", displayHoldOK)
+
         if CommandLine.arguments.contains("--live-youtube") {
             print("\nRunning live YouTube E2E layout & hollow-card audit...")
             let liveOK = await runLiveYouTubeAudit()

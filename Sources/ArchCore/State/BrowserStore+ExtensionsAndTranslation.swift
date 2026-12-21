@@ -220,6 +220,7 @@ extension BrowserStore {
     }
 
     internal func handleTabDidFinishLoad(tabID: UUID, url: URL?) {
+        markTabContentReady(tabID)
         if tabsAwaitingFaviconAfterHostChange.contains(tabID) {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(750))

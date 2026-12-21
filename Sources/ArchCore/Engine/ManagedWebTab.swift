@@ -44,6 +44,7 @@ public final class ManagedWebTab: NSObject {
     public var onMetadataChanged: ((UUID, String?, String?) -> Void)?
     public var onOpenNewTab: ((URL, UUID) -> Void)?
     public var onDidFinishLoad: ((UUID, URL?) -> Void)?
+    public var onDidFailLoad: ((UUID) -> Void)?
     public var onFaviconChanged: ((UUID, String) -> Void)?
     public var onWebAuthnCreate: ((WebAuthnCreateRequest) -> Void)?
     public var onWebAuthnGet: ((WebAuthnGetRequest) -> Void)?
@@ -587,6 +588,19 @@ extension ManagedWebTab: WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         onDidFinishLoad?(tabID, webView.url)
+    }
+
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // A superseded navigation reports NSURLErrorCancelled while the replacement
+        // load is still in flight; that is not a settled page, so don't end the
+        // display hold for it.
+        if (error as NSError).domain == NSURLErrorDomain, (error as NSError).code == NSURLErrorCancelled { return }
+        onDidFailLoad?(tabID)
+    }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).domain == NSURLErrorDomain, (error as NSError).code == NSURLErrorCancelled { return }
+        onDidFailLoad?(tabID)
     }
 
     public func webView(
