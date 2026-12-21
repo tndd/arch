@@ -1,0 +1,249 @@
+import AppKit
+import Foundation
+import Testing
+import ArchCore
+
+// 旧 ArchCheck §11g / §18 / §19(後半) / §20 からの移行。
+// 対応表:
+//   "ManagedWebTab answers runOpenPanel so file inputs open a Finder panel"                 -> answersRunOpenPanel()
+//   "ManagedWebTab hides window.webkit & __arch* globals from .page world with native Safari UA" -> hidesGlobalsFromPageWorld()
+//   "ManagedWebTab.reload() safely resumes a suspended WKWebView instead of crashing"           -> reloadResumesSuspendedWebView()
+//   "ManagedWebTab detects login/password inputs dynamically for contextual URL bar Key icon"   -> detectsLoginInputs()
+//   "ObjC exception firewall traps NSInternalInconsistencyException without unwinding Swift frames" -> objcExceptionFirewall()
+//   "Deep Page Suspend (_suspendPage:) handles DarkMode, Media, Zoom, JS, and rapid tab switches with zero exceptions" -> deepPageSuspendTorture()
+//   "loadedActiveManagedTab avoids View.body state mutations and tab switches dismiss transient popovers"              -> pureLoadedActiveManagedTab()
+@Suite("ManagedWebTab", .serialized)
+struct ManagedWebTabTests {
+
+    @MainActor
+    @Test("ManagedWebTab hides window.webkit & __arch* globals from .page world with native Safari UA")
+    func hidesGlobalsFromPageWorld() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-stealth-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Stealth Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        var didFinish = false
+        managed.onDidFinishLoad = { _, _ in didFinish = true }
+        managed.webView.loadHTMLString("<html><body><input type='email'><input type='password'></body></html>", baseURL: URL(string: "https://accounts.google.com"))
+        let deadline = Date().addingTimeInterval(2.0)
+        while !didFinish && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        let pageProbe = try? await managed.evaluateJSInPageWorld(
+            "JSON.stringify({ webkit: typeof window.webkit, archGlobals: Object.keys(window).filter(k => k.startsWith('__arch')).length, customUA: navigator.userAgent })"
+        )
+        let stealth = (pageProbe?.contains("\"webkit\":\"undefined\"") == true)
+            && (pageProbe?.contains("\"archGlobals\":0") == true)
+            && (pageProbe?.contains("Safari/605.1.15") == true)
+            && (managed.webView.customUserAgent ?? "").isEmpty
+        if !stealth {
+            print("    [DEBUG] pageProbe = \(pageProbe ?? "nil")")
+        }
+        #expect(stealth)
+    }
+
+    @MainActor
+    @Test("ManagedWebTab.reload() safely resumes a suspended WKWebView instead of crashing")
+    func reloadResumesSuspendedWebView() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-stealth-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Stealth Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        var didFinish = false
+        managed.onDidFinishLoad = { _, _ in didFinish = true }
+        managed.webView.loadHTMLString("<html><body><input type='email'><input type='password'></body></html>", baseURL: URL(string: "https://accounts.google.com"))
+        let deadline = Date().addingTimeInterval(2.0)
+        while !didFinish && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        // Suspend page and ensure ManagedWebTab.reload() resumes cleanly instead of throwing NSInternalInconsistencyException
+        let didSuspend = await WebKitSPI.suspendPage(managed.webView)
+        managed.reload()
+        try? await Task.sleep(for: .milliseconds(250))
+        let resumed = !WebKitSPI.isPageSuspended(managed.webView)
+        #expect(didSuspend && resumed)
+    }
+
+    @MainActor
+    @Test("ManagedWebTab detects login/password inputs dynamically for contextual URL bar Key icon")
+    func detectsLoginInputs() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-login-detect-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Login Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        managed.webView.loadHTMLString(
+            "<html><body><form><input type='email' autocomplete='username' style='width:200px;height:30px'><input type='password' style='width:200px;height:30px'></form></body></html>",
+            baseURL: URL(string: "https://example.com/login")
+        )
+        let deadline = Date().addingTimeInterval(2.5)
+        while !managed.runtime.hasLoginInput && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let detectedLogin = managed.runtime.hasLoginInput
+
+        // Navigate to a non-login page and verify hasLoginInput resets to false
+        managed.webView.loadHTMLString(
+            "<html><body><h1>Article</h1><p>Just reading news.</p></body></html>",
+            baseURL: URL(string: "https://example.com/article")
+        )
+        let deadline2 = Date().addingTimeInterval(1.5)
+        while managed.runtime.hasLoginInput && Date() < deadline2 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let clearedOnArticle = !managed.runtime.hasLoginInput
+
+        #expect(detectedLogin && clearedOnArticle)
+    }
+
+    @MainActor
+    @Test("ObjC exception firewall traps NSInternalInconsistencyException without unwinding Swift frames")
+    func objcExceptionFirewall() {
+        let caughtExceptionCleanly = !WebKitSPI.performSafely("testException") {
+            NSException(name: .internalInconsistencyException, reason: "Simulated WKWebView suspended exception", userInfo: nil).raise()
+        }
+        #expect(caughtExceptionCleanly)
+    }
+
+    @MainActor
+    @Test("Deep Page Suspend (_suspendPage:) handles DarkMode, Media, Zoom, JS, and rapid tab switches with zero exceptions")
+    func deepPageSuspendTorture() async {
+        let (_, tortureOK) = await Self.runSection20Scenario()
+        #expect(tortureOK)
+    }
+
+    @MainActor
+    @Test("loadedActiveManagedTab avoids View.body state mutations and tab switches dismiss transient popovers")
+    func pureLoadedActiveManagedTab() async {
+        let (pureOK, _) = await Self.runSection20Scenario()
+        #expect(pureOK)
+    }
+
+    // 旧 §20 のシナリオ本体（torture 検査と pure-body 検査は同一シナリオの2側面のため、
+    // 移行後も元の操作列をそのまま1つのヘルパーで実行し、両結果を返す）。
+    @MainActor
+    private static func runSection20Scenario() async -> (pureBodyAndPopoverDismiss: Bool, deepSuspendTorture: Bool) {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-deep-suspend-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.updateExperimentalSettings {
+            $0.masterSPIEnabled = true
+            $0.enableDeepPageSuspend = true
+            $0.enableBackgroundAnimationFreeze = true
+        }
+        store.updatePowerSettings {
+            $0.pauseMediaInBackgroundTabs = true
+        }
+
+        // Pure `loadedActiveManagedTab` must NOT instantiate WKWebView or mutate `loadedTabIDs` during View.body reads
+        let tabA = store.openTab(url: URL(string: "https://a.example")!, activate: true)
+        let pureBeforeLoad = (store.loadedActiveManagedTab == nil) && !store.isTabLoaded(tabA.id)
+        store.ensureActiveTabLoaded()
+        let loadedAfterHook = (store.loadedActiveManagedTab != nil) && store.isTabLoaded(tabA.id)
+
+        guard let managedA = store.loadedActiveManagedTab else {
+            return (false, false)
+        }
+        let tabB = store.openTab(url: URL(string: "https://b.example")!, activate: false)
+        let managedB = store.ensureManagedTab(for: tabB, in: store.activeSpace)
+
+        var finishA = false
+        var finishB = false
+        managedA.onDidFinishLoad = { _, _ in finishA = true }
+        managedB.onDidFinishLoad = { _, _ in finishB = true }
+        managedA.webView.loadHTMLString("<html><head><title>TabA</title></head><body>Hello A</body></html>", baseURL: URL(string: "https://a.example"))
+        managedB.webView.loadHTMLString("<html><head><title>TabB</title></head><body>Hello B</body></html>", baseURL: URL(string: "https://b.example"))
+        let loadDeadline = Date().addingTimeInterval(2.5)
+        while (!finishA || !finishB) && Date() < loadDeadline {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+
+        // Open transient popovers and verify switching tabs automatically closes them (preventing orphaned NSPopovers)
+        store.isTranslationPopoverPresented = true
+        store.isSiteControlPresented = true
+        store.selectTab(tabB.id)
+        let popoversDismissed = !store.isTranslationPopoverPresented && !store.isSiteControlPresented
+
+        // Wait for Tab A's _suspendPage: transition to complete
+        let suspendDeadline = Date().addingTimeInterval(2.0)
+        while !WebKitSPI.isPageSuspended(managedA.webView) && Date() < suspendDeadline {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        let tabASuspended = WebKitSPI.isPageSuspended(managedA.webView)
+
+        // Exercise every operation that previously threw NSInternalInconsistencyException ("The WKWebView is suspended")
+        store.updateDarkModeGlobal { $0.activation = .on }
+        store.updateAppearance {
+            $0.useOverlayScrollbars = false
+            $0.defaultPageZoom = 1.15
+        }
+        managedA.stopLoading()
+        let mediaWhileSuspended = await managedA.isMediaPlaying()
+        let passiveJSWhileSuspended = try? await managedA.evaluateJSInClientWorld("document.title", wakeIfSuspended: false)
+        let stayedSuspendedInBackground = WebKitSPI.isPageSuspended(managedA.webView)
+            && !mediaWhileSuspended
+            && (passiveJSWhileSuspended == nil)
+
+        // Rapid tab bounce (A -> B -> A) + app activation while _suspendPage: / _resumePage: transitions are in flight
+        store.selectTab(tabA.id)
+        store.selectTab(tabB.id)
+        store.selectTab(tabA.id)
+        store.handleAppDidBecomeActive()
+
+        let resumeDeadline = Date().addingTimeInterval(2.0)
+        while WebKitSPI.isPageSuspended(managedA.webView) && Date() < resumeDeadline {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        // Allow queued deferred actions (darkMode, pageZoom, mediaPlaybackSuspended) to flush
+        try? await Task.sleep(for: .milliseconds(80))
+
+        let resumedCleanly = !WebKitSPI.isPageSuspended(managedA.webView)
+        let deferredZoomApplied = abs(managedA.webView.pageZoom - 1.15) < 0.001
+        let darkStylePresent = (try? await managedA.evaluateJSInClientWorld(
+            "String(document.getElementById('\(DarkModeEngine.styleElementID)') !== null)"
+        )) == "true"
+
+        return (
+            pureBeforeLoad && loadedAfterHook && popoversDismissed,
+            tabASuspended && stayedSuspendedInBackground && resumedCleanly && deferredZoomApplied && darkStylePresent
+        )
+    }
+
+    // ManagedWebTab's WKUIDelegate must answer the open-panel request;
+    // without it, <input type=file> clicks never reach a Finder panel
+    @MainActor
+    @Test("ManagedWebTab answers runOpenPanel so file inputs open a Finder panel")
+    func answersRunOpenPanel() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-openpanel-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        let tab = store.openTab(url: URL(string: "https://example.com")!)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        let selector = NSSelectorFromString("webView:runOpenPanelWith:initiatedByFrame:completionHandler:")
+        #expect(managed.webView.uiDelegate === managed
+            && managed.responds(to: selector))
+    }
+}

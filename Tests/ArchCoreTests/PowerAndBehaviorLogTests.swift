@@ -1,0 +1,165 @@
+import Foundation
+import Testing
+import ArchCore
+
+// 旧 ArchCheck §11 / §11d / §11e / §11f からの移行。
+// 対応表:
+//   "PowerSettings persists and auto-sleeps idle background tabs without affecting active tab" -> powerSettingsAutoSleep()
+//   "BehaviorLogger appends a decodable JSONL event with ISO + epoch timestamps"                -> behaviorLoggerAppendsJSONL()
+//   "Closing the last window stops all tabs in place and the next window appearance resumes"    -> windowCloseStopsTabsInPlace()
+//   "BehaviorLogReader lists days and parses events newest-first, skipping corrupt lines"       -> behaviorLogReaderParses()
+@Suite("PowerAndBehaviorLog", .serialized)
+struct PowerAndBehaviorLogTests {
+
+    @MainActor
+    @Test("PowerSettings persists and auto-sleeps idle background tabs without affecting active tab")
+    func powerSettingsAutoSleep() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-power-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        store.updatePowerSettings {
+            $0.autoSleepIdleTabs = true
+            $0.idleSleepMinutes = 10
+            $0.pauseMediaInBackgroundTabs = true
+            $0.sleepHiddenSpacesOnSwitch = true
+        }
+
+        let tab1 = store.openTab(url: URL(string: "https://example.com")!)
+        _ = store.ensureManagedTab(for: tab1, in: store.activeSpace)
+        let tab2 = store.openTab(url: URL(string: "https://swift.org")!)
+        _ = store.ensureManagedTab(for: tab2, in: store.activeSpace)
+        store.selectTab(tab2.id)
+
+        // Backdate tab1 so it exceeds the 10-minute idle threshold while tab2 stays active
+        let sIdx = store.activeSpaceIndex
+        if let t1Idx = store.spaces[sIdx].tabs.firstIndex(where: { $0.id == tab1.id }) {
+            store.spaces[sIdx].tabs[t1Idx].lastAccessedAt = Date().addingTimeInterval(-15 * 60)
+        }
+
+        let slept = await store.sleepIdleBackgroundTabs(now: Date(), respectPlayingMedia: false)
+        let tab1Slept = !store.isTabLoaded(tab1.id)
+        let tab2Kept = store.isTabLoaded(tab2.id)
+
+        store.saveImmediately()
+        let reloaded = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        #expect(slept == 1
+            && tab1Slept
+            && tab2Kept
+            && reloaded.powerSettings.idleSleepMinutes == 10
+            && reloaded.powerSettings.pauseMediaInBackgroundTabs == true
+            && reloaded.powerSettings.sleepHiddenSpacesOnSwitch == true)
+    }
+
+    @MainActor
+    @Test("BehaviorLogger appends a decodable JSONL event with ISO + epoch timestamps")
+    func behaviorLoggerAppendsJSONL() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-behaviorlog-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let logger = BehaviorLogger(directory: tempDir)
+        let tabID = UUID()
+        logger.log(kind: "navigation", tabID: tabID, url: "https://example.com", title: "Example", detail: "typed")
+        logger.close()
+        guard let files = try? FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil),
+              files.count == 1,
+              files[0].lastPathComponent.hasPrefix("behavior-"),
+              files[0].pathExtension == "jsonl",
+              let text = try? String(contentsOf: files[0], encoding: .utf8) else {
+            Issue.record("BehaviorLogger did not produce exactly one behavior-*.jsonl file")
+            return
+        }
+        let lines = text.split(separator: "\n")
+        guard lines.count == 1,
+              let event = try? JSONDecoder().decode(BehaviorLogEvent.self, from: Data(lines[0].utf8)) else {
+            Issue.record("BehaviorLogger output was not a single decodable JSONL line")
+            return
+        }
+        #expect(event.kind == "navigation"
+            && event.tab == tabID.uuidString
+            && event.url == "https://example.com"
+            && event.epoch > 0
+            && !event.ts.isEmpty)
+    }
+
+    @MainActor
+    @Test("Closing the last window stops all tabs in place and the next window appearance resumes")
+    func windowCloseStopsTabsInPlace() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-winclose-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        let tab = store.openTab(url: URL(string: "https://example.com")!)
+        _ = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        guard store.isTabLoaded(tab.id), store.openMainWindowCount == 0, !store.stoppedTabsForWindowClose else {
+            Issue.record("Precondition failed: tab not loaded or window-close state not initial")
+            return
+        }
+
+        store.handleMainWindowAppeared()
+        let countedOne = store.openMainWindowCount == 1 && !store.stoppedTabsForWindowClose
+        store.handleMainWindowDisappeared()
+        // Stopped, but the WebView must stay loaded: closing a window is not an unload.
+        let stoppedInPlace = store.openMainWindowCount == 0 && store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
+        // A duplicate disappearance (view teardown noise) must not re-stop or corrupt the count.
+        store.handleMainWindowDisappeared()
+        let idempotent = store.openMainWindowCount == 0 && store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
+        // App activation alone (e.g. Cmd+Tab back to Arch) opens no window, so it
+        // must not lift the window-close stop; only a window appearance may resume.
+        store.handleAppDidBecomeActive()
+        let activationDidNotResume = store.openMainWindowCount == 0 && store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
+        store.handleMainWindowAppeared()
+        let resumed = store.openMainWindowCount == 1 && !store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
+        #expect(countedOne && stoppedInPlace && idempotent && activationDidNotResume && resumed)
+    }
+
+    @Test("BehaviorLogReader lists days and parses events newest-first, skipping corrupt lines")
+    func behaviorLogReaderParses() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-behaviorlog-reader-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        do {
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        } catch {
+            Issue.record("Failed to create temp directory: \(error)")
+            return
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let older = BehaviorLogEvent(ts: "2026-12-20T10:00:00.000+09:00", epoch: 1_766_286_000, kind: "tabOpened", title: "Older")
+        let newer = BehaviorLogEvent(ts: "2026-12-20T11:00:00.000+09:00", epoch: 1_766_289_600, kind: "navigation", url: "https://example.com", detail: "typed")
+        guard let olderData = try? encoder.encode(older),
+              let newerData = try? encoder.encode(newer) else {
+            Issue.record("Failed to encode fixture BehaviorLogEvents")
+            return
+        }
+        // File order is oldest-first on disk, with a corrupt line and a blank
+        // line mixed in; the reader must return both events newest-first.
+        let text = String(decoding: olderData, as: UTF8.self)
+            + "\n{this is not json}\n\n"
+            + String(decoding: newerData, as: UTF8.self) + "\n"
+        let fileURL = BehaviorLogReader.fileURL(in: tempDir, dayStamp: "2026-12-20")
+        guard (try? text.write(to: fileURL, atomically: true, encoding: .utf8)) != nil else {
+            Issue.record("Failed to write fixture log file")
+            return
+        }
+        // An unrelated file in the same folder must not be listed as a log day.
+        guard (try? "x".write(to: tempDir.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)) != nil else {
+            Issue.record("Failed to write unrelated fixture file")
+            return
+        }
+
+        let stamps = BehaviorLogReader.availableDayStamps(in: tempDir)
+        let events = BehaviorLogReader.events(in: tempDir, dayStamp: "2026-12-20")
+        let missingDay = BehaviorLogReader.events(in: tempDir, dayStamp: "1999-01-01")
+        #expect(stamps == ["2026-12-20"]
+            && events.count == 2
+            && events[0].kind == "navigation"
+            && events[1].kind == "tabOpened"
+            && missingDay.isEmpty)
+    }
+}

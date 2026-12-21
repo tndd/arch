@@ -1,0 +1,592 @@
+{
+ "sources": [
+  {
+   "source": "easylist",
+   "stats": {
+    "total_filters": 83805,
+    "network_block": 54554,
+    "dropped:unsupported option $subdocument": 148,
+    "dropped:unsupported option $~stylesheet": 7,
+    "dropped:unsupported option $~script": 10,
+    "dropped:unsupported option $~object": 5,
+    "dropped:unsupported option $~xmlhttprequest": 72,
+    "dropped:unsupported option $~image": 5,
+    "dropped:unsupported option $ping": 1,
+    "dropped:unconvertible pattern": 12,
+    "dropped:unsupported option $~subdocument": 2,
+    "dropped:unsupported option $~media": 3,
+    "dropped:unsupported option $document": 565,
+    "dropped:unsupported option $popup": 2753,
+    "dropped:unsupported option $other": 2,
+    "cosmetic_global": 13631,
+    "cosmetic_exceptions": 339,
+    "dropped:unsupported option $object": 3,
+    "dropped:regex filter": 19,
+    "dropped:unsupported option $/$script": 2,
+    "dropped:unsupported option $rewrite=abp-resource:blank-mp4": 7,
+    "dropped:unsupported option $rewrite=abp-resource:blank-js": 1,
+    "network_exceptions": 515,
+    "dropped:unsupported option $generichide": 166,
+    "dropped:unsupported option $csp=default-src 'self' *.ahcdn.com fonts.gstatic.com fonts.googleapis.com https://thegay.com https://tn.thegay.com 'unsafe-inline' 'unsafe-eval' data: blob:": 1,
+    "cosmetic_domain": 10436,
+    "dropped:cosmetic domain not expressible in WebKit": 316,
+    "dropped:cosmetic with exception domains only": 248,
+    "dropped:cosmetic #?# (style/scriptlet/extended)": 294,
+    "dropped:procedural cosmetic selector": 3,
+    "dropped:unsupported option $csp": 1,
+    "cosmetic_exceptions_applied": 1
+   },
+   "dropped": {
+    "cosmetic #?# (style/scriptlet/extended)": {
+     "count": 294,
+     "examples": [
+      "discord.com#?#.wrapper__0d616:has-text(Get Reward)",
+      "gamedev.net#?#.dark\\:border-gray-700:has-text(Advertisement)",
+      "theblock.co#?#.bg-repeat-y:has-text(SPONSORED)",
+      "deliveroo.*#?#a[role=\"button\"]:has(p:has-text(Sponsored))",
+      "deliveroo.*#?#div[class^=\"HomeFeedScrollTracker-\"]:has(span[class^=\"HomeFeedUILines-\"]:has-text(Sponsored))"
+     ]
+    },
+    "cosmetic domain not expressible in WebKit": {
+     "count": 316,
+     "examples": [
+      "softonic-ar.com,softonic-id.com,softonic-th.com,softonic.*###pdp-bundle.sponsored",
+      "11alive.com,12news.com,12newsnow.com,13newsnow.com,13wmaz.com,5newsonline.com,9news.com,abc10.com,abovethelaw.com,adelaidenow.com.au,adtmag.com,aero-news.net,airportia.com,aiscoop.com,al.com,americanprofile.com,ans.org,appleinsider.com,arazu.io,architecturaldigest.com,arstechnica.com,as.com,asianwiki.com,askmen.com,associationsnow.com,attheraces.com,autoevolution.com,autoguide.com,automation.com,autotrader.com.au,bab.la,barchart.com,bdnews24.com,beinsports.com,biometricupdate.com,boats.com,bobvila.com,booksourcemagazine.com,bostonglobe.com,bradleybraves.com,briskoda.net,btimesonline.com,businessdailyafrica.com,businessinsider.com,businesstech.co.za,businessworld.in,c21media.net,carcomplaints.com,cbc.ca,cbs19.tv,celebdigs.com,celebified.com,ch-aviation.com,chargedevs.com,chemistryworld.com,cknxnewstoday.ca,cleveland.com,cnn.com,colourlovers.com,computerhope.com,couriermail.com.au,cracked.com,createtv.com,crn.com,crossmap.com,crosswalk.com,cyberscoop.com,dailycaller.com,dailylobo.com,dailyparent.com,dailytarheel.com,dcist.com,dealnews.com,defenseone.com,defensescoop.com,discordbotlist.com,downdetector.co.nz,downdetector.co.uk,downdetector.co.za,downdetector.com,downdetector.in,downdetector.sg,dpreview.com,driving.ca,dynamicwallpaper.club,earlygame.com,edmontonjournal.com,edscoop.com,elpais.com,emoji.gg,eurosport.com,excellence-mag.com,familydoctor.org,fanpop.com,fedscoop.com,femalefirst.co.uk,filehippo.com,filerox.com,finance.yahoo.com,firstcoastnews.com,flightglobal.com,flowermanga.net,forward.com,fox6now.com,foxbusiness.com,foxnews.com,funeraltimes.com,gamepressure.com,gamesadshopper.com,gayvegas.com,geelongadvertiser.com.au,ggbases.com,gmanetwork.com,go.com,godtube.com,golfweather.com,greasyfork.org,gtplanet.net,heraldnet.com,heraldsun.com.au,hodinkee.com,homebeautiful.com.au,hoodline.com,huckmag.com,indiatvnews.com,infobyip.com,inhabitat.com,interfax.com.ua,joc.com,jscompress.com,kagstv.com,kanogoma.com,kare11.com,kcentv.com,kens5.com,kgw.com,khou.com,kiiitv.com,king5.com,kpopstarz.com,krem.com,ksdk.com,ktvb.com,kvue.com,lagom.nl,leaderpost.com,leaf.tv,lehighvalleylive.com,letsgodigital.org,lifezette.com,liga.net,lonestarlive.com,looktothestars.org,m.famousfix.com,mangarockteam.com,marieclaire.com.au,marketwatch.com,masslive.com,maxpreps.com,mcpmag.com,mlb.com,mlive.com,modernretail.co,monkeytype.com,motherjones.com,mprnews.org,mybroadband.co.za,myfox8.com,myfoxzone.com,mygaming.co.za,myrecipes.com,namibtimes.net,nejm.org,neowin.net,newbeauty.com,news.com.au,news.sky.com,newscentermaine.com,newsday.com,newstatesman.com,newsweek.com,newyorkupstate.com,nj.com,nowtolove.co.nz,nowtolove.com.au,nst.com.my,nymag.com,nytimes.com,nzherald.co.nz,oregonlive.com,patch.com,patheos.com,pcgamebenchmark.com,pcgamesn.com,pennlive.com,petfinder.com,pharmaceutical-journal.com,picmix.com,pitchfork.com,planelogger.com,playsnake.org,playtictactoe.org,pokertube.com,politico.com,politico.eu,powernationtv.com,pressgazette.co.uk,proremodeler.com,quackit.com,ranker.com,ratemds.com,ratemyprofessors.com,redmondmag.com,refinery29.com,revolver.news,roadsideamerica.com,salisburypost.com,scholarlykitchen.sspnet.org,scworld.com,seattletimes.com,segmentnext.com,silive.com,simpledesktops.com,slippedisc.com,sltrib.com,smartcompany.com.au,softpedia.com,soranews24.com,spryliving.com,statenews.com,statescoop.com,statscrop.com,straight.com,streetinsider.com,stv.tv,syracuse.com,the-decoder.com,thecut.com,thedigitalfix.com,thedp.com,theeastafrican.co.ke,thefader.com,thefirearmblog.com,thegrocer.co.uk,them.us,themercury.com.au,theringreport.com,thestarphoenix.com,thv11.com,time.com,timeshighereducation.com,tntsports.co.uk,today.com,toonado.com,townhall.com,tracker.gg,tribalfootball.com,triblive.com,tripadvisor.*,tweaktown.com,ultimatespecs.com,ultiworld.com,untappedcities.com,uptodown.com,usmagazine.com,usnews.com,vancouversun.com,vogue.in,vulture.com,wamu.org,washingtonexaminer.com,washingtontimes.com,watzatsong.com,wbir.com,wcnc.com,wdhafm.com,weatheronline.co.uk,webestools.com,webmd.com,weeklytimesnow.com.au,wfaa.com,wfmynews2.com,wgntv.com,wgrz.com,whas11.com,who.com.au,windsorstar.com,winnipegfreepress.com,wkyc.com,wltx.com,wnep.com,worthplaying.com,wqad.com,wral.com,wrif.com,wtsp.com,wusa9.com,wwltv.com,wyff4.com,wzzm13.com,x17online.com,xatakaon.com,yorkpress.co.uk##.ad",
+      "softonic-ar.com,softonic-id.com,softonic-th.com,softonic.*##.is-mobile-hide.j458eK",
+      "softonic-ar.com,softonic-id.com,softonic-th.com,softonic.*##.is-premium-hide",
+      "read.amazon.*##.kw-ads-ftue-container"
+     ]
+    },
+    "cosmetic with exception domains only": {
+     "count": 248,
+     "examples": [
+      "read.amazon.*##.kw-ads-ftue-container",
+      "radiome.*##.min-h-\\[250px\\].mx-auto.w-full.hidden.my-1.lg\\:flex.center-children",
+      "crazygames.*##[class*=\"MpuContainer_\"]",
+      "crazygames.*##[class*=\"_leaderboardContainer_\"]",
+      "opentable.*##div[data-promoted=\"true\"]"
+     ]
+    },
+    "procedural cosmetic selector": {
+     "count": 3,
+     "examples": [
+      "filecrypt.*##.butt1ns :is(button, a):has(> svg):not(form *), :has(> [name=\"hidden_cnl_id\"]) :is(button, a):has(> svg):not(form *), [onclick*=\"/Link/\"], :has(> svg:is(.hghdsp, .hghspd, .hghsdp))",
+      "timesofindia.indiatimes.com##.wrapperclearfix > div[class] > div[class]:not([id]) > div[data-translate-id=\"cw\"]:has(> div:is(div[id^=\"div-gpt-ad\"], .taboolaBtmVsAd))",
+      "booking.com##div[data-testid=\"property-card\"]:has(a[data-testid=\"title-link\"]:is([href*=\"nad_cpc=\"],[href*=\"nad_track=\"],[href*=\"nad_placement=\"],[href*=\"n%61d_id=\"]))"
+     ]
+    },
+    "regex filter": {
+     "count": 19,
+     "examples": [
+      "/(https?:\\/\\/)\\w{30,}\\.me\\/\\w{30,}\\./$script,third-party",
+      "/(https?:\\/\\/)104\\.154\\..{100,}/",
+      "/(https?:\\/\\/)104\\.197\\..{100,}/",
+      "/(https?:\\/\\/)104\\.198\\..{100,}/",
+      "/(https?:\\/\\/)130\\.211\\..{100,}/"
+     ]
+    },
+    "unconvertible pattern": {
+     "count": 12,
+     "examples": [
+      "/addyn|*;adtech;",
+      "/addyn|*|adtech;",
+      "/adiframe|*|adtech;",
+      "/^https?:\\/\\/[a-z]{10,}\\.(cfd|click|cyou|online|pro|qpon|rest|shop|site|space|store|top|website|xyz)\\/\\d{6,}\\/\\d{6,}\\/[a-z]$/$media,third-party",
+      "$third-party,xmlhttprequest,domain=mega4upload.net"
+     ]
+    },
+    "unsupported option $/$script": {
+     "count": 2,
+     "examples": [
+      "/^https?:\\/\\/s3\\.*\\.amazonaws\\.com\\/[a-f0-9]{45,}\\/[a-f,0-9]{8,10}$/$script,third-party,xmlhttprequest,domain=~amazon.com",
+      "/^https?:\\/\\/www\\.[0-9a-z]{8,}\\.com\\/[0-9a-z]{1,4}\\.js$/$script,third-party,domain=dood.la|dood.pm|dood.sh|dood.so|dood.to|dood.watch|dood.ws"
+     ]
+    },
+    "unsupported option $csp": {
+     "count": 1,
+     "examples": [
+      "@@||google.com/recaptcha/$csp,subdocument"
+     ]
+    },
+    "unsupported option $csp=default-src 'self' *.ahcdn.com fonts.gstatic.com fonts.googleapis.com https://thegay.com https://tn.thegay.com 'unsafe-inline' 'unsafe-eval' data: blob:": {
+     "count": 1,
+     "examples": [
+      "||thegay.com^$csp=default-src 'self' *.ahcdn.com fonts.gstatic.com fonts.googleapis.com https://thegay.com https://tn.thegay.com 'unsafe-inline' 'unsafe-eval' data: blob:"
+     ]
+    },
+    "unsupported option $document": {
+     "count": 565,
+     "examples": [
+      ".com/smartpop/$document",
+      "/?usid=*&utid=$document",
+      "/_meetups/r.php?click_id=$document",
+      "/page/bouncy.php?$document",
+      "/r.php?u=https$document"
+     ]
+    },
+    "unsupported option $generichide": {
+     "count": 166,
+     "examples": [
+      "@@||jetzt.de^$generichide",
+      "@@://10.0.0.$generichide",
+      "@@://10.1.1.$generichide",
+      "@@://127.0.0.1$generichide",
+      "@@://192.168.$generichide"
+     ]
+    },
+    "unsupported option $object": {
+     "count": 3,
+     "examples": [
+      "||media.net^$object,script,third-party,xmlhttprequest",
+      "@@||adm.fwmrm.net^*/TremorAdRenderer.$object,domain=go.com",
+      "@@||adm.fwmrm.net^*/videoadrenderer.$object,domain=cnbc.com|go.com|nbc.com|nbcnews.com"
+     ]
+    },
+    "unsupported option $other": {
+     "count": 2,
+     "examples": [
+      "://r.*/s1/$other,subdocument,third-party",
+      "://t.*/s1/$other,subdocument,third-party"
+     ]
+    },
+    "unsupported option $ping": {
+     "count": 1,
+     "examples": [
+      "/ad_counter.aspx$ping"
+     ]
+    },
+    "unsupported option $popup": {
+     "count": 2753,
+     "examples": [
+      "/earn.php?z=$popup,subdocument",
+      "&adb=y&adb=y^$popup",
+      "&cbiframe=$popup",
+      "&fp_sid=pop$popup,third-party",
+      "&popunder=$popup"
+     ]
+    },
+    "unsupported option $rewrite=abp-resource:blank-js": {
+     "count": 1,
+     "examples": [
+      "||9292.nl/assets/adServer.$rewrite=abp-resource:blank-js,domain=9292.nl"
+     ]
+    },
+    "unsupported option $rewrite=abp-resource:blank-mp4": {
+     "count": 7,
+     "examples": [
+      "||2mdn.net/videoplayback/$rewrite=abp-resource:blank-mp4,domain=laurelberninteriors.com|safeframe.googlesyndication.com",
+      "||googlevideo.com/videoplayback?$rewrite=abp-resource:blank-mp4,domain=laurelberninteriors.com|safeframe.googlesyndication.com",
+      "||innovid.com/media/encoded/*.mp4$rewrite=abp-resource:blank-mp4,domain=ktla.com",
+      "||aucdn.net/library/*.mp4$rewrite=abp-resource:blank-mp4,domain=txnhh.com|xnxx.com|xvideos.com|xvv1deos.com",
+      "||cdn.miohentai.com/partners/$rewrite=abp-resource:blank-mp4,domain=miohentai.com"
+     ]
+    },
+    "unsupported option $subdocument": {
+     "count": 148,
+     "examples": [
+      "&subaffid=%$subdocument,third-party",
+      "/?fp=*&poru=$subdocument",
+      "/ad_right.$subdocument",
+      "/ad_server.cgi$subdocument",
+      "/ads.cfm?$subdocument"
+     ]
+    },
+    "unsupported option $~image": {
+     "count": 5,
+     "examples": [
+      ".com/ad/$~image,third-party,domain=~espn.com|~mediaplex.com|~warpwire.com|~wsj.com",
+      "/assets/ads/*$~image,domain=~outlook.live.com",
+      "://ads.$~image,~xmlhttprequest,domain=~abendblatt.de|~ads.8designers.com|~ads.ac.uk|~ads.adstream.com.ro|~ads.allegro.pl|~ads.am|~ads.amazon|~ads.apple.com|~ads.atmosphere.copernicus.eu|~ads.axon.ai|~ads.band|~ads.bestprints.biz|~ads.bikepump.com|~ads.brave.com|~ads.buscaempresas.co|~ads.business.bell.ca|~ads.cafebazaar.ir|~ads.chewy.com|~ads.colombiaonline.com|~ads.comeon.com|~ads.coupang.com|~ads.cs.washington.edu|~ads.cvut.cz|~ads.dcinside.com|~ads.doordash.com|~ads.dosocial.ge|~ads.dosocial.me|~ads.doximity.com|~ads.elevateplatform.co.uk|~ads.ferrarichat.com|~ads.finance|~ads.flytant.com|~ads.fund|~ads.google.cn|~ads.google.com|~ads.gree.net|~ads.gurkerl.at|~ads.harvard.edu|~ads.instacart.com|~ads.jiosaavn.com|~ads.kaipoke.biz|~ads.kifli.hu|~ads.knuspr.de|~ads.listonic.com|~ads.luarmor.net|~ads.magalu.com|~ads.mark8iq.io|~ads.mercadolibre.com.ar|~ads.mercadolibre.com.cl|~ads.mercadolibre.com.co|~ads.mercadolibre.com.ec|~ads.mercadolibre.com.mx|~ads.mercadolibre.com.pe|~ads.mercadolibre.com.ve|~ads.mercadolivre.com.br|~ads.mgid.com|~ads.microsoft.com|~ads.midwayusa.com|~ads.misskey.io|~ads.mobilebet.com|~ads.mojagazetka.com|~ads.msstate.edu|~ads.mst.dk|~ads.mt|~ads.mts.ru|~ads.naver.com|~ads.nc|~ads.nipr.ac.jp|~ads.olx.pl|~ads.openai.com|~ads.palmettostatearmory.com|~ads.pandauth.com|~ads.pinterest.com|~ads.privacy.qq.com|~ads.realizeperformance.com|~ads.remix.es|~ads.rohlik.cz|~ads.rohlik.group|~ads.route.cc|~ads.safi-gmbh.ch|~ads.scotiabank.com|~ads.selfip.com|~ads.shopee.cn|~ads.shopee.co.th|~ads.shopee.com.br|~ads.shopee.com.mx|~ads.shopee.com.my|~ads.shopee.kr|~ads.shopee.ph|~ads.shopee.pl|~ads.shopee.sg|~ads.shopee.tw|~ads.shopee.vn|~ads.siriusxmmedia.com|~ads.smartnews.com|~ads.snapchat.com|~ads.socialtheater.com|~ads.sociogram.com|~ads.spotify.com|~ads.studyplus.co.jp|~ads.taboola.com|~ads.tiktok.com|~ads.tuver.ru|~ads.twitter.com|~ads.typepad.jp|~ads.uap.company|~ads.umd.edu|~ads.us.tiktok.com|~ads.viksaffiliates.com|~ads.vk.com|~ads.vk.ru|~ads.watson.ch|~ads.wildberries.ru|~ads.woori.team|~ads.x.com|~ads.yandex|~cremonaoggi.it|~nextdoor.co.uk|~nextdoor.com|~nextdoor.de|~nextdoor.nl|~reempresa.org",
+      "||ad.mail.ru^$~image,domain=~mail.ru|~sportmail.ru",
+      "||ads.yahoo.com^$~image"
+     ]
+    },
+    "unsupported option $~media": {
+     "count": 3,
+     "examples": [
+      "://promo.$~media,third-party,domain=~myshopify.com|~promo.com|~shopifycloud.com|~slidely.com",
+      "||2mdn.net^$~media,third-party",
+      "||springserve.com^$~media,third-party"
+     ]
+    },
+    "unsupported option $~object": {
+     "count": 5,
+     "examples": [
+      ".adriver.$~object,domain=~adriver.co",
+      "/admanager/*$~object,~xmlhttprequest,domain=~admanager.line.biz|~blog.google|~sevio.com",
+      "||liverail.com^$~object,third-party",
+      "||objects.tremormedia.com^$~object,third-party",
+      "||partner.video.syndication.msn.com^$~object,third-party"
+     ]
+    },
+    "unsupported option $~script": {
+     "count": 10,
+     "examples": [
+      "-assets/ads.$~script",
+      "-banner-ads-$~script",
+      "/ad-server.$~script",
+      "/advert.$~script,~xmlhttprequest,domain=~advert.ae|~advert.club|~advert.com.tr|~advert.ee|~advert.ge|~advert.io|~advert.media|~advert.org.pl|~advert.plus|~motortrader.com.my",
+      "/adverts.$~script,~xmlhttprequest,domain=~0xacab.org|~adverts.ie|~adverts.org.ua|~github.com|~gitlab.com"
+     ]
+    },
+    "unsupported option $~stylesheet": {
+     "count": 7,
+     "examples": [
+      "-ad-manager/$~stylesheet",
+      "-contrib-ads.$~stylesheet",
+      "/adserver.$~stylesheet,~xmlhttprequest,domain=~konograma.com",
+      "/amazon-associates-link-$~stylesheet",
+      "/plugins/ultimate-popunder/*$~stylesheet"
+     ]
+    },
+    "unsupported option $~subdocument": {
+     "count": 2,
+     "examples": [
+      "/adhandler/*$~subdocument",
+      "||redirect-ads.com^$~subdocument,third-party"
+     ]
+    },
+    "unsupported option $~xmlhttprequest": {
+     "count": 72,
+     "examples": [
+      ".ar/ads/$~xmlhttprequest",
+      ".az/adv/$~xmlhttprequest",
+      ".br/ads/$~xmlhttprequest",
+      ".ca/ads/$~xmlhttprequest",
+      ".fuse-cloud.com/$~xmlhttprequest"
+     ]
+    }
+   }
+  },
+  {
+   "source": "easyprivacy",
+   "stats": {
+    "total_filters": 54089,
+    "network_block": 53103,
+    "dropped:unsupported option $ping": 68,
+    "dropped:unsupported option $~xmlhttprequest": 9,
+    "dropped:unsupported option $~image": 4,
+    "dropped:unsupported option $~document": 1,
+    "dropped:unsupported option $other": 3,
+    "dropped:unsupported option $websocket": 4,
+    "dropped:unsupported option $~stylesheet": 2,
+    "dropped:unsupported option $~media": 1,
+    "dropped:unconvertible pattern": 4,
+    "dropped:unsupported option $~script": 8,
+    "dropped:domain entry dropped (not expressible in WebKit)": 1,
+    "dropped:unsupported option $subdocument": 24,
+    "dropped:unsupported option $~subdocument": 2,
+    "dropped:unsupported option $/$script": 1,
+    "dropped:unsupported option $rewrite=abp-resource:blank-js": 1,
+    "dropped:unsupported option $~ping": 1,
+    "cosmetic_global": 2,
+    "dropped:regex filter": 6,
+    "network_exceptions": 845,
+    "cosmetic_exceptions_applied": 0
+   },
+   "dropped": {
+    "domain entry dropped (not expressible in WebKit)": {
+     "count": 1,
+     "examples": [
+      "||1.1.1.1/dns-query$xmlhttprequest,domain=allmodern.com|birchlane.com|catbirdnyc.com|gametime.co|jossandmain.com|ladym.com|libertylondon.com|mediamarkt.de|nobullproject.com|paynow.pmnts.io|perigold.com|theathletesfoot.co.nz|theathletesfoot.com.au|wayfair.*"
+     ]
+    },
+    "regex filter": {
+     "count": 6,
+     "examples": [
+      "/^https?:\\/\\/fdts\\.ebay-kleinanzeigen\\.de\\/[a-z0-9]{13,18}\\.js\\?/$script,domain=kleinanzeigen.de",
+      "/^https?:\\/\\/pov\\.spectrum\\.net\\/[a-zA-Z0-9]{14,}\\.js/$script,domain=spectrum.net",
+      "/^https?:\\/\\/tjmaxx\\.tjx\\.com\\/libraries\\/[a-z0-9]{20,}/$script,xmlhttprequest,domain=tjx.com",
+      "/^https?:\\/\\/tmx\\.(td|tdbank)\\.com\\/[a-z0-9]{14,18}\\.js.*/$script,domain=mbna.ca|td.com|tdbank.com",
+      "/^https?:\\/\\/www\\.ebay-kleinanzeigen\\.de\\/[a-z0-9]{8}\\-[0-9a-f]{4}\\-/$script,domain=kleinanzeigen.de"
+     ]
+    },
+    "unconvertible pattern": {
+     "count": 4,
+     "examples": [
+      "$third-party,xmlhttprequest,domain=opensubtitles.org",
+      "||[::]^$third-party,domain=~0.0.0.0|~127.0.0.1|~[::1]|~[::]|~local|~localhost",
+      "$csp=child-src 'none'; frame-src 'self' *; worker-src 'none',domain=fileone.tv|theappguruz.com",
+      "$csp=child-src 'none'; frame-src *; worker-src 'none',domain=thepiratebay.org|vidoza.net"
+     ]
+    },
+    "unsupported option $/$script": {
+     "count": 1,
+     "examples": [
+      "/^https:\\/\\/cdn\\.jsdelivr\\.net\\/npm\\/[-a-z_]{4,22}@latest\\/dist\\/script\\.min\\.js$/$script,third-party"
+     ]
+    },
+    "unsupported option $other": {
+     "count": 3,
+     "examples": [
+      "/client_204?$image,other,ping,script",
+      "/csi_204?$image,other,ping,script",
+      "/gen_204?$image,other,ping,script"
+     ]
+    },
+    "unsupported option $ping": {
+     "count": 68,
+     "examples": [
+      ".com/hit$ping",
+      "/_blazor/*$ping",
+      "/ajax/whereami$ping",
+      "/analytics4.php$ping",
+      "/api/ad-track$ping"
+     ]
+    },
+    "unsupported option $rewrite=abp-resource:blank-js": {
+     "count": 1,
+     "examples": [
+      "||d1z2jf7jlzjs58.cloudfront.net^$rewrite=abp-resource:blank-js,domain=voici.fr"
+     ]
+    },
+    "unsupported option $subdocument": {
+     "count": 24,
+     "examples": [
+      "||bet365.de/Members/*&affiliate=$subdocument,third-party",
+      "||betano.de^*?btag=$subdocument,third-party",
+      "||events.release.narrativ.com^$subdocument,xmlhttprequest",
+      "||gml-grp.com^*&affid=$subdocument,third-party",
+      "||trickyrock.com/redirect.aspx?pid=*&bid=$subdocument,third-party"
+     ]
+    },
+    "unsupported option $websocket": {
+     "count": 4,
+     "examples": [
+      "/ws_client?zone=gen$websocket",
+      "||duckdns.org^$third-party,websocket",
+      "||neowin.net/ws/$websocket",
+      "@@||liveapi.cleverpush.com/websocket$websocket,domain=heise.de"
+     ]
+    },
+    "unsupported option $~document": {
+     "count": 1,
+     "examples": [
+      "/webtracking/*$~document,~subdocument,domain=~wwwapps.ups.com"
+     ]
+    },
+    "unsupported option $~image": {
+     "count": 4,
+     "examples": [
+      "/statcounter-$~image",
+      "://a869.$~image",
+      "||bestcontactform.com^$~image,third-party",
+      "||goya.rutube.ru^$~image"
+     ]
+    },
+    "unsupported option $~media": {
+     "count": 1,
+     "examples": [
+      "||mgln.ai^$~media,third-party"
+     ]
+    },
+    "unsupported option $~ping": {
+     "count": 1,
+     "examples": [
+      "||yandex.*/clck/$~ping"
+     ]
+    },
+    "unsupported option $~script": {
+     "count": 8,
+     "examples": [
+      "||wipe.de^$~script,third-party",
+      "||automate-prod.s3.amazonaws.com^$~script",
+      "||log.nordot.jp^$~script",
+      "||prime.rambler.ru^$~script",
+      "||pipeline.balkstercourant.nl^$~script"
+     ]
+    },
+    "unsupported option $~stylesheet": {
+     "count": 2,
+     "examples": [
+      "||eloqua.com^$~stylesheet,third-party",
+      "||s-microsoft.com/mscc/$~stylesheet"
+     ]
+    },
+    "unsupported option $~subdocument": {
+     "count": 2,
+     "examples": [
+      "||exacttarget.com^$~subdocument,third-party",
+      "||export.newscube.de^$~subdocument"
+     ]
+    },
+    "unsupported option $~xmlhttprequest": {
+     "count": 9,
+     "examples": [
+      "/impressions?$~xmlhttprequest",
+      "/outbrain.js$~xmlhttprequest",
+      "/stats?style$~xmlhttprequest",
+      "/taboola.js$~xmlhttprequest",
+      "/v4/analytics/*$~xmlhttprequest"
+     ]
+    }
+   }
+  },
+  {
+   "source": "annoyances",
+   "stats": {
+    "total_filters": 49918,
+    "network_block": 3619,
+    "dropped:unsupported option $~stylesheet": 19,
+    "dropped:unsupported option $subdocument": 42,
+    "dropped:unsupported option $~script": 5,
+    "dropped:unsupported option $~xmlhttprequest": 2,
+    "cosmetic_global": 27300,
+    "cosmetic_domain": 17237,
+    "cosmetic_exceptions": 528,
+    "dropped:non-ASCII cosmetic selector": 17,
+    "dropped:unsupported option $~subdocument": 1,
+    "dropped:domain entry dropped (not expressible in WebKit)": 4,
+    "dropped:cosmetic domain not expressible in WebKit": 51,
+    "dropped:cosmetic with exception domains only": 31,
+    "dropped:cosmetic #?# (style/scriptlet/extended)": 403,
+    "dropped:cosmetic #$# (style/scriptlet/extended)": 1,
+    "dropped:unsupported option $popup": 1,
+    "network_exceptions": 652,
+    "dropped:regex filter": 1,
+    "dropped:unsupported option $generichide": 59,
+    "cosmetic_exceptions_applied": 18
+   },
+   "dropped": {
+    "cosmetic #$# (style/scriptlet/extended)": {
+     "count": 1,
+     "examples": [
+      "podleze-piekielko.pl#$#abort-on-property-read cookieman"
+     ]
+    },
+    "cosmetic #?# (style/scriptlet/extended)": {
+     "count": 403,
+     "examples": [
+      "sfgate.com#?#.p20.mxa:has-text(BECOME A FRIEND)",
+      "warontherocks.com#?#.tw\\:bg-\\[\\#5F1A16\\]:has-text(Join War on the Rocks)",
+      "warontherocks.com#?#.tw\\:bg-\\[\\#f8f9f9\\]:has-text(Join War on the Rocks)",
+      "ign.com#?#.promo-card:has-text(/Become a member|IGN Plus|IGN Store/)",
+      "aeon.co#?#.print\\:hidden.mb-9:has-text(I would like to donate)"
+     ]
+    },
+    "cosmetic domain not expressible in WebKit": {
+     "count": 51,
+     "examples": [
+      "amazon.*##.maple-banner",
+      "amazon.*###desktop-banner",
+      "tripadvisor.*##a[href^=\"https://www.tripadvisor\"][target=\"_blank\"]:has(> section[aria-label])",
+      "www.google.*##div[jsname=\"wA2P2b\"][data-li=\"\"]",
+      "google.*,grow.google###google-hats-survey"
+     ]
+    },
+    "cosmetic with exception domains only": {
+     "count": 31,
+     "examples": [
+      "amazon.*##.maple-banner",
+      "amazon.*###desktop-banner",
+      "tripadvisor.*##a[href^=\"https://www.tripadvisor\"][target=\"_blank\"]:has(> section[aria-label])",
+      "www.google.*##div[jsname=\"wA2P2b\"][data-li=\"\"]",
+      "google.*##.ml-promotion-container"
+     ]
+    },
+    "domain entry dropped (not expressible in WebKit)": {
+     "count": 4,
+     "examples": [
+      "||c.evidon.com/sitenotice/$script,domain=shell.*",
+      "@@/otBannerSdk.js$domain=1001games.com|1001hry.cz|1001jeux.fr|1001jocuri.ro|1001jogos.com.br|1001jogos.pt|1001pelit.com|1001spiele.de|10play.com.au|20min.ch|24kitchen.pt|3sat.de|a1.ro|aachener-zeitung.de|abc.com|abola.pt|account.t-mobile.com|acmemarkets.com|albertsons.com|aljazeera.com|all.accor.com|antena3.ro|atlanticsuperstore.ca|automobiles.honda.com|avon.uk.com|balduccis.com|beko.com|beobachter.ch|bergfreunde.de|bet.com|bigbearmountainresort.com|biletix.com|bk.com|blaklader.be|blaklader.ca|blaklader.ch|blaklader.com|blaklader.cz|blaklader.de|blaklader.dk|blaklader.ee|blaklader.es|blaklader.fi|blaklader.fr|blaklader.ie|blaklader.nl|blaklader.pl|blaklader.se|blaklader.uk|blick.ch|bongo.be|booking.com|boomerang-tv.pl|bostad.stockholm.se|breitbart.com|canadiantire.ca|carrsqc.com|caterpillar.com|cbs.com|cbslocal.com|cbsnews.com|cbssports.com|cc.com|channel5.com|chvnoticias.cl|ci.ford.com|cmore.fi|cnet.com|cnn.com|comicbook.com|computerbase.de|cookielaw.org|costco.ca|costco.com|costcobusinessdelivery.com|costcopharmacy.ca|crunchyroll.com|cwtv.com|darkreading.com|de.hgtv.com|delta.com|developer.confluent.io|dhl.de|digi24.ro|digitaltrends.com|disney.co.uk|disney.de|disney.dk|disney.es|disney.fi|disney.fr|disney.it|disney.nl|disney.no|disney.pl|disney.pt|disney.se|dmax.de|docs.vmware.com|drafthouse.com|e-ladestation.aldi-sued.de|elisa.fi|elkspel.nl|elle.se|elsevier.support|embed.sportsline.com|epicgames.com|eu.usatoday.com|eurogamer.cz|eurogamer.de|eurogamer.es|eurogamer.it|eurogamer.net|eurogamer.nl|eurogamer.pl|eurogamer.pt|eurosport.de|filiale.kaufland.de|financemagnates.com|foodandwine.com|fordblueadvantage.com|fortinos.ca|foxchannels.com.tr|ga.de|games.miamiherald.com|gamescom.global|gamespot.com|geappliances.com|geizhals.at|giantbomb.com|giochixl.it|glamour.de|globalblue.com|glovoapp.com|gmx.co.uk|gmx.com|gmx.fr|gq-magazine.co.uk|gqmagazine.fr|grajteraz.pl|haggen.com|heute.at|homedepot.ca|id.trimble.com|ikea.com|ikonpass.com|indiewire.com|informationweek.com|insideevs.com|isladejuegos.com|itau.com.br|jatekokxl.hu|jetztspielen.ws|jewelosco.com|juegosjuegos.ws|kanald.ro|karriere.mcdonalds.de|kawasaki.com|khanacademy.org|kijk.nl|kingsfoodmarkets.com|kizi.com|kralmuzik.com.tr|larousse.fr|lippu.fi|listen.tidal.com|locator.dhl.com|louvrehotels.com|mail.com|maxi.ca|mcdelivery.de|mensjournal.com|mesta.net|metabomb.net|metacritic.com|metrobyt-mobile.com|midomi.com|milwaukeetool.eu|motorsport-total.com|movistar.es|mtv.com|mtvuutiset.fi|muscleandfitness.com|nachrichten.at|nascar.com|natgeotv.com|nationalgeographic.de|nbcolympics.com|nbcsports.com|netzwelt.de|new.cappex.com|newegg.com|newfoundlandgrocerystores.ca|newyorkcityfc.com|newyorker.com|next.co.uk|nhl.com|nintendo.at|nintendo.be|nintendo.ch|nintendo.co.uk|nintendo.co.za|nintendo.com|nintendo.de|nintendo.es|nintendo.fr|nintendo.it|nintendo.pt|nintendo.ru|nofrills.ca|nowtv.com.tr|npr.org|ns.nl|ntv.com.tr|nutmeg.com|observatornews.ro|oe24.at|olx.pl|olympics.com|omnipod.com|onlinebanking.natwest.com|paixnidiaxl.gr|palisadestahoe.com|papajohns.com|paramountplus.com|parkside-diy.com|patagonia.com|pavilions.com|payback.at|peacocktv.com|pearson.com|peta.de|pitchfork.com|player.pl|pluto.tv|popculture.com|popeyes.com|popeyeschicken.ca|popsugar.co.uk|porn300.com|pricerunner.com|pricerunner.dk|pricerunner.se|profit.ro|provigo.ca|proximus.be|proximus.com|publicstorage.com|pumpkin.care|questdiagnostics.com|quora.com|rackroomshoes.com|randalls.com|rd.com|realcanadiansuperstore.ca|redbull.com|redbullracing.com|reuters.com|roastmarket.de|rockpapershotgun.com|rp-online.de|rte.ie|rtl.nl|rtlplay.be|rtlxl.nl|rts.ch|ryobitools.eu|saal-digital.at|saal-digital.bg|saal-digital.ch|saal-digital.com|saal-digital.cz|saal-digital.de|saal-digital.dk|saal-digital.ee|saal-digital.es|saal-digital.eu|saal-digital.fi|saal-digital.fr|saal-digital.gr|saal-digital.hu|saal-digital.lt|saal-digital.lv|saal-digital.nl|saal-digital.pl|saal-digital.pt|saal-digital.ro|saal-digital.se|saal-digital.si|saal-digital.sk|saarbruecker-zeitung.de|safeway.com|salesforce.com|schindler.com|scopely.com|sebrae.com.br|shaws.com|shop.mango.com|shopamigos.com|skateboarding.transworld.net|sony.*|sony.pl|soundcloud.com|southpark.de|southpark.lat|southparkstudios.co.uk|southparkstudios.com|southparkstudios.com.br|southparkstudios.nu|spektrum.de|spel.nl|spelletjes.nl|spelo.se|spiele.bild.de|spiele.stern.de|spillespill.no|spilxl.dk|sportiva.shueisha.co.jp|squareup.com|starmarket.com|start.gg|starwarscelebration.com|steamboat.com|stirileprotv.ro|subway.com|superporn.com|surfer.com|syfy.com|ted.com|teenvogue.com|telenet.be|thejournal.ie|thetrainline.com|theverge.com|tickethour.com|ticketmaster.ae|ticketmaster.at|ticketmaster.be|ticketmaster.ca|ticketmaster.ch|ticketmaster.cl|ticketmaster.co.il|ticketmaster.co.nz|ticketmaster.co.uk|ticketmaster.co.za|ticketmaster.com|ticketmaster.com.au|ticketmaster.com.br|ticketmaster.com.mx|ticketmaster.cz|ticketmaster.de|ticketmaster.dk|ticketmaster.es|ticketmaster.fi|ticketmaster.fr|ticketmaster.gr|ticketmaster.ie|ticketmaster.it|ticketmaster.nl|ticketmaster.no|ticketmaster.pe|ticketmaster.pl|ticketmaster.se|ticketmaster.sg|tio.ch|tips.at|tixcraft.com|tntsports.co.uk|tokfm.pl|tomthumb.com|toteraz.pl|travelandleisure.com|tredz.co.uk|tripadvisor.at|tripadvisor.be|tripadvisor.ca|tripadvisor.ch|tripadvisor.cl|tripadvisor.cn|tripadvisor.co|tripadvisor.co.id|tripadvisor.co.il|tripadvisor.co.kr|tripadvisor.co.nz|tripadvisor.co.uk|tripadvisor.co.za|tripadvisor.com|tripadvisor.com.ar|tripadvisor.com.au|tripadvisor.com.br|tripadvisor.com.eg|tripadvisor.com.gr|tripadvisor.com.hk|tripadvisor.com.mx|tripadvisor.com.my|tripadvisor.com.pe|tripadvisor.com.ph|tripadvisor.com.sg|tripadvisor.com.tr|tripadvisor.com.tw|tripadvisor.com.ve|tripadvisor.com.vn|tripadvisor.de|tripadvisor.dk|tripadvisor.es|tripadvisor.fr|tripadvisor.ie|tripadvisor.in|tripadvisor.it|tripadvisor.jp|tripadvisor.nl|tripadvisor.pt|tripadvisor.ru|tripadvisor.se|trustpilot.com|trustradius.com|tt.com|tunein.com|tvguide.com|tvn.pl|tvn24.pl|uber-platz.de|udemy.com|uefa.com|unity.com|upc.pl|uphold.com|usanetwork.com|usmagazine.com|uw.co.uk|valumart.ca|vanityfair.com|vg247.com|victorinox.com|videoland.com|vimeo.com|vinted.*|vizio.com|vkmag.com|vogue.co.jp|vogue.co.uk|vogue.com|vogue.com.tw|vogue.de|vogue.es|vogue.fr|vogue.in|vogue.it|vogue.mx|vogue.ph|vol.at|volksfreund.de|vons.com|wallapop.com|wargaming.net|watson.ch|webuyanycar.com|weddingbee.com|westernunion.com|wetter.at|wired.com|wizzair.com|worldmarathonmajors.com|worldoftanks.ru|worldsurfleague.com|wpb.shueisha.co.jp|wrangler.com|wrc.com|wz.de|yallo.tv|yourindependentgrocer.ca|ysk.no|yvesrocher.com.tr|zdf.de|zdnet.com|zehrs.ca|zoom.us",
+      "@@/otBannerSdk.js$domain=1001games.com|1001hry.cz|1001jeux.fr|1001jocuri.ro|1001jogos.com.br|1001jogos.pt|1001pelit.com|1001spiele.de|10play.com.au|20min.ch|24kitchen.pt|3sat.de|a1.ro|aachener-zeitung.de|abc.com|abola.pt|account.t-mobile.com|acmemarkets.com|albertsons.com|aljazeera.com|all.accor.com|antena3.ro|atlanticsuperstore.ca|automobiles.honda.com|avon.uk.com|balduccis.com|beko.com|beobachter.ch|bergfreunde.de|bet.com|bigbearmountainresort.com|biletix.com|bk.com|blaklader.be|blaklader.ca|blaklader.ch|blaklader.com|blaklader.cz|blaklader.de|blaklader.dk|blaklader.ee|blaklader.es|blaklader.fi|blaklader.fr|blaklader.ie|blaklader.nl|blaklader.pl|blaklader.se|blaklader.uk|blick.ch|bongo.be|booking.com|boomerang-tv.pl|bostad.stockholm.se|breitbart.com|canadiantire.ca|carrsqc.com|caterpillar.com|cbs.com|cbslocal.com|cbsnews.com|cbssports.com|cc.com|channel5.com|chvnoticias.cl|ci.ford.com|cmore.fi|cnet.com|cnn.com|comicbook.com|computerbase.de|cookielaw.org|costco.ca|costco.com|costcobusinessdelivery.com|costcopharmacy.ca|crunchyroll.com|cwtv.com|darkreading.com|de.hgtv.com|delta.com|developer.confluent.io|dhl.de|digi24.ro|digitaltrends.com|disney.co.uk|disney.de|disney.dk|disney.es|disney.fi|disney.fr|disney.it|disney.nl|disney.no|disney.pl|disney.pt|disney.se|dmax.de|docs.vmware.com|drafthouse.com|e-ladestation.aldi-sued.de|elisa.fi|elkspel.nl|elle.se|elsevier.support|embed.sportsline.com|epicgames.com|eu.usatoday.com|eurogamer.cz|eurogamer.de|eurogamer.es|eurogamer.it|eurogamer.net|eurogamer.nl|eurogamer.pl|eurogamer.pt|eurosport.de|filiale.kaufland.de|financemagnates.com|foodandwine.com|fordblueadvantage.com|fortinos.ca|foxchannels.com.tr|ga.de|games.miamiherald.com|gamescom.global|gamespot.com|geappliances.com|geizhals.at|giantbomb.com|giochixl.it|glamour.de|globalblue.com|glovoapp.com|gmx.co.uk|gmx.com|gmx.fr|gq-magazine.co.uk|gqmagazine.fr|grajteraz.pl|haggen.com|heute.at|homedepot.ca|id.trimble.com|ikea.com|ikonpass.com|indiewire.com|informationweek.com|insideevs.com|isladejuegos.com|itau.com.br|jatekokxl.hu|jetztspielen.ws|jewelosco.com|juegosjuegos.ws|kanald.ro|karriere.mcdonalds.de|kawasaki.com|khanacademy.org|kijk.nl|kingsfoodmarkets.com|kizi.com|kralmuzik.com.tr|larousse.fr|lippu.fi|listen.tidal.com|locator.dhl.com|louvrehotels.com|mail.com|maxi.ca|mcdelivery.de|mensjournal.com|mesta.net|metabomb.net|metacritic.com|metrobyt-mobile.com|midomi.com|milwaukeetool.eu|motorsport-total.com|movistar.es|mtv.com|mtvuutiset.fi|muscleandfitness.com|nachrichten.at|nascar.com|natgeotv.com|nationalgeographic.de|nbcolympics.com|nbcsports.com|netzwelt.de|new.cappex.com|newegg.com|newfoundlandgrocerystores.ca|newyorkcityfc.com|newyorker.com|next.co.uk|nhl.com|nintendo.at|nintendo.be|nintendo.ch|nintendo.co.uk|nintendo.co.za|nintendo.com|nintendo.de|nintendo.es|nintendo.fr|nintendo.it|nintendo.pt|nintendo.ru|nofrills.ca|nowtv.com.tr|npr.org|ns.nl|ntv.com.tr|nutmeg.com|observatornews.ro|oe24.at|olx.pl|olympics.com|omnipod.com|onlinebanking.natwest.com|paixnidiaxl.gr|palisadestahoe.com|papajohns.com|paramountplus.com|parkside-diy.com|patagonia.com|pavilions.com|payback.at|peacocktv.com|pearson.com|peta.de|pitchfork.com|player.pl|pluto.tv|popculture.com|popeyes.com|popeyeschicken.ca|popsugar.co.uk|porn300.com|pricerunner.com|pricerunner.dk|pricerunner.se|profit.ro|provigo.ca|proximus.be|proximus.com|publicstorage.com|pumpkin.care|questdiagnostics.com|quora.com|rackroomshoes.com|randalls.com|rd.com|realcanadiansuperstore.ca|redbull.com|redbullracing.com|reuters.com|roastmarket.de|rockpapershotgun.com|rp-online.de|rte.ie|rtl.nl|rtlplay.be|rtlxl.nl|rts.ch|ryobitools.eu|saal-digital.at|saal-digital.bg|saal-digital.ch|saal-digital.com|saal-digital.cz|saal-digital.de|saal-digital.dk|saal-digital.ee|saal-digital.es|saal-digital.eu|saal-digital.fi|saal-digital.fr|saal-digital.gr|saal-digital.hu|saal-digital.lt|saal-digital.lv|saal-digital.nl|saal-digital.pl|saal-digital.pt|saal-digital.ro|saal-digital.se|saal-digital.si|saal-digital.sk|saarbruecker-zeitung.de|safeway.com|salesforce.com|schindler.com|scopely.com|sebrae.com.br|shaws.com|shop.mango.com|shopamigos.com|skateboarding.transworld.net|sony.*|sony.pl|soundcloud.com|southpark.de|southpark.lat|southparkstudios.co.uk|southparkstudios.com|southparkstudios.com.br|southparkstudios.nu|spektrum.de|spel.nl|spelletjes.nl|spelo.se|spiele.bild.de|spiele.stern.de|spillespill.no|spilxl.dk|sportiva.shueisha.co.jp|squareup.com|starmarket.com|start.gg|starwarscelebration.com|steamboat.com|stirileprotv.ro|subway.com|superporn.com|surfer.com|syfy.com|ted.com|teenvogue.com|telenet.be|thejournal.ie|thetrainline.com|theverge.com|tickethour.com|ticketmaster.ae|ticketmaster.at|ticketmaster.be|ticketmaster.ca|ticketmaster.ch|ticketmaster.cl|ticketmaster.co.il|ticketmaster.co.nz|ticketmaster.co.uk|ticketmaster.co.za|ticketmaster.com|ticketmaster.com.au|ticketmaster.com.br|ticketmaster.com.mx|ticketmaster.cz|ticketmaster.de|ticketmaster.dk|ticketmaster.es|ticketmaster.fi|ticketmaster.fr|ticketmaster.gr|ticketmaster.ie|ticketmaster.it|ticketmaster.nl|ticketmaster.no|ticketmaster.pe|ticketmaster.pl|ticketmaster.se|ticketmaster.sg|tio.ch|tips.at|tixcraft.com|tntsports.co.uk|tokfm.pl|tomthumb.com|toteraz.pl|travelandleisure.com|tredz.co.uk|tripadvisor.at|tripadvisor.be|tripadvisor.ca|tripadvisor.ch|tripadvisor.cl|tripadvisor.cn|tripadvisor.co|tripadvisor.co.id|tripadvisor.co.il|tripadvisor.co.kr|tripadvisor.co.nz|tripadvisor.co.uk|tripadvisor.co.za|tripadvisor.com|tripadvisor.com.ar|tripadvisor.com.au|tripadvisor.com.br|tripadvisor.com.eg|tripadvisor.com.gr|tripadvisor.com.hk|tripadvisor.com.mx|tripadvisor.com.my|tripadvisor.com.pe|tripadvisor.com.ph|tripadvisor.com.sg|tripadvisor.com.tr|tripadvisor.com.tw|tripadvisor.com.ve|tripadvisor.com.vn|tripadvisor.de|tripadvisor.dk|tripadvisor.es|tripadvisor.fr|tripadvisor.ie|tripadvisor.in|tripadvisor.it|tripadvisor.jp|tripadvisor.nl|tripadvisor.pt|tripadvisor.ru|tripadvisor.se|trustpilot.com|trustradius.com|tt.com|tunein.com|tvguide.com|tvn.pl|tvn24.pl|uber-platz.de|udemy.com|uefa.com|unity.com|upc.pl|uphold.com|usanetwork.com|usmagazine.com|uw.co.uk|valumart.ca|vanityfair.com|vg247.com|victorinox.com|videoland.com|vimeo.com|vinted.*|vizio.com|vkmag.com|vogue.co.jp|vogue.co.uk|vogue.com|vogue.com.tw|vogue.de|vogue.es|vogue.fr|vogue.in|vogue.it|vogue.mx|vogue.ph|vol.at|volksfreund.de|vons.com|wallapop.com|wargaming.net|watson.ch|webuyanycar.com|weddingbee.com|westernunion.com|wetter.at|wired.com|wizzair.com|worldmarathonmajors.com|worldoftanks.ru|worldsurfleague.com|wpb.shueisha.co.jp|wrangler.com|wrc.com|wz.de|yallo.tv|yourindependentgrocer.ca|ysk.no|yvesrocher.com.tr|zdf.de|zdnet.com|zehrs.ca|zoom.us",
+      "@@||cdn.ketchjs.com/lanyard/$script,domain=cbs.com|cbsnews.com|chipotle.com|realtruck.com|southpark.cc.com|southparkstudios.*"
+     ]
+    },
+    "non-ASCII cosmetic selector": {
+     "count": 17,
+     "examples": [
+      "##.sÂ·footer-gdpr",
+      "##.сookieAgreement",
+      "homes.co.jp##aside[aria-label=\"LIFULL HOME'S 無料アプリでもっと便利に\"]",
+      "kalkulatory.marciniwuc.com##[aria-label=\"Cookies i prywatność\"]",
+      "kantan.news##[aria-label=\"Çerezler ve Gizlilik\"]"
+     ]
+    },
+    "regex filter": {
+     "count": 1,
+     "examples": [
+      "@@/complianz-gdpr-premium/cookiebanner/$script,~third-party"
+     ]
+    },
+    "unsupported option $generichide": {
+     "count": 59,
+     "examples": [
+      "@@||login.csdisco.com^$generichide",
+      "@@||my101.me^$generichide",
+      "@@||archiveteam.org^$generichide",
+      "@@||docs.qq.com^$generichide",
+      "@@||fontawesome.com^$generichide"
+     ]
+    },
+    "unsupported option $popup": {
+     "count": 1,
+     "examples": [
+      "||finanzaonline.com/notizie/popup_news$popup"
+     ]
+    },
+    "unsupported option $subdocument": {
+     "count": 42,
+     "examples": [
+      "/recommend.php$subdocument,~third-party",
+      "/banner/videos/player.htm?$subdocument",
+      "/plugin/banner/videos/*$subdocument",
+      "||emsecure.net^$subdocument,third-party",
+      "||givealittle.co.nz/widget/$subdocument,third-party"
+     ]
+    },
+    "unsupported option $~script": {
+     "count": 5,
+     "examples": [
+      "/gigya-socialize-for-wordpress/*$~script,~stylesheet",
+      "/sociofluid/*$~script,~stylesheet",
+      "-cookie-consent-$~script",
+      "-gdpr-cookie-$~script",
+      "@@/borlabs-cookie/*$~script,domain=kombi.de"
+     ]
+    },
+    "unsupported option $~stylesheet": {
+     "count": 19,
+     "examples": [
+      "/arscode-ninja-popups/*$~stylesheet",
+      "/plugins/wordpress-popup/*$~stylesheet",
+      "/back_to_top_$~stylesheet",
+      "/scroll-to-top/*$~stylesheet",
+      "/push-notifications.$~stylesheet"
+     ]
+    },
+    "unsupported option $~subdocument": {
+     "count": 1,
+     "examples": [
+      "||printfriendly.com^$~subdocument,third-party"
+     ]
+    },
+    "unsupported option $~xmlhttprequest": {
+     "count": 2,
+     "examples": [
+      "/Resources/twitter-$~xmlhttprequest",
+      "_social_badge_$~xmlhttprequest"
+     ]
+    }
+   }
+  },
+  {
+   "source": "japan-ads",
+   "stats": {
+    "total_filters": 30,
+    "network_block": 30,
+    "cosmetic_exceptions_applied": 0
+   },
+   "dropped": {}
+  },
+  {
+   "source": "japan-trackers",
+   "stats": {
+    "total_filters": 4,
+    "network_block": 4,
+    "cosmetic_exceptions_applied": 0
+   },
+   "dropped": {}
+  }
+ ]
+}

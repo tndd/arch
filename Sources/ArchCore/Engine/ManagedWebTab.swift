@@ -57,7 +57,7 @@ public final class ManagedWebTab: NSObject {
     public init(
         tab: BrowserTab,
         space: Space,
-        contentRuleList: WKContentRuleList?,
+        contentRuleLists: [WKContentRuleList],
         adBlockSettings: AdBlockSettings,
         compiledAdBlock: CompiledAdBlockRules,
         darkModeSettings: DarkModeSettings,
@@ -81,7 +81,7 @@ public final class ManagedWebTab: NSObject {
         WebKitSPI.applyConfiguration(config, settings: experimentalSettings)
 
         let controller = WKUserContentController()
-        if let contentRuleList {
+        for contentRuleList in contentRuleLists {
             controller.add(contentRuleList)
         }
         config.userContentController = controller
@@ -188,7 +188,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func updateContentRules(
-        contentRuleList: WKContentRuleList?,
+        contentRuleLists: [WKContentRuleList],
         adBlockSettings: AdBlockSettings,
         compiledAdBlock: CompiledAdBlockRules,
         darkModeSettings: DarkModeSettings,
@@ -198,7 +198,7 @@ public final class ManagedWebTab: NSObject {
     ) {
         let controller = webView.configuration.userContentController
         controller.removeAllContentRuleLists()
-        if let contentRuleList {
+        for contentRuleList in contentRuleLists {
             controller.add(contentRuleList)
         }
         updateUserScripts(

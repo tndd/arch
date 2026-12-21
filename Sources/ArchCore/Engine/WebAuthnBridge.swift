@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SwiftCBOR
 
 // MARK: - Base64URL Utilities (RFC 4648 Section 5)
 
@@ -24,8 +25,12 @@ public extension Data {
     }
 }
 
-// MARK: - Minimal RFC 8949 Canonical CBOR Encoder (WebAuthn COSE_Key & AttestationObject)
+// MARK: - RFC 8949 Canonical CBOR Encoding via SwiftCBOR (WebAuthn COSE_Key & AttestationObject)
 
+/// WebAuthn の COSE_Key / attestationObject 生成に使う CBOR 値。
+/// 符号化そのものは SwiftCBOR に委ねる（最短形の長さ表現と、
+/// 符号化済みキーのバイト順によるマップキーの並べ替え＝RFC 8949 の
+/// 正準順序は、SwiftCBOR の既定オプションが担保する）。
 public enum CBORValue: Sendable {
     case uint(UInt64)
     case int(Int64)
@@ -34,58 +39,31 @@ public enum CBORValue: Sendable {
     case map([(CBORValue, CBORValue)])
 
     public func encode() -> Data {
-        var out = Data()
-        encode(into: &out)
-        return out
+        Data(CBOR.encode(swiftCBORValue))
     }
 
-    private func encode(into out: inout Data) {
+    private var swiftCBORValue: CBOR {
         switch self {
         case .uint(let v):
-            Self.appendTypeAndLength(major: 0, value: v, into: &out)
+            return .unsignedInt(v)
         case .int(let v):
             if v >= 0 {
-                Self.appendTypeAndLength(major: 0, value: UInt64(v), into: &out)
-            } else {
-                // RFC 8949 major type 1 encodes (-1 - n)
-                let encoded = UInt64(-(v + 1))
-                Self.appendTypeAndLength(major: 1, value: encoded, into: &out)
+                return .unsignedInt(UInt64(v))
             }
+            // RFC 8949 major type 1 encodes (-1 - n); SwiftCBOR's
+            // negativeInt holds that n.
+            return .negativeInt(UInt64(-(v + 1)))
         case .bytes(let data):
-            Self.appendTypeAndLength(major: 2, value: UInt64(data.count), into: &out)
-            out.append(data)
+            return .byteString([UInt8](data))
         case .text(let str):
-            let utf8 = Data(str.utf8)
-            Self.appendTypeAndLength(major: 3, value: UInt64(utf8.count), into: &out)
-            out.append(utf8)
+            return .utf8String(str)
         case .map(let pairs):
-            Self.appendTypeAndLength(major: 5, value: UInt64(pairs.count), into: &out)
+            var dict: [CBOR: CBOR] = [:]
+            dict.reserveCapacity(pairs.count)
             for (k, v) in pairs {
-                k.encode(into: &out)
-                v.encode(into: &out)
+                dict[k.swiftCBORValue] = v.swiftCBORValue
             }
-        }
-    }
-
-    private static func appendTypeAndLength(major: UInt8, value: UInt64, into out: inout Data) {
-        let prefix = major << 5
-        if value < 24 {
-            out.append(prefix | UInt8(value))
-        } else if value <= UInt64(UInt8.max) {
-            out.append(prefix | 24)
-            out.append(UInt8(value))
-        } else if value <= UInt64(UInt16.max) {
-            out.append(prefix | 25)
-            var be = UInt16(value).bigEndian
-            out.append(Data(bytes: &be, count: 2))
-        } else if value <= UInt64(UInt32.max) {
-            out.append(prefix | 26)
-            var be = UInt32(value).bigEndian
-            out.append(Data(bytes: &be, count: 4))
-        } else {
-            out.append(prefix | 27)
-            var be = value.bigEndian
-            out.append(Data(bytes: &be, count: 8))
+            return .map(dict)
         }
     }
 }

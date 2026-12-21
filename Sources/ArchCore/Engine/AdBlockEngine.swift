@@ -3,6 +3,14 @@ import WebKit
 
 public struct CompiledAdBlockRules: Sendable {
     public let contentRuleListJSON: String
+    /// The same rules split into per-list JSON documents, each small enough
+    /// for `WKContentRuleListStore` to compile. WebKit refuses the full
+    /// ~150k-rule set as a single list, so compilation consumes these
+    /// chunks instead of `contentRuleListJSON`. Within a chunk, a source
+    /// list's exceptions always follow its blocks (and are repeated in
+    /// every chunk of that source), because `ignore-previous-rules` only
+    /// cancels rules in the same list.
+    public let contentRuleListJSONChunks: [String]
     public let cosmeticSelectors: [String]
     public let domainCosmeticSelectors: [String: [String]]
     public let ruleCount: Int
@@ -15,162 +23,18 @@ internal enum ParsedCustomFilter: Equatable {
 }
 
 public enum AdBlockEngine {
-    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v6"
+    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v7"
 
-    public static let defaultAdDomains: [String] = [
-        // Global major ad networks
-        "doubleclick.net",
-        "googlesyndication.com",
-        "googleadservices.com",
-        "adservice.google.com",
-        "adservice.google.co.jp",
-        "pagead2.googlesyndication.com",
-        "tpc.googlesyndication.com",
-        "fundingchoicesmessages.google.com",
-        "amazon-adsystem.com",
-        "aax.amazon-adsystem.com",
-        "adnxs.com",
-        "adsrvr.org",
-        "advertising.com",
-        "adform.net",
-        "adroll.com",
-        "criteo.com",
-        "criteo.net",
-        "outbrain.com",
-        "taboola.com",
-        "pubmatic.com",
-        "rubiconproject.com",
-        "openx.net",
-        "casalemedia.com",
-        "indexww.com",
-        "smartadserver.com",
-        "moatads.com",
-        "mediavine.com",
-        "revcontent.com",
-        "mgid.com",
-        "bidswitch.net",
-        "sharethrough.com",
-        "triplelift.com",
-        "teads.tv",
-        "yieldmo.com",
-        "33across.com",
-        "popads.net",
-        "propellerads.com",
-        "exoclick.com",
-        "juicyads.com",
-        "trafficjunky.net",
-        "adsterra.com",
-        "spotxchange.com",
-        "springserve.com",
-        "imasdk.googleapis.com",
-        "static.doubleclick.net",
-        "s0.2mdn.net",
-        // Major JP ad networks
-        "microad.jp",
-        "microad.net",
-        "geniee.jp",
-        "gsspcln.jp",
-        "i-mobile.co.jp",
-        "imobile.co.jp",
-        "nend.net",
-        "fluct.jp",
-        "adingo.jp",
-        "logly.co.jp",
-        "popin.cc",
-        "ad-stir.com",
-        "astrsk.net",
-        "im-apps.net",
-        "yads.c.yimg.jp",
-        "yads.yahoo.co.jp",
-        "fam-ad.com",
-        "a8.net",
-        "valuecommerce.com",
-        "accesstrade.net",
-        "xmax.jp",
-        "adtdp.com",
-        "ladsp.com",
-        "socdm.com",
-        "fout.jp",
-        "uzou.jp",
-        "speee-ad.akamaized.net",
-        "d-cache.microad.jp",
-        "ads.yahoo.com",
-        "ads.nicovideo.jp"
-    ]
-
-    /// First-party & specialized ad endpoints that do not trip YouTube's anti-adblock delay.
-    /// Note: WebKit regex engine does not support disjunctions (`|`).
-    public static let specializedURLFilters: [String] = []
-
-    public static let defaultTrackerDomains: [String] = [
-        "google-analytics.com",
-        "analytics.google.com",
-        "googletagmanager.com",
-        "connect.facebook.net",
-        "pixel.facebook.com",
-        "analytics.tiktok.com",
-        "static.ads-twitter.com",
-        "analytics.twitter.com",
-        "bat.bing.com",
-        "clarity.ms",
-        "hotjar.com",
-        "static.hotjar.com",
-        "mixpanel.com",
-        "segment.io",
-        "segment.com",
-        "amplitude.com",
-        "scorecardresearch.com",
-        "quantserve.com",
-        "newrelic.com",
-        "bam.nr-data.net",
-        "fullstory.com",
-        "mouseflow.com",
-        "crazyegg.com",
-        "omtrdc.net",
-        "demdex.net",
-        "krxd.net",
-        "bluekai.com",
-        "rlcdn.com",
-        "b.hatena.ne.jp/js/bookmark_button",
-        "tr.line.me",
-        "yjtag.yahoo.co.jp",
-        "b92.yahoo.co.jp"
-    ]
-
-    public static let defaultCosmeticSelectors: [String] = [
-        "ins.adsbygoogle",
-        "[id^='google_ads_iframe']",
-        "[id^='div-gpt-ad']",
-        "[data-ad-slot]",
-        "[data-google-query-id]",
-        ".adsbygoogle",
-        ".ad-container",
-        ".ad-banner",
-        ".ad-wrapper",
-        ".sponsored-post",
-        ".taboola-container",
-        "#taboola-below-article-thumbnails",
-        ".OUTBRAIN",
-        "[class*='outbrain']",
-        "[id*='outbrain']",
-        ".criteo-ad",
-        "iframe[src*='doubleclick.net']",
-        "iframe[src*='googlesyndication.com']",
-        "iframe[src*='yads.']"
-    ]
+    // The ad / tracker / cosmetic lists are no longer hardcoded here.
+    // They are converted at build time from EasyList, EasyPrivacy, and
+    // Fanboy Annoyances (plus the Japanese supplement files) by
+    // `scripts/convert_adblock_lists.py` and loaded from bundled
+    // resources via `BundledAdBlockLists`.
 
     /// Derived directly from `YouTubeAdRules.allCosmeticSelectors` so Swift, `.page` CSS, and `YouTubeLayoutAudit` share one definition.
     public static var youtubeCosmeticSelectors: [String] {
         YouTubeAdRules.allCosmeticSelectors
     }
-
-    public static let defaultAnnoyanceSelectors: [String] = [
-        "#onetrust-consent-sdk",
-        ".cc-window",
-        ".cookie-banner",
-        "#cookie-notice",
-        "[aria-label='cookieconsent']"
-    ]
 
     // MARK: - Rule Parsing & Compilation
 
@@ -271,6 +135,7 @@ public enum AdBlockEngine {
         guard settings.isEnabled else {
             return CompiledAdBlockRules(
                 contentRuleListJSON: "[]",
+                contentRuleListJSONChunks: [],
                 cosmeticSelectors: [],
                 domainCosmeticSelectors: [:],
                 ruleCount: 0
@@ -280,6 +145,8 @@ public enum AdBlockEngine {
         let unlessDomains = settings.normalizedDisabledDomains.map { "*\($0)" }
 
         var rules: [[String: Any]] = []
+        var tailRules: [[String: Any]] = []
+        var bundledChunks: [[[String: Any]]] = []
         var cosmeticSelectors: [String] = []
         var domainCosmeticSelectors: [String: [String]] = [:]
 
@@ -309,20 +176,7 @@ public enum AdBlockEngine {
             if !excluded.isEmpty {
                 trigger["unless-domain"] = excluded
             }
-            rules.append([
-                "trigger": trigger,
-                "action": ["type": "block"]
-            ])
-        }
-
-        func appendRawURLFilterBlock(_ urlFilter: String) {
-            var trigger: [String: Any] = [
-                "url-filter": urlFilter
-            ]
-            if !unlessDomains.isEmpty {
-                trigger["unless-domain"] = unlessDomains
-            }
-            rules.append([
+            tailRules.append([
                 "trigger": trigger,
                 "action": ["type": "block"]
             ])
@@ -346,7 +200,7 @@ public enum AdBlockEngine {
                     trigger["unless-domain"] = excluded
                 }
             }
-            rules.append([
+            tailRules.append([
                 "trigger": trigger,
                 "action": [
                     "type": "css-display-none",
@@ -355,14 +209,87 @@ public enum AdBlockEngine {
             ])
         }
 
+        // Bundled converted lists are emitted as per-source segments:
+        // within a segment every exception lands after the blocks it can
+        // cancel (WebKit's ignore-previous-rules only cancels rules above
+        // it in the same list). For chunking, a segment becomes chunks of
+        // at most `maxRulesPerList` block rules, each chunk followed by
+        // the source's full exception set so the cancellation works in
+        // every chunk. The user's disabled domains are layered into each
+        // bundled rule's unless-domain here; custom filters are appended
+        // afterwards as tail rules.
+        let maxRulesPerList = 40_000
+        var bundledGlobalCosmetic: [String] = []
+        var bundledDomainCosmetic: [String: [String]] = [:]
+
+        func emitBundledSegment(blocks: [[String: Any]], exceptions: [[String: Any]]) {
+            rules.append(contentsOf: blocks)
+            rules.append(contentsOf: exceptions)
+            if blocks.isEmpty {
+                if !exceptions.isEmpty {
+                    bundledChunks.append(exceptions)
+                }
+                return
+            }
+            var index = 0
+            while index < blocks.count {
+                let slice = Array(blocks[index..<min(index + maxRulesPerList, blocks.count)])
+                bundledChunks.append(slice + exceptions)
+                index += maxRulesPerList
+            }
+        }
+
+        func collectBundledNetwork(_ name: String) {
+            var blocks: [[String: Any]] = []
+            var exceptions: [[String: Any]] = []
+            for original in BundledAdBlockLists.networkRules(name) {
+                var rule = original
+                if !unlessDomains.isEmpty,
+                   var trigger = rule["trigger"] as? [String: Any] {
+                    if var ifDomains = trigger["if-domain"] as? [String] {
+                        // WebKit rejects any trigger that combines
+                        // if-domain with unless-domain, so the disabled
+                        // domains cannot be layered into such a rule.
+                        // Remove them from if-domain instead, and drop
+                        // the rule when no enabled domain remains.
+                        let disabledPatterns = Set(unlessDomains)
+                        ifDomains.removeAll { disabledPatterns.contains($0) }
+                        if ifDomains.isEmpty {
+                            continue
+                        }
+                        trigger["if-domain"] = ifDomains
+                        rule["trigger"] = trigger
+                    } else {
+                        var excluded = trigger["unless-domain"] as? [String] ?? []
+                        for d in unlessDomains where !excluded.contains(d) {
+                            excluded.append(d)
+                        }
+                        trigger["unless-domain"] = excluded
+                        rule["trigger"] = trigger
+                    }
+                }
+                if let action = rule["action"] as? [String: Any],
+                   action["type"] as? String == "ignore-previous-rules" {
+                    exceptions.append(rule)
+                } else {
+                    blocks.append(rule)
+                }
+            }
+            emitBundledSegment(blocks: blocks, exceptions: exceptions)
+        }
+
+        func collectBundledCosmetic(_ name: String) {
+            let set = BundledAdBlockLists.cosmetic(name)
+            bundledGlobalCosmetic.append(contentsOf: set.global)
+            for (domain, selectors) in set.domains where !settings.isDomainDisabled(domain) {
+                bundledDomainCosmetic[domain, default: []].append(contentsOf: selectors)
+            }
+        }
+
         if settings.blockAds {
-            for domain in defaultAdDomains {
-                appendNetworkBlock(domain, thirdPartyOnly: true)
-            }
-            for filter in specializedURLFilters {
-                appendRawURLFilterBlock(filter)
-            }
-            cosmeticSelectors.append(contentsOf: defaultCosmeticSelectors)
+            collectBundledNetwork("easylist")
+            collectBundledNetwork("japan-ads")
+            collectBundledCosmetic("easylist")
 
             if !settings.isDomainDisabled("youtube.com") {
                 let ytSelectors = youtubeCosmeticSelectors
@@ -375,13 +302,14 @@ public enum AdBlockEngine {
         }
 
         if settings.blockTrackers {
-            for domain in defaultTrackerDomains {
-                appendNetworkBlock(domain, thirdPartyOnly: true)
-            }
+            collectBundledNetwork("easyprivacy")
+            collectBundledNetwork("japan-trackers")
+            collectBundledCosmetic("easyprivacy")
         }
 
         if settings.blockAnnoyances {
-            cosmeticSelectors.append(contentsOf: defaultAnnoyanceSelectors)
+            collectBundledNetwork("annoyances")
+            collectBundledCosmetic("annoyances")
         }
 
         for item in parseCustomFilters(settings.customFilters) {
@@ -409,6 +337,37 @@ public enum AdBlockEngine {
             }
         }
 
+        // Bundled cosmetic selectors: the native-compatible ones become
+        // css-display-none rules (globals in chunks with YouTube excluded,
+        // for the same bait-element reason as the generic rules below;
+        // domain-specific ones scoped with if-domain). The rest go to the
+        // in-page cosmetic engine, which can express selectors that WebKit
+        // content rules cannot (e.g. :has()).
+        if !bundledGlobalCosmetic.isEmpty {
+            let uniqueGlobals = deduplicatePreservingOrder(bundledGlobalCosmetic)
+            let nativeGlobals = uniqueGlobals.filter(isWebKitContentBlockerCSSCompatible)
+            let jsGlobals = uniqueGlobals.filter { !isWebKitContentBlockerCSSCompatible($0) }
+            cosmeticSelectors.append(contentsOf: jsGlobals)
+            let chunkSize = 500
+            var index = 0
+            while index < nativeGlobals.count {
+                let chunk = nativeGlobals[index..<min(index + chunkSize, nativeGlobals.count)]
+                appendCSSHide(chunk.joined(separator: ", "), extraUnlessDomains: ["*youtube.com", "*youtu.be"])
+                index += chunkSize
+            }
+        }
+        for (domain, selectors) in bundledDomainCosmetic {
+            let unique = deduplicatePreservingOrder(selectors)
+            let native = unique.filter(isWebKitContentBlockerCSSCompatible)
+            let jsOnly = unique.filter { !isWebKitContentBlockerCSSCompatible($0) }
+            if !native.isEmpty {
+                appendCSSHide(native.joined(separator: ", "), ifDomains: ["*\(domain)"])
+            }
+            if !jsOnly.isEmpty {
+                domainCosmeticSelectors[domain, default: []].append(contentsOf: jsOnly)
+            }
+        }
+
         if !cosmeticSelectors.isEmpty {
             let uniqueSelectors = deduplicatePreservingOrder(cosmeticSelectors)
             let nativeCompatible = uniqueSelectors.filter(isWebKitContentBlockerCSSCompatible)
@@ -420,11 +379,23 @@ public enum AdBlockEngine {
             cosmeticSelectors = uniqueSelectors
         }
 
-        let jsonData = (try? JSONSerialization.data(withJSONObject: rules, options: [])) ?? Data("[]".utf8)
-        let jsonString = String(data: jsonData, encoding: .utf8) ?? "[]"
+        rules.append(contentsOf: tailRules)
+
+        func serialize(_ ruleSet: [[String: Any]]) -> String {
+            let data = (try? JSONSerialization.data(withJSONObject: ruleSet, options: [])) ?? Data("[]".utf8)
+            return String(data: data, encoding: .utf8) ?? "[]"
+        }
+
+        var chunkRuleSets = bundledChunks
+        var tailIndex = 0
+        while tailIndex < tailRules.count {
+            chunkRuleSets.append(Array(tailRules[tailIndex..<min(tailIndex + maxRulesPerList, tailRules.count)]))
+            tailIndex += maxRulesPerList
+        }
 
         return CompiledAdBlockRules(
-            contentRuleListJSON: jsonString,
+            contentRuleListJSON: serialize(rules),
+            contentRuleListJSONChunks: chunkRuleSets.map(serialize),
             cosmeticSelectors: cosmeticSelectors,
             domainCosmeticSelectors: domainCosmeticSelectors,
             ruleCount: rules.count
@@ -581,22 +552,66 @@ public enum AdBlockEngine {
     }
 
     @MainActor
-    public static func compileContentRuleList(from settings: AdBlockSettings) async -> (WKContentRuleList?, CompiledAdBlockRules) {
+    public static func compileContentRuleLists(from settings: AdBlockSettings) async -> ([WKContentRuleList], CompiledAdBlockRules) {
         let compiled = buildRules(from: settings)
-        guard settings.isEnabled, compiled.ruleCount > 0 else {
-            return (nil, compiled)
+        guard settings.isEnabled, compiled.ruleCount > 0,
+              let store = WKContentRuleListStore.default() else {
+            return ([], compiled)
         }
 
-        let store = WKContentRuleListStore.default()
-        let ruleList: WKContentRuleList? = await withCheckedContinuation { continuation in
-            store?.compileContentRuleList(
-                forIdentifier: ruleListIdentifier,
-                encodedContentRuleList: compiled.contentRuleListJSON
+        var lists: [WKContentRuleList] = []
+        for (index, chunkJSON) in compiled.contentRuleListJSONChunks.enumerated() {
+            let chunkLists = await compileChunk(
+                store: store,
+                json: chunkJSON,
+                identifier: "\(ruleListIdentifier).\(index)"
+            )
+            lists.append(contentsOf: chunkLists)
+        }
+        return (lists, compiled)
+    }
+
+    /// Compiles one chunk. If WebKit rejects the chunk as a whole, the
+    /// rule set is bisected and each half retried, so one oversized or
+    /// offending region cannot take down the entire list; a single rule
+    /// that still fails on its own is dropped.
+    @MainActor
+    private static func compileChunk(
+        store: WKContentRuleListStore,
+        json: String,
+        identifier: String
+    ) async -> [WKContentRuleList] {
+        let list: WKContentRuleList? = await withCheckedContinuation { continuation in
+            store.compileContentRuleList(
+                forIdentifier: identifier,
+                encodedContentRuleList: json
             ) { list, _ in
                 continuation.resume(returning: list)
             }
         }
-        return (ruleList, compiled)
+        if let list {
+            return [list]
+        }
+        guard let data = json.data(using: .utf8),
+              let rules = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+              rules.count > 1 else {
+            return []
+        }
+        let mid = rules.count / 2
+        var results: [WKContentRuleList] = []
+        for (suffix, half) in [("a", Array(rules[..<mid])), ("b", Array(rules[mid...]))] {
+            guard let halfData = try? JSONSerialization.data(withJSONObject: half, options: []),
+                  let halfJSON = String(data: halfData, encoding: .utf8) else {
+                continue
+            }
+            let halfLists = await compileChunk(
+                store: store,
+                json: halfJSON,
+                identifier: "\(identifier).\(suffix)"
+            )
+            results.append(contentsOf: halfLists)
+        }
+        return results
     }
 
     // MARK: - Internal Shared Helpers
