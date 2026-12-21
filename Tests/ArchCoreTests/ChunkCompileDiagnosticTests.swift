@@ -9,6 +9,7 @@ import ArchCore
 // failing rule, printing the real NSError for each attempt.
 @Suite("ChunkCompileDiagnostic")
 struct ChunkCompileDiagnosticTests {
+    @MainActor
     private func tryCompile(_ rules: [[String: Any]], _ label: String) async -> Bool {
         guard let data = try? JSONSerialization.data(withJSONObject: rules, options: []),
               let json = String(data: data, encoding: .utf8),
@@ -58,6 +59,7 @@ struct ChunkCompileDiagnosticTests {
         await bisect(chunk, "chunk0")
     }
 
+    @MainActor
     private func bisect(_ rules: [[String: Any]], _ label: String) async {
         let ok = await tryCompile(rules, "bisect-\(label)")
         if ok { return }
