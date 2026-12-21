@@ -133,7 +133,7 @@ struct WebAuthnAndCBORTests {
     func cborMaps() {
         #expect(hex(.map([])) == "a0")
         #expect(hex(.map([(.int(1), .int(2)), (.int(3), .int(4))])) == "a201020304")
-        #expect(hex(.map([(.text("a"), .text("A")), (.text("b"), .text("B"))])) == "a261616141626142")
+        #expect(hex(.map([(.text("a"), .text("A")), (.text("b"), .text("B"))])) == "a26161614161626142")
     }
 
     @Test("CBOR golden bytes: COSE_Key (EC2 P-256 ES256) encoding is byte-stable")
