@@ -3,9 +3,9 @@ import Testing
 import WebKit
 import ArchCore
 
-// TEMPORARY diagnostic round 5 (Issue #1): decompose the failing host
-// filter feature by feature, and repeat key cases to detect
-// non-determinism in the compiler service.
+// TEMPORARY diagnostic round 6 (Issue #1): which separator translation
+// does WebKit accept — non-capturing group with |$, or an optional
+// separator class group?
 @Suite("ChunkCompileDiagnostic")
 struct ChunkCompileDiagnosticTests {
     @MainActor
@@ -31,20 +31,13 @@ struct ChunkCompileDiagnosticTests {
     }
 
     @MainActor
-    @Test("Filter decomposition battery")
+    @Test("Separator translation battery")
     func battery() async {
-        let full = "^https?://([^/]+\\.)?microad\\.jp([^a-zA-Z0-9_\\-.%]|$)"
-        await tryCompile(full, "01 full-D")
-        await tryCompile("^https?://example\\.com/", "02 scheme+host")
-        await tryCompile("^https?://([^/]+\\.)?example\\.com/", "03 subdomain-group")
-        await tryCompile("^https?://([^/]+\\.)?example\\.com", "04 subdomain-group-noend")
-        await tryCompile("example\\.com([^a-zA-Z0-9_\\-.%]|$)", "05 separator-group")
-        await tryCompile("example\\.com[^a-zA-Z0-9_\\-.%]", "06 separator-class-only")
-        await tryCompile("example\\.com(x|$)", "07 alt-dollar-group")
-        await tryCompile("example\\.com$", "08 dollar-end")
-        await tryCompile("^https?://([^/]+\\.)?squidlogic\\.com([^a-zA-Z0-9_\\-.%]|$)", "09 real-easylist-rule")
-        await tryCompile(full, "10 full-D-repeat")
-        await tryCompile("example\\.com(/|$)", "11 slash-or-end")
-        await tryCompile("example\\.com([^/]|$)", "12 negclass-or-end")
+        await tryCompile("example\\.com(?:[^a-zA-Z0-9_\\-.%]|$)", "A noncapturing-sep")
+        await tryCompile("^https?://([^/]+\\.)?microad\\.jp(?:[^a-zA-Z0-9_\\-.%]|$)", "B noncapturing-full")
+        await tryCompile("example\\.com([^a-zA-Z0-9_\\-.%])?", "C optional-sep")
+        await tryCompile("^https?://([^/]+\\.)?microad\\.jp([^a-zA-Z0-9_\\-.%])?", "D optional-full")
+        await tryCompile("example\\.com[^a-zA-Z0-9_\\-.%]", "E class-only")
+        await tryCompile("/openrtb/auction([^a-zA-Z0-9_\\-.%])?", "F optional-path")
     }
 }
