@@ -484,6 +484,12 @@ public final class FaviconCache {
         let isDark: Bool
     }
 
+    /// NSImage は Sendable 適合が unavailable で、Task の結果としてそのまま持ち運べない。
+    /// 生成も消費も MainActor 上でのみ行うため、unchecked で包んで受け渡す。
+    private struct InFlightIconResult: @unchecked Sendable {
+        let image: NSImage?
+    }
+
     private let cacheDirectory: URL
     private let imagesDirectory: URL
     private let liveIconsManifestURL: URL
@@ -493,7 +499,7 @@ public final class FaviconCache {
     /// Live `<link rel="icon">` URLs reported directly from loaded WKWebView pages (highest fidelity),
     /// persisted to disk so redirect-heavy sites (e.g. Gmail) keep their true icon across restarts.
     private var liveIconURLsByHost: [String: URL] = [:]
-    private var inFlight: [CacheKey: Task<NSImage?, Never>] = [:]
+    private var inFlight: [CacheKey: Task<InFlightIconResult, Never>] = [:]
     public private(set) var revision: Int = 0
 
     public init(cacheDirectory: URL? = nil) {
@@ -669,20 +675,20 @@ public final class FaviconCache {
         }
 
         if let existing = inFlight[key] {
-            return await existing.value
+            return await existing.value.image
         }
 
         let effectiveIconURL = iconURL ?? liveIconURLsByHost[host]
 
-        let task = Task<NSImage?, Never> { @MainActor in
+        let task = Task<InFlightIconResult, Never> { @MainActor in
             // 1. Live DOM-reported or per-tab persisted `<link rel="icon">` URL (exact same source as Arc/Zen!)
             if let effectiveIconURL,
                let img = await self.fetchAndRenderIcon(url: effectiveIconURL, isDarkBackground: isDarkBackground) {
-                return img
+                return InFlightIconResult(image: img)
             }
 
             if host.isEmpty || host == "localhost" || host.hasPrefix("127.") || host.hasPrefix("0.") {
-                return nil
+                return InFlightIconResult(image: nil)
             }
 
             // 2. Fetch page HTML `<head>` directly and parse `<link rel="icon">` (SVG/PNG with dark media query)
@@ -690,14 +696,14 @@ public final class FaviconCache {
                 let htmlIcons = await self.discoverIconsFromPageHTML(pageURL: pageURL, isDarkBackground: isDarkBackground)
                 for candidateURL in htmlIcons.prefix(4) {
                     if let img = await self.fetchAndRenderIcon(url: candidateURL, isDarkBackground: isDarkBackground) {
-                        return img
+                        return InFlightIconResult(image: img)
                     }
                 }
 
                 // 3. Direct site `/favicon.ico`
                 if let directICO = URL(string: "https://\(host)/favicon.ico"),
                    let img = await self.fetchAndRenderIcon(url: directICO, isDarkBackground: isDarkBackground) {
-                    return img
+                    return InFlightIconResult(image: img)
                 }
             }
 
@@ -710,16 +716,16 @@ public final class FaviconCache {
                 for str in fallbacks {
                     if let url = URL(string: str),
                        let img = await self.fetchAndRenderIcon(url: url, isDarkBackground: isDarkBackground) {
-                        return img
+                        return InFlightIconResult(image: img)
                     }
                 }
             }
 
-            return nil
+            return InFlightIconResult(image: nil)
         }
 
         inFlight[key] = task
-        let result = await task.value
+        let result = await task.value.image
         inFlight[key] = nil
         if let result {
             images[key] = result

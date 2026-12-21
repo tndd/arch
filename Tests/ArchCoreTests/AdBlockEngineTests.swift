@@ -1,0 +1,180 @@
+import Foundation
+import Testing
+import ArchCore
+
+// 旧 ArchCheck §2 "AdBlock Rules & Custom Filters" と §3 "WKContentRuleList compilation" からの移行。
+// 対応表:
+//   "AdBlock builds >50 rules"                                   -> buildsBundledScaleRules()（Issue #1 で同梱リスト規模のしきい値へ更新）
+//   "AdBlock parses global cosmetic filter"                      -> parsesGlobalCosmeticFilter()
+//   "AdBlock parses domain cosmetic filter"                      -> parsesDomainCosmeticFilter()
+//   "AdBlock parses ||domain^ custom rule"                       -> parsesDomainAnchorCustomRule()
+//   "AdBlock encodes unless-domain whitelist"                    -> encodesUnlessDomainWhitelist()
+//   "AdBlock whitelist check active"                             -> whitelistCheckActive()
+//   "AdBlock whitelist check disabled (exact, www, subdomain)"   -> whitelistCheckDisabled()
+//   "WebKit WKContentRuleListStore compiles rules without error" -> contentRuleListCompiles()
+//   "AdBlock script includes YouTube json-prune & instant skip"  -> scriptIncludesYouTubePruneAndSkip()
+//   "YouTube AdBlocker avoids idle 120ms polling and uses MutationObserver" -> avoidsIdlePolling()
+//   "AdBlock avoids tripping YouTube anti-adblock network canaries"         -> avoidsNetworkCanaries()
+//   "YouTube AdBlocker avoids #player-ads honeypot and includes uBO anti-stall hooks" -> avoidsHoneypot()
+//   "YouTube AdBlocker collapses parent rich-item/section ad wrappers (Polymer + 2026 Wiz)" -> collapsesParentWrappers()
+@Suite("AdBlockEngine")
+struct AdBlockEngineTests {
+    private func parsedRules(_ compiled: CompiledAdBlockRules) -> [[String: Any]] {
+        let data = Data(compiled.contentRuleListJSON.utf8)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+    }
+
+    private func makeSettings() -> AdBlockSettings {
+        var adSettings = AdBlockSettings()
+        adSettings.disabledDomains = ["example.com"]
+        adSettings.customFilters = """
+        ! Comment line
+        ||custom-ad.test^
+        ##.custom-banner
+        news.test##.promo-box
+        """
+        return adSettings
+    }
+
+    @Test("AdBlock builds bundled lists at full scale (>100000 rules)")
+    func buildsBundledScaleRules() {
+        // Issue #1: the lists are no longer hand-written in Swift. Building
+        // with default settings must load the bundled conversions of
+        // EasyList / EasyPrivacy / Fanboy Annoyances plus the Japanese
+        // supplement, which puts the rule count in the six figures. A count
+        // in the old hand-written range means the resources failed to load.
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        #expect(compiled.ruleCount > 100_000)
+    }
+
+    @Test("Bundled lists cover representative ad, tracker, and Japanese supplement domains")
+    func bundledListsCoverRepresentativeDomains() {
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        let rules = parsedRules(compiled)
+        let blockFilters = rules.compactMap { rule -> String? in
+            guard let action = rule["action"] as? [String: Any],
+                  action["type"] as? String == "block",
+                  let trigger = rule["trigger"] as? [String: Any] else { return nil }
+            return trigger["url-filter"] as? String
+        }
+        #expect(blockFilters.contains { $0.contains("doubleclick\\.net") })
+        #expect(blockFilters.contains { $0.contains("google-analytics\\.com") })
+        #expect(blockFilters.contains { $0.contains("microad\\.jp") })
+    }
+
+    @Test("AdBlock parses global cosmetic filter")
+    func parsesGlobalCosmeticFilter() {
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        #expect(compiled.cosmeticSelectors.contains(".custom-banner"))
+    }
+
+    @Test("AdBlock parses domain cosmetic filter")
+    func parsesDomainCosmeticFilter() {
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        #expect(compiled.domainCosmeticSelectors["news.test"]?.contains(".promo-box") == true)
+    }
+
+    @Test("AdBlock parses ||domain^ custom rule")
+    func parsesDomainAnchorCustomRule() {
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        #expect(compiled.contentRuleListJSON.contains("custom-ad\\\\.test"))
+    }
+
+    @Test("No compiled trigger combines if-domain with unless-domain")
+    func noTriggerCombinesIfAndUnlessDomain() {
+        // WebKit rejects such triggers outright, and a single one fails
+        // the whole list compilation. The bundled lists contain
+        // if-domain rules, so layering the user's disabled domains into
+        // them as unless-domain must never produce the combination.
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        let offenders = parsedRules(compiled).filter { rule in
+            guard let trigger = rule["trigger"] as? [String: Any] else { return false }
+            return trigger["if-domain"] != nil && trigger["unless-domain"] != nil
+        }
+        #expect(offenders.isEmpty)
+    }
+
+    @Test("AdBlock encodes unless-domain whitelist")
+    func encodesUnlessDomainWhitelist() {
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        #expect(compiled.contentRuleListJSON.contains("*example.com"))
+    }
+
+    @Test("AdBlock whitelist check active")
+    func whitelistCheckActive() {
+        #expect(makeSettings().isActive(forHost: "other.com") == true)
+    }
+
+    @Test("AdBlock whitelist check disabled (exact, www, and subdomain)")
+    func whitelistCheckDisabled() {
+        let adSettings = makeSettings()
+        #expect(adSettings.isActive(forHost: "example.com") == false
+            && adSettings.isActive(forHost: "www.example.com") == false
+            && adSettings.isActive(forHost: "sub.example.com") == false)
+    }
+
+    @Test("WebKit WKContentRuleListStore compiles rules without error")
+    func contentRuleListCompiles() async {
+        // The bundled set is far beyond what WebKit accepts as a single
+        // list, so compilation consumes the per-source chunks; every chunk
+        // must compile as-is (no bisection fallback, no dropped rules).
+        let (ruleLists, compiled) = await AdBlockEngine.compileContentRuleLists(from: makeSettings())
+        #expect(!ruleLists.isEmpty)
+        #expect(ruleLists.count == compiled.contentRuleListJSONChunks.count)
+    }
+
+    @Test("AdBlock script includes YouTube json-prune & instant skip")
+    func scriptIncludesYouTubePruneAndSkip() {
+        let adSettings = makeSettings()
+        let compiled = AdBlockEngine.buildRules(from: adSettings)
+        let ytScript = AdBlockEngine.cosmeticUserScriptSource(settings: adSettings, compiled: compiled)
+        #expect(ytScript.contains("adPlacements") && ytScript.contains("ytp-skip-ad-button"))
+    }
+
+    @Test("YouTube AdBlocker avoids idle 120ms polling and uses MutationObserver")
+    func avoidsIdlePolling() {
+        let adSettings = makeSettings()
+        let compiled = AdBlockEngine.buildRules(from: adSettings)
+        let ytScript = AdBlockEngine.cosmeticUserScriptSource(settings: adSettings, compiled: compiled)
+        #expect(!ytScript.contains("setInterval(handleYouTubePlayerAd, 120)") && ytScript.contains("MutationObserver") && ytScript.contains("visibilitychange"))
+    }
+
+    @Test("AdBlock avoids tripping YouTube anti-adblock network canaries")
+    func avoidsNetworkCanaries() {
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        // The canary guard is scoped to youtube.com itself. The old
+        // hand-written lists avoided the strings "log_event" / "ctier"
+        // anywhere; the bundled EasyPrivacy conversion legitimately blocks
+        // log_event endpoints on sibling hosts (youtube-nocookie.com,
+        // youtube.googleapis.com, youtubekids.com), which is standard list
+        // behaviour. What must never be blocked are youtube.com's own
+        // canary patterns, whose success YouTube uses as an ad-block
+        // detection signal.
+        let canaryBlocks = parsedRules(compiled).filter { rule in
+            guard let trigger = rule["trigger"] as? [String: Any],
+                  let filter = trigger["url-filter"] as? String,
+                  let action = rule["action"] as? [String: Any],
+                  action["type"] as? String == "block" else { return false }
+            return filter.contains("youtube\\.com")
+                && (filter.contains("log_event") || filter.contains("ctier"))
+        }
+        #expect(canaryBlocks.isEmpty)
+        #expect(compiled.contentRuleListJSON.contains("*youtube.com"))
+    }
+
+    @Test("YouTube AdBlocker avoids #player-ads honeypot and includes uBO anti-stall hooks")
+    func avoidsHoneypot() {
+        let adSettings = makeSettings()
+        let compiled = AdBlockEngine.buildRules(from: adSettings)
+        let ytScript = AdBlockEngine.cosmeticUserScriptSource(settings: adSettings, compiled: compiled)
+        #expect(!compiled.contentRuleListJSON.contains("#player-ads") && ytScript.contains("onAbnormalityDetected") && ytScript.contains("onSnackbarMessage") && ytScript.contains("get_watch"))
+    }
+
+    @Test("YouTube AdBlocker collapses parent rich-item/section ad wrappers (Polymer + 2026 Wiz)")
+    func collapsesParentWrappers() {
+        let adSettings = makeSettings()
+        let compiled = AdBlockEngine.buildRules(from: adSettings)
+        let ytScript = AdBlockEngine.cosmeticUserScriptSource(settings: adSettings, compiled: compiled)
+        #expect(ytScript.contains("ytwAdSlotRendererHost") && ytScript.contains("ytdRichItemRendererHighlightBorder") && ytScript.contains("ytd-rich-section-renderer:not(:has(ytd-rich-shelf-renderer))"))
+    }
+}
