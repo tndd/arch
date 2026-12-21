@@ -130,7 +130,7 @@ private struct WebCanvasSectionView: View {
             VStack(spacing: 0) {
                 DRMBannerContainerView(store: store)
 
-                if let managed = store.loadedActiveManagedTab {
+                if let managed = store.displayedManagedTab {
                     // Hardware CALayer cornerRadius on OpaqueWebHostNSView + .equatable() guard
                     WebViewContainer(managedTab: managed, cornerRadius: hasDRMBanner ? 0 : 8)
                         .equatable()

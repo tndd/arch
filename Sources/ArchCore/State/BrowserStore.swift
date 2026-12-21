@@ -130,6 +130,15 @@ public final class BrowserStore {
     /// Tracks which tab IDs currently have live WKWebViews in memory (for Arc-style pinned tab sleep indicator).
     public var loadedTabIDs: Set<UUID> = []
 
+    /// Tabs whose WebView has settled content to show (its first load finished or failed,
+    /// so the unpainted pre-load background is gone). Runtime only, never persisted.
+    public var contentReadyTabIDs: Set<UUID> = []
+    /// The most recent active tab known to have content to show. `displayedManagedTab`
+    /// keeps it on screen while a newly selected tab's WebView is still loading its first
+    /// page. Runtime only, never persisted.
+    @ObservationIgnored
+    internal var heldDisplayTabID: UUID?
+
     /// On-device Apple Translation framework state
     public var translationConfiguration: TranslationSession.Configuration?
     public var tabTranslationStates: [UUID: PageTranslationStatus] = [:]
@@ -457,6 +466,26 @@ public final class BrowserStore {
         return managedTabs[tab.id]
     }
 
+    /// The tab whose WebView should actually be on screen. When the active tab's WebView
+    /// has not settled its first load yet (e.g. a favorite tile being opened, which creates
+    /// a fresh WKWebView), the previously displayed tab stays on screen instead of exposing
+    /// the unpainted WebView's blank chrome-colored background — the same "hold the previous
+    /// frame until the new page paints" behavior as Arc and Zen. Pure side-effect-free
+    /// lookup, safe for `View.body` rendering like `loadedActiveManagedTab`; a stale
+    /// `heldDisplayTabID` is harmless because the held tab is validated against
+    /// `loadedTabIDs` on every read.
+    public var displayedManagedTab: ManagedWebTab? {
+        guard let tab = activeTab else { return nil }
+        if contentReadyTabIDs.contains(tab.id) {
+            return loadedActiveManagedTab
+        }
+        if let heldID = heldDisplayTabID, heldID != tab.id,
+           loadedTabIDs.contains(heldID), let held = managedTabs[heldID] {
+            return held
+        }
+        return loadedActiveManagedTab
+    }
+
     /// Imperative accessor that ensures the active tab's `ManagedWebTab` is instantiated.
     public var activeManagedTab: ManagedWebTab? {
         guard let tab = activeTab else { return nil }
@@ -467,6 +496,23 @@ public final class BrowserStore {
     public func ensureActiveTabLoaded() {
         guard let tab = activeTab else { return }
         _ = ensureManagedTab(for: tab, in: activeSpace)
+        if contentReadyTabIDs.contains(tab.id) {
+            heldDisplayTabID = tab.id
+        }
+    }
+
+    /// Records that a tab's WebView now has content to show (its first load finished or
+    /// failed, so the unpainted pre-load background is gone). If the tab is the active one
+    /// it also becomes the held display tab, which ends any display hold in its favor.
+    internal func markTabContentReady(_ tabID: UUID) {
+        contentReadyTabIDs.insert(tabID)
+        if tabID == activeTab?.id {
+            heldDisplayTabID = tabID
+        }
+    }
+
+    internal func handleTabDidFailLoad(tabID: UUID) {
+        markTabContentReady(tabID)
     }
 
     public var activeURL: URL? {
@@ -531,6 +577,9 @@ public final class BrowserStore {
         managed.onDidFinishLoad = { [weak self] tabID, url in
             self?.handleTabDidFinishLoad(tabID: tabID, url: url)
         }
+        managed.onDidFailLoad = { [weak self] tabID in
+            self?.handleTabDidFailLoad(tabID: tabID)
+        }
         managed.onFaviconChanged = { [weak self] tabID, iconURLString in
             self?.updateTabFavicon(tabID: tabID, iconURLString: iconURLString)
         }
@@ -563,6 +612,7 @@ public final class BrowserStore {
             managed.teardown()
         }
         loadedTabIDs.remove(tabID)
+        contentReadyTabIDs.remove(tabID)
         lastAudibleAtByTabID.removeValue(forKey: tabID)
         silentBackgroundedTabIDs.remove(tabID)
         audibleSnapshotTabIDs.remove(tabID)
