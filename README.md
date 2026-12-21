@@ -28,10 +28,10 @@ Run directly with SwiftPM:
 swift run
 ```
 
-Run self-verification checks (including live WebKit `WKContentRuleList` compilation):
+Run self-verification tests (including live WebKit `WKContentRuleList` compilation):
 
 ```bash
-swift run ArchCheck
+swift test
 ```
 
 Package as a standalone `dist/Arch.app` bundle:

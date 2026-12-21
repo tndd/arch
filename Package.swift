@@ -8,8 +8,7 @@ let package = Package(
     ],
     products: [
         .library(name: "ArchCore", targets: ["ArchCore"]),
-        .executable(name: "Arch", targets: ["Arch"]),
-        .executable(name: "ArchCheck", targets: ["ArchCheck"])
+        .executable(name: "Arch", targets: ["Arch"])
     ],
     targets: [
         .target(
@@ -33,10 +32,10 @@ let package = Package(
             dependencies: ["ArchCore"],
             path: "Sources/Arch"
         ),
-        .executableTarget(
-            name: "ArchCheck",
+        .testTarget(
+            name: "ArchCoreTests",
             dependencies: ["ArchCore"],
-            path: "Sources/ArchCheck"
+            path: "Tests/ArchCoreTests"
         )
     ]
 )
