@@ -1,0 +1,649 @@
+{
+ "sources": [
+  {
+   "source": "easylist",
+   "stats": {
+    "total_filters": 83772,
+    "network_block": 54525,
+    "dropped:unsupported option $subdocument": 148,
+    "dropped:unsupported option $~stylesheet": 7,
+    "dropped:unsupported option $~script": 10,
+    "dropped:unsupported option $~object": 5,
+    "dropped:unsupported option $~xmlhttprequest": 72,
+    "dropped:unsupported option $~image": 5,
+    "dropped:unsupported option $ping": 1,
+    "dropped:unsupported option $~subdocument": 2,
+    "dropped:unsupported option $~media": 3,
+    "dropped:unsupported option $document": 565,
+    "dropped:unsupported option $popup": 2753,
+    "dropped:unsupported option $other": 2,
+    "cosmetic_global": 13631,
+    "cosmetic_exceptions": 339,
+    "dropped:unsupported option $object": 3,
+    "dropped:regex filter": 19,
+    "dropped:unsupported option $/$media": 1,
+    "dropped:unsupported option $/$script": 2,
+    "dropped:unconvertible pattern": 7,
+    "dropped:unsupported option $rewrite=abp-resource:blank-mp4": 7,
+    "dropped:unsupported option $rewrite=abp-resource:blank-js": 1,
+    "network_exceptions": 515,
+    "dropped:unsupported option $generichide": 166,
+    "dropped:unsupported option $)/$script": 1,
+    "dropped:unsupported option $csp=default-src 'self' *.ahcdn.com fonts.gstatic.com fonts.googleapis.com https://thegay.com https://tn.thegay.com 'unsafe-inline' 'unsafe-eval' data: blob:": 1,
+    "cosmetic_domain": 10683,
+    "dropped:cosmetic #?# (style/scriptlet/extended)": 294,
+    "dropped:procedural cosmetic selector": 3,
+    "dropped:unsupported option $csp": 1,
+    "cosmetic_exceptions_applied": 1
+   },
+   "dropped": {
+    "cosmetic #?# (style/scriptlet/extended)": {
+     "count": 294,
+     "examples": [
+      "discord.com#?#.wrapper__0d616:has-text(Get Reward)",
+      "gamedev.net#?#.dark\\:border-gray-700:has-text(Advertisement)",
+      "theblock.co#?#.bg-repeat-y:has-text(SPONSORED)",
+      "deliveroo.*#?#a[role=\"button\"]:has(p:has-text(Sponsored))",
+      "deliveroo.*#?#div[class^=\"HomeFeedScrollTracker-\"]:has(span[class^=\"HomeFeedUILines-\"]:has-text(Sponsored))"
+     ]
+    },
+    "procedural cosmetic selector": {
+     "count": 3,
+     "examples": [
+      "filecrypt.*##.butt1ns :is(button, a):has(> svg):not(form *), :has(> [name=\"hidden_cnl_id\"]) :is(button, a):has(> svg):not(form *), [onclick*=\"/Link/\"], :has(> svg:is(.hghdsp, .hghspd, .hghsdp))",
+      "timesofindia.indiatimes.com##.wrapperclearfix > div[class] > div[class]:not([id]) > div[data-translate-id=\"cw\"]:has(> div:is(div[id^=\"div-gpt-ad\"], .taboolaBtmVsAd))",
+      "booking.com##div[data-testid=\"property-card\"]:has(a[data-testid=\"title-link\"]:is([href*=\"nad_cpc=\"],[href*=\"nad_track=\"],[href*=\"nad_placement=\"],[href*=\"n%61d_id=\"]))"
+     ]
+    },
+    "regex filter": {
+     "count": 19,
+     "examples": [
+      "/(https?:\\/\\/)\\w{30,}\\.me\\/\\w{30,}\\./$script,third-party",
+      "/(https?:\\/\\/)104\\.154\\..{100,}/",
+      "/(https?:\\/\\/)104\\.197\\..{100,}/",
+      "/(https?:\\/\\/)104\\.198\\..{100,}/",
+      "/(https?:\\/\\/)130\\.211\\..{100,}/"
+     ]
+    },
+    "unconvertible pattern": {
+     "count": 7,
+     "examples": [
+      "$third-party,xmlhttprequest,domain=mega4upload.net",
+      "$popup,third-party,domain=1337x.buzz|adblockeronstape.me|adblockeronstreamtape.me|adblockeronstrtape.xyz|adblockplustape.com|adblockplustape.xyz|adblockstreamtape.art|adblockstreamtape.fr|adblockstreamtape.site|adblocktape.online|adblocktape.store|adblocktape.wiki|advertisertape.com|animeworld.biz|antiadtape.com|atrocidades18.net|cloudemb.com|cloudvideo.tv|d000d.com|databasegdriveplayer.xyz|datanodes.to|dembed1.com|diampokusy.com|dirproxy.info|dood.la|dood.li|dood.pm|dood.re|dood.sh|dood.so|dood.to|dood.watch|dood.wf|dood.ws|dood.yt|doods.pro|dooood.com|ds2play.com|embedsito.com|fembed-hd.com|file-upload.com|filemoon.sx|geoip.redirect-ads.com|gettapeads.com|gogoanime.lol|gogoanime.nl|haes.tech|hubfiles.ws|hydrax.xyz|katfile.com|kissanime.lol|livetv498.me|loader.to|luluvdo.com|mega4upload.net|mixdroop.co|mixdrop.ag|mixdrop.bz|mixdrop.click|mixdrop.club|mixdrop.nu|mixdrop.ps|mixdrop.si|mixdrop.sx|mixdrop.to|mixdrp.co|mixdrp.to|noblocktape.com|okru.link|oneproxy.org|piracyproxy.biz|piraproxy.info|pixroute.com|playtube.ws|sbfast.com|sbplay2.xyz|sbthe.com|scloud.online|shavetape.cash|slmaxed.com|ssbstream.net|stapadblockuser.info|stapadblockuser.xyz|stape.fun|stape.me|stapewithadblock.beauty|stapewithadblock.monster|stapewithadblock.xyz|strcloud.in|streamadblocker.cc|streamadblocker.com|streamadblocker.store|streamadblocker.xyz|streamlare.com|streamnoads.com|streamta.pe|streamtape.cc|streamtape.com|streamtape.to|streamtape.xyz|streamtapeadblock.art|streamtapeadblockuser.art|streamtapeadblockuser.homes|streamtapeadblockuser.monster|streamtapeadblockuser.xyz|strtape.cloud|strtapeadblocker.xyz|strtapewithadblock.art|strtapewithadblock.xyz|strtpe.link|supervideo.tv|suzihaza.com|tapeadsenjoyer.com|tapeadvertisement.com|tapeantiads.com|tapeblocker.com|tapelovesads.org|tapenoads.com|tapepops.com|tapewithadblock.com|tapewithadblock.org|theproxy.ws|trafficdepot.xyz|tubeload.co|un-block-voe.net|uproxy.co|upstream.to|upvid.biz|userload.co|vanfem.com|vgfplay.com|vidcloud9.com|vidlox.me|viewsb.com|vivo.sx|voe-unblock.com|voe-unblock.net|voe.sx|voeunblock1.com|voeunblock2.com|voiranime.com|watchsb.com|wiztube.xyz|wootly.ch|y2mate.is|ytmp3.sh",
+      "$popup,domain=07c225f3.online|content-loader.com|css-load.com|html-load.cc|html-load.com|img-load.com",
+      "$websocket,domain=pornhub.com|redtube.com|redtube.com.br|tube8.com|tube8.es|tube8.fr|xtube.com|youporn.com|youporngay.com",
+      "$csp=script-src 'self' data: 'unsafe-inline' 'unsafe-hashes' 'unsafe-eval',domain=thumbs.pro"
+     ]
+    },
+    "unsupported option $)/$script": {
+     "count": 1,
+     "examples": [
+      "/^https?:\\/\\/.*\\/[a-z0-9A-Z_]{2,15}\\.(php|jx|jsx|1ph|jsf|jz|jsm|j$)/$script,subdocument,domain=3movs.com|4kporn.xxx|4tube.com|alotporn.com|alphaporno.com|alrincon.com|amateur8.com|anyporn.com|badjojo.com|bdsmstreak.com|bestfreetube.xxx|bigtitslust.com|bravotube.net|cockmeter.com|crazyporn.xxx|daftporn.com|ebony8.com|erome.com|exoav.com|fantasti.cc|fapality.com|fapnado.com|fetishshrine.com|freeporn8.com|gfsvideos.com|gotporn.com|hdporn24.org|hdpornmax.com|hdtube.porn|hellporno.com|hentai2w.com|hottorrent.org|hqsextube.xxx|hqtube.xxx|iceporn.com|imgderviches.work|imx.to|its.porn|katestube.com|lesbian8.com|love4porn.com|lustypuppy.com|manga18fx.com|manhwa18.cc|maturetubehere.com|megatube.xxx|milffox.com|momxxxfun.com|openloadporn.co|orsm.net|pervclips.com|porn-plus.com|porndr.com|pornicom.com|pornid.xxx|pornotrack.net|pornrabbit.com|pornwatchers.com|pornwhite.com|pussy.org|redhdtube.xxx|rule34.art|rule34pornvids.com|runporn.com|sexvid.porn|sexvid.pro|sexvid.xxx|sexytorrents.info|shameless.com|sleazyneasy.com|sortporn.com|stepmom.one|stileproject.com|str8ongay.com|tnaflix.com|urgayporn.com|vikiporn.com|wankoz.com|xbabe.com|xcafe.com|xxx-torrent.net|xxxdessert.com|xxxextreme.org|xxxonxxx.com|yourlust.com|youx.xxx|zbporn.com|zbporn.tv"
+     ]
+    },
+    "unsupported option $/$media": {
+     "count": 1,
+     "examples": [
+      "/^https?:\\/\\/[a-z]{10,}\\.(cfd|click|cyou|online|pro|qpon|rest|shop|site|space|store|top|website|xyz)\\/\\d{6,}\\/\\d{6,}\\/[a-z]$/$media,third-party"
+     ]
+    },
+    "unsupported option $/$script": {
+     "count": 2,
+     "examples": [
+      "/^https?:\\/\\/s3\\.*\\.amazonaws\\.com\\/[a-f0-9]{45,}\\/[a-f,0-9]{8,10}$/$script,third-party,xmlhttprequest,domain=~amazon.com",
+      "/^https?:\\/\\/www\\.[0-9a-z]{8,}\\.com\\/[0-9a-z]{1,4}\\.js$/$script,third-party,domain=dood.la|dood.pm|dood.sh|dood.so|dood.to|dood.watch|dood.ws"
+     ]
+    },
+    "unsupported option $csp": {
+     "count": 1,
+     "examples": [
+      "@@||google.com/recaptcha/$csp,subdocument"
+     ]
+    },
+    "unsupported option $csp=default-src 'self' *.ahcdn.com fonts.gstatic.com fonts.googleapis.com https://thegay.com https://tn.thegay.com 'unsafe-inline' 'unsafe-eval' data: blob:": {
+     "count": 1,
+     "examples": [
+      "||thegay.com^$csp=default-src 'self' *.ahcdn.com fonts.gstatic.com fonts.googleapis.com https://thegay.com https://tn.thegay.com 'unsafe-inline' 'unsafe-eval' data: blob:"
+     ]
+    },
+    "unsupported option $document": {
+     "count": 565,
+     "examples": [
+      ".com/smartpop/$document",
+      "/?usid=*&utid=$document",
+      "/_meetups/r.php?click_id=$document",
+      "/page/bouncy.php?$document",
+      "/r.php?u=https$document"
+     ]
+    },
+    "unsupported option $generichide": {
+     "count": 166,
+     "examples": [
+      "@@||jetzt.de^$generichide",
+      "@@://10.0.0.$generichide",
+      "@@://10.1.1.$generichide",
+      "@@://127.0.0.1$generichide",
+      "@@://192.168.$generichide"
+     ]
+    },
+    "unsupported option $object": {
+     "count": 3,
+     "examples": [
+      "||media.net^$object,script,third-party,xmlhttprequest",
+      "@@||adm.fwmrm.net^*/TremorAdRenderer.$object,domain=go.com",
+      "@@||adm.fwmrm.net^*/videoadrenderer.$object,domain=cnbc.com|go.com|nbc.com|nbcnews.com"
+     ]
+    },
+    "unsupported option $other": {
+     "count": 2,
+     "examples": [
+      "://r.*/s1/$other,subdocument,third-party",
+      "://t.*/s1/$other,subdocument,third-party"
+     ]
+    },
+    "unsupported option $ping": {
+     "count": 1,
+     "examples": [
+      "/ad_counter.aspx$ping"
+     ]
+    },
+    "unsupported option $popup": {
+     "count": 2753,
+     "examples": [
+      "/earn.php?z=$popup,subdocument",
+      "&adb=y&adb=y^$popup",
+      "&cbiframe=$popup",
+      "&fp_sid=pop$popup,third-party",
+      "&popunder=$popup"
+     ]
+    },
+    "unsupported option $rewrite=abp-resource:blank-js": {
+     "count": 1,
+     "examples": [
+      "||9292.nl/assets/adServer.$rewrite=abp-resource:blank-js,domain=9292.nl"
+     ]
+    },
+    "unsupported option $rewrite=abp-resource:blank-mp4": {
+     "count": 7,
+     "examples": [
+      "||2mdn.net/videoplayback/$rewrite=abp-resource:blank-mp4,domain=laurelberninteriors.com|safeframe.googlesyndication.com",
+      "||googlevideo.com/videoplayback?$rewrite=abp-resource:blank-mp4,domain=laurelberninteriors.com|safeframe.googlesyndication.com",
+      "||innovid.com/media/encoded/*.mp4$rewrite=abp-resource:blank-mp4,domain=ktla.com",
+      "||aucdn.net/library/*.mp4$rewrite=abp-resource:blank-mp4,domain=txnhh.com|xnxx.com|xvideos.com|xvv1deos.com",
+      "||cdn.miohentai.com/partners/$rewrite=abp-resource:blank-mp4,domain=miohentai.com"
+     ]
+    },
+    "unsupported option $subdocument": {
+     "count": 148,
+     "examples": [
+      "&subaffid=%$subdocument,third-party",
+      "/?fp=*&poru=$subdocument",
+      "/ad_right.$subdocument",
+      "/ad_server.cgi$subdocument",
+      "/ads.cfm?$subdocument"
+     ]
+    },
+    "unsupported option $~image": {
+     "count": 5,
+     "examples": [
+      ".com/ad/$~image,third-party,domain=~espn.com|~mediaplex.com|~warpwire.com|~wsj.com",
+      "/assets/ads/*$~image,domain=~outlook.live.com",
+      "://ads.$~image,~xmlhttprequest,domain=~abendblatt.de|~ads.8designers.com|~ads.ac.uk|~ads.adstream.com.ro|~ads.allegro.pl|~ads.am|~ads.amazon|~ads.apple.com|~ads.atmosphere.copernicus.eu|~ads.axon.ai|~ads.band|~ads.bestprints.biz|~ads.bikepump.com|~ads.brave.com|~ads.buscaempresas.co|~ads.business.bell.ca|~ads.cafebazaar.ir|~ads.chewy.com|~ads.colombiaonline.com|~ads.comeon.com|~ads.coupang.com|~ads.cs.washington.edu|~ads.cvut.cz|~ads.dcinside.com|~ads.doordash.com|~ads.dosocial.ge|~ads.dosocial.me|~ads.doximity.com|~ads.elevateplatform.co.uk|~ads.ferrarichat.com|~ads.finance|~ads.flytant.com|~ads.fund|~ads.google.cn|~ads.google.com|~ads.gree.net|~ads.gurkerl.at|~ads.harvard.edu|~ads.instacart.com|~ads.jiosaavn.com|~ads.kaipoke.biz|~ads.kifli.hu|~ads.knuspr.de|~ads.listonic.com|~ads.luarmor.net|~ads.magalu.com|~ads.mark8iq.io|~ads.mercadolibre.com.ar|~ads.mercadolibre.com.cl|~ads.mercadolibre.com.co|~ads.mercadolibre.com.ec|~ads.mercadolibre.com.mx|~ads.mercadolibre.com.pe|~ads.mercadolibre.com.ve|~ads.mercadolivre.com.br|~ads.mgid.com|~ads.microsoft.com|~ads.midwayusa.com|~ads.misskey.io|~ads.mobilebet.com|~ads.mojagazetka.com|~ads.msstate.edu|~ads.mst.dk|~ads.mt|~ads.mts.ru|~ads.naver.com|~ads.nc|~ads.nipr.ac.jp|~ads.olx.pl|~ads.openai.com|~ads.palmettostatearmory.com|~ads.pandauth.com|~ads.pinterest.com|~ads.privacy.qq.com|~ads.realizeperformance.com|~ads.remix.es|~ads.rohlik.cz|~ads.rohlik.group|~ads.route.cc|~ads.safi-gmbh.ch|~ads.scotiabank.com|~ads.selfip.com|~ads.shopee.cn|~ads.shopee.co.th|~ads.shopee.com.br|~ads.shopee.com.mx|~ads.shopee.com.my|~ads.shopee.kr|~ads.shopee.ph|~ads.shopee.pl|~ads.shopee.sg|~ads.shopee.tw|~ads.shopee.vn|~ads.siriusxmmedia.com|~ads.smartnews.com|~ads.snapchat.com|~ads.socialtheater.com|~ads.sociogram.com|~ads.spotify.com|~ads.studyplus.co.jp|~ads.taboola.com|~ads.tiktok.com|~ads.tuver.ru|~ads.twitter.com|~ads.typepad.jp|~ads.uap.company|~ads.umd.edu|~ads.us.tiktok.com|~ads.viksaffiliates.com|~ads.vk.com|~ads.vk.ru|~ads.watson.ch|~ads.wildberries.ru|~ads.woori.team|~ads.x.com|~ads.yandex|~cremonaoggi.it|~nextdoor.co.uk|~nextdoor.com|~nextdoor.de|~nextdoor.nl|~reempresa.org",
+      "||ad.mail.ru^$~image,domain=~mail.ru|~sportmail.ru",
+      "||ads.yahoo.com^$~image"
+     ]
+    },
+    "unsupported option $~media": {
+     "count": 3,
+     "examples": [
+      "://promo.$~media,third-party,domain=~myshopify.com|~promo.com|~shopifycloud.com|~slidely.com",
+      "||2mdn.net^$~media,third-party",
+      "||springserve.com^$~media,third-party"
+     ]
+    },
+    "unsupported option $~object": {
+     "count": 5,
+     "examples": [
+      ".adriver.$~object,domain=~adriver.co",
+      "/admanager/*$~object,~xmlhttprequest,domain=~admanager.line.biz|~blog.google|~sevio.com",
+      "||liverail.com^$~object,third-party",
+      "||objects.tremormedia.com^$~object,third-party",
+      "||partner.video.syndication.msn.com^$~object,third-party"
+     ]
+    },
+    "unsupported option $~script": {
+     "count": 10,
+     "examples": [
+      "-assets/ads.$~script",
+      "-banner-ads-$~script",
+      "/ad-server.$~script",
+      "/advert.$~script,~xmlhttprequest,domain=~advert.ae|~advert.club|~advert.com.tr|~advert.ee|~advert.ge|~advert.io|~advert.media|~advert.org.pl|~advert.plus|~motortrader.com.my",
+      "/adverts.$~script,~xmlhttprequest,domain=~0xacab.org|~adverts.ie|~adverts.org.ua|~github.com|~gitlab.com"
+     ]
+    },
+    "unsupported option $~stylesheet": {
+     "count": 7,
+     "examples": [
+      "-ad-manager/$~stylesheet",
+      "-contrib-ads.$~stylesheet",
+      "/adserver.$~stylesheet,~xmlhttprequest,domain=~konograma.com",
+      "/amazon-associates-link-$~stylesheet",
+      "/plugins/ultimate-popunder/*$~stylesheet"
+     ]
+    },
+    "unsupported option $~subdocument": {
+     "count": 2,
+     "examples": [
+      "/adhandler/*$~subdocument",
+      "||redirect-ads.com^$~subdocument,third-party"
+     ]
+    },
+    "unsupported option $~xmlhttprequest": {
+     "count": 72,
+     "examples": [
+      ".ar/ads/$~xmlhttprequest",
+      ".az/adv/$~xmlhttprequest",
+      ".br/ads/$~xmlhttprequest",
+      ".ca/ads/$~xmlhttprequest",
+      ".fuse-cloud.com/$~xmlhttprequest"
+     ]
+    }
+   }
+  },
+  {
+   "source": "easyprivacy",
+   "stats": {
+    "total_filters": 57128,
+    "network_block": 56059,
+    "dropped:unsupported option $ping": 68,
+    "dropped:unsupported option $~xmlhttprequest": 10,
+    "dropped:unsupported option $~image": 4,
+    "dropped:unsupported option $~document": 1,
+    "dropped:unsupported option $other": 3,
+    "dropped:unsupported option $websocket": 4,
+    "dropped:unsupported option $~stylesheet": 2,
+    "dropped:unsupported option $~media": 1,
+    "dropped:unconvertible pattern": 4,
+    "dropped:unsupported option $~script": 8,
+    "dropped:unsupported option $subdocument": 24,
+    "dropped:unsupported option $~subdocument": 2,
+    "dropped:unsupported option $/$script": 1,
+    "dropped:unsupported option $rewrite=abp-resource:blank-js": 1,
+    "dropped:unsupported option $~ping": 1,
+    "cosmetic_global": 2,
+    "dropped:regex filter": 6,
+    "network_exceptions": 845,
+    "dropped:unsupported option $redirect=noop.js": 3,
+    "dropped:unsupported option $redirect=nooptext": 1,
+    "cosmetic_domain": 45,
+    "dropped:unsupported option $redirect=chartbeat.js": 2,
+    "dropped:unsupported option $redirect=noopjs": 16,
+    "dropped:unsupported option $redirect=noopjson": 2,
+    "dropped:procedural cosmetic selector": 5,
+    "dropped:unsupported option $method=POST": 1,
+    "dropped:unsupported option $redirect=googletagmanager_gtm.js": 1,
+    "dropped:unsupported option $redirect=noop.txt": 2,
+    "dropped:unsupported option $redirect=1x1.gif": 1,
+    "dropped:unsupported option $redirect-rule": 1,
+    "dropped:unsupported option $redirect=fingerprint2.js": 1,
+    "dropped:unsupported option $badfilter": 1,
+    "cosmetic_exceptions_applied": 0
+   },
+   "dropped": {
+    "procedural cosmetic selector": {
+     "count": 5,
+     "examples": [
+      "anikore.jp##html[class^=\"loading\"]:style(visibility: visible !important;)",
+      "abema.tv##^script:has-text(NREUM)",
+      "e-begin.jp##.inviewSection:not(.is-show):style(transform: translateY(0) !important; opacity: 1 !important;)",
+      "mustar.meitetsu.co.jp##body[style=\"opacity: 0;\"]:style(opacity: 1 !important;)",
+      "bitdefender.com##body[style=\"opacity: 0;\"]:style(opacity: 1 !important;)"
+     ]
+    },
+    "regex filter": {
+     "count": 6,
+     "examples": [
+      "/^https?:\\/\\/fdts\\.ebay-kleinanzeigen\\.de\\/[a-z0-9]{13,18}\\.js\\?/$script,domain=kleinanzeigen.de",
+      "/^https?:\\/\\/pov\\.spectrum\\.net\\/[a-zA-Z0-9]{14,}\\.js/$script,domain=spectrum.net",
+      "/^https?:\\/\\/tjmaxx\\.tjx\\.com\\/libraries\\/[a-z0-9]{20,}/$script,xmlhttprequest,domain=tjx.com",
+      "/^https?:\\/\\/tmx\\.(td|tdbank)\\.com\\/[a-z0-9]{14,18}\\.js.*/$script,domain=mbna.ca|td.com|tdbank.com",
+      "/^https?:\\/\\/www\\.ebay-kleinanzeigen\\.de\\/[a-z0-9]{8}\\-[0-9a-f]{4}\\-/$script,domain=kleinanzeigen.de"
+     ]
+    },
+    "unconvertible pattern": {
+     "count": 4,
+     "examples": [
+      "$third-party,xmlhttprequest,domain=opensubtitles.org",
+      "||[::]^$third-party,domain=~0.0.0.0|~127.0.0.1|~[::1]|~[::]|~local|~localhost",
+      "$csp=child-src 'none'; frame-src 'self' *; worker-src 'none',domain=fileone.tv|theappguruz.com",
+      "$csp=child-src 'none'; frame-src *; worker-src 'none',domain=thepiratebay.org|vidoza.net"
+     ]
+    },
+    "unsupported option $/$script": {
+     "count": 1,
+     "examples": [
+      "/^https:\\/\\/cdn\\.jsdelivr\\.net\\/npm\\/[-a-z_]{4,22}@latest\\/dist\\/script\\.min\\.js$/$script,third-party"
+     ]
+    },
+    "unsupported option $badfilter": {
+     "count": 1,
+     "examples": [
+      "@@||ekitan.com/transit/js/ticket-analytics.js$badfilter,~third-party"
+     ]
+    },
+    "unsupported option $method=POST": {
+     "count": 1,
+     "examples": [
+      "||void.nicopr.fr/rec$method=POST"
+     ]
+    },
+    "unsupported option $other": {
+     "count": 3,
+     "examples": [
+      "/client_204?$image,other,ping,script",
+      "/csi_204?$image,other,ping,script",
+      "/gen_204?$image,other,ping,script"
+     ]
+    },
+    "unsupported option $ping": {
+     "count": 68,
+     "examples": [
+      ".com/hit$ping",
+      "/_blazor/*$ping",
+      "/ajax/whereami$ping",
+      "/analytics4.php$ping",
+      "/api/ad-track$ping"
+     ]
+    },
+    "unsupported option $redirect-rule": {
+     "count": 1,
+     "examples": [
+      "@@||google-analytics.com/analytics.js$redirect-rule,script,domain=mond.how"
+     ]
+    },
+    "unsupported option $redirect=1x1.gif": {
+     "count": 1,
+     "examples": [
+      "||r10s.jp/com/img/home/t.gif?$image,important,redirect=1x1.gif,domain=24.rakuten.co.jp"
+     ]
+    },
+    "unsupported option $redirect=chartbeat.js": {
+     "count": 2,
+     "examples": [
+      "||static.chartbeat.com/js/chartbeat.js$redirect=chartbeat.js,script",
+      "||static.chartbeat.com/js/chartbeat_mab.js$redirect=chartbeat.js,script"
+     ]
+    },
+    "unsupported option $redirect=fingerprint2.js": {
+     "count": 1,
+     "examples": [
+      "||curos.ca/res/*/resources/scripts/lib/fingerprint.js$important,redirect=fingerprint2.js,script"
+     ]
+    },
+    "unsupported option $redirect=googletagmanager_gtm.js": {
+     "count": 1,
+     "examples": [
+      "||googletagmanager.com/gtag/js$important,redirect=googletagmanager_gtm.js,script,xmlhttprequest,domain=redstoneonline.jp"
+     ]
+    },
+    "unsupported option $redirect=noop.js": {
+     "count": 3,
+     "examples": [
+      "||pcoptimizedsettings.com/wp-content/plugins/koko-analytics/$important,redirect=noop.js,script",
+      "||pcoptimizedsettings.com/wp-content/uploads/breeze/google/gtag.js$important,redirect=noop.js,script",
+      "||ipcheck.blogsys.jp^$redirect=noop.js,script"
+     ]
+    },
+    "unsupported option $redirect=noop.txt": {
+     "count": 2,
+     "examples": [
+      "||sstats.bitdefender.com^$important,redirect=noop.txt,xmlhttprequest",
+      "||metrics.streaks.jp^$redirect=noop.txt,xmlhttprequest"
+     ]
+    },
+    "unsupported option $redirect=noopjs": {
+     "count": 16,
+     "examples": [
+      "||askdriver.com^$redirect=noopjs,script",
+      "||backtension.com^$redirect=noopjs,script",
+      "||curbneon.com^$redirect=noopjs,script",
+      "||dogbedscentral.com^$redirect=noopjs,script",
+      "||duetcode.com^$redirect=noopjs,script"
+     ]
+    },
+    "unsupported option $redirect=noopjson": {
+     "count": 2,
+     "examples": [
+      "||endhairfall.com^$redirect=noopjson,xmlhttprequest",
+      "||oceancloudhosts.com^$redirect=noopjson,xmlhttprequest"
+     ]
+    },
+    "unsupported option $redirect=nooptext": {
+     "count": 1,
+     "examples": [
+      "||d21y75miwcfqoq.cloudfront.net/436f3341$image,redirect=nooptext"
+     ]
+    },
+    "unsupported option $rewrite=abp-resource:blank-js": {
+     "count": 1,
+     "examples": [
+      "||d1z2jf7jlzjs58.cloudfront.net^$rewrite=abp-resource:blank-js,domain=voici.fr"
+     ]
+    },
+    "unsupported option $subdocument": {
+     "count": 24,
+     "examples": [
+      "||bet365.de/Members/*&affiliate=$subdocument,third-party",
+      "||betano.de^*?btag=$subdocument,third-party",
+      "||events.release.narrativ.com^$subdocument,xmlhttprequest",
+      "||gml-grp.com^*&affid=$subdocument,third-party",
+      "||trickyrock.com/redirect.aspx?pid=*&bid=$subdocument,third-party"
+     ]
+    },
+    "unsupported option $websocket": {
+     "count": 4,
+     "examples": [
+      "/ws_client?zone=gen$websocket",
+      "||duckdns.org^$third-party,websocket",
+      "||neowin.net/ws/$websocket",
+      "@@||liveapi.cleverpush.com/websocket$websocket,domain=heise.de"
+     ]
+    },
+    "unsupported option $~document": {
+     "count": 1,
+     "examples": [
+      "/webtracking/*$~document,~subdocument,domain=~wwwapps.ups.com"
+     ]
+    },
+    "unsupported option $~image": {
+     "count": 4,
+     "examples": [
+      "/statcounter-$~image",
+      "://a869.$~image",
+      "||bestcontactform.com^$~image,third-party",
+      "||goya.rutube.ru^$~image"
+     ]
+    },
+    "unsupported option $~media": {
+     "count": 1,
+     "examples": [
+      "||mgln.ai^$~media,third-party"
+     ]
+    },
+    "unsupported option $~ping": {
+     "count": 1,
+     "examples": [
+      "||yandex.*/clck/$~ping"
+     ]
+    },
+    "unsupported option $~script": {
+     "count": 8,
+     "examples": [
+      "||wipe.de^$~script,third-party",
+      "||automate-prod.s3.amazonaws.com^$~script",
+      "||log.nordot.jp^$~script",
+      "||prime.rambler.ru^$~script",
+      "||pipeline.balkstercourant.nl^$~script"
+     ]
+    },
+    "unsupported option $~stylesheet": {
+     "count": 2,
+     "examples": [
+      "||eloqua.com^$~stylesheet,third-party",
+      "||s-microsoft.com/mscc/$~stylesheet"
+     ]
+    },
+    "unsupported option $~subdocument": {
+     "count": 2,
+     "examples": [
+      "||exacttarget.com^$~subdocument,third-party",
+      "||export.newscube.de^$~subdocument"
+     ]
+    },
+    "unsupported option $~xmlhttprequest": {
+     "count": 10,
+     "examples": [
+      "/impressions?$~xmlhttprequest",
+      "/outbrain.js$~xmlhttprequest",
+      "/stats?style$~xmlhttprequest",
+      "/taboola.js$~xmlhttprequest",
+      "/v4/analytics/*$~xmlhttprequest"
+     ]
+    }
+   }
+  },
+  {
+   "source": "annoyances",
+   "stats": {
+    "total_filters": 49677,
+    "network_block": 3619,
+    "dropped:unsupported option $~stylesheet": 19,
+    "dropped:unsupported option $subdocument": 35,
+    "dropped:unsupported option $~script": 4,
+    "dropped:unsupported option $~xmlhttprequest": 2,
+    "cosmetic_global": 27298,
+    "cosmetic_domain": 17268,
+    "cosmetic_exceptions": 471,
+    "dropped:non-ASCII cosmetic selector": 17,
+    "dropped:unsupported option $~subdocument": 1,
+    "dropped:cosmetic #?# (style/scriptlet/extended)": 403,
+    "dropped:cosmetic #$# (style/scriptlet/extended)": 1,
+    "dropped:unsupported option $popup": 1,
+    "network_exceptions": 524,
+    "dropped:regex filter": 1,
+    "dropped:unsupported option $generichide": 13,
+    "cosmetic_exceptions_applied": 16
+   },
+   "dropped": {
+    "cosmetic #$# (style/scriptlet/extended)": {
+     "count": 1,
+     "examples": [
+      "podleze-piekielko.pl#$#abort-on-property-read cookieman"
+     ]
+    },
+    "cosmetic #?# (style/scriptlet/extended)": {
+     "count": 403,
+     "examples": [
+      "sfgate.com#?#.p20.mxa:has-text(BECOME A FRIEND)",
+      "warontherocks.com#?#.tw\\:bg-\\[\\#5F1A16\\]:has-text(Join War on the Rocks)",
+      "warontherocks.com#?#.tw\\:bg-\\[\\#f8f9f9\\]:has-text(Join War on the Rocks)",
+      "ign.com#?#.promo-card:has-text(/Become a member|IGN Plus|IGN Store/)",
+      "aeon.co#?#.print\\:hidden.mb-9:has-text(I would like to donate)"
+     ]
+    },
+    "non-ASCII cosmetic selector": {
+     "count": 17,
+     "examples": [
+      "##.sÂ·footer-gdpr",
+      "##.сookieAgreement",
+      "homes.co.jp##aside[aria-label=\"LIFULL HOME'S 無料アプリでもっと便利に\"]",
+      "kalkulatory.marciniwuc.com##[aria-label=\"Cookies i prywatność\"]",
+      "kantan.news##[aria-label=\"Çerezler ve Gizlilik\"]"
+     ]
+    },
+    "regex filter": {
+     "count": 1,
+     "examples": [
+      "@@/complianz-gdpr-premium/cookiebanner/$script,~third-party"
+     ]
+    },
+    "unsupported option $generichide": {
+     "count": 13,
+     "examples": [
+      "@@||login.csdisco.com^$generichide",
+      "@@||my101.me^$generichide",
+      "@@||archiveteam.org^$generichide",
+      "@@||docs.qq.com^$generichide",
+      "@@||fontawesome.com^$generichide"
+     ]
+    },
+    "unsupported option $popup": {
+     "count": 1,
+     "examples": [
+      "||finanzaonline.com/notizie/popup_news$popup"
+     ]
+    },
+    "unsupported option $subdocument": {
+     "count": 35,
+     "examples": [
+      "/recommend.php$subdocument,~third-party",
+      "/banner/videos/player.htm?$subdocument",
+      "/plugin/banner/videos/*$subdocument",
+      "||emsecure.net^$subdocument,third-party",
+      "||givealittle.co.nz/widget/$subdocument,third-party"
+     ]
+    },
+    "unsupported option $~script": {
+     "count": 4,
+     "examples": [
+      "/gigya-socialize-for-wordpress/*$~script,~stylesheet",
+      "/sociofluid/*$~script,~stylesheet",
+      "-cookie-consent-$~script",
+      "-gdpr-cookie-$~script"
+     ]
+    },
+    "unsupported option $~stylesheet": {
+     "count": 19,
+     "examples": [
+      "/arscode-ninja-popups/*$~stylesheet",
+      "/plugins/wordpress-popup/*$~stylesheet",
+      "/back_to_top_$~stylesheet",
+      "/scroll-to-top/*$~stylesheet",
+      "/push-notifications.$~stylesheet"
+     ]
+    },
+    "unsupported option $~subdocument": {
+     "count": 1,
+     "examples": [
+      "||printfriendly.com^$~subdocument,third-party"
+     ]
+    },
+    "unsupported option $~xmlhttprequest": {
+     "count": 2,
+     "examples": [
+      "/Resources/twitter-$~xmlhttprequest",
+      "_social_badge_$~xmlhttprequest"
+     ]
+    }
+   }
+  },
+  {
+   "source": "japan-ads",
+   "stats": {
+    "total_filters": 30,
+    "network_block": 30,
+    "cosmetic_exceptions_applied": 0
+   },
+   "dropped": {}
+  },
+  {
+   "source": "japan-trackers",
+   "stats": {
+    "total_filters": 4,
+    "network_block": 4,
+    "cosmetic_exceptions_applied": 0
+   },
+   "dropped": {}
+  }
+ ]
+}

@@ -26,6 +26,9 @@ let package = Package(
                 .product(name: "SwiftCBOR", package: "SwiftCBOR")
             ],
             path: "Sources/ArchCore",
+            resources: [
+                .process("Resources")
+            ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("NaturalLanguage"),

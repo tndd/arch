@@ -15,162 +15,18 @@ internal enum ParsedCustomFilter: Equatable {
 }
 
 public enum AdBlockEngine {
-    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v6"
+    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v7"
 
-    public static let defaultAdDomains: [String] = [
-        // Global major ad networks
-        "doubleclick.net",
-        "googlesyndication.com",
-        "googleadservices.com",
-        "adservice.google.com",
-        "adservice.google.co.jp",
-        "pagead2.googlesyndication.com",
-        "tpc.googlesyndication.com",
-        "fundingchoicesmessages.google.com",
-        "amazon-adsystem.com",
-        "aax.amazon-adsystem.com",
-        "adnxs.com",
-        "adsrvr.org",
-        "advertising.com",
-        "adform.net",
-        "adroll.com",
-        "criteo.com",
-        "criteo.net",
-        "outbrain.com",
-        "taboola.com",
-        "pubmatic.com",
-        "rubiconproject.com",
-        "openx.net",
-        "casalemedia.com",
-        "indexww.com",
-        "smartadserver.com",
-        "moatads.com",
-        "mediavine.com",
-        "revcontent.com",
-        "mgid.com",
-        "bidswitch.net",
-        "sharethrough.com",
-        "triplelift.com",
-        "teads.tv",
-        "yieldmo.com",
-        "33across.com",
-        "popads.net",
-        "propellerads.com",
-        "exoclick.com",
-        "juicyads.com",
-        "trafficjunky.net",
-        "adsterra.com",
-        "spotxchange.com",
-        "springserve.com",
-        "imasdk.googleapis.com",
-        "static.doubleclick.net",
-        "s0.2mdn.net",
-        // Major JP ad networks
-        "microad.jp",
-        "microad.net",
-        "geniee.jp",
-        "gsspcln.jp",
-        "i-mobile.co.jp",
-        "imobile.co.jp",
-        "nend.net",
-        "fluct.jp",
-        "adingo.jp",
-        "logly.co.jp",
-        "popin.cc",
-        "ad-stir.com",
-        "astrsk.net",
-        "im-apps.net",
-        "yads.c.yimg.jp",
-        "yads.yahoo.co.jp",
-        "fam-ad.com",
-        "a8.net",
-        "valuecommerce.com",
-        "accesstrade.net",
-        "xmax.jp",
-        "adtdp.com",
-        "ladsp.com",
-        "socdm.com",
-        "fout.jp",
-        "uzou.jp",
-        "speee-ad.akamaized.net",
-        "d-cache.microad.jp",
-        "ads.yahoo.com",
-        "ads.nicovideo.jp"
-    ]
-
-    /// First-party & specialized ad endpoints that do not trip YouTube's anti-adblock delay.
-    /// Note: WebKit regex engine does not support disjunctions (`|`).
-    public static let specializedURLFilters: [String] = []
-
-    public static let defaultTrackerDomains: [String] = [
-        "google-analytics.com",
-        "analytics.google.com",
-        "googletagmanager.com",
-        "connect.facebook.net",
-        "pixel.facebook.com",
-        "analytics.tiktok.com",
-        "static.ads-twitter.com",
-        "analytics.twitter.com",
-        "bat.bing.com",
-        "clarity.ms",
-        "hotjar.com",
-        "static.hotjar.com",
-        "mixpanel.com",
-        "segment.io",
-        "segment.com",
-        "amplitude.com",
-        "scorecardresearch.com",
-        "quantserve.com",
-        "newrelic.com",
-        "bam.nr-data.net",
-        "fullstory.com",
-        "mouseflow.com",
-        "crazyegg.com",
-        "omtrdc.net",
-        "demdex.net",
-        "krxd.net",
-        "bluekai.com",
-        "rlcdn.com",
-        "b.hatena.ne.jp/js/bookmark_button",
-        "tr.line.me",
-        "yjtag.yahoo.co.jp",
-        "b92.yahoo.co.jp"
-    ]
-
-    public static let defaultCosmeticSelectors: [String] = [
-        "ins.adsbygoogle",
-        "[id^='google_ads_iframe']",
-        "[id^='div-gpt-ad']",
-        "[data-ad-slot]",
-        "[data-google-query-id]",
-        ".adsbygoogle",
-        ".ad-container",
-        ".ad-banner",
-        ".ad-wrapper",
-        ".sponsored-post",
-        ".taboola-container",
-        "#taboola-below-article-thumbnails",
-        ".OUTBRAIN",
-        "[class*='outbrain']",
-        "[id*='outbrain']",
-        ".criteo-ad",
-        "iframe[src*='doubleclick.net']",
-        "iframe[src*='googlesyndication.com']",
-        "iframe[src*='yads.']"
-    ]
+    // The ad / tracker / cosmetic lists are no longer hardcoded here.
+    // They are converted at build time from EasyList, EasyPrivacy, and
+    // Fanboy Annoyances (plus the Japanese supplement files) by
+    // `scripts/convert_adblock_lists.py` and loaded from bundled
+    // resources via `BundledAdBlockLists`.
 
     /// Derived directly from `YouTubeAdRules.allCosmeticSelectors` so Swift, `.page` CSS, and `YouTubeLayoutAudit` share one definition.
     public static var youtubeCosmeticSelectors: [String] {
         YouTubeAdRules.allCosmeticSelectors
     }
-
-    public static let defaultAnnoyanceSelectors: [String] = [
-        "#onetrust-consent-sdk",
-        ".cc-window",
-        ".cookie-banner",
-        "#cookie-notice",
-        "[aria-label='cookieconsent']"
-    ]
 
     // MARK: - Rule Parsing & Compilation
 
@@ -315,19 +171,6 @@ public enum AdBlockEngine {
             ])
         }
 
-        func appendRawURLFilterBlock(_ urlFilter: String) {
-            var trigger: [String: Any] = [
-                "url-filter": urlFilter
-            ]
-            if !unlessDomains.isEmpty {
-                trigger["unless-domain"] = unlessDomains
-            }
-            rules.append([
-                "trigger": trigger,
-                "action": ["type": "block"]
-            ])
-        }
-
         func appendCSSHide(_ selector: String, ifDomains: [String]? = nil, extraUnlessDomains: [String] = []) {
             let trimmed = selector.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, trimmed.allSatisfy(\.isASCII) else { return }
@@ -355,14 +198,49 @@ public enum AdBlockEngine {
             ])
         }
 
+        // Bundled converted lists: blocks and exceptions are collected
+        // separately so every exception lands after every block rule
+        // (WebKit's ignore-previous-rules only cancels rules above it).
+        // The user's disabled domains are layered into each bundled rule's
+        // unless-domain here; custom filters are appended afterwards.
+        var bundledBlocks: [[String: Any]] = []
+        var bundledExceptions: [[String: Any]] = []
+        var bundledGlobalCosmetic: [String] = []
+        var bundledDomainCosmetic: [String: [String]] = [:]
+
+        func collectBundledNetwork(_ name: String) {
+            for original in BundledAdBlockLists.networkRules(name) {
+                var rule = original
+                if !unlessDomains.isEmpty,
+                   var trigger = rule["trigger"] as? [String: Any] {
+                    var excluded = trigger["unless-domain"] as? [String] ?? []
+                    for d in unlessDomains where !excluded.contains(d) {
+                        excluded.append(d)
+                    }
+                    trigger["unless-domain"] = excluded
+                    rule["trigger"] = trigger
+                }
+                if let action = rule["action"] as? [String: Any],
+                   action["type"] as? String == "ignore-previous-rules" {
+                    bundledExceptions.append(rule)
+                } else {
+                    bundledBlocks.append(rule)
+                }
+            }
+        }
+
+        func collectBundledCosmetic(_ name: String) {
+            let set = BundledAdBlockLists.cosmetic(name)
+            bundledGlobalCosmetic.append(contentsOf: set.global)
+            for (domain, selectors) in set.domains where !settings.isDomainDisabled(domain) {
+                bundledDomainCosmetic[domain, default: []].append(contentsOf: selectors)
+            }
+        }
+
         if settings.blockAds {
-            for domain in defaultAdDomains {
-                appendNetworkBlock(domain, thirdPartyOnly: true)
-            }
-            for filter in specializedURLFilters {
-                appendRawURLFilterBlock(filter)
-            }
-            cosmeticSelectors.append(contentsOf: defaultCosmeticSelectors)
+            collectBundledNetwork("easylist")
+            collectBundledNetwork("japan-ads")
+            collectBundledCosmetic("easylist")
 
             if !settings.isDomainDisabled("youtube.com") {
                 let ytSelectors = youtubeCosmeticSelectors
@@ -375,14 +253,18 @@ public enum AdBlockEngine {
         }
 
         if settings.blockTrackers {
-            for domain in defaultTrackerDomains {
-                appendNetworkBlock(domain, thirdPartyOnly: true)
-            }
+            collectBundledNetwork("easyprivacy")
+            collectBundledNetwork("japan-trackers")
+            collectBundledCosmetic("easyprivacy")
         }
 
         if settings.blockAnnoyances {
-            cosmeticSelectors.append(contentsOf: defaultAnnoyanceSelectors)
+            collectBundledNetwork("annoyances")
+            collectBundledCosmetic("annoyances")
         }
+
+        rules.append(contentsOf: bundledBlocks)
+        rules.append(contentsOf: bundledExceptions)
 
         for item in parseCustomFilters(settings.customFilters) {
             switch item {
@@ -406,6 +288,37 @@ public enum AdBlockEngine {
                 }
             case .networkBlock(let domainOrPath, let thirdPartyOnly):
                 appendNetworkBlock(domainOrPath, thirdPartyOnly: thirdPartyOnly)
+            }
+        }
+
+        // Bundled cosmetic selectors: the native-compatible ones become
+        // css-display-none rules (globals in chunks with YouTube excluded,
+        // for the same bait-element reason as the generic rules below;
+        // domain-specific ones scoped with if-domain). The rest go to the
+        // in-page cosmetic engine, which can express selectors that WebKit
+        // content rules cannot (e.g. :has()).
+        if !bundledGlobalCosmetic.isEmpty {
+            let uniqueGlobals = deduplicatePreservingOrder(bundledGlobalCosmetic)
+            let nativeGlobals = uniqueGlobals.filter(isWebKitContentBlockerCSSCompatible)
+            let jsGlobals = uniqueGlobals.filter { !isWebKitContentBlockerCSSCompatible($0) }
+            cosmeticSelectors.append(contentsOf: jsGlobals)
+            let chunkSize = 500
+            var index = 0
+            while index < nativeGlobals.count {
+                let chunk = nativeGlobals[index..<min(index + chunkSize, nativeGlobals.count)]
+                appendCSSHide(chunk.joined(separator: ", "), extraUnlessDomains: ["*youtube.com", "*youtu.be"])
+                index += chunkSize
+            }
+        }
+        for (domain, selectors) in bundledDomainCosmetic {
+            let unique = deduplicatePreservingOrder(selectors)
+            let native = unique.filter(isWebKitContentBlockerCSSCompatible)
+            let jsOnly = unique.filter { !isWebKitContentBlockerCSSCompatible($0) }
+            if !native.isEmpty {
+                appendCSSHide(native.joined(separator: ", "), ifDomains: ["*\(domain)"])
+            }
+            if !jsOnly.isEmpty {
+                domainCosmeticSelectors[domain, default: []].append(contentsOf: jsOnly)
             }
         }
 

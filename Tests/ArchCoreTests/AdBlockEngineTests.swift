@@ -4,7 +4,7 @@ import ArchCore
 
 // 旧 ArchCheck §2 "AdBlock Rules & Custom Filters" と §3 "WKContentRuleList compilation" からの移行。
 // 対応表:
-//   "AdBlock builds >50 rules"                                   -> buildsMoreThan50Rules()
+//   "AdBlock builds >50 rules"                                   -> buildsBundledScaleRules()（Issue #1 で同梱リスト規模のしきい値へ更新）
 //   "AdBlock parses global cosmetic filter"                      -> parsesGlobalCosmeticFilter()
 //   "AdBlock parses domain cosmetic filter"                      -> parsesDomainCosmeticFilter()
 //   "AdBlock parses ||domain^ custom rule"                       -> parsesDomainAnchorCustomRule()
@@ -19,6 +19,11 @@ import ArchCore
 //   "YouTube AdBlocker collapses parent rich-item/section ad wrappers (Polymer + 2026 Wiz)" -> collapsesParentWrappers()
 @Suite("AdBlockEngine")
 struct AdBlockEngineTests {
+    private func parsedRules(_ compiled: CompiledAdBlockRules) -> [[String: Any]] {
+        let data = Data(compiled.contentRuleListJSON.utf8)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+    }
+
     private func makeSettings() -> AdBlockSettings {
         var adSettings = AdBlockSettings()
         adSettings.disabledDomains = ["example.com"]
@@ -31,10 +36,30 @@ struct AdBlockEngineTests {
         return adSettings
     }
 
-    @Test("AdBlock builds >50 rules")
-    func buildsMoreThan50Rules() {
+    @Test("AdBlock builds bundled lists at full scale (>100000 rules)")
+    func buildsBundledScaleRules() {
+        // Issue #1: the lists are no longer hand-written in Swift. Building
+        // with default settings must load the bundled conversions of
+        // EasyList / EasyPrivacy / Fanboy Annoyances plus the Japanese
+        // supplement, which puts the rule count in the six figures. A count
+        // in the old hand-written range means the resources failed to load.
         let compiled = AdBlockEngine.buildRules(from: makeSettings())
-        #expect(compiled.ruleCount > 50)
+        #expect(compiled.ruleCount > 100_000)
+    }
+
+    @Test("Bundled lists cover representative ad, tracker, and Japanese supplement domains")
+    func bundledListsCoverRepresentativeDomains() {
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        let rules = parsedRules(compiled)
+        let blockFilters = rules.compactMap { rule -> String? in
+            guard let action = rule["action"] as? [String: Any],
+                  action["type"] as? String == "block",
+                  let trigger = rule["trigger"] as? [String: Any] else { return nil }
+            return trigger["url-filter"] as? String
+        }
+        #expect(blockFilters.contains { $0.contains("doubleclick\\.net") })
+        #expect(blockFilters.contains { $0.contains("google-analytics\\.com") })
+        #expect(blockFilters.contains { $0.contains("microad\\.jp") })
     }
 
     @Test("AdBlock parses global cosmetic filter")
@@ -99,7 +124,24 @@ struct AdBlockEngineTests {
     @Test("AdBlock avoids tripping YouTube anti-adblock network canaries")
     func avoidsNetworkCanaries() {
         let compiled = AdBlockEngine.buildRules(from: makeSettings())
-        #expect(!compiled.contentRuleListJSON.contains("ctier=L") && !compiled.contentRuleListJSON.contains("log_event") && compiled.contentRuleListJSON.contains("*youtube.com"))
+        // The canary guard is scoped to youtube.com itself. The old
+        // hand-written lists avoided the strings "log_event" / "ctier"
+        // anywhere; the bundled EasyPrivacy conversion legitimately blocks
+        // log_event endpoints on sibling hosts (youtube-nocookie.com,
+        // youtube.googleapis.com, youtubekids.com), which is standard list
+        // behaviour. What must never be blocked are youtube.com's own
+        // canary patterns, whose success YouTube uses as an ad-block
+        // detection signal.
+        let canaryBlocks = parsedRules(compiled).filter { rule in
+            guard let trigger = rule["trigger"] as? [String: Any],
+                  let filter = trigger["url-filter"] as? String,
+                  let action = rule["action"] as? [String: Any],
+                  action["type"] as? String == "block" else { return false }
+            return filter.contains("youtube\\.com")
+                && (filter.contains("log_event") || filter.contains("ctier"))
+        }
+        #expect(canaryBlocks.isEmpty)
+        #expect(compiled.contentRuleListJSON.contains("*youtube.com"))
     }
 
     @Test("YouTube AdBlocker avoids #player-ads honeypot and includes uBO anti-stall hooks")
