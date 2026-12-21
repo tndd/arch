@@ -101,8 +101,12 @@ struct AdBlockEngineTests {
 
     @Test("WebKit WKContentRuleListStore compiles rules without error")
     func contentRuleListCompiles() async {
-        let (ruleList, _) = await AdBlockEngine.compileContentRuleList(from: makeSettings())
-        #expect(ruleList != nil)
+        // The bundled set is far beyond what WebKit accepts as a single
+        // list, so compilation consumes the per-source chunks; every chunk
+        // must compile as-is (no bisection fallback, no dropped rules).
+        let (ruleLists, compiled) = await AdBlockEngine.compileContentRuleLists(from: makeSettings())
+        #expect(!ruleLists.isEmpty)
+        #expect(ruleLists.count == compiled.contentRuleListJSONChunks.count)
     }
 
     @Test("AdBlock script includes YouTube json-prune & instant skip")
