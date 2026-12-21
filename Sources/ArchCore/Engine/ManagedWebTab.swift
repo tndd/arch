@@ -625,6 +625,29 @@ extension ManagedWebTab: WKUIDelegate {
 
     public func webView(
         _ webView: WKWebView,
+        runOpenPanelWithParameters parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.resolvesAliases = true
+        if let window = webView.window {
+            panel.beginSheetModal(for: window) { response in
+                let urls = (response == .OK) ? panel.urls : nil
+                Task { @MainActor in
+                    completionHandler(urls)
+                }
+            }
+        } else {
+            completionHandler(nil)
+        }
+    }
+
+    public func webView(
+        _ webView: WKWebView,
         requestMediaCapturePermissionFor origin: WKSecurityOrigin,
         initiatedByFrame frame: WKFrameInfo,
         type: WKMediaCaptureType,
