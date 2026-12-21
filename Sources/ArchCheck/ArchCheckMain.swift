@@ -466,7 +466,7 @@ struct ArchCheck {
             let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
             let tab = store.openTab(url: URL(string: "https://example.com")!)
             let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
-            let selector = NSSelectorFromString("webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:")
+            let selector = NSSelectorFromString("webView:runOpenPanelWith:initiatedByFrame:completionHandler:")
             return managed.webView.uiDelegate === managed
                 && managed.responds(to: selector)
         }.value

@@ -625,7 +625,7 @@ extension ManagedWebTab: WKUIDelegate {
 
     public func webView(
         _ webView: WKWebView,
-        runOpenPanelWithParameters parameters: WKOpenPanelParameters,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
     ) {
