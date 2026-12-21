@@ -1,0 +1,7 @@
+! Title: Arch Japanese supplement (trackers)
+! Japanese tracker endpoints that EasyPrivacy does not cover. Kept as
+! data and converted by scripts/convert_adblock_lists.py.
+||b.hatena.ne.jp/js/bookmark_button^$third-party
+||tr.line.me^$third-party
+||yjtag.yahoo.co.jp^$third-party
+||b92.yahoo.co.jp^$third-party

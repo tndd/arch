@@ -37,14 +37,14 @@ extension BrowserStore {
     }
 
     public func recompileAdBlocker(reloadActive: Bool) async {
-        let (ruleList, compiled) = await AdBlockEngine.compileContentRuleList(from: adBlockSettings)
-        self.compiledContentRuleList = ruleList
+        let (ruleLists, compiled) = await AdBlockEngine.compileContentRuleLists(from: adBlockSettings)
+        self.compiledContentRuleLists = ruleLists
         self.compiledAdBlockRules = compiled
         self.compiledRuleCount = compiled.ruleCount
 
         for managed in managedTabs.values {
             managed.updateContentRules(
-                contentRuleList: ruleList,
+                contentRuleLists: ruleLists,
                 adBlockSettings: adBlockSettings,
                 compiledAdBlock: compiled,
                 darkModeSettings: darkModeSettings,

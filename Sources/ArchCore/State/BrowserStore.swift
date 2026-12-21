@@ -201,7 +201,7 @@ public final class BrowserStore {
     @ObservationIgnored
     public private(set) var stoppedTabsForWindowClose = false
     @ObservationIgnored
-    internal var compiledContentRuleList: WKContentRuleList?
+    internal var compiledContentRuleLists: [WKContentRuleList] = []
     @ObservationIgnored
     internal var compiledAdBlockRules: CompiledAdBlockRules
     @ObservationIgnored
@@ -558,7 +558,7 @@ public final class BrowserStore {
         let managed = ManagedWebTab(
             tab: tab,
             space: space,
-            contentRuleList: compiledContentRuleList,
+            contentRuleLists: compiledContentRuleLists,
             adBlockSettings: adBlockSettings,
             compiledAdBlock: compiledAdBlockRules,
             darkModeSettings: darkModeSettings,

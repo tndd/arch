@@ -3,3 +3,5 @@
 .swiftpm/
 dist/
 *.xcodeproj
+
+__pycache__/

@@ -1,0 +1,33 @@
+! Title: Arch Japanese supplement (ads)
+! Japanese ad networks that EasyList does not cover. Kept as data and
+! converted by scripts/convert_adblock_lists.py like the upstream lists.
+||microad.jp^$third-party
+||microad.net^$third-party
+||geniee.jp^$third-party
+||gsspcln.jp^$third-party
+||i-mobile.co.jp^$third-party
+||imobile.co.jp^$third-party
+||nend.net^$third-party
+||fluct.jp^$third-party
+||adingo.jp^$third-party
+||logly.co.jp^$third-party
+||popin.cc^$third-party
+||ad-stir.com^$third-party
+||astrsk.net^$third-party
+||im-apps.net^$third-party
+||yads.c.yimg.jp^$third-party
+||yads.yahoo.co.jp^$third-party
+||fam-ad.com^$third-party
+||a8.net^$third-party
+||valuecommerce.com^$third-party
+||accesstrade.net^$third-party
+||xmax.jp^$third-party
+||adtdp.com^$third-party
+||ladsp.com^$third-party
+||socdm.com^$third-party
+||fout.jp^$third-party
+||uzou.jp^$third-party
+||speee-ad.akamaized.net^$third-party
+||d-cache.microad.jp^$third-party
+||ads.yahoo.com^$third-party
+||ads.nicovideo.jp^$third-party

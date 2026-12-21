@@ -8,8 +8,10 @@ let package = Package(
     ],
     products: [
         .library(name: "ArchCore", targets: ["ArchCore"]),
-        .executable(name: "Arch", targets: ["Arch"]),
-        .executable(name: "ArchCheck", targets: ["ArchCheck"])
+        .executable(name: "Arch", targets: ["Arch"])
+    ],
+    dependencies: [
+        .package(url: "https://github.com/valpackett/SwiftCBOR.git", from: "0.7.1")
     ],
     targets: [
         .target(
@@ -19,8 +21,14 @@ let package = Package(
         ),
         .target(
             name: "ArchCore",
-            dependencies: ["ArchObjCBridge"],
+            dependencies: [
+                "ArchObjCBridge",
+                .product(name: "SwiftCBOR", package: "SwiftCBOR")
+            ],
             path: "Sources/ArchCore",
+            resources: [
+                .process("Resources")
+            ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("NaturalLanguage"),
@@ -33,10 +41,10 @@ let package = Package(
             dependencies: ["ArchCore"],
             path: "Sources/Arch"
         ),
-        .executableTarget(
-            name: "ArchCheck",
+        .testTarget(
+            name: "ArchCoreTests",
             dependencies: ["ArchCore"],
-            path: "Sources/ArchCheck"
+            path: "Tests/ArchCoreTests"
         )
     ]
 )
