@@ -419,6 +419,42 @@ struct ArchCheck {
         }.value
         check("Closing the last window stops all tabs in place and the next window appearance resumes", windowCloseOK)
 
+        // 11f. BehaviorLogReader lists day files and parses events newest-first,
+        // skipping corrupt lines instead of failing the whole day
+        let behaviorLogReaderOK: Bool = {
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arch-behaviorlog-reader-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+            do {
+                try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            } catch { return false }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let older = BehaviorLogEvent(ts: "2026-12-20T10:00:00.000+09:00", epoch: 1_766_286_000, kind: "tabOpened", title: "Older")
+            let newer = BehaviorLogEvent(ts: "2026-12-20T11:00:00.000+09:00", epoch: 1_766_289_600, kind: "navigation", url: "https://example.com", detail: "typed")
+            guard let olderData = try? encoder.encode(older),
+                  let newerData = try? encoder.encode(newer) else { return false }
+            // File order is oldest-first on disk, with a corrupt line and a blank
+            // line mixed in; the reader must return both events newest-first.
+            let text = String(decoding: olderData, as: UTF8.self)
+                + "\n{this is not json}\n\n"
+                + String(decoding: newerData, as: UTF8.self) + "\n"
+            let fileURL = BehaviorLogReader.fileURL(in: tempDir, dayStamp: "2026-12-20")
+            guard (try? text.write(to: fileURL, atomically: true, encoding: .utf8)) != nil else { return false }
+            // An unrelated file in the same folder must not be listed as a log day.
+            guard (try? "x".write(to: tempDir.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)) != nil else { return false }
+
+            let stamps = BehaviorLogReader.availableDayStamps(in: tempDir)
+            let events = BehaviorLogReader.events(in: tempDir, dayStamp: "2026-12-20")
+            let missingDay = BehaviorLogReader.events(in: tempDir, dayStamp: "1999-01-01")
+            return stamps == ["2026-12-20"]
+                && events.count == 2
+                && events[0].kind == "navigation"
+                && events[1].kind == "tabOpened"
+                && missingDay.isEmpty
+        }()
+        check("BehaviorLogReader lists days and parses events newest-first, skipping corrupt lines", behaviorLogReaderOK)
+
         // 12. Phase A rendering pipeline checks: opaque WebView/host layer, hardware cornerCurve, Equatable container, folder icon cache
         let pipelineOK = await MainActor.run { () -> Bool in
             let host = OpaqueWebHostNSView(cornerRadius: 8)
