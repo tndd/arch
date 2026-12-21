@@ -997,7 +997,55 @@ struct ArchCheck {
         }
         check("Pinned & Favorite tabs reset to home URL on Cmd+W and app restart, launching on empty canvas with Cmd+T CommandBar", pinnedLifecycleOK)
 
-        // 24. Display hold: selecting a tab whose WebView has not settled its first load yet
+        // 24. New tabs open at the top of their own section instead of the bottom,
+        // without disturbing the relative order of tabs that were already open
+        let newTabTopOK = await MainActor.run { () -> Bool in
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("arch-newtab-top-\(UUID().uuidString)", isDirectory: true)
+            let stateURL = tempDir.appendingPathComponent("state.json")
+            defer { try? FileManager.default.removeItem(at: tempDir) }
+
+            let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+            _ = store.createSpace(
+                name: "TopTest",
+                iconName: "arrow.up.to.line",
+                primaryColor: RGBAColor.presets[0].primary,
+                secondaryColor: RGBAColor.presets[0].secondary
+            )
+
+            // Today: each newly opened tab lands above the ones opened before it,
+            // and the previously opened tabs keep their order among themselves
+            let todayA = store.openTab(url: URL(string: "https://a.example")!)
+            let todayB = store.openTab(url: URL(string: "https://b.example")!)
+            let todayC = store.openTab(url: URL(string: "https://c.example")!)
+            let todayOrderOK = store.activeSpace.todayTabs.map(\.id) == [todayC.id, todayB.id, todayA.id]
+            let newTabActiveOK = store.activeTab?.id == todayC.id
+
+            // Favorites: a newly opened favorite enters at the top of the grid
+            let favA = store.openTab(url: URL(string: "https://fa.example")!, activate: false, isFavorite: true)
+            let favB = store.openTab(url: URL(string: "https://fb.example")!, activate: false, isFavorite: true)
+            let favoriteOrderOK = store.activeSpace.favoriteTabs.map(\.id) == [favB.id, favA.id]
+
+            // Top-level Pinned: same top-of-section entry
+            let pinA = store.openTab(url: URL(string: "https://pa.example")!, activate: false, isPinned: true)
+            let pinB = store.openTab(url: URL(string: "https://pb.example")!, activate: false, isPinned: true)
+            let pinnedOrderOK = store.activeSpace.topLevelPinnedTabs.map(\.id) == [pinB.id, pinA.id]
+
+            // Folder tabs: a new tab enters at the top of its own folder only
+            let folder = store.createFolder(name: "TopFolder")
+            let folderA = store.openTab(url: URL(string: "https://ga.example")!, activate: false, folderID: folder.id)
+            let folderB = store.openTab(url: URL(string: "https://gb.example")!, activate: false, folderID: folder.id)
+            let folderOrderOK = store.activeSpace.tabs(inFolder: folder.id).map(\.id) == [folderB.id, folderA.id]
+
+            // Sections stay isolated: opening tabs in other sections never
+            // reorders the Today list built up earlier
+            let todayUnchangedOK = store.activeSpace.todayTabs.map(\.id) == [todayC.id, todayB.id, todayA.id]
+
+            return todayOrderOK && newTabActiveOK && favoriteOrderOK && pinnedOrderOK && folderOrderOK && todayUnchangedOK
+        }
+        check("New tabs open at the top of their section (Today, Favorites, Pinned, folder) preserving existing order", newTabTopOK)
+
+        // 25. Display hold: selecting a tab whose WebView has not settled its first load yet
         // keeps the previously displayed tab on screen (no blank chrome-colored flash), and
         // the display switches once the new tab's first load settles.
         let displayHoldOK = await Task { @MainActor () -> Bool in
