@@ -31,6 +31,7 @@ struct ChunkCompileDiagnosticTests {
         return ok
     }
 
+    @MainActor
     @Test("Diagnose chunk compile failure")
     func diagnose() async {
         var settings = AdBlockSettings()
