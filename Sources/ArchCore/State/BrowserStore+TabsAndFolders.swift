@@ -82,6 +82,7 @@ extension BrowserStore {
             spaces[sIdx].tabs[tIdx].lastAccessedAt = now
         }
         // Order matters: initiate page resume first so deferred media un-suspension flushes cleanly on resume
+        silentBackgroundedTabIDs.remove(tabID)
         managedTabs[tabID]?.setBackgroundPowerState(false, settings: experimentalSettings)
         managedTabs[tabID]?.setMediaPlaybackSuspended(false)
         scheduleSave()
@@ -90,10 +91,18 @@ extension BrowserStore {
     internal func suspendBackgroundedTab(_ tabID: UUID, at date: Date) {
         touchLastAccessed(tabID: tabID, at: date)
         // Pause media BEFORE entering `_suspendPage:` so WebKit accepts the media call cleanly while still awake.
-        // A tab that is making sound right now is exempt: background YouTube/music must keep playing.
-        if powerSettings.pauseMediaInBackgroundTabs,
-           !(managedTabs[tabID]?.isPlayingAudioNow() ?? false) {
-            managedTabs[tabID]?.setMediaPlaybackSuspended(true)
+        // An audible tab (playing now, or within the grace period) is exempt from media
+        // suspension: background YouTube/music must keep playing. The audible branch also
+        // leaves `silentBackgroundedTabIDs` so state applied under the exemption is never
+        // mistaken for a completed silent backgrounding; the silent branch records that the
+        // full backgrounding writes have been applied.
+        if isAudibleTab(tabID, now: date) {
+            silentBackgroundedTabIDs.remove(tabID)
+        } else {
+            if powerSettings.pauseMediaInBackgroundTabs {
+                managedTabs[tabID]?.setMediaPlaybackSuspended(true)
+            }
+            silentBackgroundedTabIDs.insert(tabID)
         }
         managedTabs[tabID]?.setBackgroundPowerState(true, settings: experimentalSettings)
     }

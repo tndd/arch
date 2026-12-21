@@ -140,6 +140,21 @@ public final class BrowserStore {
     internal var pendingTranslationJob: PendingTranslationJob?
     @ObservationIgnored
     internal var managedTabs: [UUID: ManagedWebTab] = [:]
+    /// Last time each tab was observed playing audio. Feeds the grace period in the unified
+    /// audible-tab check (`isAudibleTab`), so a momentary silence (buffering, ad break, track
+    /// change) does not drop a playing tab's exemption. Runtime only, never persisted.
+    @ObservationIgnored
+    internal var lastAudibleAtByTabID: [UUID: Date] = [:]
+    /// Tabs that have already received the full silent-backgrounding writes. The idle monitor's
+    /// re-backgrounding uses this to write only on the audible→silent transition, never as a
+    /// per-minute steady-state cost. Runtime only, never persisted.
+    @ObservationIgnored
+    internal var silentBackgroundedTabIDs: Set<UUID> = []
+    /// Mirrors NSApplication activation state, maintained by `handleAppWillResignActive` /
+    /// `handleAppDidBecomeActive`, so the idle monitor can re-background the visible tab
+    /// while the app is inactive.
+    @ObservationIgnored
+    internal var isAppActive = true
     @ObservationIgnored
     internal var compiledContentRuleList: WKContentRuleList?
     @ObservationIgnored
@@ -270,13 +285,21 @@ public final class BrowserStore {
 
     public func handleAppWillResignActive() {
         dismissTransientPopovers()
+        isAppActive = false
         // The visible tab used to stay fully foreground whenever Arch lost focus (other app,
         // minimised, idle) because backgrounding only ever ran on tab switches. Apply the same
         // background power state to it here; `handleAppDidBecomeActive` resumes it on return.
-        // A tab making sound right now keeps its media (background YouTube/music).
+        // An audible tab (playing now, or within the grace period) keeps its media and stays
+        // out of `silentBackgroundedTabIDs`, so the idle monitor re-backgrounds it once its
+        // playback has ended and the grace has expired.
         guard let id = activeTab?.id, let managed = managedTabs[id] else { return }
-        if powerSettings.pauseMediaInBackgroundTabs, !managed.isPlayingAudioNow() {
-            managed.setMediaPlaybackSuspended(true)
+        if isAudibleTab(id) {
+            silentBackgroundedTabIDs.remove(id)
+        } else {
+            if powerSettings.pauseMediaInBackgroundTabs {
+                managed.setMediaPlaybackSuspended(true)
+            }
+            silentBackgroundedTabIDs.insert(id)
         }
         managed.setBackgroundPowerState(true, settings: experimentalSettings)
     }
@@ -290,6 +313,7 @@ public final class BrowserStore {
     }
 
     public func handleAppDidBecomeActive() {
+        isAppActive = true
         refreshSystemDarkMode()
         resumeActiveTabIfNeeded()
         for window in NSApp.windows where window.isVisible && !(window is NSPanel) {
@@ -434,10 +458,13 @@ public final class BrowserStore {
             managed.teardown()
         }
         loadedTabIDs.remove(tabID)
+        lastAudibleAtByTabID.removeValue(forKey: tabID)
+        silentBackgroundedTabIDs.remove(tabID)
     }
 
     internal func resumeActiveTabIfNeeded() {
         guard let id = activeTab?.id else { return }
+        silentBackgroundedTabIDs.remove(id)
         touchLastAccessed(tabID: id, at: Date())
         managedTabs[id]?.setBackgroundPowerState(false, settings: experimentalSettings)
         managedTabs[id]?.setMediaPlaybackSuspended(false)

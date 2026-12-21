@@ -3,6 +3,77 @@ import Foundation
 extension BrowserStore {
     // MARK: - Power & Memory Management (Public WebKit APIs)
 
+    /// How long a tab still counts as audible after it was last observed playing audio.
+    /// Playback has momentary silent valleys — buffering, ad breaks, track/video transitions —
+    /// where both the SPI flag and the public playback state read "not playing" at the same
+    /// instant. A snapshot-only check drops the exemption in exactly those moments and stops
+    /// background YouTube/music, so the exemption is held for this long past the last observed
+    /// sound to carry it across the valleys.
+    internal static let audibleGraceInterval: TimeInterval = 120
+
+    /// The unified "do not stop this tab" check used by every power-saving path: a tab is
+    /// audible when it is playing audio now, or was observed playing within
+    /// `audibleGraceInterval`. Probing a live tab records the observation, which is how stop
+    /// paths entered between monitor ticks still feed the grace period.
+    internal func isAudibleTab(_ tabID: UUID, now: Date = Date()) -> Bool {
+        if let managed = managedTabs[tabID], managed.isPlayingAudioNow() {
+            lastAudibleAtByTabID[tabID] = now
+            return true
+        }
+        if let last = lastAudibleAtByTabID[tabID],
+           now.timeIntervalSince(last) <= Self.audibleGraceInterval {
+            return true
+        }
+        return false
+    }
+
+    /// Async variant for paths that can await: also consults the public media playback state
+    /// (via `ManagedWebTab.isAudiblyPlaying`) and records a positive observation.
+    internal func isAudibleTabAsync(_ tabID: UUID, now: Date = Date()) async -> Bool {
+        if isAudibleTab(tabID, now: now) {
+            return true
+        }
+        guard let managed = managedTabs[tabID] else { return false }
+        if await managed.isAudiblyPlaying() {
+            lastAudibleAtByTabID[tabID] = now
+            return true
+        }
+        return false
+    }
+
+    /// Samples every loaded tab's audio state into `lastAudibleAtByTabID` and prunes entries
+    /// that are unloaded or past the grace period. Runs on the existing 60-second monitor, so
+    /// the grace material stays fresh without any new polling: one synchronous probe per
+    /// loaded tab per tick.
+    internal func sampleAudibleTabs(now: Date = Date()) {
+        for (tabID, managed) in managedTabs where managed.isPlayingAudioNow() {
+            lastAudibleAtByTabID[tabID] = now
+        }
+        lastAudibleAtByTabID = lastAudibleAtByTabID.filter { (tabID, last) in
+            managedTabs[tabID] != nil && now.timeIntervalSince(last) <= Self.audibleGraceInterval
+        }
+    }
+
+    /// Re-backgrounds the visible tab while the app is inactive. At resign-active time an
+    /// audible visible tab is exempted from media suspension and Deep Page Suspend; without
+    /// this, it would stay in that exempt state for as long as the app remains in the
+    /// background, even long after playback ended. Once the tab is silent and the grace has
+    /// expired, apply the backgrounding it skipped. `silentBackgroundedTabIDs` restricts the
+    /// writes to the audible→silent transition only, so a tab that stays silent receives no
+    /// per-minute writes (and nothing here persists state).
+    internal func rebackgroundInactiveVisibleTabIfNeeded() {
+        guard !isAppActive,
+              let tabID = activeTab?.id,
+              let managed = managedTabs[tabID],
+              !silentBackgroundedTabIDs.contains(tabID) else { return }
+        guard !isAudibleTab(tabID) else { return }
+        if powerSettings.pauseMediaInBackgroundTabs {
+            managed.setMediaPlaybackSuspended(true)
+        }
+        managed.setBackgroundPowerState(true, settings: experimentalSettings)
+        silentBackgroundedTabIDs.insert(tabID)
+    }
+
     public var backgroundLoadedTabCount: Int {
         let currentID = activeTab?.id
         return loadedTabIDs.filter { $0 != currentID }.count
@@ -14,12 +85,14 @@ extension BrowserStore {
         scheduleSave()
 
         if previousPauseMedia != powerSettings.pauseMediaInBackgroundTabs {
+            sampleAudibleTabs()
             let currentID = activeTab?.id
             for (tabID, managed) in managedTabs {
                 if tabID == currentID {
                     managed.setMediaPlaybackSuspended(false)
-                } else if powerSettings.pauseMediaInBackgroundTabs && managed.isPlayingAudioNow() {
-                    // Never cut off a tab that is making sound right now (background YouTube/music).
+                } else if powerSettings.pauseMediaInBackgroundTabs && isAudibleTab(tabID) {
+                    // Never cut off an audible tab (background YouTube/music), including one
+                    // inside the grace period after its last observed sound.
                     continue
                 } else {
                     managed.setMediaPlaybackSuspended(powerSettings.pauseMediaInBackgroundTabs)
@@ -31,9 +104,10 @@ extension BrowserStore {
     /// Unloads every loaded background WebView except the currently active tab and tabs playing audio.
     @discardableResult
     public func sleepAllBackgroundTabs() -> Int {
+        sampleAudibleTabs()
         let currentID = activeTab?.id
         let targets = loadedTabIDs.filter { tabID in
-            tabID != currentID && !(managedTabs[tabID]?.isPlayingAudioNow() ?? false)
+            tabID != currentID && !isAudibleTab(tabID)
         }
         for tabID in targets {
             unloadWebView(for: tabID)
@@ -51,6 +125,7 @@ extension BrowserStore {
     /// regardless of the background media suspension setting.
     @discardableResult
     public func sleepIdleBackgroundTabs(now: Date = Date(), respectPlayingMedia: Bool = true) async -> Int {
+        sampleAudibleTabs(now: now)
         let threshold = TimeInterval(max(1, powerSettings.idleSleepMinutes) * 60)
         let currentID = activeTab?.id
 
@@ -75,7 +150,7 @@ extension BrowserStore {
                 if WebKitSPI.isSuspendedOrSuspending(managed.webView) {
                     continue
                 }
-                if await managed.isAudiblyPlaying() {
+                if await isAudibleTabAsync(tabID, now: now) {
                     continue
                 }
             }
@@ -89,9 +164,11 @@ extension BrowserStore {
 
     internal func sleepTabs(inSpaceID spaceID: UUID, preservingTabID: UUID?) {
         guard let space = spaces.first(where: { $0.id == spaceID }) else { return }
+        sampleAudibleTabs()
         for tab in space.tabs where tab.id != preservingTabID && loadedTabIDs.contains(tab.id) {
-            // Tabs playing audio (e.g. YouTube in a hidden Space) are kept loaded and audible.
-            if managedTabs[tab.id]?.isPlayingAudioNow() ?? false { continue }
+            // Audible tabs (e.g. YouTube in a hidden Space), including tabs inside the grace
+            // period after their last observed sound, are kept loaded and audible.
+            if isAudibleTab(tab.id) { continue }
             unloadWebView(for: tab.id)
         }
     }
@@ -110,6 +187,11 @@ extension BrowserStore {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 guard let self else { break }
+                // Sampling runs even when idle auto-sleep is off: it is the supply that keeps
+                // the audible grace period fed for every other stop path, and it drives the
+                // re-backgrounding of the visible tab while the app is inactive.
+                self.sampleAudibleTabs()
+                self.rebackgroundInactiveVisibleTabIfNeeded()
                 if self.powerSettings.autoSleepIdleTabs {
                     _ = await self.sleepIdleBackgroundTabs()
                 }
@@ -167,10 +249,11 @@ extension BrowserStore {
             showToast("Private SPIs disabled or in Safe Mode")
             return 0
         }
+        sampleAudibleTabs()
         let currentID = activeTab?.id
         var suspended = 0
         for (tabID, managed) in managedTabs where tabID != currentID {
-            if await managed.isAudiblyPlaying() { continue }
+            if await isAudibleTabAsync(tabID) { continue }
             if await WebKitSPI.suspendPage(managed.webView) {
                 suspended += 1
             }
