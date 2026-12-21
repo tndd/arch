@@ -293,7 +293,8 @@ public final class BrowserStore {
         // out of `silentBackgroundedTabIDs`, so the idle monitor re-backgrounds it once its
         // playback has ended and the grace has expired.
         guard let id = activeTab?.id, let managed = managedTabs[id] else { return }
-        if isAudibleTab(id) {
+        let audible = isAudibleTab(id)
+        if audible {
             silentBackgroundedTabIDs.remove(id)
         } else {
             if powerSettings.pauseMediaInBackgroundTabs {
@@ -301,7 +302,9 @@ public final class BrowserStore {
             }
             silentBackgroundedTabIDs.insert(id)
         }
-        managed.setBackgroundPowerState(true, settings: experimentalSettings)
+        // Same grace-aware handoff as tab switching: Deep Page Suspend must not re-decide
+        // audibility on an instant snapshot after the store already granted the exemption.
+        managed.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: audible)
     }
 
     /// Called when macOS is about to sleep. With `quitOnSystemSleep` on, Arch terminates through

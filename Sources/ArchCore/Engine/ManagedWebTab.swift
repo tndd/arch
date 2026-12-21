@@ -501,8 +501,10 @@ public final class ManagedWebTab: NSObject {
     }
 
     /// Delegates background animation freeze & optional deep page suspend to `WebKitSPI`.
-    public func setBackgroundPowerState(_ isBackground: Bool, settings: ExperimentalEngineSettings) {
-        WebKitSPI.setBackgroundState(isBackground: isBackground, for: webView, settings: settings)
+    /// `isAudible` carries BrowserStore's grace-aware audible judgment so Deep Page Suspend
+    /// honors the same exemption as every other power-saving path.
+    public func setBackgroundPowerState(_ isBackground: Bool, settings: ExperimentalEngineSettings, isAudible: Bool = false) {
+        WebKitSPI.setBackgroundState(isBackground: isBackground, for: webView, settings: settings, isAudible: isAudible)
     }
 
     public func spiDiagnostics() -> WebKitTabDiagnostics {

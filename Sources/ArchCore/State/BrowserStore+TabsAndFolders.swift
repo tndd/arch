@@ -96,7 +96,8 @@ extension BrowserStore {
         // leaves `silentBackgroundedTabIDs` so state applied under the exemption is never
         // mistaken for a completed silent backgrounding; the silent branch records that the
         // full backgrounding writes have been applied.
-        if isAudibleTab(tabID, now: date) {
+        let audible = isAudibleTab(tabID, now: date)
+        if audible {
             silentBackgroundedTabIDs.remove(tabID)
         } else {
             if powerSettings.pauseMediaInBackgroundTabs {
@@ -104,7 +105,9 @@ extension BrowserStore {
             }
             silentBackgroundedTabIDs.insert(tabID)
         }
-        managedTabs[tabID]?.setBackgroundPowerState(true, settings: experimentalSettings)
+        // Pass the grace-aware judgment down so Deep Page Suspend inside WebKitSPI applies
+        // the same exemption instead of re-deciding on an instant `_isPlayingAudio` snapshot.
+        managedTabs[tabID]?.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: audible)
     }
 
     public func selectTabAtIndex(_ oneBasedIndex: Int) {
