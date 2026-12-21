@@ -10,6 +10,9 @@ let package = Package(
         .library(name: "ArchCore", targets: ["ArchCore"]),
         .executable(name: "Arch", targets: ["Arch"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/valpackett/SwiftCBOR.git", from: "0.7.1")
+    ],
     targets: [
         .target(
             name: "ArchObjCBridge",
@@ -18,7 +21,10 @@ let package = Package(
         ),
         .target(
             name: "ArchCore",
-            dependencies: ["ArchObjCBridge"],
+            dependencies: [
+                "ArchObjCBridge",
+                .product(name: "SwiftCBOR", package: "SwiftCBOR")
+            ],
             path: "Sources/ArchCore",
             linkerSettings: [
                 .linkedFramework("AppKit"),
