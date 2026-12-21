@@ -364,7 +364,16 @@ public final class BrowserStore {
         isAppActive = true
         logBehavior("appDidBecomeActive", tabID: activeTab?.id, spaceID: activeSpaceID)
         refreshSystemDarkMode()
-        resumeActiveTabIfNeeded()
+        // While the last-window-close stop is in effect there is no window to show
+        // the visible tab in, so activation alone must not resume it: switching back
+        // to Arch with Cmd+Tab opens no window, yet would otherwise lift the media
+        // suspension and background state applied by `stopAllTabsForWindowClose`.
+        // The only resume trigger in that state is a window appearing
+        // (`handleMainWindowAppeared`). The tab also stays in
+        // `silentBackgroundedTabIDs`, matching its still-stopped state.
+        if !stoppedTabsForWindowClose {
+            resumeActiveTabIfNeeded()
+        }
         for window in NSApp.windows where window.isVisible && !(window is NSPanel) {
             if window.ignoresMouseEvents {
                 window.ignoresMouseEvents = false

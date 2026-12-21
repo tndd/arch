@@ -409,9 +409,13 @@ struct ArchCheck {
             // A duplicate disappearance (view teardown noise) must not re-stop or corrupt the count.
             store.handleMainWindowDisappeared()
             let idempotent = store.openMainWindowCount == 0 && store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
+            // App activation alone (e.g. Cmd+Tab back to Arch) opens no window, so it
+            // must not lift the window-close stop; only a window appearance may resume.
+            store.handleAppDidBecomeActive()
+            let activationDidNotResume = store.openMainWindowCount == 0 && store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
             store.handleMainWindowAppeared()
             let resumed = store.openMainWindowCount == 1 && !store.stoppedTabsForWindowClose && store.isTabLoaded(tab.id)
-            return countedOne && stoppedInPlace && idempotent && resumed
+            return countedOne && stoppedInPlace && idempotent && activationDidNotResume && resumed
         }.value
         check("Closing the last window stops all tabs in place and the next window appearance resumes", windowCloseOK)
 
