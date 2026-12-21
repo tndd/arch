@@ -34,12 +34,15 @@ EasyPrivacy, Fanboy Annoyances) before running. Conversion notes:
     and catalogued in the report.
   * Regex filters (/pattern/) are dropped: the WebKit url-filter dialect
     differs and they need manual review.
-  * The ABP separator "^" becomes "([^...]|$)" only at the end of a
-    pattern; when more pattern follows, the separator class alone is
-    emitted, because WebKit rejects "$" mid-pattern (the whole list
-    fails with "Invalid or unsupported regular expression"). Every
-    emitted url-filter is validated against that rule and dropped with
-    a catalogue entry when it cannot be represented.
+  * WebKit's url-filter dialect rejects "$" anywhere except as the
+    final character of the whole pattern (a "(...|$)" group included),
+    so the ABP separator "^" becomes an optional separator group
+    "([^...])?" at the end of a pattern and a plain separator group
+    when more pattern follows. Every emitted url-filter is validated
+    against that rule and dropped with a catalogue entry when it
+    cannot be represented. Domain entries with wildcards (e.g.
+    "google.*") or non-ASCII names are likewise dropped and counted,
+    because if-domain / unless-domain only accept plain host names.
   * A $domain= option mixing positive and negative domains keeps only
     the positive side (if-domain): WebKit rejects triggers combining
     if-domain with unless-domain. The dropped negations are counted in
@@ -137,11 +140,14 @@ def convert_pattern(pattern: str):
         if ch == "*":
             tail_re += ".*"
         elif ch == "^":
-            # ABP separator: a separator character or end of string. The
-            # end-of-string alternative is only expressible when nothing
-            # follows it; WebKit rejects "$" in mid-pattern.
+            # ABP separator: a separator character or end of string.
+            # WebKit's url-filter dialect rejects "$" anywhere except as
+            # the final character of the whole pattern (groups with "|$"
+            # included), so separator-or-end is expressed as an optional
+            # separator group at the end, and as a plain separator group
+            # when more pattern follows (end is impossible there).
             if is_last:
-                tail_re += "(" + SEPARATOR + "|$)"
+                tail_re += "(" + SEPARATOR + ")?"
             else:
                 tail_re += "(" + SEPARATOR + ")"
         elif ch == "|":
@@ -168,6 +174,18 @@ def parse_options(option_text: str):
     resource_types = []
     if_domains = []
     unless_domains = []
+    notes = []
+
+    def add_domain_entry(entry):
+        # Entries become "*<entry>" in an if-domain / unless-domain list;
+        # WebKit only accepts lower-case ASCII host names there (no
+        # wildcards such as "google.*").
+        if "*" in entry or not entry.isascii():
+            notes.append("domain entry dropped (not expressible in WebKit)")
+        elif entry.startswith("~"):
+            unless_domains.append("*" + entry[1:])
+        else:
+            if_domains.append("*" + entry)
     for raw in option_text.split(","):
         opt = raw.strip()
         if not opt:
@@ -179,21 +197,13 @@ def parse_options(option_text: str):
         elif name.startswith("domain="):
             for entry in name[len("domain="):].split("|"):
                 entry = entry.strip().lower()
-                if not entry:
-                    continue
-                if entry.startswith("~"):
-                    unless_domains.append("*" + entry[1:])
-                else:
-                    if_domains.append("*" + entry)
+                if entry:
+                    add_domain_entry(entry)
         elif name.startswith("from="):
             for entry in name[len("from="):].split("|"):
                 entry = entry.strip().lower()
-                if not entry:
-                    continue
-                if entry.startswith("~"):
-                    unless_domains.append("*" + entry[1:])
-                else:
-                    if_domains.append("*" + entry)
+                if entry:
+                    add_domain_entry(entry)
         elif name in RESOURCE_TYPE_MAP and not negated:
             resource_types.append(RESOURCE_TYPE_MAP[name])
         elif name == "important":
@@ -212,7 +222,6 @@ def parse_options(option_text: str):
         trigger["load-type"] = sorted(set(load_types))
     if resource_types:
         trigger["resource-type"] = sorted(set(resource_types))
-    notes = []
     if if_domains:
         trigger["if-domain"] = if_domains
         if unless_domains:
@@ -228,12 +237,10 @@ def parse_options(option_text: str):
 
 def is_valid_webkit_url_filter(url_filter: str) -> bool:
     """Conservative check for WebKit's url-filter dialect: a "$" is only
-    allowed as the final character or in the trailing "(...|$)" group.
-    Anything else makes WKContentRuleListStore reject the whole list
-    ("Invalid or unsupported regular expression")."""
+    allowed as the final character of the whole pattern. Any other "$"
+    (including inside a "(...|$)" group) makes WKContentRuleListStore
+    reject the whole list ("Invalid or unsupported regular expression")."""
     core = url_filter.replace("\\$", "")
-    if core.endswith("|$)"):
-        core = core[: -len("|$)")] + ")"
     if core.endswith("$"):
         core = core[:-1]
     return "$" not in core
@@ -317,6 +324,10 @@ def convert_source(name: str, text: str):
                 continue
             domains = [d.strip().lower() for d in domains_part.split(",") if d.strip()]
             positive = [d for d in domains if not d.startswith("~")]
+            expressible = [d for d in positive if "*" not in d and d.isascii()]
+            if len(expressible) != len(positive):
+                note_drop("cosmetic domain not expressible in WebKit", line)
+                positive = expressible
             if marker == "#@#":
                 if positive:
                     for d in positive:
