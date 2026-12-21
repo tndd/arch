@@ -22,14 +22,29 @@ public enum BundledAdBlockLists {
     private static let cache = Cache()
 
     private static func resourceData(_ name: String) -> Data? {
-        guard let url = Bundle.module.url(
+        if let url = Bundle.module.url(
             forResource: name,
             withExtension: "json",
             subdirectory: "AdBlock"
+        ) {
+            return try? Data(contentsOf: url)
+        }
+        // Fallback: locate the file anywhere inside the module bundle.
+        // SwiftPM's processed-resource layout (whether the AdBlock
+        // subdirectory survives, and where the bundle lands for test
+        // processes) differs across toolchains, so match by file name
+        // instead of assuming one fixed path.
+        let fileName = "\(name).json"
+        guard let enumerator = FileManager.default.enumerator(
+            at: Bundle.module.bundleURL,
+            includingPropertiesForKeys: nil
         ) else {
             return nil
         }
-        return try? Data(contentsOf: url)
+        for case let url as URL in enumerator where url.lastPathComponent == fileName {
+            return try? Data(contentsOf: url)
+        }
+        return nil
     }
 
     /// WebKit content rules converted from the named list
