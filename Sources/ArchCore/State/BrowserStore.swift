@@ -14,6 +14,7 @@ public enum CommandBarMode: Equatable, Sendable {
 public enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     case spaces = "スペース"
     case history = "履歴"
+    case activity = "アクティビティ"
     public var id: String { rawValue }
 }
 

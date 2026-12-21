@@ -130,7 +130,44 @@ public final class BehaviorLogger {
     }
 }
 
+/// Read side of the behavior log, used by the Library drawer's Activity panel.
+/// Parsing is line-by-line and forgiving: a line that fails to decode (partial
+/// write, hand-edited file) is skipped instead of failing the whole day, so the
+/// viewer never breaks on a damaged file.
+public enum BehaviorLogReader {
+    public static func fileURL(in directory: URL, dayStamp: String) -> URL {
+        directory.appendingPathComponent("behavior-\(dayStamp).jsonl")
+    }
+
+    /// Day stamps (`yyyy-MM-dd`) that have a log file, newest first.
+    public static func availableDayStamps(in directory: URL) -> [String] {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
+        return names
+            .filter { $0.hasPrefix("behavior-") && $0.hasSuffix(".jsonl") }
+            .map { String($0.dropFirst("behavior-".count).dropLast(".jsonl".count)) }
+            .sorted(by: >)
+    }
+
+    /// All decodable events of one day, newest first. A missing file reads as empty.
+    public static func events(in directory: URL, dayStamp: String) -> [BehaviorLogEvent] {
+        guard let text = try? String(contentsOf: fileURL(in: directory, dayStamp: dayStamp), encoding: .utf8) else {
+            return []
+        }
+        let decoder = JSONDecoder()
+        return text.split(separator: "\n").compactMap { line in
+            try? decoder.decode(BehaviorLogEvent.self, from: Data(line.utf8))
+        }
+        .sorted { $0.epoch > $1.epoch }
+    }
+}
+
 extension BrowserStore {
+    /// Directory holding the behavior-log files, for the Activity panel's reads.
+    public var behaviorLogDirectory: URL {
+        stateFileURL.deletingLastPathComponent()
+            .appendingPathComponent("BehaviorLog", isDirectory: true)
+    }
+
     /// Single funnel for every behavior-log write. Checks the user's toggle on each
     /// call, so turning the setting off stops recording immediately.
     internal func logBehavior(
