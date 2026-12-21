@@ -18,6 +18,9 @@ extension BrowserStore {
             for (tabID, managed) in managedTabs {
                 if tabID == currentID {
                     managed.setMediaPlaybackSuspended(false)
+                } else if powerSettings.pauseMediaInBackgroundTabs && managed.isPlayingAudioNow() {
+                    // Never cut off a tab that is making sound right now (background YouTube/music).
+                    continue
                 } else {
                     managed.setMediaPlaybackSuspended(powerSettings.pauseMediaInBackgroundTabs)
                 }
@@ -25,11 +28,13 @@ extension BrowserStore {
         }
     }
 
-    /// Unloads every loaded background WebView except the currently active tab.
+    /// Unloads every loaded background WebView except the currently active tab and tabs playing audio.
     @discardableResult
     public func sleepAllBackgroundTabs() -> Int {
         let currentID = activeTab?.id
-        let targets = loadedTabIDs.filter { $0 != currentID }
+        let targets = loadedTabIDs.filter { tabID in
+            tabID != currentID && !(managedTabs[tabID]?.isPlayingAudioNow() ?? false)
+        }
         for tabID in targets {
             unloadWebView(for: tabID)
         }
@@ -42,7 +47,8 @@ extension BrowserStore {
     }
 
     /// Unloads background tabs that have been idle longer than `powerSettings.idleSleepMinutes`.
-    /// When `respectPlayingMedia` is true and background media suspension is off, tabs actively playing audio/video are kept awake.
+    /// When `respectPlayingMedia` is true, tabs actively playing audio/video are always kept awake,
+    /// regardless of the background media suspension setting.
     @discardableResult
     public func sleepIdleBackgroundTabs(now: Date = Date(), respectPlayingMedia: Bool = true) async -> Int {
         let threshold = TimeInterval(max(1, powerSettings.idleSleepMinutes) * 60)
@@ -60,10 +66,18 @@ extension BrowserStore {
 
         var sleptCount = 0
         for tabID in candidates {
-            if respectPlayingMedia && !powerSettings.pauseMediaInBackgroundTabs,
-               let managed = managedTabs[tabID],
-               await managed.isMediaPlaying() {
-                continue
+            if respectPlayingMedia,
+               let managed = managedTabs[tabID] {
+                // A page already frozen by Deep Page Suspend is in the deepest power state and its
+                // media state can no longer be observed (the query reports "not playing" for suspended
+                // pages), so never escalate it to a full unload — that two-stage fall killed background
+                // playback that the suspend step itself had frozen by mistake.
+                if WebKitSPI.isSuspendedOrSuspending(managed.webView) {
+                    continue
+                }
+                if await managed.isAudiblyPlaying() {
+                    continue
+                }
             }
             // Re-check active tab after async suspension point
             guard activeTab?.id != tabID, loadedTabIDs.contains(tabID) else { continue }
@@ -76,6 +90,8 @@ extension BrowserStore {
     internal func sleepTabs(inSpaceID spaceID: UUID, preservingTabID: UUID?) {
         guard let space = spaces.first(where: { $0.id == spaceID }) else { return }
         for tab in space.tabs where tab.id != preservingTabID && loadedTabIDs.contains(tab.id) {
+            // Tabs playing audio (e.g. YouTube in a hidden Space) are kept loaded and audible.
+            if managedTabs[tab.id]?.isPlayingAudioNow() ?? false { continue }
             unloadWebView(for: tab.id)
         }
     }
@@ -154,8 +170,7 @@ extension BrowserStore {
         let currentID = activeTab?.id
         var suspended = 0
         for (tabID, managed) in managedTabs where tabID != currentID {
-            let diag = managed.spiDiagnostics()
-            if diag.isPlayingAudio { continue }
+            if await managed.isAudiblyPlaying() { continue }
             if await WebKitSPI.suspendPage(managed.webView) {
                 suspended += 1
             }

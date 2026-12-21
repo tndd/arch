@@ -343,6 +343,18 @@ struct ArchCheck {
         }.value
         check("PowerSettings persists and auto-sleeps idle background tabs without affecting active tab", powerOK)
 
+        // 11b. PowerSettings backward compatibility: state.json written before quitOnSystemSleep existed must still decode
+        let legacyPowerOK: Bool = {
+            let legacy = #"{"autoSleepIdleTabs":false,"idleSleepMinutes":15,"pauseMediaInBackgroundTabs":true,"sleepHiddenSpacesOnSwitch":true}"#
+            guard let decoded = try? JSONDecoder().decode(PowerSettings.self, from: Data(legacy.utf8)) else { return false }
+            return decoded.quitOnSystemSleep == true
+                && decoded.autoSleepIdleTabs == false
+                && decoded.idleSleepMinutes == 15
+                && decoded.pauseMediaInBackgroundTabs == true
+                && decoded.sleepHiddenSpacesOnSwitch == true
+        }()
+        check("PowerSettings decodes legacy JSON without quitOnSystemSleep, defaulting it on", legacyPowerOK)
+
         // 12. Phase A rendering pipeline checks: opaque WebView/host layer, hardware cornerCurve, Equatable container, folder icon cache
         let pipelineOK = await MainActor.run { () -> Bool in
             let host = OpaqueWebHostNSView(cornerRadius: 8)

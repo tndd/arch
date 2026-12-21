@@ -270,6 +270,23 @@ public final class BrowserStore {
 
     public func handleAppWillResignActive() {
         dismissTransientPopovers()
+        // The visible tab used to stay fully foreground whenever Arch lost focus (other app,
+        // minimised, idle) because backgrounding only ever ran on tab switches. Apply the same
+        // background power state to it here; `handleAppDidBecomeActive` resumes it on return.
+        // A tab making sound right now keeps its media (background YouTube/music).
+        guard let id = activeTab?.id, let managed = managedTabs[id] else { return }
+        if powerSettings.pauseMediaInBackgroundTabs, !managed.isPlayingAudioNow() {
+            managed.setMediaPlaybackSuspended(true)
+        }
+        managed.setBackgroundPowerState(true, settings: experimentalSettings)
+    }
+
+    /// Called when macOS is about to sleep. With `quitOnSystemSleep` on, Arch terminates through
+    /// the normal path (applicationWillTerminate → saveImmediately), so nothing stays resident
+    /// across sleep / DarkWake cycles and tabs restore on next launch.
+    public func handleSystemWillSleep() {
+        guard powerSettings.quitOnSystemSleep else { return }
+        NSApp.terminate(nil)
     }
 
     public func handleAppDidBecomeActive() {

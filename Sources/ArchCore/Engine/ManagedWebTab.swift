@@ -460,6 +460,24 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
+    /// Synchronous audio check via WebKit's Private SPI (`_isPlayingAudio`).
+    /// This is the single source of truth for "this tab is making sound right now" in synchronous
+    /// call sites (tab switch, settings toggles, manual sleep); asynchronous call sites should
+    /// prefer `isAudiblyPlaying()`, which also consults the public media playback state.
+    public func isPlayingAudioNow() -> Bool {
+        spiDiagnostics().isPlayingAudio
+    }
+
+    /// Unified "do not stop this tab" check for every power path: a tab counts as playing when
+    /// either the SPI audio flag or the public media playback state says so. Checking both keeps
+    /// background YouTube/music alive even when one signal momentarily disagrees (e.g. buffering).
+    public func isAudiblyPlaying() async -> Bool {
+        if isPlayingAudioNow() {
+            return true
+        }
+        return await isMediaPlaying()
+    }
+
     /// Queries WebKit's public media playback state so auto-sleep avoids interrupting background audio/video.
     public func isMediaPlaying() async -> Bool {
         if WebKitSPI.isSuspendedOrSuspending(webView) {

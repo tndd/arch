@@ -89,8 +89,10 @@ extension BrowserStore {
 
     internal func suspendBackgroundedTab(_ tabID: UUID, at date: Date) {
         touchLastAccessed(tabID: tabID, at: date)
-        // Pause media BEFORE entering `_suspendPage:` so WebKit accepts the media call cleanly while still awake
-        if powerSettings.pauseMediaInBackgroundTabs {
+        // Pause media BEFORE entering `_suspendPage:` so WebKit accepts the media call cleanly while still awake.
+        // A tab that is making sound right now is exempt: background YouTube/music must keep playing.
+        if powerSettings.pauseMediaInBackgroundTabs,
+           !(managedTabs[tabID]?.isPlayingAudioNow() ?? false) {
             managedTabs[tabID]?.setMediaPlaybackSuspended(true)
         }
         managedTabs[tabID]?.setBackgroundPowerState(true, settings: experimentalSettings)
