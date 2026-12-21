@@ -34,6 +34,16 @@ EasyPrivacy, Fanboy Annoyances) before running. Conversion notes:
     and catalogued in the report.
   * Regex filters (/pattern/) are dropped: the WebKit url-filter dialect
     differs and they need manual review.
+  * The ABP separator "^" becomes "([^...]|$)" only at the end of a
+    pattern; when more pattern follows, the separator class alone is
+    emitted, because WebKit rejects "$" mid-pattern (the whole list
+    fails with "Invalid or unsupported regular expression"). Every
+    emitted url-filter is validated against that rule and dropped with
+    a catalogue entry when it cannot be represented.
+  * A $domain= option mixing positive and negative domains keeps only
+    the positive side (if-domain): WebKit rejects triggers combining
+    if-domain with unless-domain. The dropped negations are counted in
+    the report.
   * Procedural cosmetic filters (:has-text(), :xpath(), ##^, scriptlets,
     style rules) are dropped; plain CSS selectors (including :has(),
     which the in-page cosmetic engine supports via querySelector) are
@@ -121,12 +131,22 @@ def convert_pattern(pattern: str):
         pattern_tail = pattern
 
     tail_re = ""
-    for ch in pattern_tail:
+    tail_chars = list(pattern_tail)
+    for idx, ch in enumerate(tail_chars):
+        is_last = idx == len(tail_chars) - 1
         if ch == "*":
             tail_re += ".*"
         elif ch == "^":
-            tail_re += "(" + SEPARATOR + "|$)"
+            # ABP separator: a separator character or end of string. The
+            # end-of-string alternative is only expressible when nothing
+            # follows it; WebKit rejects "$" in mid-pattern.
+            if is_last:
+                tail_re += "(" + SEPARATOR + "|$)"
+            else:
+                tail_re += "(" + SEPARATOR + ")"
         elif ch == "|":
+            if not is_last:
+                return None
             tail_re += "$"
         else:
             tail_re += escape_regex_literal(ch)
@@ -205,6 +225,19 @@ def parse_options(option_text: str):
     return trigger, None, notes
 
 
+
+def is_valid_webkit_url_filter(url_filter: str) -> bool:
+    """Conservative check for WebKit's url-filter dialect: a "$" is only
+    allowed as the final character or in the trailing "(...|$)" group.
+    Anything else makes WKContentRuleListStore reject the whole list
+    ("Invalid or unsupported regular expression")."""
+    core = url_filter.replace("\\$", "")
+    if core.endswith("|$)"):
+        core = core[: -len("|$)")] + ")"
+    if core.endswith("$"):
+        core = core[:-1]
+    return "$" not in core
+
 def convert_network_rule(line: str):
     """Returns (rule_dict, is_exception, drop_reason, notes)."""
     is_exception = line.startswith("@@")
@@ -218,6 +251,8 @@ def convert_network_rule(line: str):
     url_filter = convert_pattern(pattern)
     if url_filter is None:
         return None, is_exception, "unconvertible pattern", []
+    if not is_valid_webkit_url_filter(url_filter):
+        return None, is_exception, "invalid WebKit url-filter", []
     trigger = {"url-filter": url_filter}
     notes = []
     if option_text:

@@ -3,8 +3,8 @@
   {
    "source": "easylist",
    "stats": {
-    "total_filters": 83772,
-    "network_block": 54525,
+    "total_filters": 83805,
+    "network_block": 54554,
     "dropped:unsupported option $subdocument": 148,
     "dropped:unsupported option $~stylesheet": 7,
     "dropped:unsupported option $~script": 10,
@@ -12,6 +12,7 @@
     "dropped:unsupported option $~xmlhttprequest": 72,
     "dropped:unsupported option $~image": 5,
     "dropped:unsupported option $ping": 1,
+    "dropped:unconvertible pattern": 12,
     "dropped:unsupported option $~subdocument": 2,
     "dropped:unsupported option $~media": 3,
     "dropped:unsupported option $document": 565,
@@ -21,16 +22,13 @@
     "cosmetic_exceptions": 339,
     "dropped:unsupported option $object": 3,
     "dropped:regex filter": 19,
-    "dropped:unsupported option $/$media": 1,
     "dropped:unsupported option $/$script": 2,
-    "dropped:unconvertible pattern": 7,
     "dropped:unsupported option $rewrite=abp-resource:blank-mp4": 7,
     "dropped:unsupported option $rewrite=abp-resource:blank-js": 1,
     "network_exceptions": 515,
     "dropped:unsupported option $generichide": 166,
-    "dropped:unsupported option $)/$script": 1,
     "dropped:unsupported option $csp=default-src 'self' *.ahcdn.com fonts.gstatic.com fonts.googleapis.com https://thegay.com https://tn.thegay.com 'unsafe-inline' 'unsafe-eval' data: blob:": 1,
-    "cosmetic_domain": 10683,
+    "cosmetic_domain": 10684,
     "dropped:cosmetic #?# (style/scriptlet/extended)": 294,
     "dropped:procedural cosmetic selector": 3,
     "dropped:unsupported option $csp": 1,
@@ -66,25 +64,13 @@
      ]
     },
     "unconvertible pattern": {
-     "count": 7,
+     "count": 12,
      "examples": [
-      "$third-party,xmlhttprequest,domain=mega4upload.net",
-      "$popup,third-party,domain=1337x.buzz|adblockeronstape.me|adblockeronstreamtape.me|adblockeronstrtape.xyz|adblockplustape.com|adblockplustape.xyz|adblockstreamtape.art|adblockstreamtape.fr|adblockstreamtape.site|adblocktape.online|adblocktape.store|adblocktape.wiki|advertisertape.com|animeworld.biz|antiadtape.com|atrocidades18.net|cloudemb.com|cloudvideo.tv|d000d.com|databasegdriveplayer.xyz|datanodes.to|dembed1.com|diampokusy.com|dirproxy.info|dood.la|dood.li|dood.pm|dood.re|dood.sh|dood.so|dood.to|dood.watch|dood.wf|dood.ws|dood.yt|doods.pro|dooood.com|ds2play.com|embedsito.com|fembed-hd.com|file-upload.com|filemoon.sx|geoip.redirect-ads.com|gettapeads.com|gogoanime.lol|gogoanime.nl|haes.tech|hubfiles.ws|hydrax.xyz|katfile.com|kissanime.lol|livetv498.me|loader.to|luluvdo.com|mega4upload.net|mixdroop.co|mixdrop.ag|mixdrop.bz|mixdrop.click|mixdrop.club|mixdrop.nu|mixdrop.ps|mixdrop.si|mixdrop.sx|mixdrop.to|mixdrp.co|mixdrp.to|noblocktape.com|okru.link|oneproxy.org|piracyproxy.biz|piraproxy.info|pixroute.com|playtube.ws|sbfast.com|sbplay2.xyz|sbthe.com|scloud.online|shavetape.cash|slmaxed.com|ssbstream.net|stapadblockuser.info|stapadblockuser.xyz|stape.fun|stape.me|stapewithadblock.beauty|stapewithadblock.monster|stapewithadblock.xyz|strcloud.in|streamadblocker.cc|streamadblocker.com|streamadblocker.store|streamadblocker.xyz|streamlare.com|streamnoads.com|streamta.pe|streamtape.cc|streamtape.com|streamtape.to|streamtape.xyz|streamtapeadblock.art|streamtapeadblockuser.art|streamtapeadblockuser.homes|streamtapeadblockuser.monster|streamtapeadblockuser.xyz|strtape.cloud|strtapeadblocker.xyz|strtapewithadblock.art|strtapewithadblock.xyz|strtpe.link|supervideo.tv|suzihaza.com|tapeadsenjoyer.com|tapeadvertisement.com|tapeantiads.com|tapeblocker.com|tapelovesads.org|tapenoads.com|tapepops.com|tapewithadblock.com|tapewithadblock.org|theproxy.ws|trafficdepot.xyz|tubeload.co|un-block-voe.net|uproxy.co|upstream.to|upvid.biz|userload.co|vanfem.com|vgfplay.com|vidcloud9.com|vidlox.me|viewsb.com|vivo.sx|voe-unblock.com|voe-unblock.net|voe.sx|voeunblock1.com|voeunblock2.com|voiranime.com|watchsb.com|wiztube.xyz|wootly.ch|y2mate.is|ytmp3.sh",
-      "$popup,domain=07c225f3.online|content-loader.com|css-load.com|html-load.cc|html-load.com|img-load.com",
-      "$websocket,domain=pornhub.com|redtube.com|redtube.com.br|tube8.com|tube8.es|tube8.fr|xtube.com|youporn.com|youporngay.com",
-      "$csp=script-src 'self' data: 'unsafe-inline' 'unsafe-hashes' 'unsafe-eval',domain=thumbs.pro"
-     ]
-    },
-    "unsupported option $)/$script": {
-     "count": 1,
-     "examples": [
-      "/^https?:\\/\\/.*\\/[a-z0-9A-Z_]{2,15}\\.(php|jx|jsx|1ph|jsf|jz|jsm|j$)/$script,subdocument,domain=3movs.com|4kporn.xxx|4tube.com|alotporn.com|alphaporno.com|alrincon.com|amateur8.com|anyporn.com|badjojo.com|bdsmstreak.com|bestfreetube.xxx|bigtitslust.com|bravotube.net|cockmeter.com|crazyporn.xxx|daftporn.com|ebony8.com|erome.com|exoav.com|fantasti.cc|fapality.com|fapnado.com|fetishshrine.com|freeporn8.com|gfsvideos.com|gotporn.com|hdporn24.org|hdpornmax.com|hdtube.porn|hellporno.com|hentai2w.com|hottorrent.org|hqsextube.xxx|hqtube.xxx|iceporn.com|imgderviches.work|imx.to|its.porn|katestube.com|lesbian8.com|love4porn.com|lustypuppy.com|manga18fx.com|manhwa18.cc|maturetubehere.com|megatube.xxx|milffox.com|momxxxfun.com|openloadporn.co|orsm.net|pervclips.com|porn-plus.com|porndr.com|pornicom.com|pornid.xxx|pornotrack.net|pornrabbit.com|pornwatchers.com|pornwhite.com|pussy.org|redhdtube.xxx|rule34.art|rule34pornvids.com|runporn.com|sexvid.porn|sexvid.pro|sexvid.xxx|sexytorrents.info|shameless.com|sleazyneasy.com|sortporn.com|stepmom.one|stileproject.com|str8ongay.com|tnaflix.com|urgayporn.com|vikiporn.com|wankoz.com|xbabe.com|xcafe.com|xxx-torrent.net|xxxdessert.com|xxxextreme.org|xxxonxxx.com|yourlust.com|youx.xxx|zbporn.com|zbporn.tv"
-     ]
-    },
-    "unsupported option $/$media": {
-     "count": 1,
-     "examples": [
-      "/^https?:\\/\\/[a-z]{10,}\\.(cfd|click|cyou|online|pro|qpon|rest|shop|site|space|store|top|website|xyz)\\/\\d{6,}\\/\\d{6,}\\/[a-z]$/$media,third-party"
+      "/addyn|*;adtech;",
+      "/addyn|*|adtech;",
+      "/adiframe|*|adtech;",
+      "/^https?:\\/\\/[a-z]{10,}\\.(cfd|click|cyou|online|pro|qpon|rest|shop|site|space|store|top|website|xyz)\\/\\d{6,}\\/\\d{6,}\\/[a-z]$/$media,third-party",
+      "$third-party,xmlhttprequest,domain=mega4upload.net"
      ]
     },
     "unsupported option $/$script": {
@@ -253,10 +239,10 @@
   {
    "source": "easyprivacy",
    "stats": {
-    "total_filters": 57128,
-    "network_block": 56059,
+    "total_filters": 54089,
+    "network_block": 53103,
     "dropped:unsupported option $ping": 68,
-    "dropped:unsupported option $~xmlhttprequest": 10,
+    "dropped:unsupported option $~xmlhttprequest": 9,
     "dropped:unsupported option $~image": 4,
     "dropped:unsupported option $~document": 1,
     "dropped:unsupported option $other": 3,
@@ -273,33 +259,9 @@
     "cosmetic_global": 2,
     "dropped:regex filter": 6,
     "network_exceptions": 845,
-    "dropped:unsupported option $redirect=noop.js": 3,
-    "dropped:unsupported option $redirect=nooptext": 1,
-    "cosmetic_domain": 45,
-    "dropped:unsupported option $redirect=chartbeat.js": 2,
-    "dropped:unsupported option $redirect=noopjs": 16,
-    "dropped:unsupported option $redirect=noopjson": 2,
-    "dropped:procedural cosmetic selector": 5,
-    "dropped:unsupported option $method=POST": 1,
-    "dropped:unsupported option $redirect=googletagmanager_gtm.js": 1,
-    "dropped:unsupported option $redirect=noop.txt": 2,
-    "dropped:unsupported option $redirect=1x1.gif": 1,
-    "dropped:unsupported option $redirect-rule": 1,
-    "dropped:unsupported option $redirect=fingerprint2.js": 1,
-    "dropped:unsupported option $badfilter": 1,
     "cosmetic_exceptions_applied": 0
    },
    "dropped": {
-    "procedural cosmetic selector": {
-     "count": 5,
-     "examples": [
-      "anikore.jp##html[class^=\"loading\"]:style(visibility: visible !important;)",
-      "abema.tv##^script:has-text(NREUM)",
-      "e-begin.jp##.inviewSection:not(.is-show):style(transform: translateY(0) !important; opacity: 1 !important;)",
-      "mustar.meitetsu.co.jp##body[style=\"opacity: 0;\"]:style(opacity: 1 !important;)",
-      "bitdefender.com##body[style=\"opacity: 0;\"]:style(opacity: 1 !important;)"
-     ]
-    },
     "regex filter": {
      "count": 6,
      "examples": [
@@ -325,18 +287,6 @@
       "/^https:\\/\\/cdn\\.jsdelivr\\.net\\/npm\\/[-a-z_]{4,22}@latest\\/dist\\/script\\.min\\.js$/$script,third-party"
      ]
     },
-    "unsupported option $badfilter": {
-     "count": 1,
-     "examples": [
-      "@@||ekitan.com/transit/js/ticket-analytics.js$badfilter,~third-party"
-     ]
-    },
-    "unsupported option $method=POST": {
-     "count": 1,
-     "examples": [
-      "||void.nicopr.fr/rec$method=POST"
-     ]
-    },
     "unsupported option $other": {
      "count": 3,
      "examples": [
@@ -353,75 +303,6 @@
       "/ajax/whereami$ping",
       "/analytics4.php$ping",
       "/api/ad-track$ping"
-     ]
-    },
-    "unsupported option $redirect-rule": {
-     "count": 1,
-     "examples": [
-      "@@||google-analytics.com/analytics.js$redirect-rule,script,domain=mond.how"
-     ]
-    },
-    "unsupported option $redirect=1x1.gif": {
-     "count": 1,
-     "examples": [
-      "||r10s.jp/com/img/home/t.gif?$image,important,redirect=1x1.gif,domain=24.rakuten.co.jp"
-     ]
-    },
-    "unsupported option $redirect=chartbeat.js": {
-     "count": 2,
-     "examples": [
-      "||static.chartbeat.com/js/chartbeat.js$redirect=chartbeat.js,script",
-      "||static.chartbeat.com/js/chartbeat_mab.js$redirect=chartbeat.js,script"
-     ]
-    },
-    "unsupported option $redirect=fingerprint2.js": {
-     "count": 1,
-     "examples": [
-      "||curos.ca/res/*/resources/scripts/lib/fingerprint.js$important,redirect=fingerprint2.js,script"
-     ]
-    },
-    "unsupported option $redirect=googletagmanager_gtm.js": {
-     "count": 1,
-     "examples": [
-      "||googletagmanager.com/gtag/js$important,redirect=googletagmanager_gtm.js,script,xmlhttprequest,domain=redstoneonline.jp"
-     ]
-    },
-    "unsupported option $redirect=noop.js": {
-     "count": 3,
-     "examples": [
-      "||pcoptimizedsettings.com/wp-content/plugins/koko-analytics/$important,redirect=noop.js,script",
-      "||pcoptimizedsettings.com/wp-content/uploads/breeze/google/gtag.js$important,redirect=noop.js,script",
-      "||ipcheck.blogsys.jp^$redirect=noop.js,script"
-     ]
-    },
-    "unsupported option $redirect=noop.txt": {
-     "count": 2,
-     "examples": [
-      "||sstats.bitdefender.com^$important,redirect=noop.txt,xmlhttprequest",
-      "||metrics.streaks.jp^$redirect=noop.txt,xmlhttprequest"
-     ]
-    },
-    "unsupported option $redirect=noopjs": {
-     "count": 16,
-     "examples": [
-      "||askdriver.com^$redirect=noopjs,script",
-      "||backtension.com^$redirect=noopjs,script",
-      "||curbneon.com^$redirect=noopjs,script",
-      "||dogbedscentral.com^$redirect=noopjs,script",
-      "||duetcode.com^$redirect=noopjs,script"
-     ]
-    },
-    "unsupported option $redirect=noopjson": {
-     "count": 2,
-     "examples": [
-      "||endhairfall.com^$redirect=noopjson,xmlhttprequest",
-      "||oceancloudhosts.com^$redirect=noopjson,xmlhttprequest"
-     ]
-    },
-    "unsupported option $redirect=nooptext": {
-     "count": 1,
-     "examples": [
-      "||d21y75miwcfqoq.cloudfront.net/436f3341$image,redirect=nooptext"
      ]
     },
     "unsupported option $rewrite=abp-resource:blank-js": {
@@ -501,7 +382,7 @@
      ]
     },
     "unsupported option $~xmlhttprequest": {
-     "count": 10,
+     "count": 9,
      "examples": [
       "/impressions?$~xmlhttprequest",
       "/outbrain.js$~xmlhttprequest",
@@ -515,24 +396,24 @@
   {
    "source": "annoyances",
    "stats": {
-    "total_filters": 49677,
+    "total_filters": 49918,
     "network_block": 3619,
     "dropped:unsupported option $~stylesheet": 19,
-    "dropped:unsupported option $subdocument": 35,
-    "dropped:unsupported option $~script": 4,
+    "dropped:unsupported option $subdocument": 42,
+    "dropped:unsupported option $~script": 5,
     "dropped:unsupported option $~xmlhttprequest": 2,
-    "cosmetic_global": 27298,
+    "cosmetic_global": 27300,
     "cosmetic_domain": 17268,
-    "cosmetic_exceptions": 471,
+    "cosmetic_exceptions": 528,
     "dropped:non-ASCII cosmetic selector": 17,
     "dropped:unsupported option $~subdocument": 1,
     "dropped:cosmetic #?# (style/scriptlet/extended)": 403,
     "dropped:cosmetic #$# (style/scriptlet/extended)": 1,
     "dropped:unsupported option $popup": 1,
-    "network_exceptions": 524,
+    "network_exceptions": 652,
     "dropped:regex filter": 1,
-    "dropped:unsupported option $generichide": 13,
-    "cosmetic_exceptions_applied": 16
+    "dropped:unsupported option $generichide": 59,
+    "cosmetic_exceptions_applied": 18
    },
    "dropped": {
     "cosmetic #$# (style/scriptlet/extended)": {
@@ -568,7 +449,7 @@
      ]
     },
     "unsupported option $generichide": {
-     "count": 13,
+     "count": 59,
      "examples": [
       "@@||login.csdisco.com^$generichide",
       "@@||my101.me^$generichide",
@@ -584,7 +465,7 @@
      ]
     },
     "unsupported option $subdocument": {
-     "count": 35,
+     "count": 42,
      "examples": [
       "/recommend.php$subdocument,~third-party",
       "/banner/videos/player.htm?$subdocument",
@@ -594,12 +475,13 @@
      ]
     },
     "unsupported option $~script": {
-     "count": 4,
+     "count": 5,
      "examples": [
       "/gigya-socialize-for-wordpress/*$~script,~stylesheet",
       "/sociofluid/*$~script,~stylesheet",
       "-cookie-consent-$~script",
-      "-gdpr-cookie-$~script"
+      "-gdpr-cookie-$~script",
+      "@@/borlabs-cookie/*$~script,domain=kombi.de"
      ]
     },
     "unsupported option $~stylesheet": {
