@@ -567,6 +567,11 @@ public struct PowerSettings: Codable, Equatable, Sendable {
     /// lifecycle, audio and power decisions, app milestones) as local append-only JSONL,
     /// so what each tab did can be reconstructed by time afterwards. Local only, never sent.
     public var behaviorLogEnabled: Bool
+    /// Prewarm unloaded Favorite grid tabs sequentially in the background after launch/space switch
+    /// so clicking a favorite tile opens immediately like Arc. Skipped in macOS Low Power Mode.
+    public var prewarmFavoriteTabs: Bool
+    /// Keep loaded Favorite grid tabs exempt from automatic idle sleep (manual sleep & Cmd+W still work).
+    public var excludeFavoritesFromIdleSleep: Bool
 
     public static let idleMinuteOptions: [Int] = [5, 10, 15, 20, 30, 60]
 
@@ -576,7 +581,9 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         pauseMediaInBackgroundTabs: Bool = false,
         sleepHiddenSpacesOnSwitch: Bool = false,
         quitOnSystemSleep: Bool = true,
-        behaviorLogEnabled: Bool = true
+        behaviorLogEnabled: Bool = true,
+        prewarmFavoriteTabs: Bool = true,
+        excludeFavoritesFromIdleSleep: Bool = true
     ) {
         self.autoSleepIdleTabs = autoSleepIdleTabs
         self.idleSleepMinutes = idleSleepMinutes
@@ -584,10 +591,12 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         self.sleepHiddenSpacesOnSwitch = sleepHiddenSpacesOnSwitch
         self.quitOnSystemSleep = quitOnSystemSleep
         self.behaviorLogEnabled = behaviorLogEnabled
+        self.prewarmFavoriteTabs = prewarmFavoriteTabs
+        self.excludeFavoritesFromIdleSleep = excludeFavoritesFromIdleSleep
     }
 
     private enum CodingKeys: String, CodingKey {
-        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep, behaviorLogEnabled
+        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep, behaviorLogEnabled, prewarmFavoriteTabs, excludeFavoritesFromIdleSleep
     }
 
     /// Custom decoder so state.json files written before a field existed still load,
@@ -600,6 +609,8 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         sleepHiddenSpacesOnSwitch = try c.decodeIfPresent(Bool.self, forKey: .sleepHiddenSpacesOnSwitch) ?? false
         quitOnSystemSleep = try c.decodeIfPresent(Bool.self, forKey: .quitOnSystemSleep) ?? true
         behaviorLogEnabled = try c.decodeIfPresent(Bool.self, forKey: .behaviorLogEnabled) ?? true
+        prewarmFavoriteTabs = try c.decodeIfPresent(Bool.self, forKey: .prewarmFavoriteTabs) ?? true
+        excludeFavoritesFromIdleSleep = try c.decodeIfPresent(Bool.self, forKey: .excludeFavoritesFromIdleSleep) ?? true
     }
 }
 
