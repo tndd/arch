@@ -2,11 +2,12 @@ import Foundation
 import Testing
 import ArchCore
 
-// 旧 ArchCheck §8 / §11b / §11c からの移行。
+// 旧 ArchCheck §8 / §11b / §11c / §11h からの移行。
 // 対応表:
 //   "AppearanceSettings migrates legacy 120% scale to new 100% baseline and 15pt default" -> appearanceLegacyMigration()
 //   "PowerSettings decodes legacy JSON without quitOnSystemSleep, defaulting it on"       -> powerSettingsLegacyQuitOnSystemSleep()
 //   "PowerSettings decodes legacy JSON without behaviorLogEnabled, defaulting it on"      -> powerSettingsLegacyBehaviorLogEnabled()
+//   "ExperimentalEngineSettings decodes legacy JSON containing the retired autoplay flag" -> experimentalSettingsLegacyAutoplayFlag()
 @Suite("SettingsDecoding")
 struct SettingsDecodingTests {
     @Test("AppearanceSettings migrates legacy 120% scale to new 100% baseline and 15pt default")
@@ -38,5 +39,19 @@ struct SettingsDecodingTests {
             return
         }
         #expect(decoded.behaviorLogEnabled == true && decoded.quitOnSystemSleep == false)
+    }
+
+    // ExperimentalEngineSettings backward compatibility: state.json written while
+    // enableInvisibleAutoplayBlock existed must still decode after its removal
+    @Test("ExperimentalEngineSettings decodes legacy JSON containing the retired autoplay flag")
+    func experimentalSettingsLegacyAutoplayFlag() {
+        let legacy = #"{"masterSPIEnabled":true,"enableEscalatingTimerThrottling":true,"inactiveSchedulingPolicy":0,"enableNearSuspendedAssertions":true,"enableLowPowerWebGL":true,"enableInvisibleAutoplayBlock":true,"disableAggressiveTileRetention":true,"enableBackgroundAnimationFreeze":true,"enableDeepPageSuspend":false,"prefer60FPS":true,"showResourceUsageOverlay":false,"showCompositingBorders":false}"#
+        guard let decoded = try? JSONDecoder().decode(ExperimentalEngineSettings.self, from: Data(legacy.utf8)) else {
+            Issue.record("Failed to decode legacy ExperimentalEngineSettings JSON")
+            return
+        }
+        #expect(decoded.masterSPIEnabled == true
+            && decoded.inactiveSchedulingPolicy == .suspend
+            && decoded.enableDeepPageSuspend == false)
     }
 }

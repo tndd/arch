@@ -473,12 +473,6 @@ private struct ExperimentalSettingsTabView: View {
                 ))
                 .disabled(!spiEffective)
 
-                Toggle("Block Invisible / Background Autoplay", isOn: Binding(
-                    get: { store.experimentalSettings.enableInvisibleAutoplayBlock },
-                    set: { val in store.updateExperimentalSettings { $0.enableInvisibleAutoplayBlock = val } }
-                ))
-                .disabled(!spiEffective)
-
                 Toggle("Disable Aggressive Offscreen Tile Retention", isOn: Binding(
                     get: { store.experimentalSettings.disableAggressiveTileRetention },
                     set: { val in store.updateExperimentalSettings { $0.disableAggressiveTileRetention = val } }

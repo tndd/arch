@@ -3,8 +3,9 @@ import Foundation
 import Testing
 import ArchCore
 
-// 旧 ArchCheck §18 / §19(後半) / §20 からの移行。
+// 旧 ArchCheck §11g / §18 / §19(後半) / §20 からの移行。
 // 対応表:
+//   "ManagedWebTab answers runOpenPanel so file inputs open a Finder panel"                 -> answersRunOpenPanel()
 //   "ManagedWebTab hides window.webkit & __arch* globals from .page world with native Safari UA" -> hidesGlobalsFromPageWorld()
 //   "ManagedWebTab.reload() safely resumes a suspended WKWebView instead of crashing"           -> reloadResumesSuspendedWebView()
 //   "ManagedWebTab detects login/password inputs dynamically for contextual URL bar Key icon"   -> detectsLoginInputs()
@@ -226,5 +227,23 @@ struct ManagedWebTabTests {
             pureBeforeLoad && loadedAfterHook && popoversDismissed,
             tabASuspended && stayedSuspendedInBackground && resumedCleanly && deferredZoomApplied && darkStylePresent
         )
+    }
+
+    // ManagedWebTab's WKUIDelegate must answer the open-panel request;
+    // without it, <input type=file> clicks never reach a Finder panel
+    @MainActor
+    @Test("ManagedWebTab answers runOpenPanel so file inputs open a Finder panel")
+    func answersRunOpenPanel() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-openpanel-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        let tab = store.openTab(url: URL(string: "https://example.com")!)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        let selector = NSSelectorFromString("webView:runOpenPanelWith:initiatedByFrame:completionHandler:")
+        #expect(managed.webView.uiDelegate === managed
+            && managed.responds(to: selector))
     }
 }
