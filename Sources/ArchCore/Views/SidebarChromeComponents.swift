@@ -248,6 +248,7 @@ internal struct FavoriteTileCardView: View {
     let palette: SidebarThemePalette
 
     @State private var accentColor: Color?
+    @State private var isHovered: Bool = false
 
     private var resolvedAccent: Color {
         if let accentColor {
@@ -277,9 +278,17 @@ internal struct FavoriteTileCardView: View {
                 ZStack {
                     shape.fill(palette.activeSurfaceFill)
                     shape.fill(resolvedAccent.opacity(palette.isDarkTheme ? 0.22 : 0.14))
+                    if isHovered {
+                        shape.fill(Color.white.opacity(palette.isDarkTheme ? 0.10 : 0.22))
+                    }
                 }
             } else {
-                shape.fill(palette.surfaceFill)
+                ZStack {
+                    shape.fill(palette.surfaceFill)
+                    if isHovered {
+                        shape.fill(Color.white.opacity(palette.isDarkTheme ? 0.12 : 0.28))
+                    }
+                }
             }
         }
         .overlay {
@@ -288,8 +297,18 @@ internal struct FavoriteTileCardView: View {
                     resolvedAccent.opacity(palette.isDarkTheme ? 0.92 : 0.82),
                     lineWidth: 2.0
                 )
+            } else if isHovered {
+                shape.strokeBorder(
+                    Color.white.opacity(palette.isDarkTheme ? 0.22 : 0.45),
+                    lineWidth: 1.0
+                )
             }
         }
+        .contentShape(shape)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
         .onAppear {
             refreshAccentColor()
         }
