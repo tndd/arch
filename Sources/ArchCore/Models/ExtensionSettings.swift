@@ -102,12 +102,19 @@ public enum DarkModeStrategy: String, Codable, CaseIterable, Identifiable, Senda
 
     public var id: String { rawValue }
 
+    public var localizedTitle: String {
+        switch self {
+        case .dynamic: return "ダイナミック"
+        case .filter: return "フィルター"
+        }
+    }
+
     public var description: String {
         switch self {
         case .dynamic:
-            return "Smart inversion with media/image protection & dark scrollbars"
+            return "画像や動画を保護しながら自然にダーク化します"
         case .filter:
-            return "Classic CSS invert + hue-rotate filter"
+            return "従来の CSS 反転＋色相回転フィルターを適用します"
         }
     }
 }
@@ -118,6 +125,14 @@ public enum DarkModeActivation: String, Codable, CaseIterable, Identifiable, Sen
     case on = "On"
 
     public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .off: return "オフ"
+        case .auto: return "自動"
+        case .on: return "オン"
+        }
+    }
 }
 
 public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
@@ -268,19 +283,19 @@ public enum TranslationBehavior: String, Codable, CaseIterable, Identifiable, Se
 
     public var label: String {
         switch self {
-        case .prompt: return "Ask with Popover"
-        case .iconOnly: return "Show Icon Only"
-        case .autoTranslate: return "Auto-Translate by Default"
-        case .off: return "Off"
+        case .prompt: return "ポップオーバーで確認する"
+        case .iconOnly: return "アイコンのみ表示"
+        case .autoTranslate: return "自動で翻訳する"
+        case .off: return "オフ"
         }
     }
 
     public var summary: String {
         switch self {
-        case .prompt: return "Show the translate icon in the URL bar and ask when opening foreign-language pages."
-        case .iconOnly: return "Quietly show the translate icon in the URL bar without auto-opening the popover."
-        case .autoTranslate: return "Automatically translate foreign-language pages on-device after loading."
-        case .off: return "Disable automatic language detection (manual ⌘⇧T still works)."
+        case .prompt: return "外国語ページを開いたとき URL バーに翻訳アイコンを表示し、翻訳するか確認します。"
+        case .iconOnly: return "ポップオーバーを自動で開かず、URL バーに翻訳アイコンだけを表示します。"
+        case .autoTranslate: return "外国語ページの読み込み後にオンデバイスで自動翻訳します。"
+        case .off: return "自動の言語検出を無効にします（⌘⇧T による手動翻訳は引き続き利用できます）。"
         }
     }
 }
@@ -367,9 +382,9 @@ public enum UIFontWeightPreference: String, Codable, CaseIterable, Identifiable,
 
     public var displayName: String {
         switch self {
-        case .light: return "Light"
-        case .regular: return "Regular (Zen / Arc)"
-        case .medium: return "Medium (Classic)"
+        case .light: return "ライト"
+        case .regular: return "レギュラー (Zen・Arc 風)"
+        case .medium: return "ミディアム (標準)"
         }
     }
 
@@ -389,8 +404,8 @@ public enum WebFontRenderingMode: String, Codable, CaseIterable, Identifiable, S
 
     public var displayName: String {
         switch self {
-        case .crisp: return "Zen / Arc (Crisp)"
-        case .system: return "Safari (System)"
+        case .crisp: return "Zen・Arc 風 (くっきり)"
+        case .system: return "Safari 風 (システム標準)"
         }
     }
 }
@@ -583,9 +598,9 @@ public enum InactiveSchedulingPolicyOption: Int, Codable, CaseIterable, Identifi
 
     public var label: String {
         switch self {
-        case .suspend: return "Suspend (Default / Deepest)"
-        case .throttle: return "Throttle"
-        case .none: return "None (Keep Full Speed)"
+        case .suspend: return "サスペンド（標準・最大省電力）"
+        case .throttle: return "スロットル（抑制）"
+        case .none: return "なし（フルスピード維持）"
         }
     }
 }
@@ -615,6 +630,8 @@ public struct ExperimentalEngineSettings: Codable, Equatable, Sendable {
     public var showResourceUsageOverlay: Bool
     /// `_setCompositingBordersVisible:` + `_setCompositingRepaintCountersVisible:` (CoreAnimation tile & repaint HUD).
     public var showCompositingBorders: Bool
+    /// `WKWebView.isInspectable` (exposes WebViews in Safari's Develop menu for debugging DOM/Network/Console).
+    public var enableWebInspector: Bool
 
     public init(
         masterSPIEnabled: Bool = true,
@@ -627,7 +644,8 @@ public struct ExperimentalEngineSettings: Codable, Equatable, Sendable {
         enableDeepPageSuspend: Bool = false,
         prefer60FPS: Bool = true,
         showResourceUsageOverlay: Bool = false,
-        showCompositingBorders: Bool = false
+        showCompositingBorders: Bool = false,
+        enableWebInspector: Bool = false
     ) {
         self.masterSPIEnabled = masterSPIEnabled
         self.enableEscalatingTimerThrottling = enableEscalatingTimerThrottling
@@ -640,13 +658,14 @@ public struct ExperimentalEngineSettings: Codable, Equatable, Sendable {
         self.prefer60FPS = prefer60FPS
         self.showResourceUsageOverlay = showResourceUsageOverlay
         self.showCompositingBorders = showCompositingBorders
+        self.enableWebInspector = enableWebInspector
     }
 
     private enum CodingKeys: String, CodingKey {
         case masterSPIEnabled, enableEscalatingTimerThrottling, inactiveSchedulingPolicy
         case enableNearSuspendedAssertions, enableLowPowerWebGL, disableAggressiveTileRetention
         case enableBackgroundAnimationFreeze, enableDeepPageSuspend, prefer60FPS
-        case showResourceUsageOverlay, showCompositingBorders
+        case showResourceUsageOverlay, showCompositingBorders, enableWebInspector
     }
 
     /// Custom decoder so missing keys fall back to defaults instead of failing the
@@ -668,6 +687,7 @@ public struct ExperimentalEngineSettings: Codable, Equatable, Sendable {
         prefer60FPS = try c.decodeIfPresent(Bool.self, forKey: .prefer60FPS) ?? defaults.prefer60FPS
         showResourceUsageOverlay = try c.decodeIfPresent(Bool.self, forKey: .showResourceUsageOverlay) ?? defaults.showResourceUsageOverlay
         showCompositingBorders = try c.decodeIfPresent(Bool.self, forKey: .showCompositingBorders) ?? defaults.showCompositingBorders
+        enableWebInspector = try c.decodeIfPresent(Bool.self, forKey: .enableWebInspector) ?? defaults.enableWebInspector
     }
 }
 

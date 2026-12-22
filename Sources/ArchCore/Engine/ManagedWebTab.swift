@@ -97,7 +97,7 @@ public final class ManagedWebTab: NSObject {
         // `customUserAgent` so HTTP headers, navigator.userAgent, and workers match real macOS Safari 100%.
         self.webView.allowsBackForwardNavigationGestures = true
         self.webView.allowsMagnification = true
-        self.webView.isInspectable = false
+        self.webView.isInspectable = experimentalSettings.enableWebInspector
         // Keep WKWebView opaque (drawsBackground = true) so WindowServer can occlusion-cull
         // behind the web viewport instead of alpha-blending the entire screen every frame.
         self.webView.underPageBackgroundColor = .windowBackgroundColor
@@ -503,6 +503,7 @@ public final class ManagedWebTab: NSObject {
 
     /// Delegates experimental WebKit SPI preference updates to the isolated `WebKitSPI` module.
     public func applyExperimentalSettings(_ settings: ExperimentalEngineSettings) {
+        webView.isInspectable = settings.enableWebInspector
         WebKitSPI.applyLivePreferences(to: webView, settings: settings)
     }
 
