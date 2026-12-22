@@ -352,6 +352,37 @@ struct BrowserStoreTests {
         #expect(displayedAfterLoad)
     }
 
+    @MainActor
+    @Test("Display hold warms the active tab in-window and releases via fallback timeout even without didFinish")
+    func displayHoldWarmsInWindowAndReleasesOnFallback() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-display-hold-fallback-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        // Use a blank-URL tab so WebKit does not auto-finish immediately, exercising warming & fallback
+        let tab = BrowserTab(title: "Slow SPA", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        store.spaces[store.activeSpaceIndex].activeTabID = tab.id
+
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        let warmingBeforeReady = store.displayedManagedTab == nil
+            && store.warmingManagedTabs.map(\.tabID) == [managed.tabID]
+
+        // Wait past the bounded fallback timeout (1.5s) — Display Hold must release on its own
+        let deadline = Date().addingTimeInterval(3.0)
+        while !store.contentReadyTabIDs.contains(tab.id) && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let releasedOnFallback = store.contentReadyTabIDs.contains(tab.id)
+            && store.displayedManagedTab?.tabID == tab.id
+            && store.warmingManagedTabs.isEmpty
+
+        #expect(warmingBeforeReady)
+        #expect(releasedOnFallback)
+    }
+
     /// Rewrites a saved state.json in place through JSONSerialization, so a test
     /// can shape it into a legacy or key-dropped variant.
     private func mutateSavedState(at url: URL, _ mutate: (inout [String: Any]) -> Void) -> Bool {

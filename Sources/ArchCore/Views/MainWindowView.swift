@@ -136,26 +136,42 @@ private struct WebCanvasSectionView: View {
             VStack(spacing: 0) {
                 DRMBannerContainerView(store: store)
 
-                if let managed = store.displayedManagedTab {
-                    // Hardware CALayer cornerRadius on OpaqueWebHostNSView + .equatable() guard
-                    WebViewContainer(managedTab: managed, cornerRadius: hasDRMBanner ? 0 : 8)
-                        .equatable()
-                } else if store.activeTab != nil {
-                    // The active tab's first frame has not painted yet:
-                    // wait on the space theme rather than a blank
-                    // window-colored rectangle (or the unpainted WebView).
-                    let isSystemDark = store.isSystemDarkMode
-                    RoundedRectangle(cornerRadius: hasDRMBanner ? 0 : 8, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
-                                    store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
+                if store.activeTab != nil || !store.warmingManagedTabs.isEmpty {
+                    let displayed = store.displayedManagedTab
+                    let warming = store.warmingManagedTabs
+                    ZStack {
+                        // Hardware CALayer cornerRadius on OpaqueWebHostNSView + .equatable() guard.
+                        // Stays mounted even while `displayed == nil` so loading/prewarming WebViews
+                        // attach to the NSWindow at full viewport size instead of stalling off-window.
+                        WebViewContainer(
+                            managedTab: displayed,
+                            warmingTabs: warming,
+                            cornerRadius: hasDRMBanner ? 0 : 8
                         )
+                        .equatable()
+
+                        if displayed == nil {
+                            if store.activeTab != nil {
+                                // The active tab's first frame has not painted yet: cover the
+                                // warming WebView with the space theme instead of showing an
+                                // unpainted window-colored rectangle.
+                                let isSystemDark = store.isSystemDarkMode
+                                RoundedRectangle(cornerRadius: hasDRMBanner ? 0 : 8, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [
+                                                store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
+                                                store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
+                                            ],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                            } else {
+                                EmptyCanvasView(store: store)
+                            }
+                        }
+                    }
                 } else {
                     EmptyCanvasView(store: store)
                 }
