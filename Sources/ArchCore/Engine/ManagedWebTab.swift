@@ -122,6 +122,9 @@ public final class ManagedWebTab: NSObject {
         archWebView.swipeSnapshotProvider = { [weak self] direction in
             self?.cachedSwipeSnapshot(for: direction)
         }
+        archWebView.onBecameVisibleInWindow = { [weak self] in
+            self?.resumeMutedAutoplayVideosIfNeeded()
+        }
 
         self.webView.navigationDelegate = self
         self.webView.uiDelegate = self
@@ -173,6 +176,7 @@ public final class ManagedWebTab: NSObject {
         snapshotCache.clear()
         if let archWV = webView as? ArchWebView {
             archWV.swipeSnapshotProvider = nil
+            archWV.onBecameVisibleInWindow = nil
         }
         webView.removeFromSuperview()
     }
@@ -256,6 +260,39 @@ public final class ManagedWebTab: NSObject {
             try? await Task.sleep(for: .milliseconds(380))
             guard !Task.isCancelled, let self else { return }
             self.captureCurrentPageSnapshotIfReady()
+        }
+    }
+
+    /// Resumes decorative muted autoplay `<video>` elements (e.g. avatar loops) that WebKit
+    /// paused with `NotAllowedError` while this WebView loaded off-window during display hold,
+    /// and hides the stray center play-button overlay on non-controlled muted autoplay videos (#35).
+    public func resumeMutedAutoplayVideosIfNeeded() {
+        guard webView.window != nil, !webView.isHidden, !WebKitSPI.isSuspendedOrSuspending(webView) else {
+            return
+        }
+        let js = """
+        (() => {
+            const STYLE_ID = 'arch-muted-autoplay-overlay-fix';
+            if (!document.getElementById(STYLE_ID)) {
+                const mount = document.head || document.documentElement;
+                if (mount) {
+                    const style = document.createElement('style');
+                    style.id = STYLE_ID;
+                    style.textContent = 'video[autoplay][muted]:not([controls])::-webkit-media-controls-start-playback-button { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
+                    mount.appendChild(style);
+                }
+            }
+            const videos = document.querySelectorAll('video[autoplay]');
+            for (const v of videos) {
+                const isMuted = v.muted || v.defaultMuted || v.hasAttribute('muted');
+                if (isMuted && !v.controls && v.paused && !v.ended) {
+                    try { v.play().catch(() => {}); } catch (_) {}
+                }
+            }
+        })();
+        """
+        WebKitSPI.performSafely("resumeMutedAutoplayVideos") {
+            webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
         }
     }
 
@@ -768,7 +805,15 @@ extension ManagedWebTab: WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         onDidFinishLoad?(tabID, webView.url)
+        resumeMutedAutoplayVideosIfNeeded()
         scheduleSettledSnapshotCapture()
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // Recover automatically when WebContent terminates so pages don't stay frozen and unclickable (#36).
+        WebKitSPI.ensureResumed(webView) { [weak webView] in
+            webView?.reload()
+        }
     }
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
