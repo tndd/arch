@@ -52,6 +52,8 @@ public final class ManagedWebTab: NSObject {
     public let spaceID: UUID
     public let webView: WKWebView
     public let runtime: TabRuntimeState
+    public let snapshotCache = BackForwardSnapshotCache(maxEntries: 8)
+    private var snapshotCaptureTask: Task<Void, Never>?
 
     public var onMetadataChanged: ((UUID, String?, String?) -> Void)?
     public var onOpenNewTab: ((URL, UUID) -> Void)?
@@ -104,7 +106,8 @@ public final class ManagedWebTab: NSObject {
         }
         config.userContentController = controller
 
-        self.webView = WKWebView(frame: .zero, configuration: config)
+        let archWebView = ArchWebView(frame: .zero, configuration: config)
+        self.webView = archWebView
         // Rely on `config.applicationNameForUserAgent` (native WebKit Safari UA) instead of overriding
         // `customUserAgent` so HTTP headers, navigator.userAgent, and workers match real macOS Safari 100%.
         self.webView.allowsBackForwardNavigationGestures = true
@@ -115,6 +118,10 @@ public final class ManagedWebTab: NSObject {
         self.webView.underPageBackgroundColor = .windowBackgroundColor
 
         super.init()
+
+        archWebView.swipeSnapshotProvider = { [weak self] direction in
+            self?.cachedSwipeSnapshot(for: direction)
+        }
 
         self.webView.navigationDelegate = self
         self.webView.uiDelegate = self
@@ -161,10 +168,17 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archFavicon", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archWebAuthn", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAutofill", contentWorld: .defaultClient)
+        snapshotCaptureTask?.cancel()
+        snapshotCaptureTask = nil
+        snapshotCache.clear()
+        if let archWV = webView as? ArchWebView {
+            archWV.swipeSnapshotProvider = nil
+        }
         webView.removeFromSuperview()
     }
 
     public func load(url: URL) {
+        captureCurrentPageSnapshotIfReady()
         runtime.blockedCount = 0
         WebKitSPI.ensureResumed(webView) { [weak self] in
             self?.webView.load(URLRequest(url: url))
@@ -185,14 +199,63 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func goBack() {
+        captureCurrentPageSnapshotIfReady()
         WebKitSPI.ensureResumed(webView) { [weak self] in
             self?.webView.goBack()
         }
     }
 
     public func goForward() {
+        captureCurrentPageSnapshotIfReady()
         WebKitSPI.ensureResumed(webView) { [weak self] in
             self?.webView.goForward()
+        }
+    }
+
+    public func cachedSwipeSnapshot(for direction: SwipeNavigationDirection) -> CGImage? {
+        let item: WKBackForwardListItem? = (direction == .back)
+            ? webView.backForwardList.backItem
+            : webView.backForwardList.forwardItem
+        guard let item else { return nil }
+        return snapshotCache.image(forItemID: ObjectIdentifier(item), urlString: item.url.absoluteString)
+    }
+
+    /// Captures a lightweight snapshot of the currently rendered page into `snapshotCache`
+    /// so back/forward trackpad swipe animations always show the real page content (#16).
+    public func captureCurrentPageSnapshotIfReady() {
+        guard !WebKitSPI.isSuspendedOrSuspending(webView),
+              webView.bounds.width >= 32,
+              webView.bounds.height >= 32 else {
+            return
+        }
+        let currentItem = webView.backForwardList.currentItem
+        let itemID = currentItem.map { ObjectIdentifier($0) }
+        let urlString = currentItem?.url.absoluteString ?? webView.url?.absoluteString ?? ""
+        guard !urlString.isEmpty else { return }
+
+        let config = WKSnapshotConfiguration()
+        let cappedWidth = min(webView.bounds.width, 1200)
+        config.snapshotWidth = NSNumber(value: Double(cappedWidth))
+        config.afterScreenUpdates = false
+
+        WebKitSPI.performSafely("captureSwipeSnapshot") {
+            webView.takeSnapshot(with: config) { [weak self] image, _ in
+                guard let self, let image else { return }
+                var rect = CGRect(origin: .zero, size: image.size)
+                guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+                    return
+                }
+                self.snapshotCache.store(image: cgImage, forItemID: itemID, urlString: urlString)
+            }
+        }
+    }
+
+    private func scheduleSettledSnapshotCapture() {
+        snapshotCaptureTask?.cancel()
+        snapshotCaptureTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(380))
+            guard !Task.isCancelled, let self else { return }
+            self.captureCurrentPageSnapshotIfReady()
         }
     }
 
@@ -662,6 +725,7 @@ public final class ManagedWebTab: NSObject {
                     self.runtime.url = newURL
                     if let urlString = newURL?.absoluteString {
                         self.onMetadataChanged?(self.tabID, nil, urlString)
+                        self.scheduleSettledSnapshotCapture()
                     }
                 }
             },
@@ -704,6 +768,7 @@ extension ManagedWebTab: WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         onDidFinishLoad?(tabID, webView.url)
+        scheduleSettledSnapshotCapture()
     }
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -733,6 +798,9 @@ extension ManagedWebTab: WKNavigationDelegate {
                 decisionHandler(.cancel)
                 return
             }
+        }
+        if navigationAction.targetFrame?.isMainFrame == true {
+            captureCurrentPageSnapshotIfReady()
         }
         decisionHandler(.allow)
     }
