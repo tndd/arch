@@ -179,6 +179,7 @@ private final class PageSuspendController {
     var desiredState: DesiredState = .active
     var isKnownSuspended: Bool = false
     var isTransitioning: Bool = false
+    var animationsPaused: Bool = false
     var isTornDown: Bool = false
 
     var orderedPendingActions: [@MainActor () -> Void] = []
@@ -284,30 +285,35 @@ public enum WebKitSPI {
         _ config: WKWebViewConfiguration,
         settings: ExperimentalEngineSettings
     ) {
-        // Public macOS 14+/15 API (safe even in Safe Mode)
+        if settings.masterSPIEnabled && !isSafeModeActive {
+            applyPreferences(config.preferences, settings: settings)
+        }
+        // Apply public `inactiveSchedulingPolicy` LAST because toggling `_WKFeature`
+        // (`ShouldTakeNearSuspendedAssertions`) resets `inactiveSchedulingPolicy` inside WebKit.
         applyInactiveSchedulingPolicy(settings.inactiveSchedulingPolicy, to: config.preferences)
-
-        guard settings.masterSPIEnabled, !isSafeModeActive else { return }
-
-        applyPreferences(config.preferences, settings: settings)
     }
 
     public static func applyLivePreferences(
         to webView: WKWebView,
         settings: ExperimentalEngineSettings
     ) {
-        applyInactiveSchedulingPolicy(settings.inactiveSchedulingPolicy, to: webView.configuration.preferences)
-
         guard settings.masterSPIEnabled, !isSafeModeActive else {
             // Ensure debug HUDs turn cleanly off when SPIs are disabled
             setBool(false, on: webView.configuration.preferences, selectorName: "_setResourceUsageOverlayVisible:")
             setBool(false, on: webView.configuration.preferences, selectorName: "_setCompositingBordersVisible:")
             setBool(false, on: webView.configuration.preferences, selectorName: "_setCompositingRepaintCountersVisible:")
+            // Always resume paused animations so caret blink & spinners never get stuck frozen
+            resumeAnimationsIfNeeded(for: webView)
             // Never leave a page stranded in suspended state if SPIs were turned off
             if isSuspendedOrSuspending(webView) {
                 requestResume(for: webView)
             }
+            applyInactiveSchedulingPolicy(settings.inactiveSchedulingPolicy, to: webView.configuration.preferences)
             return
+        }
+
+        if !settings.enableBackgroundAnimationFreeze {
+            resumeAnimationsIfNeeded(for: webView)
         }
 
         if !settings.enableDeepPageSuspend, isSuspendedOrSuspending(webView) {
@@ -315,6 +321,8 @@ public enum WebKitSPI {
         }
 
         applyPreferences(webView.configuration.preferences, settings: settings)
+        // Re-apply public `inactiveSchedulingPolicy` after `_WKFeature` mutations.
+        applyInactiveSchedulingPolicy(settings.inactiveSchedulingPolicy, to: webView.configuration.preferences)
     }
 
     private static func applyPreferences(_ prefs: WKPreferences, settings: ExperimentalEngineSettings) {
@@ -369,6 +377,17 @@ public enum WebKitSPI {
         }
     }
 
+    private static func resumeAnimationsIfNeeded(for webView: WKWebView) {
+        guard let ctrl = suspendControllers.object(forKey: webView), ctrl.animationsPaused else {
+            return
+        }
+        ctrl.animationsPaused = false
+        performOrDeferUntilResumed(webView, key: "animations") { [weak webView] in
+            guard let webView else { return }
+            callVoidCompletionSPI(on: webView, selectorName: "_playAllAnimationsWithCompletionHandler:")
+        }
+    }
+
     public static func setBackgroundState(
         isBackground: Bool,
         for webView: WKWebView,
@@ -376,11 +395,12 @@ public enum WebKitSPI {
         isAudible: Bool = false
     ) {
         if !isBackground {
-            let shouldResumeAnimations = settings.masterSPIEnabled
-                && !isSafeModeActive
-                && settings.enableBackgroundAnimationFreeze
-
-            if shouldResumeAnimations {
+            // Always unfreeze animations if we previously paused them, even if the user
+            // toggled `enableBackgroundAnimationFreeze` off in the meantime (prevents
+            // permanent cursor blink / spinner freeze reported in #24).
+            if let ctrl = suspendControllers.object(forKey: webView), ctrl.animationsPaused {
+                resumeAnimationsIfNeeded(for: webView)
+            } else if settings.masterSPIEnabled && !isSafeModeActive && settings.enableBackgroundAnimationFreeze {
                 performOrDeferUntilResumed(webView, key: "animations") { [weak webView] in
                     guard let webView else { return }
                     callVoidCompletionSPI(on: webView, selectorName: "_playAllAnimationsWithCompletionHandler:")
@@ -396,6 +416,8 @@ public enum WebKitSPI {
         guard settings.masterSPIEnabled, !isSafeModeActive else { return }
 
         if settings.enableBackgroundAnimationFreeze, !isSuspendedOrSuspending(webView) {
+            let ctrl = controller(for: webView)
+            ctrl.animationsPaused = true
             callVoidCompletionSPI(on: webView, selectorName: "_pauseAllAnimationsWithCompletionHandler:")
         }
 

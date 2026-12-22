@@ -7,6 +7,11 @@ import SwiftUI
 /// SwiftUI `.clipShape` + `.shadow`, avoiding per-frame CAShapeLayer offscreen render passes
 /// and preserving WindowServer occlusion culling + Direct-to-Display video overlays.
 public final class OpaqueWebHostNSView: NSView {
+    /// Maximum number of recently visited `WKWebView`s kept attached (hidden) in the host
+    /// hierarchy so switching back to heavy SPAs (e.g. Gemini) avoids full tile/layer rebuilds (#24).
+    public static let maxRetainedHiddenWebViews = 6
+    private var recentWebViewOrder: [ObjectIdentifier] = []
+
     public var hostCornerRadius: CGFloat = 8 {
         didSet {
             guard abs(oldValue - hostCornerRadius) > 0.01 else { return }
@@ -43,6 +48,53 @@ public final class OpaqueWebHostNSView: NSView {
         layer.cornerCurve = .continuous
         layer.masksToBounds = hostCornerRadius > 0
     }
+
+    /// Shows `targetWebView` while keeping up to `maxRetainedHiddenWebViews` recently viewed
+    /// WebViews attached with `isHidden = true` to avoid full CoreAnimation/tile rebuild stalls
+    /// on rapid tab switches (#24).
+    public func displayWebView(_ targetWebView: WKWebView?) {
+        // Hide every non-target subview immediately so hidden tabs neither paint nor intercept clicks.
+        for subview in subviews where subview !== targetWebView {
+            subview.isHidden = true
+        }
+
+        guard let targetWebView else { return }
+
+        if targetWebView.superview !== self {
+            targetWebView.translatesAutoresizingMaskIntoConstraints = false
+            targetWebView.isHidden = false
+            addSubview(targetWebView)
+            NSLayoutConstraint.activate([
+                targetWebView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                targetWebView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                targetWebView.topAnchor.constraint(equalTo: topAnchor),
+                targetWebView.bottomAnchor.constraint(equalTo: bottomAnchor)
+            ])
+        } else {
+            targetWebView.isHidden = false
+            // Keep active WebView on top of hidden siblings in z-order.
+            if subviews.last !== targetWebView {
+                addSubview(targetWebView, positioned: .above, relativeTo: nil)
+            }
+        }
+
+        let targetID = ObjectIdentifier(targetWebView)
+        recentWebViewOrder.removeAll { $0 == targetID }
+        recentWebViewOrder.append(targetID)
+
+        // Prune dead references and evict oldest hidden WebViews past the retention cap.
+        let liveIDs = Set(subviews.map { ObjectIdentifier($0) })
+        recentWebViewOrder.removeAll { !liveIDs.contains($0) }
+
+        let maxTotal = Self.maxRetainedHiddenWebViews + 1
+        while recentWebViewOrder.count > maxTotal {
+            let oldestID = recentWebViewOrder.removeFirst()
+            if oldestID == targetID { continue }
+            if let victim = subviews.first(where: { ObjectIdentifier($0) == oldestID }) {
+                victim.removeFromSuperview()
+            }
+        }
+    }
 }
 
 public struct WebViewContainer: NSViewRepresentable, Equatable {
@@ -69,26 +121,7 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
         if abs(nsView.hostCornerRadius - cornerRadius) > 0.01 {
             nsView.hostCornerRadius = cornerRadius
         }
-
-        let targetWebView = managedTab?.webView
-
-        if let current = nsView.subviews.first, current === targetWebView {
-            return
-        }
-
-        for subview in nsView.subviews {
-            subview.removeFromSuperview()
-        }
-
-        guard let targetWebView else { return }
-        targetWebView.translatesAutoresizingMaskIntoConstraints = false
-        nsView.addSubview(targetWebView)
-        NSLayoutConstraint.activate([
-            targetWebView.leadingAnchor.constraint(equalTo: nsView.leadingAnchor),
-            targetWebView.trailingAnchor.constraint(equalTo: nsView.trailingAnchor),
-            targetWebView.topAnchor.constraint(equalTo: nsView.topAnchor),
-            targetWebView.bottomAnchor.constraint(equalTo: nsView.bottomAnchor)
-        ])
+        nsView.displayWebView(managedTab?.webView)
     }
 }
 

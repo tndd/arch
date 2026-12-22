@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import WebKit
 import ArchCore
 
 // 旧 ArchCheck §12 "Phase A rendering pipeline" と §13 "Phase B" からの移行。
@@ -107,6 +108,31 @@ struct RenderingPipelineTests {
             && reloaded.experimentalSettings.prefer60FPS == false
             && reloaded.experimentalSettings.showResourceUsageOverlay == true
 
-        #expect(prefApplied && persistedOK && diag.webProcessPID >= 0)
+        #expect(prefApplied)
+        #expect(persistedOK)
+        #expect(diag.webProcessPID >= 0)
+    }
+
+    @MainActor
+    @Test("OpaqueWebHostNSView retains recent hidden WebViews for instant tab switches and enforces cap")
+    func opaqueHostRetainsHiddenWebViewsWithCap() {
+        let host = OpaqueWebHostNSView(cornerRadius: 8)
+        let views = (0..<9).map { _ in WKWebView(frame: .zero) }
+
+        host.displayWebView(views[0])
+        host.displayWebView(views[1])
+        #expect(host.subviews.contains(views[0]) && views[0].isHidden == true)
+        #expect(host.subviews.contains(views[1]) && views[1].isHidden == false)
+
+        // Switching back to views[0] reveals it without re-attaching
+        host.displayWebView(views[0])
+        #expect(views[0].isHidden == false && views[1].isHidden == true)
+
+        // Displaying more than maxRetainedHiddenWebViews + 1 evicts oldest hidden views
+        for v in views {
+            host.displayWebView(v)
+        }
+        #expect(host.subviews.count == OpaqueWebHostNSView.maxRetainedHiddenWebViews + 1)
+        #expect(views.last?.isHidden == false)
     }
 }
