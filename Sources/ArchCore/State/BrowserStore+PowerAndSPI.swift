@@ -175,6 +175,14 @@ extension BrowserStore {
         let currentID = activeTab?.id
 
         var candidates: [UUID] = []
+        if !powerSettings.excludeFavoritesFromIdleSleep {
+            for tab in sharedFavorites {
+                guard tab.id != currentID, loadedTabIDs.contains(tab.id) else { continue }
+                if now.timeIntervalSince(tab.lastAccessedAt) >= threshold {
+                    candidates.append(tab.id)
+                }
+            }
+        }
         for space in spaces {
             for tab in space.tabs {
                 guard tab.id != currentID, loadedTabIDs.contains(tab.id) else { continue }
@@ -244,9 +252,9 @@ extension BrowserStore {
         }
     }
 
-    /// Sequentially prewarms unloaded Favorite grid tabs in `spaceID` behind the visible canvas
-    /// so clicking a grid tile opens instantaneously. Background media is muted during prewarm
-    /// so sites like YouTube never play audio until selected.
+    /// Sequentially prewarms unloaded tabs in the cross-Space shared Favorites grid behind
+    /// the visible canvas so clicking any grid tile from any Space opens instantaneously.
+    /// Background media is muted during prewarm so sites like YouTube never play audio until selected.
     @discardableResult
     public func prewarmFavoriteTabs(
         inSpaceID spaceID: UUID? = nil,
@@ -264,7 +272,7 @@ extension BrowserStore {
             return 0
         }
 
-        let candidates = space.favoriteTabs
+        let candidates = sharedFavorites
             .filter { $0.url != nil && !loadedTabIDs.contains($0.id) && $0.id != activeTab?.id }
             .prefix(max(0, maxCount))
 
@@ -272,21 +280,19 @@ extension BrowserStore {
         for tab in candidates {
             guard !Task.isCancelled,
                   powerSettings.prewarmFavoriteTabs,
-                  !stoppedTabsForWindowClose,
-                  activeSpaceID == resolvedSpaceID else {
+                  !stoppedTabsForWindowClose else {
                 break
             }
             if requireOpenWindow && ProcessInfo.processInfo.isLowPowerModeEnabled {
                 break
             }
             guard !loadedTabIDs.contains(tab.id),
-                  let currentSpace = spaces.first(where: { $0.id == resolvedSpaceID }),
-                  let liveTab = currentSpace.tabs.first(where: { $0.id == tab.id && $0.isFavorite }) else {
+                  let liveTab = sharedFavorites.first(where: { $0.id == tab.id }) else {
                 continue
             }
 
             prewarmingFavoriteTabIDs.insert(liveTab.id)
-            let managed = ensureManagedTab(for: liveTab, in: currentSpace)
+            let managed = ensureManagedTab(for: liveTab, in: space)
             // Keep prewarming tabs silent until the user explicitly switches to them.
             if activeTab?.id != liveTab.id {
                 managed.setMediaPlaybackSuspended(true)
@@ -336,6 +342,10 @@ extension BrowserStore {
         // Being touched means the tab is in use again, so a future idle-sleep decision
         // that keeps it awake is a fresh decision worth logging again.
         powerKeptLoggedTabIDs.remove(tabID)
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            sharedFavorites[fIdx].lastAccessedAt = date
+            return
+        }
         for sIdx in spaces.indices {
             if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
                 spaces[sIdx].tabs[tIdx].lastAccessedAt = date

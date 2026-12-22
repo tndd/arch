@@ -72,7 +72,7 @@ struct BrowserStoreTests {
         let fav2 = store.openTab(url: URL(string: "https://b.example")!, isFavorite: true)
         let fav1 = store.openTab(url: URL(string: "https://a.example")!, isFavorite: true)
         store.reorderOrMoveTab(fav1.id, onto: fav2.id)
-        let favOrder = store.activeSpace.favoriteTabs.map(\.id)
+        let favOrder = Array(store.sharedFavorites.prefix(2).map(\.id))
         let favReordered = favOrder == [fav2.id, fav1.id]
 
         let folderA = store.createFolder(name: "FolderA")
@@ -84,7 +84,7 @@ struct BrowserStoreTests {
         // Promote Today tab into Favorite via drop onto fav2
         let todayTab = store.openTab(url: URL(string: "https://c.example")!)
         store.reorderOrMoveTab(todayTab.id, onto: fav2.id)
-        let promotedToFavorite = store.activeSpace.favoriteTabs.contains(where: { $0.id == todayTab.id })
+        let promotedToFavorite = store.sharedFavorites.contains(where: { $0.id == todayTab.id })
 
         // Persist custom sidebar width
         store.setSidebarWidth(292)
@@ -205,15 +205,15 @@ struct BrowserStoreTests {
             store.spaces[store.activeSpaceIndex].tabs[pIdx].urlString = "https://www.amazon.co.jp/cart"
             store.spaces[store.activeSpaceIndex].tabs[pIdx].title = "Cart"
         }
-        if let fIdx = store.spaces[store.activeSpaceIndex].tabs.firstIndex(where: { $0.id == favTab.id }) {
-            store.spaces[store.activeSpaceIndex].tabs[fIdx].urlString = "https://www.youtube.com/watch?v=abc"
-            store.spaces[store.activeSpaceIndex].tabs[fIdx].title = "Some Video"
+        if let fIdx = store.sharedFavorites.firstIndex(where: { $0.id == favTab.id }) {
+            store.sharedFavorites[fIdx].urlString = "https://www.youtube.com/watch?v=abc"
+            store.sharedFavorites[fIdx].title = "Some Video"
         }
         store.saveImmediately()
 
         let restarted = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
         let restartedPinned = restarted.activeSpace.tabs.first(where: { $0.id == pinnedTab.id })
-        let restartedFav = restarted.activeSpace.tabs.first(where: { $0.id == favTab.id })
+        let restartedFav = restarted.sharedFavorites.first(where: { $0.id == favTab.id })
         let restartOK = (restarted.activeTab == nil)
             && restarted.isCommandBarPresented
             && (restarted.commandBarMode == .newTab)
@@ -249,10 +249,10 @@ struct BrowserStoreTests {
         let todayOrderOK = store.activeSpace.todayTabs.map(\.id) == [todayC.id, todayB.id, todayA.id]
         let newTabActiveOK = store.activeTab?.id == todayC.id
 
-        // Favorites: a newly opened favorite enters at the top of the grid
+        // Favorites: a newly opened favorite enters at the top of the shared grid
         let favA = store.openTab(url: URL(string: "https://fa.example")!, activate: false, isFavorite: true)
         let favB = store.openTab(url: URL(string: "https://fb.example")!, activate: false, isFavorite: true)
-        let favoriteOrderOK = store.activeSpace.favoriteTabs.map(\.id) == [favB.id, favA.id]
+        let favoriteOrderOK = Array(store.sharedFavorites.prefix(2).map(\.id)) == [favB.id, favA.id]
 
         // Top-level Pinned: same top-of-section entry
         let pinA = store.openTab(url: URL(string: "https://pa.example")!, activate: false, isPinned: true)
@@ -381,6 +381,95 @@ struct BrowserStoreTests {
 
         #expect(warmingBeforeReady)
         #expect(releasedOnFallback)
+    }
+
+    @MainActor
+    @Test("Favorite grid is shared across Spaces, reuses one WebView/profile without switching Spaces, and survives Space deletion")
+    func sharedFavoritesAcrossSpaces() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-shared-favs-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let space1 = store.spaces[0]
+        let space2 = store.spaces[1]
+
+        let gemini = store.openTab(url: URL(string: "https://gemini.google.com/app")!, inSpaceID: space1.id, activate: true, isFavorite: true)
+        let managedInSpace1 = store.ensureManagedTab(for: gemini, in: store.activeSpace)
+
+        // Switch to Space 2: the shared grid still contains Gemini, and selecting it keeps Space 2 active
+        // while reusing the exact same ManagedWebTab instance.
+        store.selectSpace(space2.id)
+        #expect(store.activeSpaceID == space2.id)
+        #expect(store.sharedFavorites.contains(where: { $0.id == gemini.id }))
+
+        store.selectTab(gemini.id)
+        #expect(store.activeSpaceID == space2.id)
+        #expect(store.activeTab?.id == gemini.id)
+        let managedInSpace2 = store.ensureManagedTab(for: gemini, in: store.activeSpace)
+        #expect(managedInSpace1 === managedInSpace2)
+
+        // Cmd+1 resolves the top favorite tab even in Space 2
+        store.selectTabAtIndex(1)
+        #expect(store.activeTab?.id == store.sharedFavorites.first?.id)
+
+        // Deleting Space 1 does not delete shared favorites
+        store.deleteSpace(space1.id)
+        #expect(store.sharedFavorites.contains(where: { $0.id == gemini.id }))
+
+        // Persistence preserves sharedFavorites & favoritesProfileID
+        let savedProfileID = store.favoritesProfileID
+        store.saveImmediately()
+        let reloaded = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(reloaded.sharedFavorites.contains(where: { $0.id == gemini.id }))
+        #expect(reloaded.favoritesProfileID == savedProfileID)
+    }
+
+    @MainActor
+    @Test("Legacy state.json migrates per-Space favorites into sharedFavorites while preserving the original profileID")
+    func legacyStateMigratesPerSpaceFavoritesPreservingProfile() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-legacy-fav-migrate-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let legacyProfileID = UUID()
+        let workProfileID = UUID()
+        let favA = BrowserTab(title: "Gemini", urlString: "https://gemini.google.com/app", isFavorite: true)
+        let favB = BrowserTab(title: "Muse", urlString: "https://muse.ai/", isFavorite: true)
+        let pinned = BrowserTab(title: "GitHub", urlString: "https://github.com", isPinned: true)
+
+        let legacySpace1 = Space(
+            name: "Space 1",
+            profileID: legacyProfileID,
+            tabs: [favA, pinned]
+        )
+        let legacySpace2 = Space(
+            name: "Work",
+            profileID: workProfileID,
+            tabs: [favB]
+        )
+
+        let legacyState = PersistedBrowserState(
+            spaces: [legacySpace1, legacySpace2],
+            activeSpaceID: legacySpace1.id,
+            sharedFavorites: nil,
+            favoritesProfileID: nil,
+            isSidebarVisible: true,
+            adBlockSettings: AdBlockSettings(),
+            darkModeSettings: DarkModeSettings()
+        )
+        let data = try JSONEncoder().encode(legacyState)
+        try data.write(to: stateURL, options: .atomic)
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(store.sharedFavorites.map(\.id) == [favA.id, favB.id])
+        #expect(store.favoritesProfileID == legacyProfileID)
+        // Migrated favorites must no longer be duplicated inside per-Space tab arrays
+        #expect(store.spaces[0].tabs.map(\.id) == [pinned.id])
+        #expect(store.spaces[1].tabs.isEmpty)
     }
 
     /// Rewrites a saved state.json in place through JSONSerialization, so a test

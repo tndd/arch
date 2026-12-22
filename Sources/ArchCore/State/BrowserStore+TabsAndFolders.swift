@@ -19,34 +19,35 @@ extension BrowserStore {
             return BrowserTab(urlString: url.absoluteString)
         }
 
-        let pinnedFlag = isPinned || (folderID != nil)
+        let pinnedFlag = isFavorite ? false : (isPinned || (folderID != nil))
         let tab = BrowserTab(
             title: URLResolver.host(for: url) ?? url.absoluteString,
             urlString: url.absoluteString,
             pinnedURLString: (pinnedFlag || isFavorite) ? url.absoluteString : nil,
             isPinned: pinnedFlag,
             isFavorite: isFavorite,
-            folderID: folderID
+            folderID: isFavorite ? nil : folderID
         )
-        // A new tab enters at the top of its own section (Favorites, its folder,
+        // A new tab enters at the top of its own section (shared Favorites, its folder,
         // top-level Pinned, or Today), so it appears at the top of the sidebar
         // list rather than the bottom. Existing tabs keep their relative order.
-        let insertIndex = spaces[sIdx].tabs.firstIndex(where: { existing in
-            if tab.isFavorite {
-                return existing.isFavorite
-            }
-            if let folderID = tab.folderID {
-                return existing.isPinned && !existing.isFavorite && existing.folderID == folderID
-            }
-            if tab.isPinned {
-                return existing.isPinned && !existing.isFavorite && existing.folderID == nil
-            }
-            return !existing.isPinned && !existing.isFavorite
-        })
-        if let insertIndex {
-            spaces[sIdx].tabs.insert(tab, at: insertIndex)
+        if tab.isFavorite {
+            sharedFavorites.insert(tab, at: 0)
         } else {
-            spaces[sIdx].tabs.append(tab)
+            let insertIndex = spaces[sIdx].tabs.firstIndex(where: { existing in
+                if let folderID = tab.folderID {
+                    return existing.isPinned && !existing.isFavorite && existing.folderID == folderID
+                }
+                if tab.isPinned {
+                    return existing.isPinned && !existing.isFavorite && existing.folderID == nil
+                }
+                return !existing.isPinned && !existing.isFavorite
+            })
+            if let insertIndex {
+                spaces[sIdx].tabs.insert(tab, at: insertIndex)
+            } else {
+                spaces[sIdx].tabs.append(tab)
+            }
         }
         logBehavior("tabOpened", tabID: tab.id, spaceID: targetSpaceID, url: tab.urlString, title: tab.title, detail: activate ? "active" : "background")
         if let folderID, let fIdx = spaces[sIdx].folders.firstIndex(where: { $0.id == folderID }) {
@@ -109,7 +110,10 @@ extension BrowserStore {
         activeSpaceID = targetID
         spaces[sIdx].activeTabID = tabID
         var selectedTab: BrowserTab?
-        if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            sharedFavorites[fIdx].lastAccessedAt = now
+            selectedTab = sharedFavorites[fIdx]
+        } else if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
             spaces[sIdx].tabs[tIdx].lastAccessedAt = now
             selectedTab = spaces[sIdx].tabs[tIdx]
         }
@@ -164,13 +168,13 @@ extension BrowserStore {
     }
 
     public func selectTabAtIndex(_ oneBasedIndex: Int) {
-        let ordered = activeSpace.orderedVisibleTabs
+        let ordered = orderedVisibleTabs(in: activeSpace)
         guard oneBasedIndex >= 1, oneBasedIndex <= ordered.count else { return }
         selectTab(ordered[oneBasedIndex - 1].id)
     }
 
     public func selectRelativeTab(offset: Int) {
-        let ordered = activeSpace.orderedVisibleTabs
+        let ordered = orderedVisibleTabs(in: activeSpace)
         guard !ordered.isEmpty else { return }
         if let activeID = activeTab?.id, let idx = ordered.firstIndex(where: { $0.id == activeID }) {
             let nextIdx = (idx + offset + ordered.count) % ordered.count
@@ -184,6 +188,39 @@ extension BrowserStore {
     /// - Today tabs are closed and removed from the sidebar.
     /// - Pinned/Favorite tabs stay in the sidebar, their WebView is unloaded, they reset to their fixed home URL, and focus moves to another open tab (or empty canvas).
     public func closeOrSleepTab(_ tabID: UUID) {
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            let tab = sharedFavorites[fIdx]
+            if activeTab?.id == tabID {
+                dismissTransientPopovers()
+            }
+            logBehavior("tabSlept", tabID: tabID, spaceID: activeSpaceID, url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
+            unloadWebView(for: tabID, reason: "closeOrSleepPinned")
+            tabTranslationStates.removeValue(forKey: tabID)
+            tabDetectedLanguages.removeValue(forKey: tabID)
+            sharedFavorites[fIdx].resetToPinnedHome()
+
+            var activeSpaceChanged = false
+            for sIdx in spaces.indices where spaces[sIdx].activeTabID == tabID {
+                let ordered = orderedVisibleTabs(in: spaces[sIdx])
+                if let nextLoaded = ordered.first(where: { $0.id != tabID && loadedTabIDs.contains($0.id) }) {
+                    spaces[sIdx].activeTabID = nextLoaded.id
+                } else if let nextToday = spaces[sIdx].todayTabs.first(where: { $0.id != tabID }) {
+                    spaces[sIdx].activeTabID = nextToday.id
+                } else {
+                    spaces[sIdx].activeTabID = nil
+                }
+                if spaces[sIdx].id == activeSpaceID {
+                    activeSpaceChanged = true
+                }
+            }
+            if activeSpaceChanged {
+                resumeActiveTabIfNeeded()
+            }
+            showToast("Returned to pinned URL")
+            scheduleSave()
+            return
+        }
+
         guard let sIdx = spaces.firstIndex(where: { $0.tabs.contains(where: { $0.id == tabID }) }),
               let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) else {
             return
@@ -200,7 +237,7 @@ extension BrowserStore {
             tabDetectedLanguages.removeValue(forKey: tabID)
             spaces[sIdx].tabs[tIdx].resetToPinnedHome()
             if spaces[sIdx].activeTabID == tabID {
-                let ordered = spaces[sIdx].orderedVisibleTabs
+                let ordered = orderedVisibleTabs(in: spaces[sIdx])
                 if let nextLoaded = ordered.first(where: { $0.id != tabID && loadedTabIDs.contains($0.id) }) {
                     spaces[sIdx].activeTabID = nextLoaded.id
                 } else if let nextToday = spaces[sIdx].todayTabs.first(where: { $0.id != tabID }) {
@@ -219,6 +256,29 @@ extension BrowserStore {
 
     /// Permanently removes a tab (including pinned/favorite tabs) from the sidebar.
     public func deleteTab(_ tabID: UUID) {
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            let wasActive = (activeTab?.id == tabID)
+            if wasActive {
+                dismissTransientPopovers()
+            }
+            let closingTab = sharedFavorites[fIdx]
+            logBehavior("tabClosed", tabID: tabID, spaceID: activeSpaceID, url: closingTab.urlString, title: closingTab.title)
+            sharedFavorites.remove(at: fIdx)
+            unloadWebView(for: tabID, reason: "tabDeleted")
+            tabTranslationStates.removeValue(forKey: tabID)
+            tabDetectedLanguages.removeValue(forKey: tabID)
+
+            for sIdx in spaces.indices where spaces[sIdx].activeTabID == tabID {
+                let ordered = orderedVisibleTabs(in: spaces[sIdx])
+                spaces[sIdx].activeTabID = ordered.first?.id
+            }
+            if wasActive {
+                resumeActiveTabIfNeeded()
+            }
+            scheduleSave()
+            return
+        }
+
         guard let sIdx = spaces.firstIndex(where: { $0.tabs.contains(where: { $0.id == tabID }) }),
               let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) else {
             return
@@ -237,7 +297,7 @@ extension BrowserStore {
 
         if wasActive {
             if spaces[sIdx].tabs.isEmpty {
-                spaces[sIdx].activeTabID = nil
+                spaces[sIdx].activeTabID = sharedFavorites.first?.id
             } else {
                 let nextIdx = min(tIdx, spaces[sIdx].tabs.count - 1)
                 spaces[sIdx].activeTabID = spaces[sIdx].tabs[nextIdx].id
@@ -268,6 +328,10 @@ extension BrowserStore {
 
     public func togglePin(tabID: UUID) {
         withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+            if sharedFavorites.contains(where: { $0.id == tabID }) {
+                moveTabToPinned(tabID, folderID: nil, before: nil)
+                return
+            }
             for sIdx in spaces.indices {
                 if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
                     let newPinned = !spaces[sIdx].tabs[tIdx].isPinned
@@ -291,28 +355,27 @@ extension BrowserStore {
     }
 
     public func toggleFavorite(tabID: UUID) {
-        for sIdx in spaces.indices {
-            if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
-                let newFav = !spaces[sIdx].tabs[tIdx].isFavorite
-                spaces[sIdx].tabs[tIdx].isFavorite = newFav
-                if newFav {
-                    spaces[sIdx].tabs[tIdx].isPinned = false
-                    spaces[sIdx].tabs[tIdx].folderID = nil
-                    spaces[sIdx].tabs[tIdx].pinnedURLString = spaces[sIdx].tabs[tIdx].urlString
-                    spaces[sIdx].tabs[tIdx].pinnedTitle = spaces[sIdx].tabs[tIdx].title
-                    spaces[sIdx].tabs[tIdx].pinnedFaviconURLString = spaces[sIdx].tabs[tIdx].faviconURLString
-                } else {
-                    spaces[sIdx].tabs[tIdx].pinnedURLString = nil
-                    spaces[sIdx].tabs[tIdx].pinnedTitle = nil
-                    spaces[sIdx].tabs[tIdx].pinnedFaviconURLString = nil
-                }
-                scheduleSave()
-                return
-            }
+        if sharedFavorites.contains(where: { $0.id == tabID }) {
+            moveTabToToday(tabID, before: nil)
+        } else {
+            moveTabToFavorites(tabID, before: nil)
         }
     }
 
     public func resetTabToPinnedURL(tabID: UUID) {
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            guard let homeURL = sharedFavorites[fIdx].homeURL else { return }
+            if activeTab?.id == tabID {
+                dismissTransientPopovers()
+            }
+            sharedFavorites[fIdx].resetToPinnedHome()
+            if let managed = managedTabs[tabID] {
+                managed.load(url: homeURL)
+            }
+            scheduleSave()
+            showToast("Returned to pinned URL")
+            return
+        }
         for sIdx in spaces.indices {
             if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
                 guard let homeURL = spaces[sIdx].tabs[tIdx].homeURL else { return }
@@ -334,18 +397,33 @@ extension BrowserStore {
         moveTabToPinned(tabID, folderID: folderID, before: nil)
     }
 
-    /// Unified tab relocation & index-adjusted insertion helper used across Favorites, Pinned, Folders, and Today.
-    private func relocateTab(
+    /// Unified tab relocation & index-adjusted insertion helper for moving tabs into or
+    /// within the active Space's Pinned / Folder / Today sections (including demoting a tab
+    /// out of `sharedFavorites`).
+    private func relocateTabInActiveSpace(
         _ tabID: UUID,
         before targetTabID: UUID?,
         mutate: (inout BrowserTab, inout Space) -> Void
     ) {
         let sIdx = activeSpaceIndex
-        guard let srcIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) else { return }
-        let originalTargetIdx = targetTabID.flatMap { id in spaces[sIdx].tabs.firstIndex(where: { $0.id == id }) }
-        let movingForward = originalTargetIdx.map { srcIdx < $0 } ?? false
+        var tab: BrowserTab
+        var movingForward = false
 
-        var tab = spaces[sIdx].tabs.remove(at: srcIdx)
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            tab = sharedFavorites.remove(at: fIdx)
+            prewarmingFavoriteTabIDs.remove(tabID)
+            // Clear stale activeTabID references in other Spaces that were viewing this shared favorite.
+            for otherIdx in spaces.indices where otherIdx != sIdx && spaces[otherIdx].activeTabID == tabID {
+                spaces[otherIdx].activeTabID = nil
+            }
+        } else if let srcIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
+            let originalTargetIdx = targetTabID.flatMap { id in spaces[sIdx].tabs.firstIndex(where: { $0.id == id }) }
+            movingForward = originalTargetIdx.map { srcIdx < $0 } ?? false
+            tab = spaces[sIdx].tabs.remove(at: srcIdx)
+        } else {
+            return
+        }
+
         mutate(&tab, &spaces[sIdx])
 
         if let targetTabID,
@@ -359,23 +437,51 @@ extension BrowserStore {
         scheduleSave()
     }
 
-    /// Moves a tab into Favorites, optionally placing it at the position of `targetTabID`.
+    /// Moves a tab into the cross-Space shared Favorites grid (or reorders within it),
+    /// optionally placing it at the position of `targetTabID`.
     public func moveTabToFavorites(_ tabID: UUID, before targetTabID: UUID? = nil) {
-        relocateTab(tabID, before: targetTabID) { tab, _ in
-            tab.isFavorite = true
-            tab.isPinned = false
-            tab.folderID = nil
-            if tab.pinnedURLString == nil {
-                tab.pinnedURLString = tab.urlString
-                tab.pinnedTitle = tab.title
-                tab.pinnedFaviconURLString = tab.faviconURLString
+        var tab: BrowserTab
+        var movingForward = false
+
+        if let srcFavIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            let originalTargetIdx = targetTabID.flatMap { id in sharedFavorites.firstIndex(where: { $0.id == id }) }
+            movingForward = originalTargetIdx.map { srcFavIdx < $0 } ?? false
+            tab = sharedFavorites.remove(at: srcFavIdx)
+        } else {
+            var extracted: BrowserTab?
+            for sIdx in spaces.indices {
+                if let srcIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
+                    extracted = spaces[sIdx].tabs.remove(at: srcIdx)
+                    break
+                }
             }
+            guard let found = extracted else { return }
+            tab = found
         }
+
+        tab.isFavorite = true
+        tab.isPinned = false
+        tab.folderID = nil
+        if tab.pinnedURLString == nil {
+            tab.pinnedURLString = tab.urlString
+            tab.pinnedTitle = tab.title
+            tab.pinnedFaviconURLString = tab.faviconURLString
+        }
+
+        if let targetTabID,
+           targetTabID != tabID,
+           let targetIdx = sharedFavorites.firstIndex(where: { $0.id == targetTabID }) {
+            let insertIdx = movingForward ? targetIdx + 1 : targetIdx
+            sharedFavorites.insert(tab, at: min(insertIdx, sharedFavorites.count))
+        } else {
+            sharedFavorites.append(tab)
+        }
+        scheduleSave()
     }
 
-    /// Moves a tab into Pinned (or a specific folder), optionally placing it at `targetTabID`.
+    /// Moves a tab into Pinned (or a specific folder) in the active Space, optionally placing it at `targetTabID`.
     public func moveTabToPinned(_ tabID: UUID, folderID: UUID?, before targetTabID: UUID? = nil) {
-        relocateTab(tabID, before: targetTabID) { tab, space in
+        relocateTabInActiveSpace(tabID, before: targetTabID) { tab, space in
             tab.isPinned = true
             tab.isFavorite = false
             tab.folderID = folderID
@@ -390,9 +496,9 @@ extension BrowserStore {
         }
     }
 
-    /// Moves a tab into Today (unpinned), optionally placing it at `targetTabID`.
+    /// Moves a tab into Today (unpinned) in the active Space, optionally placing it at `targetTabID`.
     public func moveTabToToday(_ tabID: UUID, before targetTabID: UUID? = nil) {
-        relocateTab(tabID, before: targetTabID) { tab, _ in
+        relocateTabInActiveSpace(tabID, before: targetTabID) { tab, _ in
             tab.isPinned = false
             tab.isFavorite = false
             tab.folderID = nil
@@ -402,16 +508,18 @@ extension BrowserStore {
         }
     }
 
-    /// Drops `sourceTabID` onto `targetTabID`, matching the target's section (Favorite / Pinned / Folder / Today)
+    /// Drops `sourceTabID` onto `targetTabID`, matching the target's section (shared Favorites / Pinned / Folder / Today)
     /// and reordering seamlessly just like Arc.
     public func reorderOrMoveTab(_ sourceTabID: UUID, onto targetTabID: UUID) {
         guard sourceTabID != targetTabID else { return }
+        if sharedFavorites.contains(where: { $0.id == targetTabID }) {
+            moveTabToFavorites(sourceTabID, before: targetTabID)
+            return
+        }
         let sIdx = activeSpaceIndex
         guard let target = spaces[sIdx].tabs.first(where: { $0.id == targetTabID }) else { return }
 
-        if target.isFavorite {
-            moveTabToFavorites(sourceTabID, before: targetTabID)
-        } else if target.isPinned {
+        if target.isPinned {
             moveTabToPinned(sourceTabID, folderID: target.folderID, before: targetTabID)
         } else {
             moveTabToToday(sourceTabID, before: targetTabID)
