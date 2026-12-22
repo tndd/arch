@@ -154,12 +154,10 @@ public struct CommandBarView: View {
 
     public var body: some View {
         ZStack(alignment: .top) {
+            // Visual dimming only — never intercept clicks so tabs, tiles, and page controls respond on the first click.
             (store.activeTab == nil ? Color.clear : Color.black.opacity(0.28))
-                .contentShape(Rectangle())
                 .ignoresSafeArea()
-                .onTapGesture {
-                    dismiss()
-                }
+                .allowsHitTesting(false)
 
             VStack(spacing: 0) {
                 // Arc-style generous single-row search input
@@ -218,6 +216,13 @@ public struct CommandBarView: View {
                 }
             }
             .frame(maxWidth: 700)
+            .background(
+                OutsideClickMonitorView {
+                    if store.isCommandBarPresented {
+                        dismiss()
+                    }
+                }
+            )
             .background(
                 Color(.sRGB, red: 0.11, green: 0.11, blue: 0.13, opacity: 0.96),
                 in: RoundedRectangle(cornerRadius: 14)
@@ -430,5 +435,79 @@ public struct CommandBarView: View {
         suggestTask?.cancel()
         suggestTask = nil
         store.isCommandBarPresented = false
+    }
+}
+
+/// Pass-through NSView anchored to the command bar card bounds that dismisses
+/// the command bar when clicking outside while letting the click proceed immediately.
+private struct OutsideClickMonitorView: NSViewRepresentable {
+    let onOutsideClick: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> OutsideClickAnchorNSView {
+        let view = OutsideClickAnchorNSView()
+        view.onOutsideClick = onOutsideClick
+        return view
+    }
+
+    func updateNSView(_ nsView: OutsideClickAnchorNSView, context: Context) {
+        nsView.onOutsideClick = onOutsideClick
+        nsView.installMonitorIfNeeded()
+    }
+
+    static func dismantleNSView(_ nsView: OutsideClickAnchorNSView, coordinator: ()) {
+        nsView.removeMonitor()
+    }
+}
+
+private final class OutsideClickAnchorNSView: NSView {
+    var onOutsideClick: (@MainActor () -> Void)?
+    nonisolated(unsafe) private var mouseMonitor: Any?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installMonitorIfNeeded()
+        } else {
+            removeMonitor()
+        }
+    }
+
+    func installMonitorIfNeeded() {
+        guard mouseMonitor == nil else { return }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            guard let self,
+                  let window = self.window,
+                  event.window === window,
+                  !self.isHiddenOrHasHiddenAncestor else {
+                return event
+            }
+            let localPoint = self.convert(event.locationInWindow, from: nil)
+            if !self.bounds.contains(localPoint) {
+                let callback = self.onOutsideClick
+                DispatchQueue.main.async {
+                    callback?()
+                }
+            }
+            return event
+        }
+    }
+
+    func removeMonitor() {
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        }
+    }
+
+    deinit {
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+        }
     }
 }
