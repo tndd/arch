@@ -183,6 +183,9 @@ extension BrowserStore {
     }
 
     internal func tabForLog(_ tabID: UUID) -> BrowserTab? {
+        if let favorite = sharedFavorites.first(where: { $0.id == tabID }) {
+            return favorite
+        }
         for space in spaces {
             if let tab = space.tabs.first(where: { $0.id == tabID }) {
                 return tab
@@ -192,6 +195,9 @@ extension BrowserStore {
     }
 
     internal func spaceID(ofTab tabID: UUID) -> UUID? {
+        if sharedFavorites.contains(where: { $0.id == tabID }) {
+            return activeSpaceID
+        }
         for space in spaces where space.tabs.contains(where: { $0.id == tabID }) {
             return space.id
         }

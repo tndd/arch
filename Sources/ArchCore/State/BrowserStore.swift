@@ -83,6 +83,11 @@ internal struct PendingTranslationJob {
 public final class BrowserStore {
     public var spaces: [Space]
     public var activeSpaceID: UUID
+    /// Favorite grid tabs shared across all Spaces (Arc-style persistent Favorites).
+    public var sharedFavorites: [BrowserTab]
+    /// Persistent WKWebsiteDataStore identifier shared by all tabs in `sharedFavorites`
+    /// so logins remain consistent regardless of which Space is currently active.
+    public var favoritesProfileID: UUID
     public var isSidebarVisible: Bool = true
     public var sidebarWidth: CGFloat = 224
 
@@ -264,8 +269,36 @@ public final class BrowserStore {
             unusableStateBackup = Self.backupUnusableStateFile(at: resolvedURL)
         }
         if case .loaded(let loaded) = stateLoad {
-            self.spaces = loaded.spaces
-            self.activeSpaceID = loaded.activeSpaceID ?? loaded.spaces[0].id
+            var migratedSpaces = loaded.spaces
+            var collectedFavorites: [BrowserTab] = loaded.sharedFavorites ?? []
+            var seenFavoriteIDs = Set(collectedFavorites.map(\.id))
+            var legacyFavoriteProfileID: UUID?
+
+            // Migrate any per-Space favorite tabs from legacy state.json into `sharedFavorites`,
+            // preserving the profileID of the first Space that owned favorites so existing
+            // logins (Gmail, Gemini, Muse, YouTube, etc.) stay signed in seamlessly.
+            for sIdx in migratedSpaces.indices {
+                let spaceFavs = migratedSpaces[sIdx].tabs.filter { $0.isFavorite }
+                if !spaceFavs.isEmpty {
+                    if legacyFavoriteProfileID == nil {
+                        legacyFavoriteProfileID = migratedSpaces[sIdx].profileID
+                    }
+                    for var fav in spaceFavs {
+                        fav.isFavorite = true
+                        fav.isPinned = false
+                        fav.folderID = nil
+                        if seenFavoriteIDs.insert(fav.id).inserted {
+                            collectedFavorites.append(fav)
+                        }
+                    }
+                    migratedSpaces[sIdx].tabs.removeAll { $0.isFavorite }
+                }
+            }
+
+            self.spaces = migratedSpaces
+            self.activeSpaceID = loaded.activeSpaceID ?? migratedSpaces[0].id
+            self.sharedFavorites = collectedFavorites
+            self.favoritesProfileID = loaded.favoritesProfileID ?? legacyFavoriteProfileID ?? migratedSpaces[0].profileID
             self.isSidebarVisible = loaded.isSidebarVisible
             self.sidebarWidth = CGFloat(min(380, max(180, loaded.sidebarWidth)))
             initialAdBlock = loaded.adBlockSettings
@@ -281,6 +314,8 @@ public final class BrowserStore {
             let defaults = Self.makeDefaultSpaces()
             self.spaces = defaults
             self.activeSpaceID = defaults[0].id
+            self.sharedFavorites = Self.makeDefaultSharedFavorites()
+            self.favoritesProfileID = defaults[0].profileID
             self.isSidebarVisible = true
             self.sidebarWidth = 224
             initialAdBlock = AdBlockSettings()
@@ -317,6 +352,9 @@ public final class BrowserStore {
 
         // On every app launch, reset all Pinned and Favorite tabs back to their fixed home URL
         // and start on an empty canvas with the Cmd+T Command Bar ready.
+        for fIdx in self.sharedFavorites.indices {
+            self.sharedFavorites[fIdx].resetToPinnedHome()
+        }
         for sIdx in self.spaces.indices {
             for tIdx in self.spaces[sIdx].tabs.indices {
                 if self.spaces[sIdx].tabs[tIdx].isPinned || self.spaces[sIdx].tabs[tIdx].isFavorite {
@@ -336,7 +374,7 @@ public final class BrowserStore {
             }
             startIdleSleepMonitor()
             startSystemAppearanceObserver()
-            let restoredTabCount = spaces.reduce(0) { $0 + $1.tabs.count }
+            let restoredTabCount = sharedFavorites.count + spaces.reduce(0) { $0 + $1.tabs.count }
             logBehavior("appLaunched", detail: "spaces=\(spaces.count) tabs=\(restoredTabCount)")
         }
     }
@@ -504,7 +542,37 @@ public final class BrowserStore {
         guard let activeTabID = activeSpace.activeTabID else {
             return nil
         }
+        if let favorite = sharedFavorites.first(where: { $0.id == activeTabID }) {
+            return favorite
+        }
         return activeSpace.tabs.first(where: { $0.id == activeTabID })
+    }
+
+    /// Looks up a tab across the shared Favorites grid and all Spaces.
+    public func tab(withID tabID: UUID) -> BrowserTab? {
+        if let favorite = sharedFavorites.first(where: { $0.id == tabID }) {
+            return favorite
+        }
+        for space in spaces {
+            if let tab = space.tabs.first(where: { $0.id == tabID }) {
+                return tab
+            }
+        }
+        return nil
+    }
+
+    /// Flattened visual order for the given Space (shared Favorites grid first, followed by
+    /// the Space's pinned tabs/folders and Today tabs) for Cmd+1…9 and Cmd+Opt+Up/Down.
+    public func orderedVisibleTabs(in space: Space) -> [BrowserTab] {
+        var result: [BrowserTab] = []
+        result.append(contentsOf: sharedFavorites)
+        let spaceTabs = space.orderedVisibleTabs
+        if result.isEmpty {
+            return spaceTabs
+        }
+        let favIDs = Set(result.map(\.id))
+        result.append(contentsOf: spaceTabs.filter { !favIDs.contains($0.id) })
+        return result
     }
 
     /// Pure side-effect-free lookup for SwiftUI `View.body` rendering (never mutates `@Observable` state
@@ -558,7 +626,7 @@ public final class BrowserStore {
         }
 
         if !prewarmingFavoriteTabIDs.isEmpty {
-            for tab in activeSpace.favoriteTabs {
+            for tab in sharedFavorites {
                 guard prewarmingFavoriteTabIDs.contains(tab.id),
                       tab.id != displayedID,
                       !seen.contains(tab.id),
@@ -679,9 +747,11 @@ public final class BrowserStore {
             return existing
         }
 
+        let resolvedProfileID = tab.isFavorite ? favoritesProfileID : space.profileID
         let managed = ManagedWebTab(
             tab: tab,
             space: space,
+            profileID: resolvedProfileID,
             contentRuleLists: compiledContentRuleLists,
             adBlockSettings: adBlockSettings,
             compiledAdBlock: compiledAdBlockRules,
@@ -768,31 +838,55 @@ public final class BrowserStore {
         var updatedURL: String?
         var tabSpaceID: UUID?
 
-        for sIdx in spaces.indices {
-            if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
-                tabSpaceID = spaces[sIdx].id
-                let previousHost = URLResolver.host(for: spaces[sIdx].tabs[tIdx].url)
-                if let title, !title.isEmpty, spaces[sIdx].tabs[tIdx].title != title {
-                    spaces[sIdx].tabs[tIdx].title = title
-                    if (spaces[sIdx].tabs[tIdx].isPinned || spaces[sIdx].tabs[tIdx].isFavorite)
-                        && !spaces[sIdx].tabs[tIdx].canResetToPinnedURL {
-                        spaces[sIdx].tabs[tIdx].pinnedTitle = title
-                    }
-                    didChange = true
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            tabSpaceID = activeSpaceID
+            let previousHost = URLResolver.host(for: sharedFavorites[fIdx].url)
+            if let title, !title.isEmpty, sharedFavorites[fIdx].title != title {
+                sharedFavorites[fIdx].title = title
+                if !sharedFavorites[fIdx].canResetToPinnedURL {
+                    sharedFavorites[fIdx].pinnedTitle = title
                 }
-                if let urlString, !urlString.isEmpty, spaces[sIdx].tabs[tIdx].urlString != urlString {
-                    spaces[sIdx].tabs[tIdx].urlString = urlString
-                    didChange = true
-                    didChangeURL = true
-                    let nextHost = URLResolver.host(for: URL(string: urlString))
-                    didChangeHost = (previousHost != nextHost)
-                    if didChangeHost {
-                        tabsAwaitingFaviconAfterHostChange.insert(tabID)
-                    }
+                didChange = true
+            }
+            if let urlString, !urlString.isEmpty, sharedFavorites[fIdx].urlString != urlString {
+                sharedFavorites[fIdx].urlString = urlString
+                didChange = true
+                didChangeURL = true
+                let nextHost = URLResolver.host(for: URL(string: urlString))
+                didChangeHost = (previousHost != nextHost)
+                if didChangeHost {
+                    tabsAwaitingFaviconAfterHostChange.insert(tabID)
                 }
-                updatedTitle = spaces[sIdx].tabs[tIdx].title
-                updatedURL = spaces[sIdx].tabs[tIdx].urlString
-                break
+            }
+            updatedTitle = sharedFavorites[fIdx].title
+            updatedURL = sharedFavorites[fIdx].urlString
+        } else {
+            for sIdx in spaces.indices {
+                if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
+                    tabSpaceID = spaces[sIdx].id
+                    let previousHost = URLResolver.host(for: spaces[sIdx].tabs[tIdx].url)
+                    if let title, !title.isEmpty, spaces[sIdx].tabs[tIdx].title != title {
+                        spaces[sIdx].tabs[tIdx].title = title
+                        if (spaces[sIdx].tabs[tIdx].isPinned || spaces[sIdx].tabs[tIdx].isFavorite)
+                            && !spaces[sIdx].tabs[tIdx].canResetToPinnedURL {
+                            spaces[sIdx].tabs[tIdx].pinnedTitle = title
+                        }
+                        didChange = true
+                    }
+                    if let urlString, !urlString.isEmpty, spaces[sIdx].tabs[tIdx].urlString != urlString {
+                        spaces[sIdx].tabs[tIdx].urlString = urlString
+                        didChange = true
+                        didChangeURL = true
+                        let nextHost = URLResolver.host(for: URL(string: urlString))
+                        didChangeHost = (previousHost != nextHost)
+                        if didChangeHost {
+                            tabsAwaitingFaviconAfterHostChange.insert(tabID)
+                        }
+                    }
+                    updatedTitle = spaces[sIdx].tabs[tIdx].title
+                    updatedURL = spaces[sIdx].tabs[tIdx].urlString
+                    break
+                }
             }
         }
         if didChange {
@@ -840,6 +934,26 @@ public final class BrowserStore {
     internal func updateTabFavicon(tabID: UUID, iconURLString: String) {
         tabsAwaitingFaviconAfterHostChange.remove(tabID)
         guard !iconURLString.isEmpty else { return }
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            var didChange = false
+            if sharedFavorites[fIdx].faviconURLString != iconURLString {
+                sharedFavorites[fIdx].faviconURLString = iconURLString
+                didChange = true
+            }
+            let tab = sharedFavorites[fIdx]
+            let currentHost = URLResolver.host(for: tab.url)
+            let homeHost = URLResolver.host(for: tab.homeURL)
+            if tab.pinnedFaviconURLString == nil || (currentHost != nil && currentHost == homeHost) {
+                if sharedFavorites[fIdx].pinnedFaviconURLString != iconURLString {
+                    sharedFavorites[fIdx].pinnedFaviconURLString = iconURLString
+                    didChange = true
+                }
+            }
+            if didChange {
+                scheduleSave()
+            }
+            return
+        }
         for sIdx in spaces.indices {
             if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
                 var didChange = false
@@ -868,6 +982,13 @@ public final class BrowserStore {
 
     internal func clearTabFaviconIfUnreported(tabID: UUID) {
         guard tabsAwaitingFaviconAfterHostChange.remove(tabID) != nil else { return }
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            if sharedFavorites[fIdx].faviconURLString != nil {
+                sharedFavorites[fIdx].faviconURLString = nil
+                scheduleSave()
+            }
+            return
+        }
         for sIdx in spaces.indices {
             if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
                 if spaces[sIdx].tabs[tIdx].faviconURLString != nil {
