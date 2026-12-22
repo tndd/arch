@@ -3,6 +3,12 @@ import Foundation
 public struct PersistedBrowserState: Codable, Sendable {
     public var spaces: [Space]
     public var activeSpaceID: UUID?
+    /// Cross-space shared Favorite grid tabs. `nil` when decoding legacy state.json files
+    /// that stored favorites inside individual `Space.tabs`, triggering automatic migration.
+    public var sharedFavorites: [BrowserTab]?
+    /// Website data store identifier shared by all tabs in `sharedFavorites` so logins
+    /// (Gmail, Gemini, Muse, YouTube, etc.) stay consistent across every Space.
+    public var favoritesProfileID: UUID?
     public var isSidebarVisible: Bool
     public var sidebarWidth: Double
     public var adBlockSettings: AdBlockSettings
@@ -17,6 +23,8 @@ public struct PersistedBrowserState: Codable, Sendable {
     public init(
         spaces: [Space],
         activeSpaceID: UUID?,
+        sharedFavorites: [BrowserTab]? = nil,
+        favoritesProfileID: UUID? = nil,
         isSidebarVisible: Bool,
         sidebarWidth: Double = 224,
         adBlockSettings: AdBlockSettings,
@@ -30,6 +38,8 @@ public struct PersistedBrowserState: Codable, Sendable {
     ) {
         self.spaces = spaces
         self.activeSpaceID = activeSpaceID
+        self.sharedFavorites = sharedFavorites
+        self.favoritesProfileID = favoritesProfileID
         self.isSidebarVisible = isSidebarVisible
         self.sidebarWidth = sidebarWidth
         self.adBlockSettings = adBlockSettings
@@ -43,13 +53,15 @@ public struct PersistedBrowserState: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case spaces, activeSpaceID, isSidebarVisible, sidebarWidth, adBlockSettings, darkModeSettings, appearanceSettings, translationSettings, powerSettings, experimentalSettings, bitwardenSettings, siteZoomLevels
+        case spaces, activeSpaceID, sharedFavorites, favoritesProfileID, isSidebarVisible, sidebarWidth, adBlockSettings, darkModeSettings, appearanceSettings, translationSettings, powerSettings, experimentalSettings, bitwardenSettings, siteZoomLevels
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         spaces = try c.decode([Space].self, forKey: .spaces)
         activeSpaceID = try c.decodeIfPresent(UUID.self, forKey: .activeSpaceID)
+        sharedFavorites = try c.decodeIfPresent([BrowserTab].self, forKey: .sharedFavorites)
+        favoritesProfileID = try c.decodeIfPresent(UUID.self, forKey: .favoritesProfileID)
         isSidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .isSidebarVisible) ?? true
         sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 224
         adBlockSettings = try c.decodeIfPresent(AdBlockSettings.self, forKey: .adBlockSettings) ?? AdBlockSettings()
@@ -77,6 +89,8 @@ extension BrowserStore {
         PersistedBrowserState(
             spaces: spaces,
             activeSpaceID: activeSpaceID,
+            sharedFavorites: sharedFavorites,
+            favoritesProfileID: favoritesProfileID,
             isSidebarVisible: isSidebarVisible,
             sidebarWidth: Double(sidebarWidth),
             adBlockSettings: adBlockSettings,
@@ -218,11 +232,16 @@ extension BrowserStore {
         try? data.write(to: url, options: .atomic)
     }
 
+    internal static func makeDefaultSharedFavorites() -> [BrowserTab] {
+        [
+            BrowserTab(title: "YouTube", urlString: "https://www.youtube.com", isFavorite: true),
+            BrowserTab(title: "GitHub", urlString: "https://github.com", isFavorite: true)
+        ]
+    }
+
     internal static func makeDefaultSpaces() -> [Space] {
         let mainFolder = TabFolder(name: "Main", isExpanded: false)
         let personalTabs = [
-            BrowserTab(title: "YouTube", urlString: "https://www.youtube.com", isFavorite: true),
-            BrowserTab(title: "GitHub", urlString: "https://github.com", isFavorite: true),
             BrowserTab(title: "Wikipedia", urlString: "https://www.wikipedia.org", isPinned: true),
             BrowserTab(title: "Apple Developer", urlString: "https://developer.apple.com", isPinned: true, folderID: mainFolder.id),
             BrowserTab(title: "Google", urlString: "https://www.google.com")

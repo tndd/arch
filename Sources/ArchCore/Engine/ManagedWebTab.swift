@@ -85,6 +85,7 @@ public final class ManagedWebTab: NSObject {
     public init(
         tab: BrowserTab,
         space: Space,
+        profileID: UUID? = nil,
         contentRuleLists: [WKContentRuleList],
         adBlockSettings: AdBlockSettings,
         compiledAdBlock: CompiledAdBlockRules,
@@ -102,7 +103,7 @@ public final class ManagedWebTab: NSObject {
         self.latestExperimentalSettings = experimentalSettings
 
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: space.profileID)
+        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: profileID ?? space.profileID)
         config.applicationNameForUserAgent = "Version/\(MediaCompatibility.safariVersionString) Safari/605.1.15"
         config.preferences.isElementFullscreenEnabled = true
         config.allowsAirPlayForMediaPlayback = true
