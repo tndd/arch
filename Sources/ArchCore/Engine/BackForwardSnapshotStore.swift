@@ -146,12 +146,20 @@ public enum SwipeSnapshotLayerInjector {
 @MainActor
 public final class ArchWebView: WKWebView {
     public var swipeSnapshotProvider: ((SwipeNavigationDirection) -> CGImage?)?
+    public var onBecameVisibleInWindow: (() -> Void)?
     nonisolated(unsafe) private var trackingTimer: Timer?
     private var trackingTicksRemaining: Int = 0
     private var lastHorizontalDeltaX: CGFloat = 0
 
     deinit {
         trackingTimer?.invalidate()
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil && !isHidden {
+            onBecameVisibleInWindow?()
+        }
     }
 
     @objc public func paste(_ sender: Any?) {

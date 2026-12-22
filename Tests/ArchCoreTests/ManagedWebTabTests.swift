@@ -341,4 +341,61 @@ struct ManagedWebTabTests {
         store.dismissFindBar()
         #expect(store.isFindBarPresented == false && store.findTotalMatches == 0)
     }
+
+    @MainActor
+    @Test("ManagedWebTab resumes muted autoplay video after attaching to window (#35)")
+    func resumesMutedAutoplayVideoAfterWindowAttach() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-autoplay-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Autoplay Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+
+        var didFinish = false
+        managed.onDidFinishLoad = { _, _ in didFinish = true }
+        let html = """
+        <!doctype html><html><body>
+        <video id="avatar" autoplay loop muted playsinline width="64" height="64"></video>
+        <script>
+        const c = document.createElement('canvas');
+        c.width = 32; c.height = 32;
+        c.getContext('2d').fillRect(0, 0, 32, 32);
+        const v = document.getElementById('avatar');
+        v.srcObject = c.captureStream(5);
+        v.play().catch(() => {});
+        </script>
+        </body></html>
+        """
+        // Load while detached from any NSWindow (display-hold condition)
+        managed.webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/profile"))
+        let loadDeadline = Date().addingTimeInterval(2.5)
+        while !didFinish && Date() < loadDeadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        // Attach into a host window — ArchWebView.viewDidMoveToWindow triggers resumeMutedAutoplayVideosIfNeeded()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = managed.webView
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        var pausedState: String?
+        let resumeDeadline = Date().addingTimeInterval(2.5)
+        while Date() < resumeDeadline {
+            pausedState = try? await managed.evaluateJSInPageWorld("String(document.getElementById('avatar').paused)")
+            if pausedState == "false" { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(pausedState == "false")
+    }
 }

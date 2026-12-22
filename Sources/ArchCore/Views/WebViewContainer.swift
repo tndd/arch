@@ -71,10 +71,14 @@ public final class OpaqueWebHostNSView: NSView {
                 targetWebView.bottomAnchor.constraint(equalTo: bottomAnchor)
             ])
         } else {
+            let wasHidden = targetWebView.isHidden
             targetWebView.isHidden = false
             // Keep active WebView on top of hidden siblings in z-order.
             if subviews.last !== targetWebView {
                 addSubview(targetWebView, positioned: .above, relativeTo: nil)
+            }
+            if wasHidden, let archWV = targetWebView as? ArchWebView {
+                archWV.onBecameVisibleInWindow?()
             }
         }
 
