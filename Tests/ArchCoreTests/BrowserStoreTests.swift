@@ -64,8 +64,11 @@ struct BrowserStoreTests {
         let zoomedIn = abs(store.activePageZoom - 1.1) < 0.001
 
         // Drag-and-drop reordering across Favorites, Folders, and Today
-        let fav1 = store.openTab(url: URL(string: "https://a.example")!, isFavorite: true)
+        // (fav2 is created first so the favorites list starts as [fav1, fav2]:
+        //  new favorites enter at the top of the section, and this scenario
+        //  drags fav1 forward onto fav2, landing it right after fav2)
         let fav2 = store.openTab(url: URL(string: "https://b.example")!, isFavorite: true)
+        let fav1 = store.openTab(url: URL(string: "https://a.example")!, isFavorite: true)
         store.reorderOrMoveTab(fav1.id, onto: fav2.id)
         let favOrder = store.activeSpace.favoriteTabs.map(\.id)
         let favReordered = favOrder == [fav2.id, fav1.id]
