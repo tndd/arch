@@ -204,6 +204,9 @@ struct PowerAndBehaviorLogTests {
         for i in store.spaces[sIdx].tabs.indices where store.spaces[sIdx].tabs[i].id != activeTab.id {
             store.spaces[sIdx].tabs[i].lastAccessedAt = stale
         }
+        for i in store.sharedFavorites.indices where store.sharedFavorites[i].id != activeTab.id {
+            store.sharedFavorites[i].lastAccessedAt = stale
+        }
 
         let sleptWhenExempt = await store.sleepIdleBackgroundTabs(now: Date(), respectPlayingMedia: false)
         #expect(sleptWhenExempt >= 1)

@@ -138,7 +138,7 @@ struct FaviconTests {
         store1.saveImmediately()
 
         let store2 = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
-        let restoredTab = store2.spaces.flatMap(\.tabs).first(where: { $0.id == gmailTab.id })
+        let restoredTab = store2.tab(withID: gmailTab.id)
         #expect((restoredTab?.faviconURL == gmailIconURL) && (restoredTab?.pinnedURLString == "https://gmail.com"))
     }
 
