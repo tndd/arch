@@ -576,4 +576,57 @@ struct ManagedWebTabTests {
         }
         #expect(pendingCount == "1")
     }
+
+    @MainActor
+    @Test("ManagedWebTab enables Navigation API in main frame and sandboxed preview iframes (#4)")
+    func enablesNavigationAPIInMainFrameAndSandboxedIframe() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-nav-api-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Navigation API Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+
+        let html = """
+        <!doctype html><html><body>
+        <iframe id="preview" sandbox="allow-scripts" srcdoc="<script>
+        let guardInstalled = false;
+        try {
+            if (window.navigation && typeof window.navigation.addEventListener === 'function') {
+                window.navigation.addEventListener('navigate', (e) => e.preventDefault());
+                guardInstalled = true;
+            }
+        } catch (_) {}
+        parent.postMessage({ type: 'nav-check', guardInstalled }, '*');
+        </script>"></iframe>
+        <script>
+        window.__iframeNavResult = 'pending';
+        window.addEventListener('message', (e) => {
+            if (e.data && e.data.type === 'nav-check') {
+                window.__iframeNavResult = String(e.data.guardInstalled);
+            }
+        });
+        </script>
+        </body></html>
+        """
+        managed.webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/chat"))
+
+        var mainHasNav: String?
+        var iframeGuard: String?
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline {
+            mainHasNav = try? await managed.evaluateJSInPageWorld(
+                "String(Boolean(window.navigation && typeof window.navigation.addEventListener === 'function'))"
+            )
+            iframeGuard = try? await managed.evaluateJSInPageWorld("window.__iframeNavResult")
+            if mainHasNav == "true" && iframeGuard == "true" { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(mainHasNav == "true")
+        #expect(iframeGuard == "true")
+    }
 }

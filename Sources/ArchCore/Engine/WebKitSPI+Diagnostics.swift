@@ -66,6 +66,7 @@ extension WebKitSPI {
         probeFeature("ShouldTakeNearSuspendedAssertions", category: "Power", note: "RunningBoard NearSuspended assertion")
         probeFeature("ForceWebGLUsesLowPower", category: "GPU", note: "Force low-power GPU for WebGL")
         probeFeature("PreferPageRenderingUpdatesNear60FPSEnabled", category: "Display", note: "60fps cap vs ProMotion 120Hz")
+        probeFeature("NavigationAPIEnabled", category: "Compat", note: "Enable window.navigation API for sandboxed HTML previews (#4)")
 
         // Debug HUDs & Telemetry
         probeMethod(WKPreferences.self, "_setResourceUsageOverlayVisible:", category: "HUD", note: "WebKit live CPU/RAM/FPS overlay")

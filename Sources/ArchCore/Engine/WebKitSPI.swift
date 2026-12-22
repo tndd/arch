@@ -123,6 +123,12 @@ public enum WebKitSPI {
         _ config: WKWebViewConfiguration,
         settings: ExperimentalEngineSettings
     ) {
+        if !isSafeModeActive {
+            // Enable the WebKit Navigation API (`window.navigation`) so web apps that require a
+            // native `navigate` event guard inside sandboxed preview iframes (e.g. Muse HTML
+            // previews, #4) work on macOS 15 WebKit where it defaults to false.
+            setFeatureEnabled(true, key: "NavigationAPIEnabled", on: config.preferences)
+        }
         if settings.masterSPIEnabled && !isSafeModeActive {
             applyPreferences(config.preferences, settings: settings)
         }
