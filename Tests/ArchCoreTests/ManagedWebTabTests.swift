@@ -398,4 +398,76 @@ struct ManagedWebTabTests {
         }
         #expect(pausedState == "false")
     }
+
+    @MainActor
+    @Test("ManagedWebTab hides WebKit play overlay on React-style muted video and resumes after media suspend cycle (#35)")
+    func hidesOverlayAndResumesReactMutedVideoAfterSuspendCycle() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-react-video-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "React Video Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = managed.webView
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        var didFinish = false
+        managed.onDidFinishLoad = { _, _ in didFinish = true }
+        // React renders `<video autoPlay loop muted playsInline>` WITHOUT the `muted` HTML attribute,
+        // setting `v.muted = true` strictly as a DOM property.
+        let html = """
+        <!doctype html><html><body>
+        <video id="react-avatar" loop playsinline width="64" height="64"></video>
+        <script>
+        const c = document.createElement('canvas');
+        c.width = 32; c.height = 32;
+        c.getContext('2d').fillRect(0, 0, 32, 32);
+        const v = document.getElementById('react-avatar');
+        v.muted = true;
+        v.srcObject = c.captureStream(5);
+        v.play().catch(() => {});
+        </script>
+        </body></html>
+        """
+        managed.webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/chat"))
+        let loadDeadline = Date().addingTimeInterval(2.5)
+        while !didFinish && Date() < loadDeadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        // Verify document-start stylesheet covers `video:not([controls])` (no `[muted]` attribute required)
+        let styleText = try? await managed.evaluateJSInPageWorld(
+            "document.getElementById('arch-non-controlled-video-overlay-fix')?.textContent ?? ''"
+        )
+        #expect(styleText?.contains("video:not([controls])::-webkit-media-controls-start-playback-button") == true)
+        #expect(styleText?.contains("video:not([controls])::-webkit-media-controls-overlay-play-button") == true)
+
+        // Simulate app resign-active / tab-switch media suspension, then return to foreground
+        managed.setMediaPlaybackSuspended(true)
+        try? await Task.sleep(for: .milliseconds(150))
+        managed.setMediaPlaybackSuspended(false)
+
+        var pausedState: String?
+        let resumeDeadline = Date().addingTimeInterval(2.5)
+        while Date() < resumeDeadline {
+            pausedState = try? await managed.evaluateJSInPageWorld(
+                "String(document.getElementById('react-avatar').paused)"
+            )
+            if pausedState == "false" { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(pausedState == "false")
+    }
 }

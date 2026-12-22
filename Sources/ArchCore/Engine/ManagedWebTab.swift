@@ -263,30 +263,108 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
-    /// Resumes decorative muted autoplay `<video>` elements (e.g. avatar loops) that WebKit
-    /// paused with `NotAllowedError` while this WebView loaded off-window during display hold,
-    /// and hides the stray center play-button overlay on non-controlled muted autoplay videos (#35).
+    /// Document-start user script (injected in `.defaultClient` across all frames) that matches
+    /// Chromium/Arc behavior for non-controlled `<video>` elements (#35):
+    /// 1. Suppresses WebKit's native Shadow DOM play-button / media-control overlay on `video:not([controls])`
+    ///    (React sets `.muted = true` as a JS property without the `[muted]` HTML attribute, so matching
+    ///    `video:not([controls])` is required and never affects custom HTML players or `<video controls>`).
+    /// 2. Automatically resumes decorative muted `autoplay` / `loop` videos via lightweight capture-phase
+    ///    media events and `visibilitychange` (zero polling, zero MutationObserver).
+    internal static let nonControlledVideoOverlayFixCSS: String = """
+    video:not([controls])::-webkit-media-controls,
+    video:not([controls])::-webkit-media-controls-panel,
+    video:not([controls])::-webkit-media-controls-start-playback-button,
+    video:not([controls])::-webkit-media-controls-overlay-play-button,
+    video:not([controls])::-webkit-media-controls-play-button {
+        display: none !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        -webkit-appearance: none !important;
+        width: 0 !important;
+        height: 0 !important;
+    }
+    """
+
+    internal static let nonControlledVideoOverlayFixJS: String = """
+    (() => {
+        const STYLE_ID = 'arch-non-controlled-video-overlay-fix';
+        const CSS_TEXT = \(String(reflecting: ManagedWebTab.nonControlledVideoOverlayFixCSS));
+        function ensureStyle() {
+            if (document.getElementById(STYLE_ID)) return;
+            const mount = document.head || document.documentElement;
+            if (!mount) return;
+            const style = document.createElement('style');
+            style.id = STYLE_ID;
+            style.textContent = CSS_TEXT;
+            mount.appendChild(style);
+        }
+        function tryResumeVideo(v) {
+            if (!v || v.tagName !== 'VIDEO') return;
+            if (v.controls || v.hasAttribute('controls')) return;
+            const isMuted = Boolean(v.muted || v.defaultMuted || v.hasAttribute('muted'));
+            const isDecorativeAutoplay = Boolean(v.autoplay || v.loop || v.hasAttribute('autoplay') || v.hasAttribute('loop'));
+            if (isMuted && isDecorativeAutoplay && v.paused && !v.ended) {
+                try {
+                    const p = v.play();
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                } catch (_) {}
+            }
+        }
+        function resumeAll() {
+            ensureStyle();
+            if (document.hidden) return;
+            const videos = document.querySelectorAll('video');
+            for (const v of videos) {
+                tryResumeVideo(v);
+            }
+        }
+        ensureStyle();
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', resumeAll, { once: true });
+        } else {
+            resumeAll();
+        }
+        document.addEventListener('loadeddata', (e) => {
+            if (!document.hidden) tryResumeVideo(e.target);
+        }, true);
+        document.addEventListener('canplay', (e) => {
+            if (!document.hidden) tryResumeVideo(e.target);
+        }, true);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) resumeAll();
+        });
+    })();
+    """
+
+    /// Resumes decorative muted autoplay/loop `<video>` elements (e.g. React avatar loops) that WebKit
+    /// paused during off-window display hold or `setAllMediaPlaybackSuspended(true)`, and ensures the
+    /// WebKit play-button overlay suppression stylesheet is mounted (#35).
     public func resumeMutedAutoplayVideosIfNeeded() {
         guard webView.window != nil, !webView.isHidden, !WebKitSPI.isSuspendedOrSuspending(webView) else {
             return
         }
         let js = """
         (() => {
-            const STYLE_ID = 'arch-muted-autoplay-overlay-fix';
+            const STYLE_ID = 'arch-non-controlled-video-overlay-fix';
             if (!document.getElementById(STYLE_ID)) {
                 const mount = document.head || document.documentElement;
                 if (mount) {
                     const style = document.createElement('style');
                     style.id = STYLE_ID;
-                    style.textContent = 'video[autoplay][muted]:not([controls])::-webkit-media-controls-start-playback-button { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
+                    style.textContent = \(String(reflecting: ManagedWebTab.nonControlledVideoOverlayFixCSS));
                     mount.appendChild(style);
                 }
             }
-            const videos = document.querySelectorAll('video[autoplay]');
+            const videos = document.querySelectorAll('video');
             for (const v of videos) {
-                const isMuted = v.muted || v.defaultMuted || v.hasAttribute('muted');
-                if (isMuted && !v.controls && v.paused && !v.ended) {
-                    try { v.play().catch(() => {}); } catch (_) {}
+                if (v.controls || v.hasAttribute('controls')) continue;
+                const isMuted = Boolean(v.muted || v.defaultMuted || v.hasAttribute('muted'));
+                const isDecorativeAutoplay = Boolean(v.autoplay || v.loop || v.hasAttribute('autoplay') || v.hasAttribute('loop'));
+                if (isMuted && isDecorativeAutoplay && v.paused && !v.ended) {
+                    try {
+                        const p = v.play();
+                        if (p && typeof p.catch === 'function') p.catch(() => {});
+                    } catch (_) {}
                 }
             }
         })();
@@ -371,6 +449,14 @@ public final class ManagedWebTab: NSObject {
             )
             controller.addUserScript(fontScript)
         }
+
+        // 2c. Non-controlled video overlay fix & muted autoplay recovery across all frames (#35)
+        controller.addUserScript(WKUserScript(
+            source: Self.nonControlledVideoOverlayFixJS,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false,
+            in: .defaultClient
+        ))
 
         // 3. AdBlock: general cosmetic + telemetry relay in .defaultClient; YouTube JSON/player hooks in .page
         let ytEventChannel = "__yt_ab_\(bridgeChannelToken)"
@@ -574,7 +660,13 @@ public final class ManagedWebTab: NSObject {
     /// Defers safely if the page is currently suspended via `_suspendPage:` so WebKit never throws `NSInternalInconsistencyException`.
     public func setMediaPlaybackSuspended(_ suspended: Bool) {
         WebKitSPI.performOrDeferUntilResumed(webView, key: "mediaPlaybackSuspended") { [weak self] in
-            self?.webView.setAllMediaPlaybackSuspended(suspended, completionHandler: nil)
+            guard let self else { return }
+            self.webView.setAllMediaPlaybackSuspended(suspended) { [weak self] in
+                guard !suspended else { return }
+                Task { @MainActor [weak self] in
+                    self?.resumeMutedAutoplayVideosIfNeeded()
+                }
+            }
         }
     }
 
