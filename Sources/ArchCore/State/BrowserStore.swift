@@ -267,9 +267,13 @@ public final class BrowserStore {
                 .appendingPathComponent("BehaviorLog", isDirectory: true)
         )
 
-        let initialCompiled = AdBlockEngine.buildRules(from: initialAdBlock)
-        self.compiledAdBlockRules = initialCompiled
-        self.compiledRuleCount = initialCompiled.ruleCount
+        // The bundled rule build (~150k rules) takes seconds, so it must
+        // not run synchronously here: the launch task below builds and
+        // compiles the rules in the background via `recompileAdBlocker`
+        // and applies the result to every managed tab when it lands.
+        // Until then the store carries the empty placeholder.
+        self.compiledAdBlockRules = .empty
+        self.compiledRuleCount = 0
 
         // On every app launch, reset all Pinned and Favorite tabs back to their fixed home URL
         // and start on an empty canvas with the Cmd+T Command Bar ready.
@@ -483,7 +487,13 @@ public final class BrowserStore {
            loadedTabIDs.contains(heldID), let held = managedTabs[heldID] {
             return held
         }
-        return loadedActiveManagedTab
+        // The active tab's WebView has not painted its first frame and
+        // there is no previous tab to hold (the launch state, where the
+        // command bar opens over an empty canvas, is exactly this).
+        // Showing the fresh WebView here would flash its unpainted
+        // background until the first load settles, so display nothing
+        // and let the canvas placeholder (space theme) show instead.
+        return nil
     }
 
     /// Imperative accessor that ensures the active tab's `ManagedWebTab` is instantiated.

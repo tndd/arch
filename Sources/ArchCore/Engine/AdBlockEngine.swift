@@ -1,19 +1,46 @@
+import CryptoKit
 import Foundation
 import WebKit
 
 public struct CompiledAdBlockRules: Sendable {
-    public let contentRuleListJSON: String
-    /// The same rules split into per-list JSON documents, each small enough
+    /// The rules split into per-list JSON documents, each small enough
     /// for `WKContentRuleListStore` to compile. WebKit refuses the full
     /// ~150k-rule set as a single list, so compilation consumes these
-    /// chunks instead of `contentRuleListJSON`. Within a chunk, a source
-    /// list's exceptions always follow its blocks (and are repeated in
-    /// every chunk of that source), because `ignore-previous-rules` only
-    /// cancels rules in the same list.
+    /// chunks. Within a chunk, a source list's exceptions always follow
+    /// its blocks (and are repeated in every chunk of that source),
+    /// because `ignore-previous-rules` only cancels rules in the same
+    /// list.
     public let contentRuleListJSONChunks: [String]
     public let cosmeticSelectors: [String]
     public let domainCosmeticSelectors: [String: [String]]
     public let ruleCount: Int
+
+    /// Every rule from every chunk as one JSON document, merged on
+    /// demand. Production code only ever compiles the chunks; this
+    /// combined form exists for tests and diagnostics, so it is computed
+    /// lazily instead of being serialized on every rule build (the merge
+    /// of ~150k rules cost seconds on the launch path).
+    public var contentRuleListJSON: String {
+        var bodies: [String] = []
+        for chunk in contentRuleListJSONChunks {
+            let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("["), trimmed.hasSuffix("]") else { continue }
+            let inner = trimmed.dropFirst().dropLast()
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty {
+                bodies.append(String(inner))
+            }
+        }
+        return "[" + bodies.joined(separator: ",") + "]"
+    }
+
+    /// Placeholder used until the first background rule build lands.
+    public static let empty = CompiledAdBlockRules(
+        contentRuleListJSONChunks: [],
+        cosmeticSelectors: [],
+        domainCosmeticSelectors: [:],
+        ruleCount: 0
+    )
 }
 
 internal enum ParsedCustomFilter: Equatable {
@@ -133,18 +160,16 @@ public enum AdBlockEngine {
 
     public static func buildRules(from settings: AdBlockSettings) -> CompiledAdBlockRules {
         guard settings.isEnabled else {
-            return CompiledAdBlockRules(
-                contentRuleListJSON: "[]",
-                contentRuleListJSONChunks: [],
-                cosmeticSelectors: [],
-                domainCosmeticSelectors: [:],
-                ruleCount: 0
-            )
+            return .empty
         }
 
         let unlessDomains = settings.normalizedDisabledDomains.map { "*\($0)" }
 
-        var rules: [[String: Any]] = []
+        // Only the total count of bundled rules is tracked; the combined
+        // rule array itself is never materialized (it existed solely to
+        // serialize the combined JSON, which is now derived from the
+        // chunks on demand).
+        var bundledRuleCount = 0
         var tailRules: [[String: Any]] = []
         var bundledChunks: [[[String: Any]]] = []
         var cosmeticSelectors: [String] = []
@@ -223,8 +248,7 @@ public enum AdBlockEngine {
         var bundledDomainCosmetic: [String: [String]] = [:]
 
         func emitBundledSegment(blocks: [[String: Any]], exceptions: [[String: Any]]) {
-            rules.append(contentsOf: blocks)
-            rules.append(contentsOf: exceptions)
+            bundledRuleCount += blocks.count + exceptions.count
             if blocks.isEmpty {
                 if !exceptions.isEmpty {
                     bundledChunks.append(exceptions)
@@ -356,7 +380,11 @@ public enum AdBlockEngine {
                 index += chunkSize
             }
         }
-        for (domain, selectors) in bundledDomainCosmetic {
+        // Sorted by domain: dictionary iteration order varies between
+        // builds, and the tail rules' order feeds the chunk JSON whose
+        // content hash keys the compiled-list cache — the build must be
+        // byte-for-byte deterministic for cache lookups to hit.
+        for (domain, selectors) in bundledDomainCosmetic.sorted(by: { $0.key < $1.key }) {
             let unique = deduplicatePreservingOrder(selectors)
             let native = unique.filter(isWebKitContentBlockerCSSCompatible)
             let jsOnly = unique.filter { !isWebKitContentBlockerCSSCompatible($0) }
@@ -379,10 +407,11 @@ public enum AdBlockEngine {
             cosmeticSelectors = uniqueSelectors
         }
 
-        rules.append(contentsOf: tailRules)
-
         func serialize(_ ruleSet: [[String: Any]]) -> String {
-            let data = (try? JSONSerialization.data(withJSONObject: ruleSet, options: [])) ?? Data("[]".utf8)
+            // `.sortedKeys` canonicalizes dictionary key order so the
+            // chunk JSON (and therefore its content hash) is identical
+            // across launches, not just within one process.
+            let data = (try? JSONSerialization.data(withJSONObject: ruleSet, options: [.sortedKeys])) ?? Data("[]".utf8)
             return String(data: data, encoding: .utf8) ?? "[]"
         }
 
@@ -394,11 +423,10 @@ public enum AdBlockEngine {
         }
 
         return CompiledAdBlockRules(
-            contentRuleListJSON: serialize(rules),
             contentRuleListJSONChunks: chunkRuleSets.map(serialize),
             cosmeticSelectors: cosmeticSelectors,
             domainCosmeticSelectors: domainCosmeticSelectors,
-            ruleCount: rules.count
+            ruleCount: bundledRuleCount + tailRules.count
         )
     }
 
@@ -551,11 +579,22 @@ public enum AdBlockEngine {
         """
     }
 
-    @MainActor
+    /// Builds the rules and compiles them into WebKit content rule
+    /// lists. The rule build (~150k bundled rules) runs in a detached
+    /// task so it never blocks the caller's thread — on the launch path
+    /// this runs on the main actor's behalf, where the synchronous build
+    /// used to stall the first window for seconds. Compilation itself is
+    /// asynchronous, and each chunk is first looked up in the store
+    /// under a content-derived identifier, so an unchanged chunk reuses
+    /// the previously compiled list instead of recompiling on every
+    /// launch; a changed chunk hashes to a new identifier and compiles
+    /// fresh.
     public static func compileContentRuleLists(from settings: AdBlockSettings) async -> ([WKContentRuleList], CompiledAdBlockRules) {
-        let compiled = buildRules(from: settings)
+        let compiled = await Task.detached(priority: .userInitiated) {
+            buildRules(from: settings)
+        }.value
         guard settings.isEnabled, compiled.ruleCount > 0,
-              let store = WKContentRuleListStore.default() else {
+              let store = await MainActor.run(body: { WKContentRuleListStore.default() }) else {
             return ([], compiled)
         }
 
@@ -564,23 +603,43 @@ public enum AdBlockEngine {
             let chunkLists = await compileChunk(
                 store: store,
                 json: chunkJSON,
-                identifier: "\(ruleListIdentifier).\(index)"
+                identifier: "\(ruleListIdentifier).\(index).\(contentHash(of: chunkJSON))"
             )
             lists.append(contentsOf: chunkLists)
         }
         return (lists, compiled)
     }
 
-    /// Compiles one chunk. If WebKit rejects the chunk as a whole, the
-    /// rule set is bisected and each half retried, so one oversized or
-    /// offending region cannot take down the entire list; a single rule
-    /// that still fails on its own is dropped.
+    /// Stable short hash of a chunk's JSON, used to key the compiled
+    /// list in the store: identical content reuses the cached list,
+    /// different content can never collide with a stale entry.
+    private static func contentHash(of json: String) -> String {
+        let digest = SHA256.hash(data: Data(json.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined().prefix(16).description
+    }
+
+    /// Resolves one chunk to a compiled list, preferring the store's
+    /// cached list for the chunk's identifier. If WebKit rejects the
+    /// chunk as a whole, the rule set is bisected and each half retried,
+    /// so one oversized or offending region cannot take down the entire
+    /// list; a single rule that still fails on its own is dropped. The
+    /// store's API is main-actor isolated in the SDK; the calls here
+    /// only hand JSON to WebKit and await its completion, so this never
+    /// holds the main thread for the duration of a compile.
     @MainActor
     private static func compileChunk(
         store: WKContentRuleListStore,
         json: String,
         identifier: String
     ) async -> [WKContentRuleList] {
+        let cached: WKContentRuleList? = await withCheckedContinuation { continuation in
+            store.lookUpContentRuleList(forIdentifier: identifier) { list, _ in
+                continuation.resume(returning: list)
+            }
+        }
+        if let cached {
+            return [cached]
+        }
         let list: WKContentRuleList? = await withCheckedContinuation { continuation in
             store.compileContentRuleList(
                 forIdentifier: identifier,

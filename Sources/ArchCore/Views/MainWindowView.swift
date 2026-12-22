@@ -135,8 +135,20 @@ private struct WebCanvasSectionView: View {
                     WebViewContainer(managedTab: managed, cornerRadius: hasDRMBanner ? 0 : 8)
                         .equatable()
                 } else if store.activeTab != nil {
+                    // The active tab's first frame has not painted yet:
+                    // wait on the space theme rather than a blank
+                    // window-colored rectangle (or the unpainted WebView).
                     RoundedRectangle(cornerRadius: hasDRMBanner ? 0 : 8, style: .continuous)
-                        .fill(Color(nsColor: .windowBackgroundColor))
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    store.activeSpace.primaryColor.color,
+                                    store.activeSpace.secondaryColor.color
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
                 } else {
                     EmptyCanvasView(store: store)
                 }

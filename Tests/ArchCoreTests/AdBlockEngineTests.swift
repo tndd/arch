@@ -113,6 +113,49 @@ struct AdBlockEngineTests {
             && adSettings.isActive(forHost: "sub.example.com") == false)
     }
 
+    @Test("Combined rule JSON is derived from the chunks on demand")
+    func combinedJSONDerivedFromChunks() {
+        // The combined document is no longer serialized during the rule
+        // build (that serialization cost seconds on the launch path);
+        // it is merged from the chunks when read, so it must contain
+        // exactly the chunks' rules, nothing more and nothing less.
+        let compiled = AdBlockEngine.buildRules(from: makeSettings())
+        let chunkRuleCount = compiled.contentRuleListJSONChunks.reduce(0) { sum, chunk in
+            let data = Data(chunk.utf8)
+            let rules = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+            return sum + rules.count
+        }
+        #expect(chunkRuleCount > 0)
+        #expect(parsedRules(compiled).count == chunkRuleCount)
+    }
+
+    @Test("Rule builds are byte-for-byte deterministic")
+    func buildsAreDeterministic() {
+        // Compiled lists are cached in the store under a hash of the
+        // chunk JSON, so two builds from the same settings must produce
+        // identical chunks — any nondeterminism (e.g. dictionary
+        // iteration order leaking into rule order) silently defeats
+        // the cache and recompiles everything on every launch.
+        let first = AdBlockEngine.buildRules(from: makeSettings())
+        let second = AdBlockEngine.buildRules(from: makeSettings())
+        #expect(first.contentRuleListJSONChunks == second.contentRuleListJSONChunks)
+        #expect(first.ruleCount == second.ruleCount)
+    }
+
+    @MainActor
+    @Test("Second compile of unchanged rules resolves the same store lists")
+    func compileReusesStoreCacheForUnchangedRules() async {
+        // Each chunk is keyed in the store by a hash of its content, so
+        // compiling the same settings twice must resolve the same list
+        // identifiers (the second pass is served by lookUp instead of a
+        // full recompile).
+        let settings = makeSettings()
+        let (firstLists, _) = await AdBlockEngine.compileContentRuleLists(from: settings)
+        let (secondLists, _) = await AdBlockEngine.compileContentRuleLists(from: settings)
+        #expect(!firstLists.isEmpty)
+        #expect(firstLists.map(\.identifier) == secondLists.map(\.identifier))
+    }
+
     @Test("WebKit WKContentRuleListStore compiles rules without error")
     func contentRuleListCompiles() async {
         // The bundled set is far beyond what WebKit accepts as a single
