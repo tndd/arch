@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ObjectiveC.runtime
 import QuartzCore
 @preconcurrency import WebKit
 
@@ -151,6 +152,40 @@ public final class ArchWebView: WKWebView {
 
     deinit {
         trackingTimer?.invalidate()
+    }
+
+    @objc public func paste(_ sender: Any?) {
+        let restoreToken = ClipboardImagePasteStager.stageImageFileIfNeeded()
+        defer {
+            if let restoreToken {
+                schedulePasteboardRestore(restoreToken)
+            }
+        }
+        let sel = #selector(NSText.paste(_:))
+        if let method = class_getInstanceMethod(WKWebView.self, sel) {
+            typealias PasteIMP = @convention(c) (AnyObject, Selector, Any?) -> Void
+            let imp = unsafeBitCast(method_getImplementation(method), to: PasteIMP.self)
+            WebKitSPI.performSafely("ArchWebView.paste") {
+                imp(self, sel, sender)
+            }
+        }
+    }
+
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "v",
+           let restoreToken = ClipboardImagePasteStager.stageImageFileIfNeeded() {
+            defer { schedulePasteboardRestore(restoreToken) }
+            return super.performKeyEquivalent(with: event)
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private func schedulePasteboardRestore(_ token: ClipboardImagePasteStager.StagedPasteRestore) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            ClipboardImagePasteStager.restoreIfUnchanged(token)
+        }
     }
 
     public override func scrollWheel(with event: NSEvent) {
