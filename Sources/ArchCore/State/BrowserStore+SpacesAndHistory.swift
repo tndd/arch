@@ -110,6 +110,7 @@ extension BrowserStore {
             } else if let previousActiveTabID, previousActiveTabID != newActiveTabID {
                 suspendBackgroundedTab(previousActiveTabID, at: now)
             }
+            scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(450))
         }
         scheduleSave()
     }

@@ -108,8 +108,10 @@ extension BrowserStore {
 
         activeSpaceID = targetID
         spaces[sIdx].activeTabID = tabID
+        var selectedTab: BrowserTab?
         if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
             spaces[sIdx].tabs[tIdx].lastAccessedAt = now
+            selectedTab = spaces[sIdx].tabs[tIdx]
         }
         if previousActiveTabID != tabID {
             if let previousActiveTabID {
@@ -118,6 +120,19 @@ extension BrowserStore {
             let tab = tabForLog(tabID)
             logBehavior("tabShown", tabID: tabID, spaceID: targetID, url: tab?.urlString, title: tab?.title)
         }
+
+        // Start loading immediately on tab selection instead of waiting for the next SwiftUI
+        // `.onChange` layout pass, and hand off any in-flight favorite prewarm seamlessly.
+        prewarmingFavoriteTabIDs.remove(tabID)
+        if let selectedTab, managedTabs[tabID] == nil {
+            _ = ensureManagedTab(for: selectedTab, in: spaces[sIdx])
+        }
+        if contentReadyTabIDs.contains(tabID) {
+            heldDisplayTabID = tabID
+        } else {
+            scheduleDisplayHoldFallbackIfNeeded(for: tabID)
+        }
+
         // Order matters: initiate page resume first so deferred media un-suspension flushes cleanly on resume
         silentBackgroundedTabIDs.remove(tabID)
         managedTabs[tabID]?.setBackgroundPowerState(false, settings: experimentalSettings)
