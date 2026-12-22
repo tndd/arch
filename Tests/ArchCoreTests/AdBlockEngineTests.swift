@@ -174,6 +174,20 @@ struct AdBlockEngineTests {
         #expect(ytScript.contains("adPlacements") && ytScript.contains("ytp-skip-ad-button"))
     }
 
+    @Test("General cosmetic script avoids continuous body subtree MutationObserver sweeps on SPAs")
+    func generalCosmeticAvoidsContinuousSubtreeSweeps() {
+        let adSettings = makeSettings()
+        let compiled = AdBlockEngine.buildRules(from: adSettings)
+        let clientScript = AdBlockEngine.generalCosmeticClientScriptSource(
+            settings: adSettings,
+            compiled: compiled,
+            eventChannel: "__test_ch"
+        )
+        #expect(!clientScript.contains("subtree: true"))
+        #expect(clientScript.contains("CSS.supports"))
+        #expect(clientScript.contains("subtree: false"))
+    }
+
     @Test("YouTube AdBlocker avoids idle 120ms polling and uses MutationObserver")
     func avoidsIdlePolling() {
         let adSettings = makeSettings()

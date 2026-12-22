@@ -507,10 +507,13 @@ public enum AdBlockEngine {
             }
             if (candidateSelectors.length === 0) return;
 
-            // Validate selectors with trailing `, _` so CSS EOF auto-closing cannot mask unclosed `[` or `(`
+            // Validate selectors via CSS.supports (O(1), zero DOM traversal) with fallback for older engines
             function isValidCSSSelector(sel) {
                 if (!sel || sel.includes('{') || sel.includes('}')) return false;
                 try {
+                    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
+                        return CSS.supports('selector(' + sel + ')');
+                    }
                     document.querySelector(sel + ', _');
                     return true;
                 } catch (_) {
@@ -537,8 +540,9 @@ public enum AdBlockEngine {
             }
 
             const countedElements = new WeakSet();
-            function sweep() {
+            function countHiddenOnce() {
                 ensureCosmeticStyle();
+                if (document.hidden) return;
                 let newlyHidden = 0;
                 try {
                     const nodes = document.querySelectorAll(combinedSelector);
@@ -556,25 +560,28 @@ public enum AdBlockEngine {
 
             ensureCosmeticStyle();
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', sweep, { once: true });
+                document.addEventListener('DOMContentLoaded', () => {
+                    ensureCosmeticStyle();
+                    setTimeout(countHiddenOnce, 400);
+                }, { once: true });
             } else {
-                sweep();
+                setTimeout(countHiddenOnce, 400);
             }
+            window.addEventListener('load', () => {
+                setTimeout(countHiddenOnce, 1200);
+            }, { once: true });
 
-            let timer = null;
-            const observer = new MutationObserver(() => {
-                if (document.hidden || timer) return;
-                timer = setTimeout(() => {
-                    timer = null;
-                    sweep();
-                }, 250);
-            });
-            if (document.documentElement) {
-                observer.observe(document.documentElement, { childList: true, subtree: true });
+            // Only re-mount <style> if a framework replaces <head> children — NEVER observe
+            // document.body subtree mutations or run periodic querySelectorAll sweeps on SPAs.
+            const headTarget = document.head || document.documentElement;
+            if (headTarget) {
+                const headObserver = new MutationObserver(() => {
+                    if (!styleNode || !styleNode.isConnected) {
+                        ensureCosmeticStyle();
+                    }
+                });
+                headObserver.observe(headTarget, { childList: true, subtree: false });
             }
-            document.addEventListener('visibilitychange', () => {
-                if (!document.hidden) sweep();
-            }, { passive: true });
         })();
         """
     }
