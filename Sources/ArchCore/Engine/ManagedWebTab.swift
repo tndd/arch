@@ -70,6 +70,7 @@ public final class ManagedWebTab: NSObject {
     public var onCredentialsSubmitted: ((String, String, String, String, String) -> Void)?
 
     private var observations: [NSKeyValueObservation] = []
+    private var powerStateObserver: NSObjectProtocol?
     /// Per-tab random token for `.page` <-> `.defaultClient` CustomEvent channels
     /// so zero `window.webkit.messageHandlers` or `window.__arch*` globals are ever exposed to websites.
     private let bridgeChannelToken: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")
@@ -148,6 +149,16 @@ public final class ManagedWebTab: NSObject {
         )
 
         setupObservations()
+        powerStateObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            let enabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+            MainActor.assumeIsolated {
+                self?.applyLowPowerVideoMode(enabled)
+            }
+        }
 
         if let initialURL = tab.url {
             self.webView.load(URLRequest(url: initialURL))
@@ -161,6 +172,10 @@ public final class ManagedWebTab: NSObject {
     public func teardown() {
         observations.forEach { $0.invalidate() }
         observations.removeAll()
+        if let powerStateObserver {
+            NotificationCenter.default.removeObserver(powerStateObserver)
+            self.powerStateObserver = nil
+        }
         WebKitSPI.unregister(webView)
         WebKitSPI.performSafely("teardown.stopLoading") {
             webView.stopLoading()
@@ -285,10 +300,117 @@ public final class ManagedWebTab: NSObject {
     }
     """
 
-    internal static let nonControlledVideoOverlayFixJS: String = """
+    internal static var nonControlledVideoOverlayFixJS: String {
+        nonControlledVideoOverlayFixJS(lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
+
+    /// macOS の低電力モード（または強い熱制御）中、WebKit は `autoplay` 属性付き動画の再生を
+    /// ユーザー操作まで拒否し、`HTMLMediaElement::shouldForceControlsDisplay()` によって
+    /// `controls` 属性が無くてもモダンメディアコントロール（中央の再生ボタン）を強制表示する。
+    /// Chromium（Arc）はこの制限を持たないため Arc では出ない。低電力モードの切替で出たり
+    /// 出なかったりするのはこのため（#35）。
+    ///
+    /// 対策: `controls` 無しの `autoplay` 動画の再生が `NotAllowedError` で拒否されたら、
+    /// `autoplay` 属性を外して強制表示条件を偽にし、`controls` 属性を一度付け外しして
+    /// コントロール側 MutationObserver に可視性を再評価させてボタンを消す。元の自動再生意図は
+    /// 保持し、最初の信頼済みユーザー操作（クリック・キー入力）で `play()` し直す。
+    /// 低電力モード中だけ挿入時点で検知する MutationObserver を動かし、表示前に消す。
+    internal static func nonControlledVideoOverlayFixJS(lowPowerMode: Bool) -> String {
+        """
     (() => {
+        if (window.__archVideoPolicy) return;
         const STYLE_ID = 'arch-non-controlled-video-overlay-fix';
         const CSS_TEXT = \(String(reflecting: ManagedWebTab.nonControlledVideoOverlayFixCSS));
+        let lowPower = \(lowPowerMode ? "true" : "false");
+        const pending = new Set();
+        let gestureArmed = false;
+        let observer = null;
+        function isNonControlled(v) {
+            return Boolean(v) && v.tagName === 'VIDEO' && !v.controls && !v.hasAttribute('controls');
+        }
+        function playPending() {
+            for (const v of Array.from(pending)) {
+                if (!v.isConnected || !v.paused || v.ended) {
+                    pending.delete(v);
+                    continue;
+                }
+                try {
+                    const p = v.play();
+                    if (p && typeof p.then === 'function') {
+                        p.then(() => { pending.delete(v); if (!pending.size) disarmGesture(); }, () => {});
+                    }
+                } catch (_) {}
+            }
+            if (!pending.size) disarmGesture();
+        }
+        function onGesture(e) {
+            if (e && e.isTrusted === false) return;
+            playPending();
+        }
+        const GESTURES = ['pointerdown', 'mousedown', 'keydown', 'touchend'];
+        function armGesture() {
+            if (gestureArmed) return;
+            gestureArmed = true;
+            for (const t of GESTURES) window.addEventListener(t, onGesture, true);
+        }
+        function disarmGesture() {
+            if (!gestureArmed) return;
+            gestureArmed = false;
+            for (const t of GESTURES) window.removeEventListener(t, onGesture, true);
+        }
+        function suppressForcedStartButton(v) {
+            if (!isNonControlled(v)) return;
+            if (v.hasAttribute('autoplay')) v.removeAttribute('autoplay');
+            // Re-run modern media controls' availability check (it observes only `controls`).
+            v.setAttribute('controls', '');
+            v.removeAttribute('controls');
+            pending.add(v);
+            armGesture();
+        }
+        function probeAutoplay(v) {
+            if (!isNonControlled(v) || !v.hasAttribute('autoplay') || !v.paused || pending.has(v)) return;
+            let p;
+            try { p = v.play(); } catch (_) { return; }
+            if (p && typeof p.catch === 'function') {
+                p.catch((err) => {
+                    if (err && err.name === 'NotAllowedError') suppressForcedStartButton(v);
+                });
+            }
+        }
+        function scan(node) {
+            if (!node || node.nodeType !== 1) return;
+            if (node.tagName === 'VIDEO') { probeAutoplay(node); return; }
+            if (!node.firstElementChild) return;
+            const videos = node.getElementsByTagName('video');
+            for (let i = 0; i < videos.length; i++) probeAutoplay(videos[i]);
+        }
+        function startObserver() {
+            if (observer) return;
+            observer = new MutationObserver((records) => {
+                for (const r of records) {
+                    if (r.type === 'attributes') { probeAutoplay(r.target); continue; }
+                    for (const n of r.addedNodes) scan(n);
+                }
+            });
+            observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['autoplay'] });
+            scan(document.documentElement);
+        }
+        function stopObserver() {
+            if (!observer) return;
+            observer.disconnect();
+            observer = null;
+        }
+        Object.defineProperty(window, '__archVideoPolicy', {
+            value: Object.freeze({
+                setLowPower(enabled) {
+                    lowPower = Boolean(enabled);
+                    if (lowPower) { startObserver(); } else { stopObserver(); playPending(); }
+                },
+                pendingCount() { return pending.size; }
+            }),
+            configurable: false, enumerable: false, writable: false
+        });
+        if (lowPower) startObserver();
         function ensureStyle() {
             if (document.getElementById(STYLE_ID)) return;
             const mount = document.head || document.documentElement;
@@ -301,6 +423,8 @@ public final class ManagedWebTab: NSObject {
         function tryResumeVideo(v) {
             if (!v || v.tagName !== 'VIDEO') return;
             if (v.controls || v.hasAttribute('controls')) return;
+            if (pending.has(v)) return;
+            if (v.hasAttribute('autoplay') && v.paused && !v.ended) { probeAutoplay(v); return; }
             const isMuted = Boolean(v.muted || v.defaultMuted || v.hasAttribute('muted'));
             const isDecorativeAutoplay = Boolean(v.autoplay || v.loop || v.hasAttribute('autoplay') || v.hasAttribute('loop'));
             if (isMuted && isDecorativeAutoplay && v.paused && !v.ended) {
@@ -335,6 +459,17 @@ public final class ManagedWebTab: NSObject {
         });
     })();
     """
+    }
+
+    /// Pushes a macOS Low Power Mode change into the main frame's video policy so the
+    /// forced WebKit start-button suppression follows the live power state (#35).
+    public func applyLowPowerVideoMode(_ enabled: Bool) {
+        guard !WebKitSPI.isSuspendedOrSuspending(webView) else { return }
+        let js = "window.__archVideoPolicy && window.__archVideoPolicy.setLowPower(\(enabled ? "true" : "false"));"
+        WebKitSPI.performSafely("applyLowPowerVideoMode") {
+            webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+        }
+    }
 
     /// Resumes decorative muted autoplay/loop `<video>` elements (e.g. React avatar loops) that WebKit
     /// paused during off-window display hold or `setAllMediaPlaybackSuspended(true)`, and ensures the

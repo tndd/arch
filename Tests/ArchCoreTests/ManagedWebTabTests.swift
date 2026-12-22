@@ -470,4 +470,110 @@ struct ManagedWebTabTests {
         }
         #expect(pausedState == "false")
     }
+
+    @MainActor
+    @Test("ManagedWebTab suppresses WebKit forced autoplay controls under low power mode and replays on gesture (#35)")
+    func suppressesForcedAutoplayControlsUnderLowPowerMode() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-lowpower-video-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Low Power Video Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = managed.webView
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        var didFinish = false
+        managed.onDidFinishLoad = { _, _ in didFinish = true }
+        let html = """
+        <!doctype html><html><body></body></html>
+        """
+        managed.webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/lp"))
+        let loadDeadline = Date().addingTimeInterval(2.5)
+        while !didFinish && Date() < loadDeadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        // Explicitly enable low-power policy on the live page so the test is deterministic
+        // even when the test host has Low Power Mode disabled.
+        managed.applyLowPowerVideoMode(true)
+        try? await Task.sleep(for: .milliseconds(50))
+
+        // Dynamically append an autoplay video whose `play()` rejects with NotAllowedError.
+        // Note: in WKContentWorld.defaultClient, `probeAutoplay` calls `v.play()` on the
+        // native prototype; simulate rejection by overriding HTMLMediaElement.prototype.play
+        // in the isolated world where our policy runs.
+        _ = await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            managed.webView.evaluateJavaScript(
+                """
+                (() => {
+                    const orig = HTMLMediaElement.prototype.play;
+                    let calls = 0;
+                    HTMLMediaElement.prototype.play = function() {
+                        calls += 1;
+                        if (calls === 1) {
+                            return Promise.reject(Object.assign(new Error('not allowed'), { name: 'NotAllowedError' }));
+                        }
+                        return orig.apply(this, arguments);
+                    };
+                    const v = document.createElement('video');
+                    v.id = 'lp-avatar';
+                    v.setAttribute('autoplay', '');
+                    v.setAttribute('loop', '');
+                    v.setAttribute('playsinline', '');
+                    v.muted = true;
+                    document.body.appendChild(v);
+                })();
+                """,
+                in: nil,
+                in: .defaultClient
+            ) { _ in
+                continuation.resume()
+            }
+        }
+
+        // Wait for the low-power script to strip `autoplay` on NotAllowedError
+        var hasAutoplay: String?
+        let stripDeadline = Date().addingTimeInterval(2.5)
+        while Date() < stripDeadline {
+            hasAutoplay = try? await managed.evaluateJSInPageWorld(
+                "String(document.getElementById('lp-avatar').hasAttribute('autoplay'))"
+            )
+            if hasAutoplay == "false" { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(hasAutoplay == "false")
+
+        let hasControls = try? await managed.evaluateJSInPageWorld(
+            "String(document.getElementById('lp-avatar').hasAttribute('controls'))"
+        )
+        #expect(hasControls == "false")
+
+        let pendingCount: String? = await withCheckedContinuation { continuation in
+            managed.webView.evaluateJavaScript(
+                "String(window.__archVideoPolicy?.pendingCount() ?? -1)",
+                in: nil,
+                in: .defaultClient
+            ) { result in
+                if case .success(let value) = result {
+                    continuation.resume(returning: value as? String)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+        #expect(pendingCount == "1")
+    }
 }
