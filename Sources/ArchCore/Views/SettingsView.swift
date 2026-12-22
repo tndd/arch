@@ -112,7 +112,8 @@ public struct SettingsView: View {
 
             detailPane
         }
-        .frame(minWidth: 740, idealWidth: 780, minHeight: 560, idealHeight: 620)
+        .frame(minWidth: 680, idealWidth: 780, maxWidth: .infinity, minHeight: 480, idealHeight: 620, maxHeight: .infinity)
+        .background(SettingsWindowResizabilityConfigurator())
     }
 
     // MARK: - Left Vertical Category Sidebar
@@ -790,5 +791,30 @@ private struct ExperimentalSettingsTabView: View {
     private func refreshDiagnostics() {
         probeEntries = WebKitSPI.probeAllCapabilities()
         activeDiag = store.activeTabDiagnostics()
+    }
+}
+
+/// Ensures the macOS SwiftUI `Settings` scene window always allows resizing.
+private struct SettingsWindowResizabilityConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            Self.applyResizability(to: view.window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            Self.applyResizability(to: nsView.window)
+        }
+    }
+
+    private static func applyResizability(to window: NSWindow?) {
+        guard let window else { return }
+        if !window.styleMask.contains(.resizable) {
+            window.styleMask.insert(.resizable)
+        }
+        window.contentMinSize = NSSize(width: 680, height: 480)
     }
 }

@@ -276,5 +276,6 @@ struct ArchApp: App {
         Settings {
             SettingsView(store: store)
         }
+        .windowResizability(.contentMinSize)
     }
 }
