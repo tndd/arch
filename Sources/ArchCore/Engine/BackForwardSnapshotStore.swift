@@ -1,0 +1,213 @@
+import AppKit
+import Foundation
+import QuartzCore
+@preconcurrency import WebKit
+
+/// Bounded LRU snapshot cache for a single tab's back/forward history items (#16).
+/// Uses `WKWebView.takeSnapshot(with:)` (which reads directly from WebKit's composited page
+/// without requiring macOS Screen Recording TCC permission, unlike WebKit's internal
+/// `CGSHWCaptureWindowList` path that renders black in non-Apple-signed apps on macOS 15+).
+@MainActor
+public final class BackForwardSnapshotCache {
+    public struct Entry {
+        public let itemID: ObjectIdentifier?
+        public let urlString: String
+        public let image: CGImage
+        public let capturedAt: Date
+    }
+
+    public let maxEntries: Int
+    private var entries: [Entry] = []
+
+    public init(maxEntries: Int = 8) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    public var count: Int {
+        entries.count
+    }
+
+    public func store(image: CGImage, forItemID itemID: ObjectIdentifier?, urlString: String) {
+        guard !urlString.isEmpty || itemID != nil else { return }
+        entries.removeAll { existing in
+            if let itemID, let existingID = existing.itemID, existingID == itemID {
+                return true
+            }
+            return !urlString.isEmpty && existing.urlString == urlString
+        }
+        entries.append(Entry(itemID: itemID, urlString: urlString, image: image, capturedAt: Date()))
+        while entries.count > maxEntries {
+            entries.removeFirst()
+        }
+    }
+
+    public func image(forItemID itemID: ObjectIdentifier?, urlString: String) -> CGImage? {
+        if let itemID, let idx = entries.lastIndex(where: { $0.itemID == itemID }) {
+            let entry = entries.remove(at: idx)
+            entries.append(entry)
+            return entry.image
+        }
+        if !urlString.isEmpty, let idx = entries.lastIndex(where: { $0.urlString == urlString }) {
+            let entry = entries.remove(at: idx)
+            entries.append(entry)
+            return entry.image
+        }
+        return nil
+    }
+
+    public func clear() {
+        entries.removeAll()
+    }
+}
+
+/// Direction resolved from WebKit's swipe gesture layer ordering.
+public enum SwipeNavigationDirection: Equatable, Sendable {
+    case back
+    case forward
+}
+
+/// Inspects WebKit's native `ViewGestureControllerMac` swipe layer hierarchy and injects a
+/// cached `CGImage` into `Gesture Swipe Snapshot Layer` whenever WebKit left its `contents`
+/// empty (which otherwise displays solid black / `underPageBackgroundColor`).
+@MainActor
+public enum SwipeSnapshotLayerInjector {
+    public static let swipeRootLayerName = "Gesture Swipe Root Layer"
+    public static let swipeSnapshotLayerName = "Gesture Swipe Snapshot Layer"
+
+    /// Finds `(rootLayer, snapshotLayer)` created by `ViewGestureControllerMac` inside `root`.
+    public static func findSwipeLayers(in root: CALayer) -> (root: CALayer, snapshot: CALayer)? {
+        var queue: [CALayer] = [root]
+        var index = 0
+        while index < queue.count {
+            let current = queue[index]
+            index += 1
+            if current.name == swipeRootLayerName {
+                if let snap = current.sublayers?.first(where: { $0.name == swipeSnapshotLayerName }) {
+                    return (current, snap)
+                }
+            }
+            if let sublayers = current.sublayers {
+                queue.append(contentsOf: sublayers)
+            }
+        }
+        return nil
+    }
+
+    /// Infers back vs forward swipe direction from the z-order of `Gesture Swipe Root Layer`
+    /// relative to WebKit's live compositing layer (or falls back to `scrollingDeltaX`).
+    /// In `ViewGestureControllerMac.mm`:
+    /// - Back swipe (`swipingLeft == true`, finger left->right): inserts `m_swipeLayer` BELOW the live layer.
+    /// - Forward swipe (`swipingLeft == false`, finger right->left): inserts `m_swipeLayer` ABOVE the live layer.
+    public static func inferDirection(
+        swipeRootLayer: CALayer,
+        fallbackDeltaX: CGFloat = 0
+    ) -> SwipeNavigationDirection {
+        if let siblings = swipeRootLayer.superlayer?.sublayers,
+           siblings.count >= 2,
+           let idx = siblings.firstIndex(where: { $0 === swipeRootLayer }) {
+            return idx == 0 ? .back : .forward
+        }
+        return fallbackDeltaX >= 0 ? .back : .forward
+    }
+
+    /// Injects `image` into the swipe snapshot layer ONLY if WebKit has not already populated
+    /// `snapshotLayer.contents`. Returns `true` when an image was injected.
+    @discardableResult
+    public static func injectIfEmpty(
+        in rootLayer: CALayer,
+        fallbackDeltaX: CGFloat = 0,
+        imageProvider: (SwipeNavigationDirection) -> CGImage?
+    ) -> Bool {
+        guard let (_, snapshotLayer) = findSwipeLayers(in: rootLayer),
+              let swipeRoot = snapshotLayer.superlayer else {
+            return false
+        }
+        if snapshotLayer.contents != nil {
+            return false
+        }
+        let direction = inferDirection(swipeRootLayer: swipeRoot, fallbackDeltaX: fallbackDeltaX)
+        guard let image = imageProvider(direction) else {
+            return false
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        snapshotLayer.contents = image
+        snapshotLayer.contentsGravity = .resizeAspectFill
+        snapshotLayer.masksToBounds = true
+        CATransaction.commit()
+        return true
+    }
+}
+
+/// `WKWebView` subclass that preserves 100% native WebKit back/forward swipe physics and
+/// horizontal-scroll arbitration, while automatically filling in empty swipe snapshot layers
+/// from `BackForwardSnapshotCache` during `.eventTracking` RunLoop frames (#16).
+@MainActor
+public final class ArchWebView: WKWebView {
+    public var swipeSnapshotProvider: ((SwipeNavigationDirection) -> CGImage?)?
+    nonisolated(unsafe) private var trackingTimer: Timer?
+    private var trackingTicksRemaining: Int = 0
+    private var lastHorizontalDeltaX: CGFloat = 0
+
+    deinit {
+        trackingTimer?.invalidate()
+    }
+
+    public override func scrollWheel(with event: NSEvent) {
+        let isHorizontalGesture = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+            && (event.phase == .began || event.phase == .changed)
+            && allowsBackForwardNavigationGestures
+
+        if isHorizontalGesture {
+            lastHorizontalDeltaX = event.scrollingDeltaX
+            beginSwipeSnapshotInjectionWatch()
+        }
+
+        super.scrollWheel(with: event)
+
+        if isHorizontalGesture {
+            attemptSwipeSnapshotInjection()
+        } else if event.phase == .ended || event.phase == .cancelled {
+            stopSwipeSnapshotInjectionWatch()
+        }
+    }
+
+    private func beginSwipeSnapshotInjectionWatch() {
+        trackingTicksRemaining = 30
+        guard trackingTimer == nil else { return }
+        let timer = Timer(
+            timeInterval: 1.0 / 60.0,
+            target: self,
+            selector: #selector(handleSwipeInjectionTick(_:)),
+            userInfo: nil,
+            repeats: true
+        )
+        RunLoop.main.add(timer, forMode: .common)
+        trackingTimer = timer
+    }
+
+    @objc private func handleSwipeInjectionTick(_ timer: Timer) {
+        if attemptSwipeSnapshotInjection() || trackingTicksRemaining <= 0 {
+            stopSwipeSnapshotInjectionWatch()
+            return
+        }
+        trackingTicksRemaining -= 1
+    }
+
+    private func stopSwipeSnapshotInjectionWatch() {
+        trackingTimer?.invalidate()
+        trackingTimer = nil
+    }
+
+    @discardableResult
+    private func attemptSwipeSnapshotInjection() -> Bool {
+        guard let rootLayer = self.layer, let provider = swipeSnapshotProvider else {
+            return false
+        }
+        return SwipeSnapshotLayerInjector.injectIfEmpty(
+            in: rootLayer,
+            fallbackDeltaX: lastHorizontalDeltaX,
+            imageProvider: provider
+        )
+    }
+}
