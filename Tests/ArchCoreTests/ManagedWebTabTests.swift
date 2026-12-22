@@ -295,4 +295,50 @@ struct ManagedWebTabTests {
         }
         #expect(filesInPage == "1:picked.txt")
     }
+
+    @MainActor
+    @Test("ManagedWebTab findInPage finds case-insensitive matches, steps forward/backward, and clears")
+    func findInPageMatchesAndClears() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-find-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Find Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        store.spaces[store.activeSpaceIndex].activeTabID = tab.id
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+
+        var didFinish = false
+        managed.onDidFinishLoad = { _, _ in didFinish = true }
+        managed.webView.loadHTMLString(
+            "<html><body><p>Alpha beta ALPHA gamma alpha</p><script>const alpha = 'ignored';</script></body></html>",
+            baseURL: URL(string: "https://example.com/find")
+        )
+        let deadline = Date().addingTimeInterval(2.5)
+        while !didFinish && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        let first = await managed.findInPage(query: "alpha", backwards: false)
+        #expect(first.matchFound == true && first.totalMatches == 3 && first.currentIndex >= 1)
+
+        let next = await managed.findInPage(query: "alpha", backwards: false)
+        #expect(next.matchFound == true && next.totalMatches == 3)
+
+        let prev = await managed.findInPage(query: "alpha", backwards: true)
+        #expect(prev.matchFound == true && prev.totalMatches == 3)
+
+        let missing = await managed.findInPage(query: "zzzz_not_present", backwards: false)
+        #expect(missing.matchFound == false && missing.totalMatches == 0 && missing.currentIndex == 0)
+
+        managed.clearFindInPage()
+
+        store.presentFindBar()
+        #expect(store.isFindBarPresented == true)
+        store.dismissFindBar()
+        #expect(store.isFindBarPresented == false && store.findTotalMatches == 0)
+    }
 }
