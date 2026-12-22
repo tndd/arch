@@ -162,4 +162,67 @@ struct PowerAndBehaviorLogTests {
             && events[1].kind == "tabOpened"
             && missingDay.isEmpty)
     }
+
+    @MainActor
+    @Test("Favorite tabs start loading immediately on selectTab, prewarm on request, and respect idle-sleep exemption")
+    func favoriteFastLoadPrewarmAndIdleSleepExemption() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-fav-prewarm-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        // Defaults should have both favorite speedups enabled
+        #expect(store.powerSettings.prewarmFavoriteTabs == true)
+        #expect(store.powerSettings.excludeFavoritesFromIdleSleep == true)
+
+        let fav1 = store.openTab(url: URL(string: "https://fav1.example")!, activate: false, isFavorite: true)
+        let fav2 = store.openTab(url: URL(string: "https://fav2.example")!, activate: false, isFavorite: true)
+        let today = store.openTab(url: URL(string: "https://today.example")!, activate: false)
+
+        // 1. selectTab starts WebView loading synchronously without waiting for SwiftUI `.onChange`
+        store.selectTab(fav1.id)
+        #expect(store.isTabLoaded(fav1.id))
+
+        // 2. prewarmFavoriteTabs loads remaining unloaded favorites sequentially
+        let prewarmed = await store.prewarmFavoriteTabs(
+            perTabTimeout: .milliseconds(120),
+            interTabCooldown: .zero,
+            requireOpenWindow: false
+        )
+        #expect(prewarmed >= 1)
+        #expect(store.isTabLoaded(fav2.id))
+        #expect(!store.isTabLoaded(today.id))
+
+        // 3. Idle sleep skips favorites when `excludeFavoritesFromIdleSleep` is true, but sleeps Today tabs
+        _ = store.ensureManagedTab(for: today, in: store.activeSpace)
+        let activeTab = store.openTab(url: URL(string: "https://active.example")!, activate: true)
+        _ = store.ensureManagedTab(for: activeTab, in: store.activeSpace)
+
+        let sIdx = store.activeSpaceIndex
+        let stale = Date().addingTimeInterval(-30 * 60)
+        for i in store.spaces[sIdx].tabs.indices where store.spaces[sIdx].tabs[i].id != activeTab.id {
+            store.spaces[sIdx].tabs[i].lastAccessedAt = stale
+        }
+
+        let sleptWhenExempt = await store.sleepIdleBackgroundTabs(now: Date(), respectPlayingMedia: false)
+        #expect(sleptWhenExempt >= 1)
+        #expect(!store.isTabLoaded(today.id))
+        #expect(store.isTabLoaded(fav1.id))
+        #expect(store.isTabLoaded(fav2.id))
+
+        // When exemption is disabled, idle favorites are put to sleep normally
+        store.updatePowerSettings { $0.excludeFavoritesFromIdleSleep = false }
+        let sleptWhenIncluded = await store.sleepIdleBackgroundTabs(now: Date(), respectPlayingMedia: false)
+        #expect(sleptWhenIncluded >= 2)
+        #expect(!store.isTabLoaded(fav1.id))
+        #expect(!store.isTabLoaded(fav2.id))
+
+        // Persistence round-trip
+        store.updatePowerSettings { $0.prewarmFavoriteTabs = false }
+        store.saveImmediately()
+        let reloaded = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        #expect(reloaded.powerSettings.prewarmFavoriteTabs == false)
+        #expect(reloaded.powerSettings.excludeFavoritesFromIdleSleep == false)
+    }
 }

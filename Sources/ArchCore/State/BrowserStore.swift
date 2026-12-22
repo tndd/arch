@@ -141,6 +141,9 @@ public final class BrowserStore {
     /// Tabs whose WebView has settled content to show (its first load finished or failed,
     /// so the unpainted pre-load background is gone). Runtime only, never persisted.
     public var contentReadyTabIDs: Set<UUID> = []
+    /// Favorite tabs currently being prewarmed in-window behind the visible canvas.
+    /// Runtime only, never persisted.
+    public var prewarmingFavoriteTabIDs: Set<UUID> = []
     /// The most recent active tab known to have content to show. `displayedManagedTab`
     /// keeps it on screen while a newly selected tab's WebView is still loading its first
     /// page. Runtime only, never persisted.
@@ -150,6 +153,10 @@ public final class BrowserStore {
     /// bounded fallback timeout so a slow SPA or cancelled navigation can never hold forever).
     @ObservationIgnored
     internal var displayHoldReleaseTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored
+    internal var favoritePrewarmTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal let allowsAutomaticFavoritePrewarm: Bool
     /// Brief paint grace after `didCommit` before revealing a newly loaded tab.
     internal var displayHoldCommitGrace: Duration = .milliseconds(120)
     /// Upper bound for Display Hold on a cold tab before revealing the live WebView anyway.
@@ -291,6 +298,7 @@ public final class BrowserStore {
             directory: resolvedURL.deletingLastPathComponent()
                 .appendingPathComponent("BehaviorLog", isDirectory: true)
         )
+        self.allowsAutomaticFavoritePrewarm = enableWebKitCompilation
 
         // The bundled rule build (~150k rules) takes seconds, so it must
         // not run synchronously here: the launch task below builds and
@@ -323,6 +331,7 @@ public final class BrowserStore {
         if enableWebKitCompilation {
             Task { @MainActor [weak self] in
                 await self?.recompileAdBlocker(reloadActive: false)
+                self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
                 await self?.refreshBitwardenStatus()
             }
             startIdleSleepMonitor()
@@ -437,6 +446,9 @@ public final class BrowserStore {
             stoppedTabsForWindowClose = false
             resumeActiveTabIfNeeded()
         }
+        if openMainWindowCount == 1 {
+            scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(500))
+        }
     }
 
     /// A main window disappeared. Only the last one matters: the app itself stays
@@ -456,6 +468,7 @@ public final class BrowserStore {
     /// not reset, so a reopened window returns through `resumeActiveTabIfNeeded`
     /// without a reload.
     internal func stopAllTabsForWindowClose() {
+        cancelFavoritePrewarm()
         stoppedTabsForWindowClose = true
         for (tabID, managed) in managedTabs {
             managed.setMediaPlaybackSuspended(true)
@@ -529,16 +542,35 @@ public final class BrowserStore {
     }
 
     /// Loaded tabs that are currently warming in-window behind the visible canvas (e.g. the
-    /// active tab while Display Hold keeps the previous tab or space backdrop on top). Keeping
-    /// them attached to `OpaqueWebHostNSView` at full viewport size ensures WebKit runs their
-    /// initial load at foreground priority with real viewport dimensions instead of stalling
-    /// under `window == nil` / `frame == .zero` / `inactiveSchedulingPolicy == .suspend`.
+    /// active tab while Display Hold keeps the previous tab or space backdrop on top, plus any
+    /// Favorite grid tabs currently prewarming). Keeping them attached to `OpaqueWebHostNSView`
+    /// at full viewport size ensures WebKit runs their initial load at foreground priority with
+    /// real viewport dimensions instead of stalling under `window == nil` / `frame == .zero` /
+    /// `inactiveSchedulingPolicy == .suspend`.
     public var warmingManagedTabs: [ManagedWebTab] {
-        guard let active = loadedActiveManagedTab else { return [] }
-        if displayedManagedTab?.tabID == active.tabID {
-            return []
+        let displayedID = displayedManagedTab?.tabID
+        var result: [ManagedWebTab] = []
+        var seen: Set<UUID> = []
+
+        if let active = loadedActiveManagedTab, active.tabID != displayedID {
+            result.append(active)
+            seen.insert(active.tabID)
         }
-        return [active]
+
+        if !prewarmingFavoriteTabIDs.isEmpty {
+            for tab in activeSpace.favoriteTabs {
+                guard prewarmingFavoriteTabIDs.contains(tab.id),
+                      tab.id != displayedID,
+                      !seen.contains(tab.id),
+                      loadedTabIDs.contains(tab.id),
+                      let managed = managedTabs[tab.id] else {
+                    continue
+                }
+                result.append(managed)
+                seen.insert(tab.id)
+            }
+        }
+        return result
     }
 
     /// Imperative accessor that ensures the active tab's `ManagedWebTab` is instantiated.
@@ -710,6 +742,7 @@ public final class BrowserStore {
             managed.teardown()
         }
         displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()
+        prewarmingFavoriteTabIDs.remove(tabID)
         loadedTabIDs.remove(tabID)
         contentReadyTabIDs.remove(tabID)
         lastAudibleAtByTabID.removeValue(forKey: tabID)

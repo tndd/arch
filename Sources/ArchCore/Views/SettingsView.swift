@@ -539,6 +539,16 @@ public struct SettingsView: View {
                     }
                 }
 
+                Toggle("お気に入りグリッドをバックグラウンドで事前読み込み", isOn: Binding(
+                    get: { store.powerSettings.prewarmFavoriteTabs },
+                    set: { enabled in store.updatePowerSettings { $0.prewarmFavoriteTabs = enabled } }
+                ))
+
+                Toggle("お気に入りグリッドのタブを自動休止の対象外にする", isOn: Binding(
+                    get: { store.powerSettings.excludeFavoritesFromIdleSleep },
+                    set: { enabled in store.updatePowerSettings { $0.excludeFavoritesFromIdleSleep = enabled } }
+                ))
+
                 Toggle("バックグラウンドタブのメディア再生を一時停止", isOn: Binding(
                     get: { store.powerSettings.pauseMediaInBackgroundTabs },
                     set: { enabled in store.updatePowerSettings { $0.pauseMediaInBackgroundTabs = enabled } }

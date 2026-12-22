@@ -151,11 +151,10 @@ private struct WebCanvasSectionView: View {
                         .equatable()
 
                         if displayed == nil {
-                            if store.activeTab != nil {
-                                // The active tab's first frame has not painted yet: cover the
-                                // warming WebView with the space theme instead of showing an
-                                // unpainted window-colored rectangle.
-                                let isSystemDark = store.isSystemDarkMode
+                            // Opaque space-theme layer guarantees prewarming/loading WebViews behind
+                            // the canvas never bleed through, even on the translucent empty canvas.
+                            let isSystemDark = store.isSystemDarkMode
+                            ZStack {
                                 RoundedRectangle(cornerRadius: hasDRMBanner ? 0 : 8, style: .continuous)
                                     .fill(
                                         LinearGradient(
@@ -167,8 +166,9 @@ private struct WebCanvasSectionView: View {
                                             endPoint: .bottomTrailing
                                         )
                                     )
-                            } else {
-                                EmptyCanvasView(store: store)
+                                if store.activeTab == nil {
+                                    EmptyCanvasView(store: store)
+                                }
                             }
                         }
                     }

@@ -116,8 +116,17 @@ extension BrowserStore {
 
     public func updatePowerSettings(_ mutate: (inout PowerSettings) -> Void) {
         let previousPauseMedia = powerSettings.pauseMediaInBackgroundTabs
+        let previousPrewarmFavorites = powerSettings.prewarmFavoriteTabs
         mutate(&powerSettings)
         scheduleSave()
+
+        if previousPrewarmFavorites != powerSettings.prewarmFavoriteTabs {
+            if powerSettings.prewarmFavoriteTabs {
+                scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(250))
+            } else {
+                cancelFavoritePrewarm()
+            }
+        }
 
         if previousPauseMedia != powerSettings.pauseMediaInBackgroundTabs {
             logBehavior("powerDecision", detail: powerSettings.pauseMediaInBackgroundTabs ? "pauseMediaEnabled" : "pauseMediaDisabled")
@@ -169,6 +178,9 @@ extension BrowserStore {
         for space in spaces {
             for tab in space.tabs {
                 guard tab.id != currentID, loadedTabIDs.contains(tab.id) else { continue }
+                if powerSettings.excludeFavoritesFromIdleSleep && tab.isFavorite {
+                    continue
+                }
                 if now.timeIntervalSince(tab.lastAccessedAt) >= threshold {
                     candidates.append(tab.id)
                 }
@@ -204,6 +216,106 @@ extension BrowserStore {
             sleptCount += 1
         }
         return sleptCount
+    }
+
+    // MARK: - Favorite Grid Prewarm (Arc-style Instant Switch)
+
+    public static let maxAutoPrewarmFavoriteCount = 6
+
+    internal func cancelFavoritePrewarm() {
+        favoritePrewarmTask?.cancel()
+        favoritePrewarmTask = nil
+        prewarmingFavoriteTabIDs.removeAll()
+    }
+
+    internal func scheduleFavoritePrewarmIfNeeded(initialDelay: Duration = .milliseconds(350)) {
+        guard allowsAutomaticFavoritePrewarm,
+              powerSettings.prewarmFavoriteTabs,
+              !stoppedTabsForWindowClose,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            return
+        }
+        let targetSpaceID = activeSpaceID
+        favoritePrewarmTask?.cancel()
+        favoritePrewarmTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: initialDelay)
+            guard !Task.isCancelled, let self else { return }
+            await self.prewarmFavoriteTabs(inSpaceID: targetSpaceID, requireOpenWindow: true)
+        }
+    }
+
+    /// Sequentially prewarms unloaded Favorite grid tabs in `spaceID` behind the visible canvas
+    /// so clicking a grid tile opens instantaneously. Background media is muted during prewarm
+    /// so sites like YouTube never play audio until selected.
+    @discardableResult
+    public func prewarmFavoriteTabs(
+        inSpaceID spaceID: UUID? = nil,
+        maxCount: Int = BrowserStore.maxAutoPrewarmFavoriteCount,
+        perTabTimeout: Duration = .milliseconds(4500),
+        interTabCooldown: Duration = .milliseconds(250),
+        requireOpenWindow: Bool = false
+    ) async -> Int {
+        guard powerSettings.prewarmFavoriteTabs, !stoppedTabsForWindowClose else { return 0 }
+        if requireOpenWindow && openMainWindowCount == 0 {
+            return 0
+        }
+        let resolvedSpaceID = spaceID ?? activeSpaceID
+        guard let space = spaces.first(where: { $0.id == resolvedSpaceID && !$0.isArchived }) else {
+            return 0
+        }
+
+        let candidates = space.favoriteTabs
+            .filter { $0.url != nil && !loadedTabIDs.contains($0.id) && $0.id != activeTab?.id }
+            .prefix(max(0, maxCount))
+
+        var prewarmedCount = 0
+        for tab in candidates {
+            guard !Task.isCancelled,
+                  powerSettings.prewarmFavoriteTabs,
+                  !stoppedTabsForWindowClose,
+                  activeSpaceID == resolvedSpaceID else {
+                break
+            }
+            if requireOpenWindow && ProcessInfo.processInfo.isLowPowerModeEnabled {
+                break
+            }
+            guard !loadedTabIDs.contains(tab.id),
+                  let currentSpace = spaces.first(where: { $0.id == resolvedSpaceID }),
+                  let liveTab = currentSpace.tabs.first(where: { $0.id == tab.id && $0.isFavorite }) else {
+                continue
+            }
+
+            prewarmingFavoriteTabIDs.insert(liveTab.id)
+            let managed = ensureManagedTab(for: liveTab, in: currentSpace)
+            // Keep prewarming tabs silent until the user explicitly switches to them.
+            if activeTab?.id != liveTab.id {
+                managed.setMediaPlaybackSuspended(true)
+            }
+            prewarmedCount += 1
+
+            let deadline = ContinuousClock.now + perTabTimeout
+            while !Task.isCancelled
+                && !managed.hasSettledInitialLoad
+                && !contentReadyTabIDs.contains(liveTab.id)
+                && activeTab?.id != liveTab.id
+                && loadedTabIDs.contains(liveTab.id)
+                && ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+
+            prewarmingFavoriteTabIDs.remove(liveTab.id)
+
+            // Once settled (or timed out), park in background power state if still unselected.
+            if activeTab?.id != liveTab.id, loadedTabIDs.contains(liveTab.id) {
+                silentBackgroundedTabIDs.insert(liveTab.id)
+                managed.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: false)
+            }
+
+            if interTabCooldown > .zero {
+                try? await Task.sleep(for: interTabCooldown)
+            }
+        }
+        return prewarmedCount
     }
 
     internal func sleepTabs(inSpaceID spaceID: UUID, preservingTabID: UUID?) {
