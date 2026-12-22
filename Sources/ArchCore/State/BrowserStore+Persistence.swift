@@ -167,6 +167,48 @@ extension BrowserStore {
         return try? JSONDecoder().decode(PersistedBrowserState.self, from: data)
     }
 
+    /// Outcome of trying to load the state file at launch, distinguishing a genuine
+    /// first launch (no file yet) from a file that exists but cannot be used.
+    /// Before Issue #38 both collapsed into the same `nil`, so a decode failure was
+    /// treated as a first launch and the seeded defaults overwrote the user's file.
+    internal enum StateFileLoad {
+        case loaded(PersistedBrowserState)
+        case missing
+        case unusable
+    }
+
+    internal static func loadStateFile(from url: URL) -> StateFileLoad {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
+        guard let state = loadState(from: url), !state.spaces.isEmpty else { return .unusable }
+        return .loaded(state)
+    }
+
+    /// Copies an unusable state file aside as `state.backup-<timestamp>.json` next to
+    /// the original, so seeding the defaults never destroys the only copy of the
+    /// user's spaces and tabs. Returns the backup URL, or nil when there was
+    /// nothing to copy or the copy failed.
+    internal static func backupUnusableStateFile(at url: URL, now: Date = Date()) -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: now)
+        let dir = url.deletingLastPathComponent()
+        var candidate = dir.appendingPathComponent("state.backup-\(stamp).json")
+        var suffix = 2
+        while fm.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("state.backup-\(stamp)-\(suffix).json")
+            suffix += 1
+        }
+        do {
+            try fm.copyItem(at: url, to: candidate)
+            return candidate
+        } catch {
+            return nil
+        }
+    }
+
     nonisolated private static func saveState(_ state: PersistedBrowserState, to url: URL) {
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

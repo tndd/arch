@@ -8,6 +8,10 @@ import ArchCore
 //   "PowerSettings decodes legacy JSON without quitOnSystemSleep, defaulting it on"       -> powerSettingsLegacyQuitOnSystemSleep()
 //   "PowerSettings decodes legacy JSON without behaviorLogEnabled, defaulting it on"      -> powerSettingsLegacyBehaviorLogEnabled()
 //   "ExperimentalEngineSettings decodes legacy JSON containing the retired autoplay flag" -> experimentalSettingsLegacyAutoplayFlag()
+// Issue #38 で追加:
+//   "ExperimentalEngineSettings decodes partial JSON with most keys missing"               -> experimentalSettingsMissingKeys()
+//   "Settings structs decode an empty JSON object to their defaults"                      -> settingsDecodeEmptyObjectToDefaults()
+//   "Settings structs keep provided values when sibling keys are missing"                 -> settingsKeepProvidedValues()
 @Suite("SettingsDecoding")
 struct SettingsDecodingTests {
     @Test("AppearanceSettings migrates legacy 120% scale to new 100% baseline and 15pt default")
@@ -53,5 +57,47 @@ struct SettingsDecodingTests {
         #expect(decoded.masterSPIEnabled == true
             && decoded.inactiveSchedulingPolicy == .suspend
             && decoded.enableDeepPageSuspend == false)
+    }
+
+    // The other direction of the Issue #38 failure: a decoder must also tolerate
+    // keys that are *absent* (a build that dropped a field writes JSON without it).
+    // The old synthesized decoder threw on the first missing key and the whole
+    // state was lost; the fallback decoder must default each missing field.
+    @Test("ExperimentalEngineSettings decodes partial JSON with most keys missing")
+    func experimentalSettingsMissingKeys() {
+        let partial = #"{"masterSPIEnabled":false,"enableDeepPageSuspend":true}"#
+        guard let decoded = try? JSONDecoder().decode(ExperimentalEngineSettings.self, from: Data(partial.utf8)) else {
+            Issue.record("Failed to decode partial ExperimentalEngineSettings JSON")
+            return
+        }
+        #expect(decoded.masterSPIEnabled == false
+            && decoded.enableDeepPageSuspend == true
+            && decoded.inactiveSchedulingPolicy == .suspend
+            && decoded.prefer60FPS == true
+            && decoded.showCompositingBorders == false)
+    }
+
+    @Test("Settings structs decode an empty JSON object to their defaults")
+    func settingsDecodeEmptyObjectToDefaults() {
+        let empty = Data("{}".utf8)
+        #expect((try? JSONDecoder().decode(AdBlockSettings.self, from: empty)) == AdBlockSettings())
+        #expect((try? JSONDecoder().decode(DarkModeSettings.self, from: empty)) == DarkModeSettings())
+        #expect((try? JSONDecoder().decode(TranslationSettings.self, from: empty)) == TranslationSettings())
+        #expect((try? JSONDecoder().decode(ExperimentalEngineSettings.self, from: empty)) == ExperimentalEngineSettings())
+        #expect((try? JSONDecoder().decode(BitwardenSettings.self, from: empty)) == BitwardenSettings())
+    }
+
+    @Test("Settings structs keep provided values when sibling keys are missing")
+    func settingsKeepProvidedValues() {
+        let adBlock = try? JSONDecoder().decode(AdBlockSettings.self, from: Data(#"{"isEnabled":false,"blockAds":false}"#.utf8))
+        #expect(adBlock?.isEnabled == false && adBlock?.blockAds == false && adBlock?.blockTrackers == true)
+        let bitwarden = try? JSONDecoder().decode(BitwardenSettings.self, from: Data(#"{"isEnabled":false,"cliPath":"/opt/bw"}"#.utf8))
+        #expect(bitwarden?.isEnabled == false
+            && bitwarden?.cliPath == "/opt/bw"
+            && bitwarden?.serverURL == "https://vault.bitwarden.com")
+        let translation = try? JSONDecoder().decode(TranslationSettings.self, from: Data(#"{"targetLanguage":"en"}"#.utf8))
+        #expect(translation?.targetLanguage == "en" && translation?.behavior == .prompt)
+        let darkMode = try? JSONDecoder().decode(DarkModeSettings.self, from: Data(#"{"siteOverrides":{}}"#.utf8))
+        #expect(darkMode?.global.activation == .off && darkMode?.siteOverrides.isEmpty == true)
     }
 }

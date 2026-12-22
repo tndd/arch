@@ -9,6 +9,8 @@ import ArchCore
 //   "Pinned & Favorite tabs reset to home URL on Cmd+W and app restart, launching on empty canvas with Cmd+T CommandBar" -> pinnedFavoriteLifecycle()
 //   "New tabs open at the top of their section (Today, Favorites, Pinned, folder) preserving existing order"              -> newTabsOpenAtTopOfSection()
 //   "Display hold keeps the previous tab on screen until a newly selected tab's WebView settles its first load"           -> displayHold()
+// Issue #38 で追加:
+//   legacyShapedStateStillLoads() / keyDroppedStateStillLoads() / unusableStateFileIsBackedUp() / firstLaunchCreatesNoBackup()
 @Suite("BrowserStore", .serialized)
 struct BrowserStoreTests {
 
@@ -348,5 +350,146 @@ struct BrowserStoreTests {
 
         #expect(hiddenWhileLoading)
         #expect(displayedAfterLoad)
+    }
+
+    /// Rewrites a saved state.json in place through JSONSerialization, so a test
+    /// can shape it into a legacy or key-dropped variant.
+    private func mutateSavedState(at url: URL, _ mutate: (inout [String: Any]) -> Void) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        mutate(&root)
+        guard let out = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]) else { return false }
+        return (try? out.write(to: url, options: .atomic)) != nil
+    }
+
+    @MainActor
+    @Test("State written in a legacy shape (retired key present, newer keys missing) still loads")
+    func legacyShapedStateStillLoads() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-legacy-state-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let original = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let spaceCount = original.spaces.count
+        original.saveImmediately()
+
+        // Shape the file the way an older build wrote it: the retired autoplay key
+        // is present in experimentalSettings, and keys added later are absent.
+        let shaped = mutateSavedState(at: stateURL) { root in
+            if var exp = root["experimentalSettings"] as? [String: Any] {
+                exp["enableInvisibleAutoplayBlock"] = true
+                root["experimentalSettings"] = exp
+            }
+            if var power = root["powerSettings"] as? [String: Any] {
+                power.removeValue(forKey: "quitOnSystemSleep")
+                power.removeValue(forKey: "behaviorLogEnabled")
+                root["powerSettings"] = power
+            }
+            if var adBlock = root["adBlockSettings"] as? [String: Any] {
+                adBlock.removeValue(forKey: "customFilters")
+                root["adBlockSettings"] = adBlock
+            }
+            if var bitwarden = root["bitwardenSettings"] as? [String: Any] {
+                bitwarden.removeValue(forKey: "serverURL")
+                root["bitwardenSettings"] = bitwarden
+            }
+        }
+        #expect(shaped)
+
+        let reloaded = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(reloaded.spaces.count == spaceCount)
+        #expect(reloaded.powerSettings.quitOnSystemSleep == true)
+        #expect(reloaded.powerSettings.behaviorLogEnabled == true)
+        #expect(reloaded.bitwardenSettings.serverURL == "https://vault.bitwarden.com")
+        #expect(reloaded.adBlockSettings.customFilters == AdBlockSettings().customFilters)
+    }
+
+    @MainActor
+    @Test("State with keys dropped from every settings block still loads instead of resetting")
+    func keyDroppedStateStillLoads() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-keydropped-state-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let original = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let spaceCount = original.spaces.count
+        original.saveImmediately()
+
+        // The Issue #38 direction: a newer build drops a key from each settings
+        // block, and this build must still read the file rather than resetting.
+        let shaped = mutateSavedState(at: stateURL) { root in
+            let drops: [String: [String]] = [
+                "experimentalSettings": ["masterSPIEnabled"],
+                "adBlockSettings": ["blockTrackers"],
+                "darkModeSettings": ["siteOverrides"],
+                "translationSettings": ["targetLanguage"],
+                "bitwardenSettings": ["isEnabled"],
+                "powerSettings": ["idleSleepMinutes"],
+            ]
+            for (block, keys) in drops {
+                if var dict = root[block] as? [String: Any] {
+                    for key in keys { dict.removeValue(forKey: key) }
+                    root[block] = dict
+                }
+            }
+        }
+        #expect(shaped)
+
+        let reloaded = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(reloaded.spaces.count == spaceCount)
+        #expect(reloaded.experimentalSettings.masterSPIEnabled == true)
+        #expect(reloaded.adBlockSettings.blockTrackers == true)
+        #expect(reloaded.translationSettings.targetLanguage == "ja")
+        #expect(reloaded.bitwardenSettings.isEnabled == true)
+        #expect(reloaded.powerSettings.idleSleepMinutes == 20)
+    }
+
+    @MainActor
+    @Test("Unreadable state.json is backed up before seeding and the backup survives the seed save")
+    func unusableStateFileIsBackedUp() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-state-backup-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let garbage = Data("this is not a state file".utf8)
+        try? garbage.write(to: stateURL)
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(store.spaces.count == 2)
+
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: tempDir.path)) ?? []
+        let backups = names.filter { $0.hasPrefix("state.backup-") && $0.hasSuffix(".json") }
+        #expect(backups.count == 1)
+        let backupURL = backups.first.map { tempDir.appendingPathComponent($0) }
+        #expect(backupURL.flatMap { try? Data(contentsOf: $0) } == garbage)
+
+        // The failure is on the behavior-log record.
+        let logDir = tempDir.appendingPathComponent("BehaviorLog", isDirectory: true)
+        let events = BehaviorLogReader.availableDayStamps(in: logDir)
+            .flatMap { BehaviorLogReader.events(in: logDir, dayStamp: $0) }
+        #expect(events.contains { $0.kind == "stateLoadFailed" })
+
+        // Saving the seeded defaults must not touch the backup.
+        store.saveImmediately()
+        #expect(backupURL.flatMap { try? Data(contentsOf: $0) } == garbage)
+    }
+
+    @MainActor
+    @Test("First launch without a state file seeds defaults and creates no backup")
+    func firstLaunchCreatesNoBackup() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-first-launch-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(store.spaces.count == 2)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: tempDir.path)) ?? []
+        #expect(!names.contains { $0.hasPrefix("state.backup-") })
     }
 }

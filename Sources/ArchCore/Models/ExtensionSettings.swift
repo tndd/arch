@@ -33,6 +33,24 @@ public struct AdBlockSettings: Codable, Equatable, Sendable {
         self.customFilters = customFilters
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled, blockAds, blockTrackers, blockAnnoyances, disabledDomains, customFilters
+    }
+
+    /// Custom decoder so a state.json written before a field existed (or by a build
+    /// that has since dropped a field) still loads, with each missing field falling
+    /// back to its default instead of failing the whole state decode.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = AdBlockSettings()
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? defaults.isEnabled
+        blockAds = try c.decodeIfPresent(Bool.self, forKey: .blockAds) ?? defaults.blockAds
+        blockTrackers = try c.decodeIfPresent(Bool.self, forKey: .blockTrackers) ?? defaults.blockTrackers
+        blockAnnoyances = try c.decodeIfPresent(Bool.self, forKey: .blockAnnoyances) ?? defaults.blockAnnoyances
+        disabledDomains = try c.decodeIfPresent(Set<String>.self, forKey: .disabledDomains) ?? defaults.disabledDomains
+        customFilters = try c.decodeIfPresent(String.self, forKey: .customFilters) ?? defaults.customFilters
+    }
+
     public static func normalizeHost(_ rawHost: String?) -> String {
         guard var clean = rawHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !clean.isEmpty else {
@@ -213,6 +231,19 @@ public struct DarkModeSettings: Codable, Equatable, Sendable {
         self.siteOverrides = siteOverrides
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case global, siteOverrides
+    }
+
+    /// Custom decoder so missing keys fall back to defaults instead of failing
+    /// the whole state decode (see `AdBlockSettings`).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = DarkModeSettings()
+        global = try c.decodeIfPresent(DarkModeSiteConfig.self, forKey: .global) ?? defaults.global
+        siteOverrides = try c.decodeIfPresent([String: DarkModeSiteConfig].self, forKey: .siteOverrides) ?? defaults.siteOverrides
+    }
+
     public func effectiveConfig(forHost host: String?) -> DarkModeSiteConfig {
         guard let host = host?.lowercased(), !host.isEmpty,
               let override = siteOverrides[host] else {
@@ -276,6 +307,21 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         self.behavior = behavior
         self.alwaysTranslateDomains = alwaysTranslateDomains
         self.neverTranslateDomains = neverTranslateDomains
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case targetLanguage, behavior, alwaysTranslateDomains, neverTranslateDomains
+    }
+
+    /// Custom decoder so missing keys fall back to defaults instead of failing
+    /// the whole state decode (see `AdBlockSettings`).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = TranslationSettings()
+        targetLanguage = try c.decodeIfPresent(String.self, forKey: .targetLanguage) ?? defaults.targetLanguage
+        behavior = try c.decodeIfPresent(TranslationBehavior.self, forKey: .behavior) ?? defaults.behavior
+        alwaysTranslateDomains = try c.decodeIfPresent(Set<String>.self, forKey: .alwaysTranslateDomains) ?? defaults.alwaysTranslateDomains
+        neverTranslateDomains = try c.decodeIfPresent(Set<String>.self, forKey: .neverTranslateDomains) ?? defaults.neverTranslateDomains
     }
 
     public func rule(forHost rawHost: String?) -> SiteTranslationRule {
@@ -595,6 +641,34 @@ public struct ExperimentalEngineSettings: Codable, Equatable, Sendable {
         self.showResourceUsageOverlay = showResourceUsageOverlay
         self.showCompositingBorders = showCompositingBorders
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case masterSPIEnabled, enableEscalatingTimerThrottling, inactiveSchedulingPolicy
+        case enableNearSuspendedAssertions, enableLowPowerWebGL, disableAggressiveTileRetention
+        case enableBackgroundAnimationFreeze, enableDeepPageSuspend, prefer60FPS
+        case showResourceUsageOverlay, showCompositingBorders
+    }
+
+    /// Custom decoder so missing keys fall back to defaults instead of failing the
+    /// whole state decode. This is the struct whose synthesized decoder caused
+    /// Issue #38: dropping `enableInvisibleAutoplayBlock` made every state.json
+    /// written by the new build unreadable to the old build (and any future field
+    /// removal would have done the same in the other direction).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = ExperimentalEngineSettings()
+        masterSPIEnabled = try c.decodeIfPresent(Bool.self, forKey: .masterSPIEnabled) ?? defaults.masterSPIEnabled
+        enableEscalatingTimerThrottling = try c.decodeIfPresent(Bool.self, forKey: .enableEscalatingTimerThrottling) ?? defaults.enableEscalatingTimerThrottling
+        inactiveSchedulingPolicy = try c.decodeIfPresent(InactiveSchedulingPolicyOption.self, forKey: .inactiveSchedulingPolicy) ?? defaults.inactiveSchedulingPolicy
+        enableNearSuspendedAssertions = try c.decodeIfPresent(Bool.self, forKey: .enableNearSuspendedAssertions) ?? defaults.enableNearSuspendedAssertions
+        enableLowPowerWebGL = try c.decodeIfPresent(Bool.self, forKey: .enableLowPowerWebGL) ?? defaults.enableLowPowerWebGL
+        disableAggressiveTileRetention = try c.decodeIfPresent(Bool.self, forKey: .disableAggressiveTileRetention) ?? defaults.disableAggressiveTileRetention
+        enableBackgroundAnimationFreeze = try c.decodeIfPresent(Bool.self, forKey: .enableBackgroundAnimationFreeze) ?? defaults.enableBackgroundAnimationFreeze
+        enableDeepPageSuspend = try c.decodeIfPresent(Bool.self, forKey: .enableDeepPageSuspend) ?? defaults.enableDeepPageSuspend
+        prefer60FPS = try c.decodeIfPresent(Bool.self, forKey: .prefer60FPS) ?? defaults.prefer60FPS
+        showResourceUsageOverlay = try c.decodeIfPresent(Bool.self, forKey: .showResourceUsageOverlay) ?? defaults.showResourceUsageOverlay
+        showCompositingBorders = try c.decodeIfPresent(Bool.self, forKey: .showCompositingBorders) ?? defaults.showCompositingBorders
+    }
 }
 
 public struct BitwardenSettings: Codable, Equatable, Sendable {
@@ -628,6 +702,25 @@ public struct BitwardenSettings: Codable, Equatable, Sendable {
         self.promptToSavePasswords = promptToSavePasswords
         self.requireTouchIDForPasskeys = requireTouchIDForPasskeys
         self.rememberSessionInKeychain = rememberSessionInKeychain
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled, cliPath, serverURL, enablePasskeyBridge
+        case promptToSavePasswords, requireTouchIDForPasskeys, rememberSessionInKeychain
+    }
+
+    /// Custom decoder so missing keys fall back to defaults instead of failing
+    /// the whole state decode (see `AdBlockSettings`).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = BitwardenSettings()
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? defaults.isEnabled
+        cliPath = try c.decodeIfPresent(String.self, forKey: .cliPath) ?? defaults.cliPath
+        serverURL = try c.decodeIfPresent(String.self, forKey: .serverURL) ?? defaults.serverURL
+        enablePasskeyBridge = try c.decodeIfPresent(Bool.self, forKey: .enablePasskeyBridge) ?? defaults.enablePasskeyBridge
+        promptToSavePasswords = try c.decodeIfPresent(Bool.self, forKey: .promptToSavePasswords) ?? defaults.promptToSavePasswords
+        requireTouchIDForPasskeys = try c.decodeIfPresent(Bool.self, forKey: .requireTouchIDForPasskeys) ?? defaults.requireTouchIDForPasskeys
+        rememberSessionInKeychain = try c.decodeIfPresent(Bool.self, forKey: .rememberSessionInKeychain) ?? defaults.rememberSessionInKeychain
     }
 }
 

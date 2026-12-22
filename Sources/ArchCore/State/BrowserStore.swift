@@ -231,7 +231,16 @@ public final class BrowserStore {
         }
 
         let initialAdBlock: AdBlockSettings
-        if let loaded = Self.loadState(from: resolvedURL), !loaded.spaces.isEmpty {
+        let stateLoad = Self.loadStateFile(from: resolvedURL)
+        var unusableStateBackup: URL? = nil
+        if case .unusable = stateLoad {
+            // The state file exists but could not be used (decode failure or no
+            // spaces). Preserve it before the seeded defaults are saved over it,
+            // so a format mismatch between builds can never silently wipe the
+            // user's spaces and tabs again (Issue #38).
+            unusableStateBackup = Self.backupUnusableStateFile(at: resolvedURL)
+        }
+        if case .loaded(let loaded) = stateLoad {
             self.spaces = loaded.spaces
             self.activeSpaceID = loaded.activeSpaceID ?? loaded.spaces[0].id
             self.isSidebarVisible = loaded.isSidebarVisible
@@ -274,6 +283,13 @@ public final class BrowserStore {
         // Until then the store carries the empty placeholder.
         self.compiledAdBlockRules = .empty
         self.compiledRuleCount = 0
+
+        if let backup = unusableStateBackup {
+            logBehavior(
+                "stateLoadFailed",
+                detail: "state.json was unusable; original preserved as \(backup.lastPathComponent)"
+            )
+        }
 
         // On every app launch, reset all Pinned and Favorite tabs back to their fixed home URL
         // and start on an empty canvas with the Cmd+T Command Bar ready.

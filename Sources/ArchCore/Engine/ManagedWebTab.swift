@@ -45,6 +45,11 @@ public final class ManagedWebTab: NSObject {
     public var onOpenNewTab: ((URL, UUID) -> Void)?
     public var onDidFinishLoad: ((UUID, URL?) -> Void)?
     public var onDidFailLoad: ((UUID) -> Void)?
+    /// Answers open-panel (file chooser) requests in place of an NSOpenPanel.
+    /// Production leaves this nil so a real panel is presented; tests set it to
+    /// observe and answer requests without UI. The handler must eventually call
+    /// the completion with the chosen URLs, or nil to cancel.
+    public var openPanelPresenter: (@MainActor (WKOpenPanelParameters, @escaping @MainActor @Sendable ([URL]?) -> Void) -> Void)?
     public var onFaviconChanged: ((UUID, String) -> Void)?
     public var onWebAuthnCreate: ((WebAuthnCreateRequest) -> Void)?
     public var onWebAuthnGet: ((WebAuthnGetRequest) -> Void)?
@@ -643,6 +648,10 @@ extension ManagedWebTab: WKUIDelegate {
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
     ) {
+        if let openPanelPresenter {
+            openPanelPresenter(parameters, completionHandler)
+            return
+        }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = parameters.allowsDirectories
