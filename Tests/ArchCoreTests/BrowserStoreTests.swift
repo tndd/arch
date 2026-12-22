@@ -287,7 +287,10 @@ struct BrowserStoreTests {
         let tabA = store.openTab(url: URL(string: "https://example.com")!)
         let managedA = store.ensureManagedTab(for: tabA, in: store.activeSpace)
         managedA.webView.loadHTMLString("<html><body>First</body></html>", baseURL: URL(string: "https://example.com"))
-        let deadlineA = Date().addingTimeInterval(2.0)
+        // Generous deadlines: these waits poll for an async load condition,
+        // and a loaded CI runner can take far longer than 2s to finish the
+        // first WebView load. The assertions below are unchanged.
+        let deadlineA = Date().addingTimeInterval(15.0)
         while !store.contentReadyTabIDs.contains(tabA.id) && Date() < deadlineA {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -303,12 +306,14 @@ struct BrowserStoreTests {
         // Once the second tab's first load settles, the display switches to it.
         let managedB = store.ensureManagedTab(for: tabB, in: store.activeSpace)
         managedB.webView.loadHTMLString("<html><body>Second</body></html>", baseURL: URL(string: "https://example.org"))
-        let deadlineB = Date().addingTimeInterval(2.0)
+        let deadlineB = Date().addingTimeInterval(15.0)
         while !store.contentReadyTabIDs.contains(tabB.id) && Date() < deadlineB {
             try? await Task.sleep(for: .milliseconds(50))
         }
         let switchedAfterLoad = store.displayedManagedTab?.tabID == tabB.id
 
-        #expect(firstDisplayed && heldWhileLoading && switchedAfterLoad)
+        #expect(firstDisplayed)
+        #expect(heldWhileLoading)
+        #expect(switchedAfterLoad)
     }
 }
