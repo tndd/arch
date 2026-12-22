@@ -113,45 +113,32 @@ extension ManagedWebTab: WKUIDelegate {
     public func webView(
         _ webView: WKWebView,
         runJavaScriptAlertPanelWithMessage message: String,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping @MainActor @Sendable () -> Void
-    ) {
+        initiatedByFrame frame: WKFrameInfo
+    ) async {
         let alert = NSAlert()
         alert.messageText = frame.request.url?.host ?? "Arch"
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
         if let window = webView.window {
-            alert.beginSheetModal(for: window) { _ in
-                Task { @MainActor in
-                    completionHandler()
-                }
-            }
-        } else {
-            completionHandler()
+            _ = await alert.beginSheetModal(for: window)
         }
     }
 
     public func webView(
         _ webView: WKWebView,
         runJavaScriptConfirmPanelWithMessage message: String,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping @Sendable (Bool) -> Void
-    ) {
+        initiatedByFrame frame: WKFrameInfo
+    ) async -> Bool {
         let alert = NSAlert()
         alert.messageText = frame.request.url?.host ?? "Arch"
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         if let window = webView.window {
-            alert.beginSheetModal(for: window) { response in
-                let accepted = (response == .alertFirstButtonReturn)
-                Task { @MainActor in
-                    completionHandler(accepted)
-                }
-            }
-        } else {
-            completionHandler(false)
+            let response = await alert.beginSheetModal(for: window)
+            return response == .alertFirstButtonReturn
         }
+        return false
     }
 }
 
