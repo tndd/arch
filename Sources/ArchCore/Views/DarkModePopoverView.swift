@@ -2,17 +2,19 @@ import SwiftUI
 
 public struct DarkModePopoverView: View {
     @Bindable public var store: BrowserStore
+    public let embeddedInSettings: Bool
     @State private var scope: Scope = .site
     @State private var showCustomCSS: Bool = false
 
     private enum Scope: String, CaseIterable, Identifiable {
-        case site = "This Site"
-        case global = "Global"
+        case site = "このサイト"
+        case global = "全体"
         var id: String { rawValue }
     }
 
-    public init(store: BrowserStore) {
+    public init(store: BrowserStore, embeddedInSettings: Bool = false) {
         self.store = store
+        self.embeddedInSettings = embeddedInSettings
     }
 
     private var activeHost: String? {
@@ -45,13 +47,13 @@ public struct DarkModePopoverView: View {
     private var activationSummary: String {
         switch currentConfig.activation {
         case .off:
-            return "Forced Dark Mode is off"
+            return "強制ダークモードは無効です"
         case .auto:
             return store.isSystemDarkMode
-                ? "Follows macOS appearance — active (System Dark)"
-                : "Follows macOS appearance — paused (System Light)"
+                ? "macOS の外観に連動 — 有効（システム：ダーク）"
+                : "macOS の外観に連動 — 停止中（システム：ライト）"
         case .on:
-            return "Always active regardless of macOS appearance"
+            return "macOS の外観にかかわらず常に有効です"
         }
     }
 
@@ -60,7 +62,7 @@ public struct DarkModePopoverView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label(
-                        "Forced Dark Mode",
+                        "強制ダークモード",
                         systemImage: currentConfig.activation == .auto
                             ? "circle.lefthalf.filled"
                             : (isVisuallyActive ? "moon.fill" : "moon")
@@ -69,12 +71,12 @@ public struct DarkModePopoverView: View {
                     Spacer()
                 }
 
-                Picker("Activation", selection: Binding(
+                Picker("動作モード", selection: Binding(
                     get: { currentConfig.activation },
                     set: { value in mutateCurrent { $0.activation = value } }
                 )) {
                     ForEach(DarkModeActivation.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        Text(mode.localizedTitle).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -87,20 +89,20 @@ public struct DarkModePopoverView: View {
 
             if let host = activeHost {
                 VStack(alignment: .leading, spacing: 6) {
-                    Picker("Scope", selection: $scope) {
+                    Picker("適用範囲", selection: $scope) {
                         Text(host).tag(Scope.site)
-                        Text("Global").tag(Scope.global)
+                        Text("全体（デフォルト）").tag(Scope.global)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
 
                     if scope == .site && store.darkModeSettings.hasOverride(forHost: host) {
                         HStack {
-                            Text("Using site-specific settings")
+                            Text("このサイト専用の設定を使用中")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            Button("Reset to Global") {
+                            Button("全体設定に戻す") {
                                 store.resetDarkModeOverrideForCurrentSite()
                             }
                             .font(.caption2)
@@ -114,24 +116,24 @@ public struct DarkModePopoverView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Mode")
+                    Text("変換方式")
                         .font(.caption.weight(.semibold))
                     Spacer()
-                    Picker("Mode", selection: Binding(
+                    Picker("変換方式", selection: Binding(
                         get: { currentConfig.strategy },
                         set: { value in mutateCurrent { $0.strategy = value } }
                     )) {
                         ForEach(DarkModeStrategy.allCases) { strategy in
-                            Text(strategy.rawValue).tag(strategy)
+                            Text(strategy.localizedTitle).tag(strategy)
                         }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 170)
+                    .frame(width: 180)
                 }
 
                 sliderRow(
-                    title: "Brightness",
+                    title: "明るさ",
                     value: currentConfig.brightness,
                     range: 50...150,
                     unit: "%"
@@ -140,7 +142,7 @@ public struct DarkModePopoverView: View {
                 }
 
                 sliderRow(
-                    title: "Contrast",
+                    title: "コントラスト",
                     value: currentConfig.contrast,
                     range: 50...150,
                     unit: "%"
@@ -149,7 +151,7 @@ public struct DarkModePopoverView: View {
                 }
 
                 sliderRow(
-                    title: "Sepia",
+                    title: "セピア",
                     value: currentConfig.sepia,
                     range: 0...100,
                     unit: "%"
@@ -158,7 +160,7 @@ public struct DarkModePopoverView: View {
                 }
 
                 sliderRow(
-                    title: "Grayscale",
+                    title: "グレースケール",
                     value: currentConfig.grayscale,
                     range: 0...100,
                     unit: "%"
@@ -170,7 +172,7 @@ public struct DarkModePopoverView: View {
             .opacity(currentConfig.isEnabled ? 1.0 : 0.5)
 
             HStack {
-                Button("Reset Sliders") {
+                Button("スライダーをリセット") {
                     mutateCurrent {
                         $0.brightness = 100
                         $0.contrast = 100
@@ -183,7 +185,7 @@ public struct DarkModePopoverView: View {
 
                 Spacer()
 
-                Button(showCustomCSS ? "Hide Custom CSS" : "Custom CSS…") {
+                Button(showCustomCSS ? "カスタム CSS を閉じる" : "カスタム CSS…") {
                     showCustomCSS.toggle()
                 }
                 .font(.caption)
@@ -192,7 +194,7 @@ public struct DarkModePopoverView: View {
 
             if showCustomCSS {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Injected immediately when Dark Mode is active:")
+                    Text("ダークモード有効時に即座に適用されます：")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     TextEditor(text: Binding(
@@ -200,7 +202,7 @@ public struct DarkModePopoverView: View {
                         set: { newValue in mutateCurrent { $0.customCSS = newValue } }
                     ))
                     .font(.system(size: 11, design: .monospaced))
-                    .frame(height: 80)
+                    .frame(height: embeddedInSettings ? 110 : 80)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
@@ -208,10 +210,11 @@ public struct DarkModePopoverView: View {
                 }
             }
         }
-        .padding(16)
-        .frame(width: 310)
+        .padding(embeddedInSettings ? 0 : 16)
+        .frame(width: embeddedInSettings ? nil : 310)
+        .frame(maxWidth: embeddedInSettings ? .infinity : nil, alignment: .leading)
         .onAppear {
-            scope = activeHost != nil ? .site : .global
+            scope = (!embeddedInSettings && activeHost != nil) ? .site : .global
         }
     }
 

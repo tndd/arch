@@ -100,4 +100,35 @@ struct SettingsDecodingTests {
         let darkMode = try? JSONDecoder().decode(DarkModeSettings.self, from: Data(#"{"siteOverrides":{}}"#.utf8))
         #expect(darkMode?.global.activation == .off && darkMode?.siteOverrides.isEmpty == true)
     }
+
+    @Test("SettingsCategory order matches app-specific -> URL SiteControl order -> Experimental last")
+    func settingsCategoryOrderAndJapaneseTitles() {
+        #expect(SettingsCategory.allCases == [
+            .appearance,
+            .translation,
+            .power,
+            .passwords,
+            .adBlock,
+            .darkMode,
+            .experimental
+        ])
+        #expect(SettingsCategory.allCases.last == .experimental)
+        let grouped = SettingsCategoryGroup.allCases.flatMap { SettingsCategory.categories(in: $0) }
+        #expect(grouped == SettingsCategory.allCases)
+        #expect(SettingsCategory.allCases.allSatisfy { !$0.title.isEmpty && !$0.subtitle.isEmpty })
+    }
+
+    @Test("ExperimentalEngineSettings defaults enableWebInspector to false and decodes legacy JSON safely")
+    func webInspectorDefaultsAndBackwardCompatibility() {
+        let defaults = ExperimentalEngineSettings()
+        #expect(defaults.enableWebInspector == false)
+
+        let legacy = #"{"masterSPIEnabled":true}"#
+        let decoded = try? JSONDecoder().decode(ExperimentalEngineSettings.self, from: Data(legacy.utf8))
+        #expect(decoded?.enableWebInspector == false)
+
+        let enabledJSON = #"{"enableWebInspector":true}"#
+        let enabled = try? JSONDecoder().decode(ExperimentalEngineSettings.self, from: Data(enabledJSON.utf8))
+        #expect(enabled?.enableWebInspector == true)
+    }
 }
