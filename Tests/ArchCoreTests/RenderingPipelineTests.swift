@@ -135,4 +135,69 @@ struct RenderingPipelineTests {
         #expect(host.subviews.count == OpaqueWebHostNSView.maxRetainedHiddenWebViews + 1)
         #expect(views.last?.isHidden == false)
     }
+
+    @MainActor
+    @Test("OpaqueWebHostNSView attaches warming WebViews below target (or alone when target is nil) so initial loads run in-window")
+    func opaqueHostAttachesWarmingWebViewsInWindow() {
+        let host = OpaqueWebHostNSView(cornerRadius: 8)
+        let target = WKWebView(frame: .zero)
+        let warming = WKWebView(frame: .zero)
+
+        // Launch state: target is nil, warming attaches at full bounds with isHidden == false
+        host.displayWebView(nil, warmingWebViews: [warming])
+        #expect(host.subviews.contains(warming))
+        #expect(warming.isHidden == false)
+
+        // Held previous tab on top, warming tab stays visible behind it
+        host.displayWebView(target, warmingWebViews: [warming])
+        #expect(host.subviews.contains(target))
+        #expect(host.subviews.contains(warming))
+        #expect(target.isHidden == false)
+        #expect(warming.isHidden == false)
+        #expect(host.subviews.last === target)
+
+        // Once warming becomes target, it moves to front and old target hides
+        host.displayWebView(warming, warmingWebViews: [])
+        #expect(host.subviews.last === warming)
+        #expect(warming.isHidden == false)
+        #expect(target.isHidden == true)
+    }
+
+    @MainActor
+    @Test("Initial load protects .suspend scheduling policy until first navigation settles")
+    func initialLoadRelaxesSuspendPolicyUntilSettled() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-suspend-policy-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.updateExperimentalSettings {
+            $0.masterSPIEnabled = true
+            $0.inactiveSchedulingPolicy = .suspend
+            $0.enableDeepPageSuspend = true
+        }
+
+        let tab = store.openTab(url: URL(string: "https://example.com")!)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        let relaxedWhileLoading = !managed.hasSettledInitialLoad
+            && managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle
+
+        // Backgrounding while initial load is still unsettled must NOT trigger _suspendPage:
+        managed.setBackgroundPowerState(true, settings: store.experimentalSettings)
+        let notSuspendedDuringBoot = !WebKitSPI.isSuspendedOrSuspending(managed.webView)
+
+        // Once first navigation settles, the user's .suspend policy is restored
+        managed.webView.loadHTMLString("<html><body>Ready</body></html>", baseURL: URL(string: "https://example.com"))
+        let deadline = Date().addingTimeInterval(5.0)
+        while !managed.hasSettledInitialLoad && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        let restoredAfterSettle = managed.hasSettledInitialLoad
+            && managed.webView.configuration.preferences.inactiveSchedulingPolicy == .suspend
+
+        #expect(relaxedWhileLoading)
+        #expect(notSuspendedDuringBoot)
+        #expect(restoredAfterSettle)
+    }
 }
