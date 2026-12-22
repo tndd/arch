@@ -403,7 +403,6 @@ internal struct SidebarSpaceHeaderRowView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .opacity(isHovered ? 0.88 : 0.0)
-            .allowsHitTesting(isHovered)
             .help("Space Options")
         }
         .padding(.horizontal, 6)
