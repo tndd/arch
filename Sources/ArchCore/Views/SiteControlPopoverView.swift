@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct SiteControlPopoverView: View {
     @Bindable public var store: BrowserStore
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(store: BrowserStore) {
         self.store = store
@@ -89,18 +90,20 @@ public struct SiteControlPopoverView: View {
                 DarkModePopoverView(store: store)
             }
         }
+        .foregroundStyle(.primary)
         .frame(width: 392)
     }
 
     private var overviewContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Site Header
+            // Site Header with compact Copy URL / Open in Safari icon actions on the trailing edge
             HStack(spacing: 10) {
                 FaviconView(
                     host: activeHost,
                     iconURL: store.activeTab?.faviconURL,
                     fallbackText: store.activeTab?.displayTitle ?? "A",
-                    size: 20
+                    size: 20,
+                    isDarkBackground: colorScheme == .dark
                 )
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -112,32 +115,33 @@ public struct SiteControlPopoverView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Spacer()
-            }
+                Spacer(minLength: 6)
 
-            // Quick Site Actions
-            HStack(spacing: 8) {
-                Button {
-                    store.copyCurrentURL()
-                } label: {
-                    Label("Copy URL", systemImage: "link")
-                        .font(.caption)
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(store.activeURLString.isEmpty)
+                HStack(spacing: 4) {
+                    Button {
+                        store.copyCurrentURL()
+                    } label: {
+                        Image(systemName: "link")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(width: 26, height: 24)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(store.activeURLString.isEmpty)
+                    .help("Copy URL (⌘⇧C)")
 
-                Button {
-                    store.openCurrentInSafari()
-                } label: {
-                    Label("Open in Safari", systemImage: "safari")
-                        .font(.caption)
-                        .frame(maxWidth: .infinity)
+                    Button {
+                        store.openCurrentInSafari()
+                    } label: {
+                        Image(systemName: "safari")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(width: 26, height: 24)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(store.activeURL == nil)
+                    .help("Open in Safari (⌘⇧O)")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(store.activeURL == nil)
             }
 
             // Page Zoom Quick Control

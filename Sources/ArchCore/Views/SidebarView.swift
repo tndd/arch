@@ -300,7 +300,9 @@ public struct SidebarView: View {
     }
 
     private var palette: SidebarThemePalette {
-        SidebarThemePalette(isDarkTheme: store.activeSpace.primaryColor.isDark)
+        SidebarThemePalette(
+            isDarkTheme: store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
+        )
     }
 
     public var body: some View {
