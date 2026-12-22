@@ -141,4 +141,82 @@ struct FaviconTests {
         let restoredTab = store2.spaces.flatMap(\.tabs).first(where: { $0.id == gmailTab.id })
         #expect((restoredTab?.faviconURL == gmailIconURL) && (restoredTab?.pinnedURLString == "https://gmail.com"))
     }
+
+    @Test("FaviconImageProcessor inverts opaque low-contrast dark icon on dark background and preserves dark-on-light")
+    func adaptsOpaqueDarkAndTransparentLightMonochromeIcons() {
+        // 1. Opaque near-black icon (no transparent corners, dark foreground on black) -> inverted on dark bg
+        let size = NSSize(width: 64, height: 64)
+        let opaqueDark = NSImage(size: size)
+        opaqueDark.lockFocus()
+        NSColor(srgbRed: 0.04, green: 0.04, blue: 0.05, alpha: 1.0).setFill()
+        NSBezierPath(rect: NSRect(origin: .zero, size: size)).fill()
+        NSColor(srgbRed: 0.15, green: 0.15, blue: 0.16, alpha: 1.0).setFill()
+        NSBezierPath(ovalIn: NSRect(x: 16, y: 16, width: 32, height: 32)).fill()
+        opaqueDark.unlockFocus()
+
+        let adaptedDark = FaviconImageProcessor.adapt(opaqueDark, isDarkBackground: true)
+        let darkProfile = FaviconImageProcessor.analyze(adaptedDark)
+        #expect((darkProfile?.averageLuminance ?? 0) > 180)
+
+        // Same opaque dark icon on light background remains dark (already high contrast)
+        let adaptedOnLight = FaviconImageProcessor.adapt(opaqueDark, isDarkBackground: false)
+        let lightBgProfile = FaviconImageProcessor.analyze(adaptedOnLight)
+        #expect((lightBgProfile?.averageLuminance ?? 255) < 80)
+
+        // 2. Transparent white logo on light background -> tinted dark
+        let whiteGlyph = NSImage(size: size)
+        whiteGlyph.lockFocus()
+        NSColor.clear.setFill()
+        NSBezierPath(rect: NSRect(origin: .zero, size: size)).fill()
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: NSRect(x: 16, y: 16, width: 32, height: 32)).fill()
+        whiteGlyph.unlockFocus()
+
+        let adaptedWhiteOnLight = FaviconImageProcessor.adapt(whiteGlyph, isDarkBackground: false)
+        let whiteOnLightProfile = FaviconImageProcessor.analyze(adaptedWhiteOnLight)
+        #expect((whiteOnLightProfile?.averageLuminance ?? 255) < 60)
+
+        // 3. Opaque black tile with bright white emblem (like X icon) should NOT be inverted on dark bg
+        let xStyleIcon = NSImage(size: size)
+        xStyleIcon.lockFocus()
+        NSColor.black.setFill()
+        NSBezierPath(rect: NSRect(origin: .zero, size: size)).fill()
+        NSColor.white.setFill()
+        NSBezierPath(rect: NSRect(x: 18, y: 18, width: 28, height: 28)).fill()
+        xStyleIcon.unlockFocus()
+
+        let adaptedX = FaviconImageProcessor.adapt(xStyleIcon, isDarkBackground: true)
+        let xProfile = FaviconImageProcessor.analyze(adaptedX)
+        #expect((xProfile?.edgeLuminance ?? 255) < 30)
+    }
+
+    @Test("Space effective colors switch only achromatic dark spaces to light theme in Light Mode")
+    func spaceLightModeAdaptation() {
+        let graphite = Space(
+            name: "Personal",
+            primaryColor: RGBAColor.presets[0].primary,
+            secondaryColor: RGBAColor.presets[0].secondary
+        )
+        #expect(graphite.isAchromaticDarkTheme)
+        #expect(graphite.effectiveIsDark(isSystemDarkMode: true) == true)
+        #expect(graphite.effectiveIsDark(isSystemDarkMode: false) == false)
+        #expect(graphite.effectivePrimaryColor(isSystemDarkMode: false) == RGBAColor.lightModeNeutralPrimary)
+
+        let indigo = Space(
+            name: "Work",
+            primaryColor: RGBAColor.presets[1].primary,
+            secondaryColor: RGBAColor.presets[1].secondary
+        )
+        #expect(!indigo.isAchromaticDarkTheme)
+        #expect(indigo.effectiveIsDark(isSystemDarkMode: false) == true)
+        #expect(indigo.effectivePrimaryColor(isSystemDarkMode: false) == indigo.primaryColor)
+
+        let coral = Space(
+            name: "Creative",
+            primaryColor: RGBAColor.presets[3].primary,
+            secondaryColor: RGBAColor.presets[3].secondary
+        )
+        #expect(!coral.isAchromaticDarkTheme)
+        #expect(coral.effectivePrimaryColor(isSystemDarkMode: false) == coral.primaryColor)
+    }
 }

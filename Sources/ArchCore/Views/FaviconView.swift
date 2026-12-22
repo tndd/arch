@@ -167,6 +167,10 @@ public enum FaviconImageProcessor {
         public let hasTransparentEdges: Bool
         public let isMonochrome: Bool
         public let averageLuminance: Double
+        public let transparentPixelRatio: Double
+        public let brightPixelRatio: Double
+        public let darkPixelRatio: Double
+        public let edgeLuminance: Double
     }
 
     public static func analyze(_ image: NSImage) -> ImageProfile? {
@@ -182,31 +186,56 @@ public enum FaviconImageProcessor {
         var satSum: Double = 0
         var lumSum: Double = 0
         var weightSum: Double = 0
+        var transparentCount: Double = 0
+        var brightWeight: Double = 0
+        var darkWeight: Double = 0
+        var edgeLumSum: Double = 0
+        var edgeWeightSum: Double = 0
 
-        for i in 0..<(dim * dim) {
-            let idx = i * 4
-            let a = Double(rgba[idx + 3]) / 255.0
-            if a < 0.15 { continue }
-            let r = Double(rgba[idx])
-            let g = Double(rgba[idx + 1])
-            let b = Double(rgba[idx + 2])
-            let maxC = max(r, max(g, b))
-            let minC = min(r, min(g, b))
-            // Use absolute chroma (max-min)/255 rather than HSV saturation so dark slates like GitHub #24292E are recognized as monochrome
-            let chroma = (maxC - minC) / 255.0
-            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            satSum += chroma * a
-            lumSum += lum * a
-            weightSum += a
+        for y in 0..<dim {
+            for x in 0..<dim {
+                let idx = (y * dim + x) * 4
+                let a = Double(rgba[idx + 3]) / 255.0
+                if a < 0.15 {
+                    transparentCount += 1
+                    continue
+                }
+                let r = Double(rgba[idx])
+                let g = Double(rgba[idx + 1])
+                let b = Double(rgba[idx + 2])
+                let maxC = max(r, max(g, b))
+                let minC = min(r, min(g, b))
+                // Use absolute chroma (max-min)/255 rather than HSV saturation so dark slates like GitHub #24292E are recognized as monochrome
+                let chroma = (maxC - minC) / 255.0
+                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                satSum += chroma * a
+                lumSum += lum * a
+                weightSum += a
+                if lum > 150 { brightWeight += a }
+                if lum < 75 { darkWeight += a }
+                if x <= 1 || x >= dim - 2 || y <= 1 || y >= dim - 2 {
+                    edgeLumSum += lum * a
+                    edgeWeightSum += a
+                }
+            }
         }
 
+        let totalPixels = Double(dim * dim)
         let avgChroma = weightSum > 0 ? satSum / weightSum : 0
         let avgLum = weightSum > 0 ? lumSum / weightSum : 128
+        let transparentRatio = transparentCount / totalPixels
+        let brightRatio = weightSum > 0 ? brightWeight / weightSum : 0
+        let darkRatio = weightSum > 0 ? darkWeight / weightSum : 0
+        let edgeLum = edgeWeightSum > 0 ? edgeLumSum / edgeWeightSum : avgLum
 
         return ImageProfile(
             hasTransparentEdges: transparentCorners >= 3,
             isMonochrome: avgChroma < 0.12,
-            averageLuminance: avgLum
+            averageLuminance: avgLum,
+            transparentPixelRatio: transparentRatio,
+            brightPixelRatio: brightRatio,
+            darkPixelRatio: darkRatio,
+            edgeLuminance: edgeLum
         )
     }
 
@@ -302,21 +331,65 @@ public enum FaviconImageProcessor {
         return Color(nsColor: tuned)
     }
 
-    /// Cleanly tints a transparent dark monochrome icon to crisp white on dark backgrounds
-    /// (or dark ink on light backgrounds) using its original antialiased alpha channel.
+    /// Cleanly adapts low-contrast monochrome favicons (e.g. ChatGPT, GitHub, Vercel, X) so dark logos
+    /// remain legible on dark surfaces and white logos remain legible on light surfaces.
     public static func adapt(_ image: NSImage, isDarkBackground: Bool) -> NSImage {
         guard let profile = analyze(image) else { return image }
+        guard profile.isMonochrome else { return image }
 
-        // Only tint when the icon is already natively transparent AND monochrome AND low-contrast against theme
-        if profile.hasTransparentEdges && profile.isMonochrome {
-            if isDarkBackground && profile.averageLuminance < 95 {
+        let hasTransparentBackdrop = profile.hasTransparentEdges || profile.transparentPixelRatio >= 0.12
+
+        if hasTransparentBackdrop {
+            // Transparent dark glyph on dark background -> crisp off-white preserving alpha
+            if isDarkBackground && profile.averageLuminance < 100 && profile.brightPixelRatio < 0.25 {
                 return tintPreservingAlpha(image, color: NSColor(srgbRed: 0.96, green: 0.96, blue: 0.98, alpha: 1.0)) ?? image
             }
-            if !isDarkBackground && profile.averageLuminance > 185 {
+            // Transparent light/white glyph on light background -> crisp dark ink preserving alpha
+            if !isDarkBackground && profile.averageLuminance > 180 && profile.darkPixelRatio < 0.25 {
                 return tintPreservingAlpha(image, color: NSColor(srgbRed: 0.12, green: 0.12, blue: 0.15, alpha: 1.0)) ?? image
             }
+            return image
         }
+
+        // Opaque monochrome icon whose pixels blend into the theme background (no internal high-contrast glyph)
+        if isDarkBackground && profile.averageLuminance < 75 && profile.edgeLuminance < 65 && profile.brightPixelRatio < 0.08 {
+            return invertRGBPreservingAlpha(image) ?? image
+        }
+        if !isDarkBackground && profile.averageLuminance > 210 && profile.edgeLuminance > 200 && profile.darkPixelRatio < 0.08 {
+            return invertRGBPreservingAlpha(image) ?? image
+        }
+
         return image
+    }
+
+    private static func invertRGBPreservingAlpha(_ image: NSImage) -> NSImage? {
+        let dim = 64
+        guard var rgba = renderToRGBA(image: image, width: dim, height: dim) else { return nil }
+        for i in 0..<(dim * dim) {
+            let idx = i * 4
+            let a = Int(rgba[idx + 3])
+            guard a > 0 else { continue }
+            let invR = 255 - Int(rgba[idx])
+            let invG = 255 - Int(rgba[idx + 1])
+            let invB = 255 - Int(rgba[idx + 2])
+            // Re-premultiply for premultipliedLast CGContext
+            rgba[idx] = UInt8((invR * a) / 255)
+            rgba[idx + 1] = UInt8((invG * a) / 255)
+            rgba[idx + 2] = UInt8((invB * a) / 255)
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: dim,
+            height: dim,
+            bitsPerComponent: 8,
+            bytesPerRow: dim * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let outCG = ctx.makeImage() else {
+            return nil
+        }
+        return NSImage(cgImage: outCG, size: NSSize(width: dim, height: dim))
     }
 
     /// Extracts `<link rel="...icon...">` candidates from HTML `<head>`, prioritizing
@@ -538,9 +611,9 @@ public final class FaviconCache {
 
     private func diskIdentifier(for key: CacheKey) -> String {
         if let iconURLString = key.iconURLString, !iconURLString.isEmpty {
-            return "url:\(iconURLString)|dark:\(key.isDark ? 1 : 0)"
+            return "url:\(iconURLString)|dark:\(key.isDark ? 1 : 0)|v2"
         }
-        return "host:\(key.host)|dark:\(key.isDark ? 1 : 0)"
+        return "host:\(key.host)|dark:\(key.isDark ? 1 : 0)|v2"
     }
 
     private func loadDiskImage(for key: CacheKey) -> NSImage? {
@@ -564,8 +637,8 @@ public final class FaviconCache {
     }
 
     private func removeHostFallbackDiskImages(forHost host: String) {
-        let darkURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:1")
-        let lightURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:0")
+        let darkURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:1|v2")
+        let lightURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:0|v2")
         Self.persistenceQueue.async {
             try? FileManager.default.removeItem(at: darkURL)
             try? FileManager.default.removeItem(at: lightURL)
