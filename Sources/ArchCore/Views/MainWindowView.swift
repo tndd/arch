@@ -3,6 +3,7 @@ import SwiftUI
 
 public struct MainWindowView: View {
     @Bindable public var store: BrowserStore
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(store: BrowserStore) {
         self.store = store
@@ -90,7 +91,11 @@ public struct MainWindowView: View {
         // back, the visible tab resumes. The root view exists exactly once per main
         // window, so appear/disappear is the window count.
         .onAppear {
+            store.refreshSystemDarkMode()
             store.handleMainWindowAppeared()
+        }
+        .onChange(of: colorScheme) { _, _ in
+            store.refreshSystemDarkMode()
         }
         .onDisappear {
             store.handleMainWindowDisappeared()
@@ -102,10 +107,11 @@ private struct SpaceThemeBackdropView: View {
     let store: BrowserStore
 
     var body: some View {
+        let isSystemDark = store.isSystemDarkMode
         LinearGradient(
             colors: [
-                store.activeSpace.primaryColor.color,
-                store.activeSpace.secondaryColor.color
+                store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
+                store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -138,12 +144,13 @@ private struct WebCanvasSectionView: View {
                     // The active tab's first frame has not painted yet:
                     // wait on the space theme rather than a blank
                     // window-colored rectangle (or the unpainted WebView).
+                    let isSystemDark = store.isSystemDarkMode
                     RoundedRectangle(cornerRadius: hasDRMBanner ? 0 : 8, style: .continuous)
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    store.activeSpace.primaryColor.color,
-                                    store.activeSpace.secondaryColor.color
+                                    store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
+                                    store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -159,6 +166,7 @@ private struct WebCanvasSectionView: View {
 
             // Floating sidebar reveal button when sidebar is collapsed (opaque pill — zero withinWindow blur over WKWebView)
             if !store.isSidebarVisible {
+                let isDark = store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
                 HStack {
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -167,15 +175,17 @@ private struct WebCanvasSectionView: View {
                     } label: {
                         Image(systemName: "sidebar.left")
                             .font(store.appearanceSettings.uiSymbolFont(size: 11.5, role: .label))
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(isDark ? Color.white.opacity(0.92) : Color.black.opacity(0.84))
                             .padding(6)
                             .background(
-                                Color(.sRGB, red: 0.13, green: 0.13, blue: 0.16, opacity: 0.94),
+                                isDark
+                                    ? Color(.sRGB, red: 0.13, green: 0.13, blue: 0.16, opacity: 0.94)
+                                    : Color(.sRGB, red: 0.95, green: 0.95, blue: 0.97, opacity: 0.96),
                                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(.white.opacity(0.14), lineWidth: 0.75)
+                                    .stroke(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.14), lineWidth: 0.75)
                             )
                     }
                     .buttonStyle(.plain)
@@ -284,7 +294,7 @@ private struct EmptyCanvasView: View {
     let store: BrowserStore
 
     var body: some View {
-        let isDark = store.activeSpace.primaryColor.isDark
+        let isDark = store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
         RoundedRectangle(cornerRadius: 8, style: .continuous)
             .fill(isDark ? Color.white.opacity(0.05) : Color.white.opacity(0.24))
             .overlay(

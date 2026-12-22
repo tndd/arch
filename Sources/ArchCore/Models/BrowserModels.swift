@@ -18,10 +18,26 @@ public struct RGBAColor: Codable, Hashable, Sendable {
         Color(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
     }
 
-    public var isDark: Bool {
-        let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-        return luminance < 0.55
+    public var luminance: Double {
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
     }
+
+    public var chroma: Double {
+        max(red, max(green, blue)) - min(red, min(green, blue))
+    }
+
+    public var isDark: Bool {
+        luminance < 0.55
+    }
+
+    /// True for black / charcoal / neutral dark colors (e.g. Arc Graphite) that should adapt
+    /// to a bright light surface when macOS is in Light Mode, without affecting colorful spaces.
+    public var isAchromaticDark: Bool {
+        luminance < 0.35 && chroma <= 0.08
+    }
+
+    public static let lightModeNeutralPrimary = RGBAColor(red: 0.94, green: 0.94, blue: 0.97)
+    public static let lightModeNeutralSecondary = RGBAColor(red: 0.89, green: 0.90, blue: 0.95)
 
     public static let presets: [(name: String, primary: RGBAColor, secondary: RGBAColor)] = [
         ("Arc Graphite", RGBAColor(red: 0.13, green: 0.13, blue: 0.16), RGBAColor(red: 0.17, green: 0.18, blue: 0.22)),
@@ -303,6 +319,32 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         isArchived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
         archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
         isPinnedSectionCollapsed = try c.decodeIfPresent(Bool.self, forKey: .isPinnedSectionCollapsed) ?? false
+    }
+
+    /// True when both primary and secondary colors of this Space are neutral/black dark tones.
+    public var isAchromaticDarkTheme: Bool {
+        primaryColor.isAchromaticDark && secondaryColor.isAchromaticDark
+    }
+
+    /// Effective primary color accounting for macOS Light Mode: only neutral/black spaces adapt to light white/gray.
+    public func effectivePrimaryColor(isSystemDarkMode: Bool) -> RGBAColor {
+        if !isSystemDarkMode && isAchromaticDarkTheme {
+            return .lightModeNeutralPrimary
+        }
+        return primaryColor
+    }
+
+    /// Effective secondary color accounting for macOS Light Mode: only neutral/black spaces adapt to light white/gray.
+    public func effectiveSecondaryColor(isSystemDarkMode: Bool) -> RGBAColor {
+        if !isSystemDarkMode && isAchromaticDarkTheme {
+            return .lightModeNeutralSecondary
+        }
+        return secondaryColor
+    }
+
+    /// Whether the Space chrome is visually dark under the given macOS system appearance.
+    public func effectiveIsDark(isSystemDarkMode: Bool) -> Bool {
+        effectivePrimaryColor(isSystemDarkMode: isSystemDarkMode).isDark
     }
 
     public var favoriteTabs: [BrowserTab] {
