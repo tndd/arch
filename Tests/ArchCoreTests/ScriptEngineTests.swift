@@ -14,7 +14,10 @@ struct ScriptEngineTests {
     func overlayScrollbarScripts() {
         let enabledSB = OverlayScrollbarEngine.scriptSource(isEnabled: true)
         let disabledSB = OverlayScrollbarEngine.scriptSource(isEnabled: false)
-        #expect(enabledSB.contains("attachShadow") && enabledSB.contains("scrollbar-width: none") && disabledSB.contains("remove()"))
+        #expect(enabledSB.contains("attachShadow")
+            && enabledSB.contains("scrollbar-width: none")
+            && enabledSB.contains(".track.visible .thumb")
+            && disabledSB.contains("remove()"))
     }
 
     @Test("WebFontEngine emits crisp antialiasing, sanitizes custom font families, and removes style on system default")

@@ -78,10 +78,15 @@ public enum OverlayScrollbarEngine {
                             border-radius: 999px;
                             background: rgba(138, 138, 148, 0.58);
                             box-shadow: 0 0 0 0.75px rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.14);
-                            pointer-events: auto;
+                            pointer-events: none;
                             cursor: default;
                             transition: width 0.14s ease, background 0.14s ease;
                             will-change: transform, height;
+                        }
+                        .track.visible .thumb,
+                        .track.hovered .thumb,
+                        .thumb.dragging {
+                            pointer-events: auto;
                         }
                         .track.hovered .thumb,
                         .thumb.dragging {
