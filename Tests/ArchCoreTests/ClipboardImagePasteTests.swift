@@ -1,0 +1,163 @@
+import AppKit
+import Foundation
+import Testing
+import WebKit
+import ArchCore
+
+@Suite("ClipboardImagePaste", .serialized)
+struct ClipboardImagePasteTests {
+    private func makeTestImageData() -> (png: Data, tiff: Data) {
+        let img = NSImage(size: NSSize(width: 24, height: 24))
+        img.lockFocus()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: 24, height: 24).fill()
+        img.unlockFocus()
+        let tiff = img.tiffRepresentation!
+        let png = NSBitmapImageRep(data: tiff)!.representation(using: .png, properties: [:])!
+        return (png, tiff)
+    }
+
+    @MainActor
+    @Test("ClipboardImagePasteStager stages raw TIFF/PNG images as file URLs and ignores text or existing file URLs")
+    func stagerSelectivelyStagesRawImagesAndRestores() {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-paste-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let (png, tiff) = makeTestImageData()
+
+        // Plain text must never be staged
+        pb.clearContents()
+        pb.setString("hello world", forType: .string)
+        #expect(!ClipboardImagePasteStager.shouldStageImageFile(on: pb))
+        #expect(ClipboardImagePasteStager.stageImageFileIfNeeded(on: pb, stagingRoot: tempRoot) == nil)
+
+        // Text + image combined must not overwrite text clipboard
+        pb.clearContents()
+        pb.setString("caption", forType: .string)
+        pb.setData(png, forType: .png)
+        #expect(!ClipboardImagePasteStager.shouldStageImageFile(on: pb))
+
+        // Raw TIFF-only image (typical macOS screenshot / copy-image) is staged to image.png
+        pb.clearContents()
+        pb.setData(tiff, forType: .tiff)
+        #expect(ClipboardImagePasteStager.shouldStageImageFile(on: pb))
+
+        guard let token = ClipboardImagePasteStager.stageImageFileIfNeeded(on: pb, stagingRoot: tempRoot) else {
+            Issue.record("Expected TIFF clipboard to be staged as PNG file URL")
+            return
+        }
+        #expect(token.fileURL.lastPathComponent == "image.png")
+        #expect(FileManager.default.fileExists(atPath: token.fileURL.path))
+        let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL]
+        #expect(urls?.first == token.fileURL)
+
+        // Restore brings back the original TIFF payload when unchanged
+        let restored = ClipboardImagePasteStager.restoreIfUnchanged(token, on: pb)
+        #expect(restored == true)
+        #expect(pb.data(forType: .tiff) == tiff)
+
+        // If clipboard changed externally before restore, restore must NOT clobber the new value
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+        guard let token2 = ClipboardImagePasteStager.stageImageFileIfNeeded(on: pb, stagingRoot: tempRoot) else {
+            Issue.record("Expected PNG clipboard to be staged")
+            return
+        }
+        pb.clearContents()
+        pb.setString("newer user copy", forType: .string)
+        #expect(ClipboardImagePasteStager.restoreIfUnchanged(token2, on: pb) == false)
+        #expect(pb.string(forType: .string) == "newer user copy")
+    }
+
+    @MainActor
+    @Test("ArchWebView paste makes webkitGetAsEntry().file() succeed for raw screenshot images (#6)")
+    func archWebViewPasteResolvesFileEntryWithoutNotFoundError() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-paste-wv-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Paste Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        guard let archWebView = managed.webView as? ArchWebView else {
+            Issue.record("Expected ManagedWebTab.webView to be ArchWebView")
+            return
+        }
+        archWebView.frame = NSRect(x: 0, y: 0, width: 480, height: 320)
+
+        var didFinish = false
+        managed.onDidFinishLoad = { _, _ in didFinish = true }
+        let html = """
+        <!doctype html><html><body>
+        <textarea id="ta" autofocus></textarea>
+        <script>
+        window.__pasteResult = "waiting";
+        document.getElementById("ta").addEventListener("paste", async (e) => {
+            const items = Array.from(e.clipboardData?.items || []);
+            const syncFile = e.clipboardData?.files?.[0];
+            const entry = items[0]?.webkitGetAsEntry ? items[0].webkitGetAsEntry() : null;
+            let entryOutcome = "no-entry";
+            if (entry && entry.file) {
+                entryOutcome = await new Promise((resolve) => {
+                    entry.file(
+                        (f) => resolve("OK:" + f.name + ":" + f.size),
+                        (err) => resolve("ERR:" + err.name)
+                    );
+                });
+            }
+            window.__pasteResult = JSON.stringify({
+                syncName: syncFile ? syncFile.name : null,
+                syncSize: syncFile ? syncFile.size : 0,
+                entryOutcome
+            });
+        });
+        </script>
+        </body></html>
+        """
+        archWebView.loadHTMLString(html, baseURL: URL(string: "https://github.com/tndd/arch/issues/6"))
+        let loadDeadline = Date().addingTimeInterval(2.5)
+        while !didFinish && Date() < loadDeadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        // Preserve and restore general pasteboard around the live WKWebView paste check
+        let pb = NSPasteboard.general
+        let savedItems: [[(NSPasteboard.PasteboardType, Data)]] = (pb.pasteboardItems ?? []).map { item in
+            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+        }
+        defer {
+            pb.clearContents()
+            let objs = savedItems.map { pairs -> NSPasteboardItem in
+                let item = NSPasteboardItem()
+                for (t, d) in pairs { item.setData(d, forType: t) }
+                return item
+            }
+            if !objs.isEmpty { pb.writeObjects(objs) }
+        }
+
+        let (png, tiff) = makeTestImageData()
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+        pb.setData(tiff, forType: .tiff)
+
+        _ = try? await managed.evaluateJSInPageWorld("document.getElementById('ta').focus();")
+        archWebView.paste(nil)
+
+        var result = "waiting"
+        let pasteDeadline = Date().addingTimeInterval(2.5)
+        while result == "waiting" && Date() < pasteDeadline {
+            result = (try? await managed.evaluateJSInPageWorld("window.__pasteResult")) ?? "waiting"
+            if result != "waiting" { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        #expect(result.contains(#""syncName":"image.png""#))
+        #expect(result.contains(#""entryOutcome":"OK:image.png:"#))
+        #expect(!result.contains("NotFoundError"))
+    }
+}
