@@ -487,7 +487,13 @@ public final class BrowserStore {
            loadedTabIDs.contains(heldID), let held = managedTabs[heldID] {
             return held
         }
-        return loadedActiveManagedTab
+        // The active tab's WebView has not painted its first frame and
+        // there is no previous tab to hold (the launch state, where the
+        // command bar opens over an empty canvas, is exactly this).
+        // Showing the fresh WebView here would flash its unpainted
+        // background until the first load settles, so display nothing
+        // and let the canvas placeholder (space theme) show instead.
+        return nil
     }
 
     /// Imperative accessor that ensures the active tab's `ManagedWebTab` is instantiated.

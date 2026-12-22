@@ -316,4 +316,37 @@ struct BrowserStoreTests {
         #expect(heldWhileLoading)
         #expect(switchedAfterLoad)
     }
+
+    @MainActor
+    @Test("Display hold with no previous tab keeps the unpainted WebView off screen until first load settles")
+    func displayHoldWithoutPreviousTab() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-display-hold-cold-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+
+        // The launch state: no tab has ever been displayed, so there is
+        // no previous tab to hold. Selecting a tab creates its WebView,
+        // but until the first load settles the display must stay empty
+        // (the canvas placeholder) instead of flashing the fresh
+        // WebView's unpainted background.
+        let tab = store.openTab(url: URL(string: "https://example.com")!)
+        _ = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        let hiddenWhileLoading = !store.contentReadyTabIDs.contains(tab.id)
+            && store.displayedManagedTab == nil
+
+        // Once the first load settles, the tab takes the display.
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.loadHTMLString("<html><body>First</body></html>", baseURL: URL(string: "https://example.com"))
+        let deadline = Date().addingTimeInterval(15.0)
+        while !store.contentReadyTabIDs.contains(tab.id) && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let displayedAfterLoad = store.displayedManagedTab?.tabID == tab.id
+
+        #expect(hiddenWhileLoading)
+        #expect(displayedAfterLoad)
+    }
 }
