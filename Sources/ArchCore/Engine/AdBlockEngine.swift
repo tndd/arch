@@ -50,7 +50,35 @@ internal enum ParsedCustomFilter: Equatable {
 }
 
 public enum AdBlockEngine {
-    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v7"
+    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v8"
+
+    /// Bundled EasyPrivacy rules known to break authentication / initialization flows on
+    /// web apps (e.g. Muse auth events) without blocking user-facing ads.
+    public static let excludedBundledNetworkURLFilterSubstrings: [String] = [
+        "muse\\.ai/api/auth/caa-events"
+    ]
+
+    /// Heavy SPA / productivity web apps exempted from the 13k+ global `css-display-none`
+    /// stylesheet injection so WebKit skips matching thousands of generic ad selectors on
+    /// every DOM mutation (YouTube is also excluded for anti-adblock bait protection).
+    public static let globalCosmeticExemptDomains: [String] = [
+        "*youtube.com",
+        "*youtu.be",
+        "*gemini.google.com",
+        "*mail.google.com",
+        "*docs.google.com",
+        "*drive.google.com",
+        "*calendar.google.com",
+        "*meet.google.com",
+        "*muse.ai",
+        "*github.com",
+        "*claude.ai",
+        "*chatgpt.com",
+        "*notion.so",
+        "*linear.app",
+        "*figma.com",
+        "*slack.com"
+    ]
 
     // The ad / tracker / cosmetic lists are no longer hardcoded here.
     // They are converted at build time from EasyList, EasyPrivacy, and
@@ -268,6 +296,11 @@ public enum AdBlockEngine {
             var exceptions: [[String: Any]] = []
             for original in BundledAdBlockLists.networkRules(name) {
                 var rule = original
+                if let trigger = rule["trigger"] as? [String: Any],
+                   let urlFilter = trigger["url-filter"] as? String,
+                   excludedBundledNetworkURLFilterSubstrings.contains(where: { urlFilter.contains($0) }) {
+                    continue
+                }
                 if !unlessDomains.isEmpty,
                    var trigger = rule["trigger"] as? [String: Any] {
                     if var ifDomains = trigger["if-domain"] as? [String] {
@@ -302,9 +335,11 @@ public enum AdBlockEngine {
             emitBundledSegment(blocks: blocks, exceptions: exceptions)
         }
 
-        func collectBundledCosmetic(_ name: String) {
+        func collectBundledCosmetic(_ name: String, includeGlobal: Bool = true) {
             let set = BundledAdBlockLists.cosmetic(name)
-            bundledGlobalCosmetic.append(contentsOf: set.global)
+            if includeGlobal {
+                bundledGlobalCosmetic.append(contentsOf: set.global)
+            }
             for (domain, selectors) in set.domains where !settings.isDomainDisabled(domain) {
                 bundledDomainCosmetic[domain, default: []].append(contentsOf: selectors)
             }
@@ -313,7 +348,7 @@ public enum AdBlockEngine {
         if settings.blockAds {
             collectBundledNetwork("easylist")
             collectBundledNetwork("japan-ads")
-            collectBundledCosmetic("easylist")
+            collectBundledCosmetic("easylist", includeGlobal: true)
 
             if !settings.isDomainDisabled("youtube.com") {
                 let ytSelectors = youtubeCosmeticSelectors
@@ -328,12 +363,15 @@ public enum AdBlockEngine {
         if settings.blockTrackers {
             collectBundledNetwork("easyprivacy")
             collectBundledNetwork("japan-trackers")
-            collectBundledCosmetic("easyprivacy")
+            collectBundledCosmetic("easyprivacy", includeGlobal: true)
         }
 
         if settings.blockAnnoyances {
             collectBundledNetwork("annoyances")
-            collectBundledCosmetic("annoyances")
+            // Fanboy Annoyances ships ~27k generic global CSS selectors (mostly niche cookie/modal
+            // class names). Injecting all 27k globally into every page adds heavy style-resolution
+            // overhead on large SPAs; keep its 26k+ domain-scoped rules and network blocks instead.
+            collectBundledCosmetic("annoyances", includeGlobal: false)
         }
 
         for item in parseCustomFilters(settings.customFilters) {
@@ -376,7 +414,7 @@ public enum AdBlockEngine {
             var index = 0
             while index < nativeGlobals.count {
                 let chunk = nativeGlobals[index..<min(index + chunkSize, nativeGlobals.count)]
-                appendCSSHide(chunk.joined(separator: ", "), extraUnlessDomains: ["*youtube.com", "*youtu.be"])
+                appendCSSHide(chunk.joined(separator: ", "), extraUnlessDomains: globalCosmeticExemptDomains)
                 index += chunkSize
             }
         }
@@ -500,10 +538,15 @@ public enum AdBlockEngine {
             const globalSelectors = \(selectorsJSON);
             const domainMap = \(domainSelectorsJSON);
             let candidateSelectors = globalSelectors.slice();
-            for (const [domain, sels] of Object.entries(domainMap)) {
-                if (host === domain || host.endsWith('.' + domain)) {
-                    candidateSelectors = candidateSelectors.concat(sels);
+            // O(label depth) host suffix lookup instead of scanning all ~690 entries in domainMap.
+            let probe = host;
+            while (probe) {
+                if (Object.prototype.hasOwnProperty.call(domainMap, probe)) {
+                    candidateSelectors = candidateSelectors.concat(domainMap[probe]);
                 }
+                const dot = probe.indexOf('.');
+                if (dot === -1) break;
+                probe = probe.slice(dot + 1);
             }
             if (candidateSelectors.length === 0) return;
 
@@ -558,14 +601,21 @@ public enum AdBlockEngine {
             }
 
             ensureCosmeticStyle();
+            function scheduleCountHidden() {
+                if (document.hidden) return;
+                setTimeout(countHiddenOnce, 600);
+            }
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', countHiddenOnce, { once: true });
+                document.addEventListener('DOMContentLoaded', () => {
+                    ensureCosmeticStyle();
+                    scheduleCountHidden();
+                }, { once: true });
             } else {
-                countHiddenOnce();
+                scheduleCountHidden();
             }
             window.addEventListener('load', () => {
                 if (!document.hidden) {
-                    setTimeout(countHiddenOnce, 1000);
+                    setTimeout(countHiddenOnce, 1200);
                 }
             }, { once: true });
 
@@ -584,22 +634,103 @@ public enum AdBlockEngine {
         """
     }
 
+    private struct CompiledRuleManifest: Codable {
+        let settingsFingerprint: String
+        let listIdentifiers: [String]
+        let cosmeticSelectors: [String]
+        let domainCosmeticSelectors: [String: [String]]
+        let ruleCount: Int
+    }
+
+    internal static func defaultManifestCacheURL() -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Caches")
+        return caches
+            .appendingPathComponent("dev.arch.browser", isDirectory: true)
+            .appendingPathComponent("adblock-manifest-\(ruleListIdentifier).json")
+    }
+
+    internal static func settingsFingerprint(for settings: AdBlockSettings) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let settingsData = (try? encoder.encode(settings)) ?? Data()
+        let payload = [
+            ruleListIdentifier,
+            String(decoding: settingsData, as: UTF8.self),
+            excludedBundledNetworkURLFilterSubstrings.joined(separator: ","),
+            globalCosmeticExemptDomains.joined(separator: ",")
+        ].joined(separator: "|")
+        return contentHash(of: payload)
+    }
+
+    private static func loadManifest(at url: URL, expectedFingerprint: String) -> CompiledRuleManifest? {
+        guard let data = try? Data(contentsOf: url),
+              let manifest = try? JSONDecoder().decode(CompiledRuleManifest.self, from: data),
+              manifest.settingsFingerprint == expectedFingerprint,
+              !manifest.listIdentifiers.isEmpty else {
+            return nil
+        }
+        return manifest
+    }
+
+    private static func saveManifest(_ manifest: CompiledRuleManifest, to url: URL) {
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(manifest) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
     /// Builds the rules and compiles them into WebKit content rule
-    /// lists. The rule build (~150k bundled rules) runs in a detached
+    /// lists. The rule build (~145k bundled rules) runs in a detached
     /// task so it never blocks the caller's thread — on the launch path
     /// this runs on the main actor's behalf, where the synchronous build
-    /// used to stall the first window for seconds. Compilation itself is
-    /// asynchronous, and each chunk is first looked up in the store
-    /// under a content-derived identifier, so an unchanged chunk reuses
-    /// the previously compiled list instead of recompiling on every
-    /// launch; a changed chunk hashes to a new identifier and compiles
-    /// fresh.
-    public static func compileContentRuleLists(from settings: AdBlockSettings) async -> ([WKContentRuleList], CompiledAdBlockRules) {
+    /// used to stall the first window for seconds.
+    ///
+    /// When `preferFastManifestCache` is true (used by `BrowserStore` on
+    /// launch), a persisted manifest keyed by `settingsFingerprint` lets
+    /// subsequent launches look up every pre-compiled `WKContentRuleList`
+    /// directly without re-parsing and re-serializing 15 MB of bundled
+    /// JSON. If any cached list is missing from WebKit's store, it falls
+    /// back transparently to a full build and refreshes the manifest.
+    public static func compileContentRuleLists(
+        from settings: AdBlockSettings,
+        preferFastManifestCache: Bool = false,
+        manifestCacheURL: URL? = nil
+    ) async -> ([WKContentRuleList], CompiledAdBlockRules) {
+        guard settings.isEnabled else {
+            return ([], .empty)
+        }
+        guard let store = await MainActor.run(body: { WKContentRuleListStore.default() }) else {
+            let compiled = await Task.detached(priority: .userInitiated) {
+                buildRules(from: settings)
+            }.value
+            return ([], compiled)
+        }
+
+        let resolvedManifestURL = manifestCacheURL ?? defaultManifestCacheURL()
+        let fingerprint = settingsFingerprint(for: settings)
+
+        if preferFastManifestCache,
+           let manifest = await Task.detached(priority: .userInitiated, operation: {
+               loadManifest(at: resolvedManifestURL, expectedFingerprint: fingerprint)
+           }).value {
+            if let fastLists = await lookUpAllCachedLists(store: store, identifiers: manifest.listIdentifiers) {
+                let fastCompiled = CompiledAdBlockRules(
+                    contentRuleListJSONChunks: [],
+                    cosmeticSelectors: manifest.cosmeticSelectors,
+                    domainCosmeticSelectors: manifest.domainCosmeticSelectors,
+                    ruleCount: manifest.ruleCount
+                )
+                return (fastLists, fastCompiled)
+            }
+        }
+
         let compiled = await Task.detached(priority: .userInitiated) {
             buildRules(from: settings)
         }.value
-        guard settings.isEnabled, compiled.ruleCount > 0,
-              let store = await MainActor.run(body: { WKContentRuleListStore.default() }) else {
+        guard compiled.ruleCount > 0 else {
             return ([], compiled)
         }
 
@@ -612,7 +743,44 @@ public enum AdBlockEngine {
             )
             lists.append(contentsOf: chunkLists)
         }
+
+        if preferFastManifestCache && !lists.isEmpty {
+            let identifiers: [String] = await MainActor.run {
+                lists.compactMap(\.identifier)
+            }
+            if identifiers.count == lists.count {
+                let manifest = CompiledRuleManifest(
+                    settingsFingerprint: fingerprint,
+                    listIdentifiers: identifiers,
+                    cosmeticSelectors: compiled.cosmeticSelectors,
+                    domainCosmeticSelectors: compiled.domainCosmeticSelectors,
+                    ruleCount: compiled.ruleCount
+                )
+                Task.detached(priority: .utility) {
+                    saveManifest(manifest, to: resolvedManifestURL)
+                }
+            }
+        }
         return (lists, compiled)
+    }
+
+    @MainActor
+    private static func lookUpAllCachedLists(
+        store: WKContentRuleListStore,
+        identifiers: [String]
+    ) async -> [WKContentRuleList]? {
+        var resolved: [WKContentRuleList] = []
+        resolved.reserveCapacity(identifiers.count)
+        for id in identifiers {
+            let list: WKContentRuleList? = await withCheckedContinuation { continuation in
+                store.lookUpContentRuleList(forIdentifier: id) { list, _ in
+                    continuation.resume(returning: list)
+                }
+            }
+            guard let list else { return nil }
+            resolved.append(list)
+        }
+        return resolved
     }
 
     /// Stable short hash of a chunk's JSON, used to key the compiled

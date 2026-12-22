@@ -37,7 +37,10 @@ extension BrowserStore {
     }
 
     public func recompileAdBlocker(reloadActive: Bool) async {
-        let (ruleLists, compiled) = await AdBlockEngine.compileContentRuleLists(from: adBlockSettings)
+        let (ruleLists, compiled) = await AdBlockEngine.compileContentRuleLists(
+            from: adBlockSettings,
+            preferFastManifestCache: true
+        )
         self.compiledContentRuleLists = ruleLists
         self.compiledAdBlockRules = compiled
         self.compiledRuleCount = compiled.ruleCount
