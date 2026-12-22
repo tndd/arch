@@ -601,21 +601,14 @@ public enum AdBlockEngine {
             }
 
             ensureCosmeticStyle();
-            function scheduleCountHidden() {
-                if (document.hidden) return;
-                setTimeout(countHiddenOnce, 600);
-            }
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', () => {
-                    ensureCosmeticStyle();
-                    scheduleCountHidden();
-                }, { once: true });
+                document.addEventListener('DOMContentLoaded', countHiddenOnce, { once: true });
             } else {
-                scheduleCountHidden();
+                countHiddenOnce();
             }
             window.addEventListener('load', () => {
                 if (!document.hidden) {
-                    setTimeout(countHiddenOnce, 1200);
+                    setTimeout(countHiddenOnce, 1000);
                 }
             }, { once: true });
 
