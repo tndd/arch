@@ -97,6 +97,9 @@ extension BrowserStore {
 
         if previousActiveTabID != tabID || activeSpaceID != targetID {
             dismissTransientPopovers()
+            if isFindBarPresented {
+                resetFindMatchCountsForContextChange()
+            }
         }
 
         if let previousActiveTabID, previousActiveTabID != tabID {

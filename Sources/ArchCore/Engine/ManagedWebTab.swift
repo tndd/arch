@@ -34,6 +34,18 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
+public struct PageFindResult: Equatable, Sendable {
+    public let matchFound: Bool
+    public let currentIndex: Int
+    public let totalMatches: Int
+
+    public init(matchFound: Bool, currentIndex: Int, totalMatches: Int) {
+        self.matchFound = matchFound
+        self.currentIndex = currentIndex
+        self.totalMatches = totalMatches
+    }
+}
+
 @MainActor
 public final class ManagedWebTab: NSObject {
     public let tabID: UUID
@@ -516,6 +528,104 @@ public final class ManagedWebTab: NSObject {
 
     public func spiDiagnostics() -> WebKitTabDiagnostics {
         WebKitSPI.inspectTab(webView)
+    }
+
+    public func clearFindInPage() {
+        WebKitSPI.performSafely("clearFindInPage") {
+            let config = WKFindConfiguration()
+            webView.find("", configuration: config) { _ in }
+            webView.evaluateJavaScript(
+                "try { window.getSelection()?.removeAllRanges(); } catch (_) {}",
+                in: nil,
+                in: .defaultClient,
+                completionHandler: nil
+            )
+        }
+    }
+
+    public func focusWebView() {
+        webView.window?.makeFirstResponder(webView)
+    }
+
+    public func findInPage(query: String, backwards: Bool = false) async -> PageFindResult {
+        let trimmed = query
+        guard !trimmed.isEmpty else {
+            clearFindInPage()
+            return PageFindResult(matchFound: false, currentIndex: 0, totalMatches: 0)
+        }
+        if WebKitSPI.isSuspendedOrSuspending(webView) {
+            await WebKitSPI.ensureResumedAsync(webView)
+        }
+
+        let config = WKFindConfiguration()
+        config.backwards = backwards
+        config.caseSensitive = false
+        config.wraps = true
+
+        let matchFound: Bool = await withCheckedContinuation { continuation in
+            let dispatched = WebKitSPI.performSafely("findInPage") {
+                webView.find(trimmed, configuration: config) { result in
+                    continuation.resume(returning: result.matchFound)
+                }
+            }
+            if !dispatched {
+                continuation.resume(returning: false)
+            }
+        }
+
+        let counts = await countPageFindMatches(query: trimmed)
+        let total = matchFound ? max(counts.total, 1) : counts.total
+        let current: Int
+        if !matchFound || total == 0 {
+            current = 0
+        } else if counts.current > 0 {
+            current = min(counts.current, total)
+        } else {
+            current = 1
+        }
+        return PageFindResult(matchFound: matchFound, currentIndex: current, totalMatches: total)
+    }
+
+    private func countPageFindMatches(query: String) async -> (current: Int, total: Int) {
+        guard let encoded = try? JSONEncoder().encode(query),
+              let literal = String(data: encoded, encoding: .utf8) else {
+            return (0, 0)
+        }
+        let js = """
+        (() => {
+            const needle = (\(literal)).toLowerCase();
+            if (!needle || !document.body) return JSON.stringify({ current: 0, total: 0 });
+            const sel = window.getSelection();
+            const selRange = (sel && sel.rangeCount > 0) ? sel.getRangeAt(0) : null;
+            const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA']);
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            let total = 0;
+            let current = 0;
+            let node;
+            while ((node = walker.nextNode())) {
+                const parent = node.parentElement;
+                if (!parent || skipTags.has(parent.tagName)) continue;
+                if (parent.offsetParent === null && parent !== document.body && getComputedStyle(parent).display === 'none') continue;
+                const text = (node.nodeValue || '').toLowerCase();
+                if (!text) continue;
+                let pos = 0;
+                while ((pos = text.indexOf(needle, pos)) !== -1) {
+                    total++;
+                    if (current === 0 && selRange && selRange.startContainer === node && pos === selRange.startOffset) {
+                        current = total;
+                    }
+                    pos += needle.length;
+                }
+            }
+            return JSON.stringify({ current, total });
+        })();
+        """
+        guard let raw = try? await evaluateJSInClientWorld(js, wakeIfSuspended: false),
+              let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Int] else {
+            return (0, 0)
+        }
+        return (obj["current"] ?? 0, obj["total"] ?? 0)
     }
 
     public func resolveWebAuthnRequest(requestId: String, resultJSON: String) {
