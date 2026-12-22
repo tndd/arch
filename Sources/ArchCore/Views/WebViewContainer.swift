@@ -52,48 +52,90 @@ public final class OpaqueWebHostNSView: NSView {
     /// Shows `targetWebView` while keeping up to `maxRetainedHiddenWebViews` recently viewed
     /// WebViews attached with `isHidden = true` to avoid full CoreAnimation/tile rebuild stalls
     /// on rapid tab switches (#24).
-    public func displayWebView(_ targetWebView: WKWebView?) {
-        // Hide every non-target subview immediately so hidden tabs neither paint nor intercept clicks.
-        for subview in subviews where subview !== targetWebView {
+    ///
+    /// Any `warmingWebViews` (e.g. a newly selected tab loading behind Display Hold, or prewarming
+    /// favorite tabs) are attached at full host bounds *below* `targetWebView` with `isHidden = false`
+    /// so WebKit loads them in-window with real viewport dimensions instead of throttling or
+    /// suspending them as off-window `0×0` pages.
+    public func displayWebView(_ targetWebView: WKWebView?, warmingWebViews: [WKWebView] = []) {
+        let warmingFiltered = warmingWebViews.filter { $0 !== targetWebView }
+        let protectedIDs = Set(
+            ([targetWebView].compactMap { $0 } + warmingFiltered).map { ObjectIdentifier($0) }
+        )
+
+        // Hide every non-target, non-warming subview immediately so idle background tabs
+        // neither paint nor intercept clicks.
+        for subview in subviews where !protectedIDs.contains(ObjectIdentifier(subview)) {
             subview.isHidden = true
         }
 
-        guard let targetWebView else { return }
-
-        if targetWebView.superview !== self {
-            targetWebView.translatesAutoresizingMaskIntoConstraints = false
-            targetWebView.isHidden = false
-            addSubview(targetWebView)
-            NSLayoutConstraint.activate([
-                targetWebView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                targetWebView.trailingAnchor.constraint(equalTo: trailingAnchor),
-                targetWebView.topAnchor.constraint(equalTo: topAnchor),
-                targetWebView.bottomAnchor.constraint(equalTo: bottomAnchor)
-            ])
-        } else {
-            let wasHidden = targetWebView.isHidden
-            targetWebView.isHidden = false
-            // Keep active WebView on top of hidden siblings in z-order.
-            if subviews.last !== targetWebView {
-                addSubview(targetWebView, positioned: .above, relativeTo: nil)
+        // Attach warming WebViews behind the active target (or at the bottom when target is nil
+        // and a SwiftUI backdrop covers the canvas) at full viewport bounds.
+        for warming in warmingFiltered {
+            if warming.superview !== self {
+                warming.translatesAutoresizingMaskIntoConstraints = false
+                warming.isHidden = false
+                if let targetWebView, targetWebView.superview === self {
+                    addSubview(warming, positioned: .below, relativeTo: targetWebView)
+                } else {
+                    addSubview(warming, positioned: .below, relativeTo: subviews.first)
+                }
+                NSLayoutConstraint.activate([
+                    warming.leadingAnchor.constraint(equalTo: leadingAnchor),
+                    warming.trailingAnchor.constraint(equalTo: trailingAnchor),
+                    warming.topAnchor.constraint(equalTo: topAnchor),
+                    warming.bottomAnchor.constraint(equalTo: bottomAnchor)
+                ])
+            } else {
+                warming.isHidden = false
+                if let targetWebView, targetWebView.superview === self {
+                    addSubview(warming, positioned: .below, relativeTo: targetWebView)
+                }
             }
-            if wasHidden, let archWV = targetWebView as? ArchWebView {
-                archWV.onBecameVisibleInWindow?()
-            }
+            let wID = ObjectIdentifier(warming)
+            recentWebViewOrder.removeAll { $0 == wID }
+            recentWebViewOrder.append(wID)
         }
 
-        let targetID = ObjectIdentifier(targetWebView)
-        recentWebViewOrder.removeAll { $0 == targetID }
-        recentWebViewOrder.append(targetID)
+        if let targetWebView {
+            if targetWebView.superview !== self {
+                targetWebView.translatesAutoresizingMaskIntoConstraints = false
+                targetWebView.isHidden = false
+                addSubview(targetWebView)
+                NSLayoutConstraint.activate([
+                    targetWebView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                    targetWebView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                    targetWebView.topAnchor.constraint(equalTo: topAnchor),
+                    targetWebView.bottomAnchor.constraint(equalTo: bottomAnchor)
+                ])
+            } else {
+                let wasHidden = targetWebView.isHidden
+                let promotedToFront = (subviews.last !== targetWebView)
+                targetWebView.isHidden = false
+                // Keep active WebView on top of hidden and warming siblings in z-order.
+                if promotedToFront {
+                    addSubview(targetWebView, positioned: .above, relativeTo: nil)
+                }
+                if (wasHidden || promotedToFront), let archWV = targetWebView as? ArchWebView {
+                    archWV.onBecameVisibleInWindow?()
+                }
+            }
+
+            let targetID = ObjectIdentifier(targetWebView)
+            recentWebViewOrder.removeAll { $0 == targetID }
+            recentWebViewOrder.append(targetID)
+        }
 
         // Prune dead references and evict oldest hidden WebViews past the retention cap.
         let liveIDs = Set(subviews.map { ObjectIdentifier($0) })
         recentWebViewOrder.removeAll { !liveIDs.contains($0) }
 
-        let maxTotal = Self.maxRetainedHiddenWebViews + 1
+        let maxTotal = max(Self.maxRetainedHiddenWebViews + 1, protectedIDs.count)
         while recentWebViewOrder.count > maxTotal {
-            let oldestID = recentWebViewOrder.removeFirst()
-            if oldestID == targetID { continue }
+            guard let evictIdx = recentWebViewOrder.firstIndex(where: { !protectedIDs.contains($0) }) else {
+                break
+            }
+            let oldestID = recentWebViewOrder.remove(at: evictIdx)
             if let victim = subviews.first(where: { ObjectIdentifier($0) == oldestID }) {
                 victim.removeFromSuperview()
             }
@@ -104,16 +146,25 @@ public final class OpaqueWebHostNSView: NSView {
 public struct WebViewContainer: NSViewRepresentable, Equatable {
     public let managedTab: ManagedWebTab?
     public let tabID: UUID?
+    public let warmingTabs: [ManagedWebTab]
+    public let warmingTabIDs: [UUID]
     public let cornerRadius: CGFloat
 
-    public init(managedTab: ManagedWebTab?, cornerRadius: CGFloat = 8) {
+    public init(
+        managedTab: ManagedWebTab?,
+        warmingTabs: [ManagedWebTab] = [],
+        cornerRadius: CGFloat = 8
+    ) {
         self.managedTab = managedTab
         self.tabID = managedTab?.tabID
+        self.warmingTabs = warmingTabs
+        self.warmingTabIDs = warmingTabs.map(\.tabID)
         self.cornerRadius = cornerRadius
     }
 
     public nonisolated static func == (lhs: WebViewContainer, rhs: WebViewContainer) -> Bool {
         lhs.tabID == rhs.tabID
+            && lhs.warmingTabIDs == rhs.warmingTabIDs
             && abs(lhs.cornerRadius - rhs.cornerRadius) < 0.01
     }
 
@@ -125,7 +176,10 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
         if abs(nsView.hostCornerRadius - cornerRadius) > 0.01 {
             nsView.hostCornerRadius = cornerRadius
         }
-        nsView.displayWebView(managedTab?.webView)
+        nsView.displayWebView(
+            managedTab?.webView,
+            warmingWebViews: warmingTabs.map(\.webView)
+        )
     }
 }
 

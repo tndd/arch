@@ -146,6 +146,14 @@ public final class BrowserStore {
     /// page. Runtime only, never persisted.
     @ObservationIgnored
     internal var heldDisplayTabID: UUID?
+    /// Per-tab scheduled Display Hold release tasks (brief post-commit paint grace +
+    /// bounded fallback timeout so a slow SPA or cancelled navigation can never hold forever).
+    @ObservationIgnored
+    internal var displayHoldReleaseTasks: [UUID: Task<Void, Never>] = [:]
+    /// Brief paint grace after `didCommit` before revealing a newly loaded tab.
+    internal var displayHoldCommitGrace: Duration = .milliseconds(120)
+    /// Upper bound for Display Hold on a cold tab before revealing the live WebView anyway.
+    internal var displayHoldFallbackTimeout: Duration = .milliseconds(1500)
 
     /// On-device Apple Translation framework state
     public var translationConfiguration: TranslationSession.Configuration?
@@ -520,6 +528,19 @@ public final class BrowserStore {
         return nil
     }
 
+    /// Loaded tabs that are currently warming in-window behind the visible canvas (e.g. the
+    /// active tab while Display Hold keeps the previous tab or space backdrop on top). Keeping
+    /// them attached to `OpaqueWebHostNSView` at full viewport size ensures WebKit runs their
+    /// initial load at foreground priority with real viewport dimensions instead of stalling
+    /// under `window == nil` / `frame == .zero` / `inactiveSchedulingPolicy == .suspend`.
+    public var warmingManagedTabs: [ManagedWebTab] {
+        guard let active = loadedActiveManagedTab else { return [] }
+        if displayedManagedTab?.tabID == active.tabID {
+            return []
+        }
+        return [active]
+    }
+
     /// Imperative accessor that ensures the active tab's `ManagedWebTab` is instantiated.
     public var activeManagedTab: ManagedWebTab? {
         guard let tab = activeTab else { return nil }
@@ -532,13 +553,50 @@ public final class BrowserStore {
         _ = ensureManagedTab(for: tab, in: activeSpace)
         if contentReadyTabIDs.contains(tab.id) {
             heldDisplayTabID = tab.id
+        } else {
+            scheduleDisplayHoldFallbackIfNeeded(for: tab.id)
         }
     }
 
-    /// Records that a tab's WebView now has content to show (its first load finished or
-    /// failed, so the unpainted pre-load background is gone). If the tab is the active one
-    /// it also becomes the held display tab, which ends any display hold in its favor.
+    /// Schedules a bounded fallback release for Display Hold so a slow SPA or stalled subresource
+    /// can never trap the active tab behind the placeholder/previous tab indefinitely.
+    internal func scheduleDisplayHoldFallbackIfNeeded(for tabID: UUID) {
+        guard !contentReadyTabIDs.contains(tabID),
+              displayHoldReleaseTasks[tabID] == nil else {
+            return
+        }
+        let timeout = displayHoldFallbackTimeout
+        displayHoldReleaseTasks[tabID] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled, let self else { return }
+            self.displayHoldReleaseTasks.removeValue(forKey: tabID)
+            guard self.loadedTabIDs.contains(tabID), !self.contentReadyTabIDs.contains(tabID) else { return }
+            if self.activeTab?.id == tabID {
+                self.markTabContentReady(tabID)
+            }
+        }
+    }
+
+    /// Called when WebKit commits the first HTML response. Reveals the tab after a short paint
+    /// grace instead of blocking until every slow SPA subresource fires `didFinish`.
+    internal func handleTabDidCommitNavigation(tabID: UUID) {
+        guard !contentReadyTabIDs.contains(tabID) else { return }
+        displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()
+        let grace = displayHoldCommitGrace
+        displayHoldReleaseTasks[tabID] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: grace)
+            guard !Task.isCancelled, let self else { return }
+            self.displayHoldReleaseTasks.removeValue(forKey: tabID)
+            guard self.loadedTabIDs.contains(tabID) else { return }
+            self.markTabContentReady(tabID)
+        }
+    }
+
+    /// Records that a tab's WebView now has content to show (its first load committed/painted,
+    /// finished, or failed, so the unpainted pre-load background is gone). If the tab is the
+    /// active one it also becomes the held display tab, which ends any display hold in its favor.
     internal func markTabContentReady(_ tabID: UUID) {
+        displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()
         contentReadyTabIDs.insert(tabID)
         if tabID == activeTab?.id {
             heldDisplayTabID = tabID
@@ -608,6 +666,9 @@ public final class BrowserStore {
         managed.onOpenNewTab = { [weak self] url, spaceID in
             self?.openTab(url: url, inSpaceID: spaceID, activate: true)
         }
+        managed.onDidCommitNavigation = { [weak self] tabID, _ in
+            self?.handleTabDidCommitNavigation(tabID: tabID)
+        }
         managed.onDidFinishLoad = { [weak self] tabID, url in
             self?.handleTabDidFinishLoad(tabID: tabID, url: url)
         }
@@ -629,6 +690,9 @@ public final class BrowserStore {
 
         managedTabs[tab.id] = managed
         loadedTabIDs.insert(tab.id)
+        if tab.id == activeTab?.id && !contentReadyTabIDs.contains(tab.id) {
+            scheduleDisplayHoldFallbackIfNeeded(for: tab.id)
+        }
         logBehavior("tabWebViewAttached", tabID: tab.id, spaceID: space.id, url: tab.urlString, title: tab.title)
         managed.setPageZoom(effectivePageZoom(forHost: URLResolver.host(for: tab.url)))
         return managed
@@ -645,6 +709,7 @@ public final class BrowserStore {
         if let managed = managedTabs.removeValue(forKey: tabID) {
             managed.teardown()
         }
+        displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()
         loadedTabIDs.remove(tabID)
         contentReadyTabIDs.remove(tabID)
         lastAudibleAtByTabID.removeValue(forKey: tabID)
