@@ -1,5 +1,38 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+/// Command Line Tools-only macOS environments lack a complete `Testing.framework`
+/// (`_Testing_Foundation` modules are omitted), causing `swift test` to fail with
+/// `no such module 'Testing'`. Fall back to the `swift-testing` SwiftPM package
+/// automatically when no full Xcode `Testing.framework` is present (while full
+/// Xcode environments such as CI continue using the bundled toolchain module).
+let useSwiftTestingPackage: Bool = {
+    if let override = ProcessInfo.processInfo.environment["ARCH_USE_SWIFT_TESTING_PACKAGE"] {
+        return override == "1" || override.lowercased() == "true"
+    }
+    let fm = FileManager.default
+    var frameworkCandidates: [String] = []
+    if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !devDir.isEmpty {
+        frameworkCandidates.append("\(devDir)/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework")
+    }
+    frameworkCandidates.append("/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework")
+    return !frameworkCandidates.contains { fm.fileExists(atPath: $0) }
+}()
+
+var packageDependencies: [Package.Dependency] = [
+    .package(url: "https://github.com/valpackett/SwiftCBOR.git", from: "0.7.1")
+]
+var testTargetDependencies: [Target.Dependency] = ["ArchCore"]
+
+if useSwiftTestingPackage {
+    packageDependencies.append(
+        .package(url: "https://github.com/swiftlang/swift-testing.git", "6.0.0"..<"6.3.0")
+    )
+    testTargetDependencies.append(
+        .product(name: "Testing", package: "swift-testing")
+    )
+}
 
 let package = Package(
     name: "Arch",
@@ -10,9 +43,7 @@ let package = Package(
         .library(name: "ArchCore", targets: ["ArchCore"]),
         .executable(name: "Arch", targets: ["Arch"])
     ],
-    dependencies: [
-        .package(url: "https://github.com/valpackett/SwiftCBOR.git", from: "0.7.1")
-    ],
+    dependencies: packageDependencies,
     targets: [
         .target(
             name: "ArchObjCBridge",
@@ -43,7 +74,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ArchCoreTests",
-            dependencies: ["ArchCore"],
+            dependencies: testTargetDependencies,
             path: "Tests/ArchCoreTests"
         )
     ]
