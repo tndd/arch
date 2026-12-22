@@ -64,8 +64,11 @@ struct BrowserStoreTests {
         let zoomedIn = abs(store.activePageZoom - 1.1) < 0.001
 
         // Drag-and-drop reordering across Favorites, Folders, and Today
-        let fav1 = store.openTab(url: URL(string: "https://a.example")!, isFavorite: true)
+        // (fav2 is created first so the favorites list starts as [fav1, fav2]:
+        //  new favorites enter at the top of the section, and this scenario
+        //  drags fav1 forward onto fav2, landing it right after fav2)
         let fav2 = store.openTab(url: URL(string: "https://b.example")!, isFavorite: true)
+        let fav1 = store.openTab(url: URL(string: "https://a.example")!, isFavorite: true)
         store.reorderOrMoveTab(fav1.id, onto: fav2.id)
         let favOrder = store.activeSpace.favoriteTabs.map(\.id)
         let favReordered = favOrder == [fav2.id, fav1.id]
@@ -284,7 +287,10 @@ struct BrowserStoreTests {
         let tabA = store.openTab(url: URL(string: "https://example.com")!)
         let managedA = store.ensureManagedTab(for: tabA, in: store.activeSpace)
         managedA.webView.loadHTMLString("<html><body>First</body></html>", baseURL: URL(string: "https://example.com"))
-        let deadlineA = Date().addingTimeInterval(2.0)
+        // Generous deadlines: these waits poll for an async load condition,
+        // and a loaded CI runner can take far longer than 2s to finish the
+        // first WebView load. The assertions below are unchanged.
+        let deadlineA = Date().addingTimeInterval(15.0)
         while !store.contentReadyTabIDs.contains(tabA.id) && Date() < deadlineA {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -300,12 +306,14 @@ struct BrowserStoreTests {
         // Once the second tab's first load settles, the display switches to it.
         let managedB = store.ensureManagedTab(for: tabB, in: store.activeSpace)
         managedB.webView.loadHTMLString("<html><body>Second</body></html>", baseURL: URL(string: "https://example.org"))
-        let deadlineB = Date().addingTimeInterval(2.0)
+        let deadlineB = Date().addingTimeInterval(15.0)
         while !store.contentReadyTabIDs.contains(tabB.id) && Date() < deadlineB {
             try? await Task.sleep(for: .milliseconds(50))
         }
         let switchedAfterLoad = store.displayedManagedTab?.tabID == tabB.id
 
-        #expect(firstDisplayed && heldWhileLoading && switchedAfterLoad)
+        #expect(firstDisplayed)
+        #expect(heldWhileLoading)
+        #expect(switchedAfterLoad)
     }
 }

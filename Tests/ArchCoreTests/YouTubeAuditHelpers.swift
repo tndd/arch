@@ -188,6 +188,17 @@ enum YouTubeAuditHelpers {
         let plainWV = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 900))
         win.contentView = plainWV
         plainWV.loadHTMLString(brokenHTML, baseURL: URL(string: "https://www.youtube.com/")!)
+        // Wait until the fixture DOM is actually parsed before auditing:
+        // a fixed sleep races the load on slow runners and the audit then
+        // sees an empty page (zero grid cards) instead of the fixture.
+        let fixtureDeadline = Date().addingTimeInterval(5.0)
+        while Date() < fixtureDeadline {
+            let cardCount = (try? await plainWV.evaluateJavaScript(
+                "String(document.querySelectorAll('ytd-rich-item-renderer').length)"
+            ) as? String).flatMap(Int.init) ?? 0
+            if cardCount >= 7 { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         try? await Task.sleep(for: .milliseconds(450))
 
         var detectorCaughtHollow = false
