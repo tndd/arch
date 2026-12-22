@@ -72,7 +72,10 @@ struct SettingsDecodingTests {
         }
         #expect(decoded.masterSPIEnabled == false
             && decoded.enableDeepPageSuspend == true
-            && decoded.inactiveSchedulingPolicy == .suspend
+            && decoded.inactiveSchedulingPolicy == .throttle
+            && decoded.enableBackgroundAnimationFreeze == false
+            && decoded.disableAggressiveTileRetention == false
+            && decoded.enableNearSuspendedAssertions == false
             && decoded.prefer60FPS == true
             && decoded.showCompositingBorders == false)
     }

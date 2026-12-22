@@ -598,8 +598,8 @@ public enum InactiveSchedulingPolicyOption: Int, Codable, CaseIterable, Identifi
 
     public var label: String {
         switch self {
-        case .suspend: return "サスペンド（標準・最大省電力）"
-        case .throttle: return "スロットル（抑制）"
+        case .suspend: return "サスペンド（最大省電力・SPA注意）"
+        case .throttle: return "スロットル（推奨・バランス）"
         case .none: return "なし（フルスピード維持）"
         }
     }
@@ -636,11 +636,11 @@ public struct ExperimentalEngineSettings: Codable, Equatable, Sendable {
     public init(
         masterSPIEnabled: Bool = true,
         enableEscalatingTimerThrottling: Bool = true,
-        inactiveSchedulingPolicy: InactiveSchedulingPolicyOption = .suspend,
-        enableNearSuspendedAssertions: Bool = true,
+        inactiveSchedulingPolicy: InactiveSchedulingPolicyOption = .throttle,
+        enableNearSuspendedAssertions: Bool = false,
         enableLowPowerWebGL: Bool = true,
-        disableAggressiveTileRetention: Bool = true,
-        enableBackgroundAnimationFreeze: Bool = true,
+        disableAggressiveTileRetention: Bool = false,
+        enableBackgroundAnimationFreeze: Bool = false,
         enableDeepPageSuspend: Bool = false,
         prefer60FPS: Bool = true,
         showResourceUsageOverlay: Bool = false,
