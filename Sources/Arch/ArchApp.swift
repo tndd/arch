@@ -123,6 +123,25 @@ struct ArchApp: App {
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             }
 
+            CommandGroup(after: .textEditing) {
+                Divider()
+
+                Button("ページ内を検索…") {
+                    store.presentFindBar()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+
+                Button("次を検索") {
+                    store.findNextInPage()
+                }
+                .keyboardShortcut("g", modifiers: .command)
+
+                Button("前を検索") {
+                    store.findPreviousInPage()
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+            }
+
             CommandMenu("Navigate") {
                 Button("Back") {
                     store.goBack()
