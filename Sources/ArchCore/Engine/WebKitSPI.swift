@@ -121,7 +121,8 @@ public enum WebKitSPI {
 
     public static func applyConfiguration(
         _ config: WKWebViewConfiguration,
-        settings: ExperimentalEngineSettings
+        settings: ExperimentalEngineSettings,
+        isInitialLoadSettled: Bool = true
     ) {
         if !isSafeModeActive {
             // Enable the WebKit Navigation API (`window.navigation`) so web apps that require a
@@ -134,12 +135,17 @@ public enum WebKitSPI {
         }
         // Apply public `inactiveSchedulingPolicy` LAST because toggling `_WKFeature`
         // (`ShouldTakeNearSuspendedAssertions`) resets `inactiveSchedulingPolicy` inside WebKit.
-        applyInactiveSchedulingPolicy(settings.inactiveSchedulingPolicy, to: config.preferences)
+        applyEffectiveInactiveSchedulingPolicy(
+            settings.inactiveSchedulingPolicy,
+            isInitialLoadSettled: isInitialLoadSettled,
+            to: config.preferences
+        )
     }
 
     public static func applyLivePreferences(
         to webView: WKWebView,
-        settings: ExperimentalEngineSettings
+        settings: ExperimentalEngineSettings,
+        isInitialLoadSettled: Bool = true
     ) {
         guard settings.masterSPIEnabled, !isSafeModeActive else {
             // Ensure debug HUDs turn cleanly off when SPIs are disabled
@@ -152,7 +158,11 @@ public enum WebKitSPI {
             if isSuspendedOrSuspending(webView) {
                 requestResume(for: webView)
             }
-            applyInactiveSchedulingPolicy(settings.inactiveSchedulingPolicy, to: webView.configuration.preferences)
+            applyEffectiveInactiveSchedulingPolicy(
+                settings.inactiveSchedulingPolicy,
+                isInitialLoadSettled: isInitialLoadSettled,
+                to: webView.configuration.preferences
+            )
             return
         }
 
@@ -166,7 +176,25 @@ public enum WebKitSPI {
 
         applyPreferences(webView.configuration.preferences, settings: settings)
         // Re-apply public `inactiveSchedulingPolicy` after `_WKFeature` mutations.
-        applyInactiveSchedulingPolicy(settings.inactiveSchedulingPolicy, to: webView.configuration.preferences)
+        applyEffectiveInactiveSchedulingPolicy(
+            settings.inactiveSchedulingPolicy,
+            isInitialLoadSettled: isInitialLoadSettled,
+            to: webView.configuration.preferences
+        )
+    }
+
+    /// Prevents `.suspend` from freezing a brand-new WKWebView before its initial load settles
+    /// (for instance while warming behind the held tab or on cold launch), then restores the
+    /// user's configured policy as soon as the first navigation finishes or fails.
+    public static func applyEffectiveInactiveSchedulingPolicy(
+        _ option: InactiveSchedulingPolicyOption,
+        isInitialLoadSettled: Bool,
+        to prefs: WKPreferences
+    ) {
+        let effective: InactiveSchedulingPolicyOption = (!isInitialLoadSettled && option == .suspend)
+            ? .throttle
+            : option
+        applyInactiveSchedulingPolicy(effective, to: prefs)
     }
 
     private static func applyPreferences(_ prefs: WKPreferences, settings: ExperimentalEngineSettings) {
@@ -236,7 +264,8 @@ public enum WebKitSPI {
         isBackground: Bool,
         for webView: WKWebView,
         settings: ExperimentalEngineSettings,
-        isAudible: Bool = false
+        isAudible: Bool = false,
+        isInitialLoadSettled: Bool = true
     ) {
         if !isBackground {
             // Always unfreeze animations if we previously paused them, even if the user
@@ -258,6 +287,9 @@ public enum WebKitSPI {
         }
 
         guard settings.masterSPIEnabled, !isSafeModeActive else { return }
+        // Never freeze animations or deep-suspend a tab whose initial load is still in flight;
+        // otherwise briefly switching tabs or apps while a heavy SPA boots halts its load.
+        guard isInitialLoadSettled else { return }
 
         if settings.enableBackgroundAnimationFreeze, !isSuspendedOrSuspending(webView) {
             let ctrl = controller(for: webView)

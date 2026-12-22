@@ -57,8 +57,15 @@ public final class ManagedWebTab: NSObject {
 
     public var onMetadataChanged: ((UUID, String?, String?) -> Void)?
     public var onOpenNewTab: ((URL, UUID) -> Void)?
+    public var onDidCommitNavigation: ((UUID, URL?) -> Void)?
     public var onDidFinishLoad: ((UUID, URL?) -> Void)?
     public var onDidFailLoad: ((UUID) -> Void)?
+    /// True once the tab's first navigation has settled (finished or failed) or if the tab had
+    /// no initial URL. While false, `.suspend` scheduling and `_suspendPage:` are held back so
+    /// initial loads cannot stall in a suspended background process.
+    public private(set) var hasSettledInitialLoad: Bool
+    private var latestExperimentalSettings: ExperimentalEngineSettings
+    internal var cancelledLoadRecoveryTask: Task<Void, Never>?
     /// Answers open-panel (file chooser) requests in place of an NSOpenPanel.
     /// Production leaves this nil so a real panel is presented; tests set it to
     /// observe and answer requests without UI. The handler must eventually call
@@ -90,6 +97,9 @@ public final class ManagedWebTab: NSObject {
         self.tabID = tab.id
         self.spaceID = space.id
         self.runtime = TabRuntimeState(title: tab.title, url: tab.url)
+        let initialSettled = (tab.url == nil)
+        self.hasSettledInitialLoad = initialSettled
+        self.latestExperimentalSettings = experimentalSettings
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: space.profileID)
@@ -99,7 +109,11 @@ public final class ManagedWebTab: NSObject {
         config.mediaTypesRequiringUserActionForPlayback = []
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.defaultWebpagePreferences.preferredContentMode = .desktop
-        WebKitSPI.applyConfiguration(config, settings: experimentalSettings)
+        WebKitSPI.applyConfiguration(
+            config,
+            settings: experimentalSettings,
+            isInitialLoadSettled: initialSettled
+        )
 
         let controller = WKUserContentController()
         for contentRuleList in contentRuleLists {
@@ -188,6 +202,8 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAutofill", contentWorld: .defaultClient)
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = nil
+        cancelledLoadRecoveryTask?.cancel()
+        cancelledLoadRecoveryTask = nil
         snapshotCache.clear()
         if let archWV = webView as? ArchWebView {
             archWV.swipeSnapshotProvider = nil
@@ -840,17 +856,43 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
+    /// Marks the tab's first navigation as settled and restores the user's configured
+    /// `inactiveSchedulingPolicy` (e.g. `.suspend`) if it was relaxed during initial boot.
+    internal func markInitialLoadSettled() {
+        cancelledLoadRecoveryTask?.cancel()
+        cancelledLoadRecoveryTask = nil
+        guard !hasSettledInitialLoad else { return }
+        hasSettledInitialLoad = true
+        WebKitSPI.applyEffectiveInactiveSchedulingPolicy(
+            latestExperimentalSettings.inactiveSchedulingPolicy,
+            isInitialLoadSettled: true,
+            to: webView.configuration.preferences
+        )
+    }
+
     /// Delegates experimental WebKit SPI preference updates to the isolated `WebKitSPI` module.
     public func applyExperimentalSettings(_ settings: ExperimentalEngineSettings) {
+        latestExperimentalSettings = settings
         webView.isInspectable = settings.enableWebInspector
-        WebKitSPI.applyLivePreferences(to: webView, settings: settings)
+        WebKitSPI.applyLivePreferences(
+            to: webView,
+            settings: settings,
+            isInitialLoadSettled: hasSettledInitialLoad
+        )
     }
 
     /// Delegates background animation freeze & optional deep page suspend to `WebKitSPI`.
     /// `isAudible` carries BrowserStore's grace-aware audible judgment so Deep Page Suspend
     /// honors the same exemption as every other power-saving path.
     public func setBackgroundPowerState(_ isBackground: Bool, settings: ExperimentalEngineSettings, isAudible: Bool = false) {
-        WebKitSPI.setBackgroundState(isBackground: isBackground, for: webView, settings: settings, isAudible: isAudible)
+        latestExperimentalSettings = settings
+        WebKitSPI.setBackgroundState(
+            isBackground: isBackground,
+            for: webView,
+            settings: settings,
+            isAudible: isAudible,
+            isInitialLoadSettled: hasSettledInitialLoad
+        )
     }
 
     public func spiDiagnostics() -> WebKitTabDiagnostics {

@@ -6,11 +6,20 @@ import Foundation
 
 extension ManagedWebTab: WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        cancelledLoadRecoveryTask?.cancel()
+        cancelledLoadRecoveryTask = nil
         runtime.blockedCount = 0
         runtime.hasLoginInput = false
     }
 
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        cancelledLoadRecoveryTask?.cancel()
+        cancelledLoadRecoveryTask = nil
+        onDidCommitNavigation?(tabID, webView.url)
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        markInitialLoadSettled()
         onDidFinishLoad?(tabID, webView.url)
         resumeMutedAutoplayVideosIfNeeded()
         scheduleSettledSnapshotCapture()
@@ -24,15 +33,31 @@ extension ManagedWebTab: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        // A superseded navigation reports NSURLErrorCancelled while the replacement
-        // load is still in flight; that is not a settled page, so don't end the
-        // display hold for it.
-        if (error as NSError).domain == NSURLErrorDomain, (error as NSError).code == NSURLErrorCancelled { return }
-        onDidFailLoad?(tabID)
+        handleNavigationFailure(webView: webView, error: error)
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).domain == NSURLErrorDomain, (error as NSError).code == NSURLErrorCancelled { return }
+        handleNavigationFailure(webView: webView, error: error)
+    }
+
+    private func handleNavigationFailure(webView: WKWebView, error: Error) {
+        // A superseded navigation reports NSURLErrorCancelled while the replacement load is in
+        // flight. If no replacement load starts within 350ms (e.g. SPA/OAuth cancel), settle
+        // anyway so Display Hold can never stay stuck forever.
+        if (error as NSError).domain == NSURLErrorDomain, (error as NSError).code == NSURLErrorCancelled {
+            guard !hasSettledInitialLoad else { return }
+            cancelledLoadRecoveryTask?.cancel()
+            cancelledLoadRecoveryTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, let self, !self.hasSettledInitialLoad else { return }
+                if !self.webView.isLoading {
+                    self.markInitialLoadSettled()
+                    self.onDidFailLoad?(self.tabID)
+                }
+            }
+            return
+        }
+        markInitialLoadSettled()
         onDidFailLoad?(tabID)
     }
 
