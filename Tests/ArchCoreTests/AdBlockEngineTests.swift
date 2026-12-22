@@ -234,4 +234,65 @@ struct AdBlockEngineTests {
         let ytScript = AdBlockEngine.cosmeticUserScriptSource(settings: adSettings, compiled: compiled)
         #expect(ytScript.contains("ytwAdSlotRendererHost") && ytScript.contains("ytdRichItemRendererHighlightBorder") && ytScript.contains("ytd-rich-section-renderer:not(:has(ytd-rich-shelf-renderer))"))
     }
+
+    @Test("AdBlock excludes Muse auth event endpoint and exempts heavy SPAs from global CSS injection")
+    func excludesMuseAuthAndExemptsHeavySPAsFromGlobalCSS() {
+        let compiled = AdBlockEngine.buildRules(from: AdBlockSettings())
+        let rules = parsedRules(compiled)
+
+        let museAuthBlocks = rules.filter { rule in
+            guard let trigger = rule["trigger"] as? [String: Any],
+                  let filter = trigger["url-filter"] as? String else { return false }
+            return filter.contains("muse\\.ai/api/auth/caa-events")
+        }
+        #expect(museAuthBlocks.isEmpty)
+
+        let globalCSSRules = rules.filter { rule in
+            guard let action = rule["action"] as? [String: Any],
+                  action["type"] as? String == "css-display-none",
+                  let trigger = rule["trigger"] as? [String: Any] else { return false }
+            return trigger["if-domain"] == nil
+        }
+        #expect(!globalCSSRules.isEmpty)
+        // Fanboy Annoyances' ~27k generic global CSS selectors are omitted (leaving ~28 chunks of 500)
+        #expect(globalCSSRules.count <= 35)
+        for rule in globalCSSRules {
+            let unless = (rule["trigger"] as? [String: Any])?["unless-domain"] as? [String] ?? []
+            #expect(unless.contains("*gemini.google.com"))
+            #expect(unless.contains("*muse.ai"))
+            #expect(unless.contains("*youtube.com"))
+        }
+    }
+
+    @MainActor
+    @Test("Fast manifest cache reuses compiled WKContentRuleList identifiers without rebuilding JSON")
+    func fastManifestCacheReusesCompiledLists() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-adblock-manifest-\(UUID().uuidString)", isDirectory: true)
+        let manifestURL = tempDir.appendingPathComponent("manifest.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settings = makeSettings()
+        let (firstLists, firstCompiled) = await AdBlockEngine.compileContentRuleLists(
+            from: settings,
+            preferFastManifestCache: true,
+            manifestCacheURL: manifestURL
+        )
+        // Wait briefly for utility manifest save
+        let deadline = Date().addingTimeInterval(2.0)
+        while !FileManager.default.fileExists(atPath: manifestURL.path) && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(FileManager.default.fileExists(atPath: manifestURL.path))
+
+        let (secondLists, secondCompiled) = await AdBlockEngine.compileContentRuleLists(
+            from: settings,
+            preferFastManifestCache: true,
+            manifestCacheURL: manifestURL
+        )
+        #expect(!firstLists.isEmpty)
+        #expect(firstLists.map(\.identifier) == secondLists.map(\.identifier))
+        #expect(secondCompiled.ruleCount == firstCompiled.ruleCount)
+        #expect(secondCompiled.contentRuleListJSONChunks.isEmpty)
+    }
 }
