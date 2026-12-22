@@ -267,9 +267,13 @@ public final class BrowserStore {
                 .appendingPathComponent("BehaviorLog", isDirectory: true)
         )
 
-        let initialCompiled = AdBlockEngine.buildRules(from: initialAdBlock)
-        self.compiledAdBlockRules = initialCompiled
-        self.compiledRuleCount = initialCompiled.ruleCount
+        // The bundled rule build (~150k rules) takes seconds, so it must
+        // not run synchronously here: the launch task below builds and
+        // compiles the rules in the background via `recompileAdBlocker`
+        // and applies the result to every managed tab when it lands.
+        // Until then the store carries the empty placeholder.
+        self.compiledAdBlockRules = .empty
+        self.compiledRuleCount = 0
 
         // On every app launch, reset all Pinned and Favorite tabs back to their fixed home URL
         // and start on an empty canvas with the Cmd+T Command Bar ready.
