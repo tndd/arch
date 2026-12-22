@@ -11,13 +11,6 @@ public extension UIFontWeightPreference {
             case .label: return .regular
             case .heavy: return .medium
             }
-        case .regular:
-            switch role {
-            case .body: return .regular
-            case .emphasis: return .regular
-            case .label: return .medium
-            case .heavy: return .semibold
-            }
         case .medium:
             switch role {
             case .body: return .regular

@@ -20,22 +20,21 @@ struct ScriptEngineTests {
             && disabledSB.contains("remove()"))
     }
 
-    @Test("WebFontEngine emits crisp antialiasing, sanitizes custom font families, and removes style on system default")
+    @Test("WebFontEngine sanitizes custom font families, uses system rendering, and removes style on default")
     func webFontScripts() {
-        let crispWebFont = WebFontEngine.scriptSource(config: WebFontConfig(rendering: .crisp, fontFamily: ""))
-        let customWebFont = WebFontEngine.cssSource(for: WebFontConfig(rendering: .crisp, fontFamily: "Inter\"; body{color:red}"))
+        let customWebFont = WebFontEngine.cssSource(for: WebFontConfig(rendering: .system, fontFamily: "Inter\"; body{color:red}"))
         let systemWebFont = WebFontEngine.scriptSource(config: WebFontConfig(rendering: .system, fontFamily: ""))
 
-        // 旧 §8 の移行済み AppearanceSettings の既定値も併せて確認する（旧 ArchCheck の §9b と同じ複合条件）
-        let legacyJSON = #"{"sidebarFontSize":14.0,"uiScale":1.2,"favoriteColumns":2,"bezelThickness":6.0}"#
+        // 旧 §8 の移行済み AppearanceSettings の既定値とレガシー値（Regular / Crisp）の移行を確認する
+        let legacyJSON = #"{"sidebarFontSize":14.0,"uiScale":1.2,"favoriteColumns":2,"bezelThickness":6.0,"uiFontWeight":"Regular","webFontRendering":"Crisp"}"#
         let migratedAppearance = try? JSONDecoder().decode(AppearanceSettings.self, from: Data(legacyJSON.utf8))
 
-        #expect(crispWebFont.contains("-webkit-font-smoothing: antialiased")
+        #expect(!customWebFont.contains("-webkit-font-smoothing")
             && customWebFont.contains("\"Inter bodycolor:red\"")
             && !customWebFont.contains("color:red}")
             && systemWebFont.contains("remove()")
-            && migratedAppearance?.uiFontWeight == .regular
-            && migratedAppearance?.webFontRendering == .crisp)
+            && migratedAppearance?.uiFontWeight == .medium
+            && migratedAppearance?.webFontRendering == .system)
     }
 
     @Test("PageTranslationEngine detects languages locally and builds DOM patch JS")

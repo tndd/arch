@@ -375,7 +375,6 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
 
 public enum UIFontWeightPreference: String, Codable, CaseIterable, Identifiable, Sendable {
     case light = "Light"
-    case regular = "Regular"
     case medium = "Medium"
 
     public var id: String { rawValue }
@@ -383,8 +382,19 @@ public enum UIFontWeightPreference: String, Codable, CaseIterable, Identifiable,
     public var displayName: String {
         switch self {
         case .light: return "ライト"
-        case .regular: return "レギュラー (Zen・Arc 風)"
         case .medium: return "ミディアム (標準)"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case Self.light.rawValue:
+            self = .light
+        default:
+            // Migrate legacy "Regular" (Zen/Arc) and unknown values to .medium.
+            self = .medium
         }
     }
 
@@ -397,16 +407,20 @@ public enum UIFontWeightPreference: String, Codable, CaseIterable, Identifiable,
 }
 
 public enum WebFontRenderingMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case crisp = "Crisp"
     case system = "System"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .crisp: return "Zen・Arc 風 (くっきり)"
-        case .system: return "Safari 風 (システム標準)"
+        case .system: return "システム標準"
         }
+    }
+
+    public init(from decoder: Decoder) throws {
+        // Migrate any legacy value (e.g. "Crisp") to .system.
+        _ = try? decoder.singleValueContainer().decode(String.self)
+        self = .system
     }
 }
 
@@ -414,13 +428,13 @@ public struct WebFontConfig: Equatable, Sendable {
     public var rendering: WebFontRenderingMode
     public var fontFamily: String
 
-    public init(rendering: WebFontRenderingMode = .crisp, fontFamily: String = "") {
+    public init(rendering: WebFontRenderingMode = .system, fontFamily: String = "") {
         self.rendering = rendering
         self.fontFamily = fontFamily
     }
 
     public var needsInjection: Bool {
-        rendering == .crisp || !fontFamily.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !fontFamily.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
@@ -444,9 +458,9 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
     public var useOverlayScrollbars: Bool
     /// Browser UI font family name (`""` = macOS System SF Pro, `"__system_rounded__"` = SF Pro Rounded, or any installed font family).
     public var uiFontFamily: String
-    /// Browser UI font weight preset (default `.regular` for Zen / Arc-like slim typography).
+    /// Browser UI font weight preset (`.light` or `.medium`, default `.medium`).
     public var uiFontWeight: UIFontWeightPreference
-    /// Web page font smoothing mode (default `.crisp` for Zen / Arc-like grayscale antialiasing).
+    /// Web page font rendering mode (system standard).
     public var webFontRendering: WebFontRenderingMode
     /// Optional web page font family override (`""` = Site Default, `"__web_system__"` = System SF Pro, or any installed font family).
     public var webFontFamily: String
@@ -467,8 +481,8 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         defaultPageZoom: Double = 1.0,
         useOverlayScrollbars: Bool = true,
         uiFontFamily: String = AppearanceSettings.systemFontIdentifier,
-        uiFontWeight: UIFontWeightPreference = .regular,
-        webFontRendering: WebFontRenderingMode = .crisp,
+        uiFontWeight: UIFontWeightPreference = .medium,
+        webFontRendering: WebFontRenderingMode = .system,
         webFontFamily: String = "",
         calibrationVersion: Int = AppearanceSettings.currentCalibrationVersion
     ) {
@@ -514,8 +528,8 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         self.defaultPageZoom = try c.decodeIfPresent(Double.self, forKey: .defaultPageZoom) ?? 1.0
         self.useOverlayScrollbars = try c.decodeIfPresent(Bool.self, forKey: .useOverlayScrollbars) ?? true
         self.uiFontFamily = try c.decodeIfPresent(String.self, forKey: .uiFontFamily) ?? Self.systemFontIdentifier
-        self.uiFontWeight = try c.decodeIfPresent(UIFontWeightPreference.self, forKey: .uiFontWeight) ?? .regular
-        self.webFontRendering = try c.decodeIfPresent(WebFontRenderingMode.self, forKey: .webFontRendering) ?? .crisp
+        self.uiFontWeight = try c.decodeIfPresent(UIFontWeightPreference.self, forKey: .uiFontWeight) ?? .medium
+        self.webFontRendering = .system
         self.webFontFamily = try c.decodeIfPresent(String.self, forKey: .webFontFamily) ?? ""
         self.legacyTranslationTargetLanguage = try c.decodeIfPresent(String.self, forKey: .translationTargetLanguage)
         self.calibrationVersion = Self.currentCalibrationVersion

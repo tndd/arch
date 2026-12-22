@@ -353,19 +353,10 @@ public struct SettingsView: View {
             }
 
             Section("Web ページのタイポグラフィ") {
-                Picker("フォント描画方式", selection: Binding(
-                    get: { store.appearanceSettings.webFontRendering },
-                    set: { mode in store.updateAppearance { $0.webFontRendering = mode } }
-                )) {
-                    ForEach(WebFontRenderingMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
+                LabeledContent("フォント描画方式") {
+                    Text(WebFontRenderingMode.system.displayName)
+                        .foregroundStyle(.secondary)
                 }
-                .pickerStyle(.segmented)
-
-                Text("「Zen・Arc 風 (くっきり)」はグレースケールアンチエイリアス（-webkit-font-smoothing: antialiased）を適用し、macOS WebKit の文字が太くなりすぎないすっきりした表示にします。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
 
                 Picker("Web フォント上書き", selection: Binding(
                     get: { store.appearanceSettings.webFontFamily },

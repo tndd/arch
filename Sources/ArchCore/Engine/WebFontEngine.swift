@@ -1,8 +1,6 @@
 import Foundation
 
 /// Injects lightweight web typography styles into WKWebView pages:
-/// - Applies grayscale font smoothing (`-webkit-font-smoothing: antialiased`) in `.crisp` mode
-///   so macOS WebKit text renders slender and crisp like Zen (Gecko) and Arc (Chromium).
 /// - Optionally applies a user-selected web font family without disrupting monospace code blocks or icon fonts.
 public enum WebFontEngine {
     public static let styleElementID = "arch-web-font-style"
@@ -17,16 +15,6 @@ public enum WebFontEngine {
 
     public static func cssSource(for config: WebFontConfig) -> String {
         var rules: [String] = []
-
-        if config.rendering == .crisp {
-            rules.append("""
-            html, body {
-                -webkit-font-smoothing: antialiased !important;
-                -moz-osx-font-smoothing: grayscale !important;
-                text-rendering: optimizeLegibility;
-            }
-            """)
-        }
 
         let family = config.fontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
         if !family.isEmpty {
