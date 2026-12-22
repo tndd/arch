@@ -21,9 +21,12 @@ public struct CommandBarView: View {
     @Bindable public var store: BrowserStore
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
+    @State private var remoteSuggestions: [String] = []
+    @State private var suggestTask: Task<Void, Never>?
     @FocusState private var isInputFocused: Bool
 
-    private static let maxVisibleSuggestions = 5
+    private static let maxVisibleTabs = 5
+    private static let maxVisibleSearchSuggestions = 6
     private static let arcSelectionBlue = Color(.sRGB, red: 0.30, green: 0.34, blue: 0.96, opacity: 1.0)
 
     public init(store: BrowserStore) {
@@ -38,11 +41,12 @@ public struct CommandBarView: View {
     }
 
     private var suggestions: [CommandSuggestion] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Built-in command palette mode when starting with ">"
-        if trimmed.hasPrefix(">") {
-            let filter = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces).lowercased()
+        switch CommandBarSuggestionPlanner.plan(
+            rawQuery: query,
+            remoteSuggestions: remoteSuggestions,
+            maxSuggestions: Self.maxVisibleSearchSuggestions
+        ) {
+        case .actions(let filter):
             let actions = builtInActions()
             let matched = filter.isEmpty ? actions : actions.filter { item in
                 if case .action(_, let title, _, _) = item {
@@ -50,40 +54,33 @@ public struct CommandBarView: View {
                 }
                 return false
             }
-            return Array(matched.prefix(Self.maxVisibleSuggestions))
-        }
+            return Array(matched.prefix(Self.maxVisibleTabs))
 
-        var items: [CommandSuggestion] = []
-
-        if !trimmed.isEmpty {
-            if let resolved = URLResolver.resolve(trimmed) {
-                let isSearch = resolved.host?.contains("google.com") == true && resolved.path == "/search"
-                if isSearch {
-                    items.append(.searchWeb(query: trimmed))
-                } else {
-                    items.append(.openURL(input: trimmed, displayURL: resolved.absoluteString))
-                }
-            }
-        }
-
-        // Matching open tabs across active (non-archived) Spaces
-        if targetFolderID == nil {
-            let lower = trimmed.lowercased()
+        case .recentTabs:
+            guard targetFolderID == nil else { return [] }
+            var items: [CommandSuggestion] = []
             let sortedSpaces = store.activeSpaces.sorted { a, _ in a.id == store.activeSpaceID }
             for space in sortedSpaces {
                 let tabs = space.tabs.sorted { $0.lastAccessedAt > $1.lastAccessedAt }
                 for tab in tabs {
-                    if lower.isEmpty
-                        || tab.displayTitle.lowercased().contains(lower)
-                        || tab.urlString.lowercased().contains(lower) {
-                        items.append(.switchTab(space: space, tab: tab))
+                    items.append(.switchTab(space: space, tab: tab))
+                    if items.count >= Self.maxVisibleTabs {
+                        return items
                     }
                 }
             }
-        }
+            return items
 
-        // Keep initial list calm & low cognitive load: strictly cap at 5 items
-        return Array(items.prefix(Self.maxVisibleSuggestions))
+        case .url(let input, let displayURL):
+            return [.openURL(input: input, displayURL: displayURL)]
+
+        case .search(let primaryQuery, let extraSuggestions):
+            var items: [CommandSuggestion] = [.searchWeb(query: primaryQuery)]
+            for suggestion in extraSuggestions {
+                items.append(.searchWeb(query: suggestion))
+            }
+            return items
+        }
     }
 
     private func builtInActions() -> [CommandSuggestion] {
@@ -178,8 +175,9 @@ public struct CommandBarView: View {
                         .onSubmit {
                             executeSelected()
                         }
-                        .onChange(of: query) { _, _ in
+                        .onChange(of: query) { _, newValue in
                             selectedIndex = 0
+                            scheduleSuggestionFetch(for: newValue)
                         }
 
                     if !query.isEmpty {
@@ -240,9 +238,14 @@ public struct CommandBarView: View {
                 query = ""
             }
             selectedIndex = 0
+            remoteSuggestions = []
             DispatchQueue.main.async {
                 isInputFocused = true
             }
+        }
+        .onDisappear {
+            suggestTask?.cancel()
+            suggestTask = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             DispatchQueue.main.async {
@@ -398,7 +401,34 @@ public struct CommandBarView: View {
         }
     }
 
+    private func scheduleSuggestionFetch(for rawQuery: String) {
+        suggestTask?.cancel()
+        suggestTask = nil
+
+        guard CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(for: rawQuery) else {
+            remoteSuggestions = []
+            return
+        }
+
+        let targetQuery = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        suggestTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled else { return }
+            let fetched = await SearchSuggestionService.fetchSuggestions(
+                for: targetQuery,
+                limit: Self.maxVisibleSearchSuggestions
+            )
+            guard !Task.isCancelled,
+                  query.trimmingCharacters(in: .whitespacesAndNewlines) == targetQuery else {
+                return
+            }
+            remoteSuggestions = fetched
+        }
+    }
+
     private func dismiss() {
+        suggestTask?.cancel()
+        suggestTask = nil
         store.isCommandBarPresented = false
     }
 }
