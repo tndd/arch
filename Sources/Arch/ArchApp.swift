@@ -3,13 +3,16 @@ import ArchCore
 import SwiftUI
 
 @MainActor
-final class ArchAppDelegate: NSObject, NSApplicationDelegate {
+final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var onWillTerminate: (() -> Void)?
     var onWillResignActive: (() -> Void)?
     var onDidBecomeActive: (() -> Void)?
     var onWillSleep: (() -> Void)?
 
     private var willSleepObserver: NSObjectProtocol?
+    private var mainWindowObserver: NSObjectProtocol?
+    private var settingsWindow: NSWindow?
+    private static let settingsAutosaveName = "ArchSettingsWindow"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Ensure SwiftPM-launched executable behaves like a foreground macOS GUI app
@@ -36,6 +39,94 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate {
                 self?.onWillSleep?()
             }
         }
+
+        mainWindowObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeMainNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let mainWindow = notification.object as? NSWindow else { return }
+            Task { @MainActor [weak self] in
+                self?.attachSettingsWindowIfVisible(to: mainWindow)
+            }
+        }
+    }
+
+    func showSettingsWindow(store: BrowserStore) {
+        let window: NSWindow
+        if let existing = settingsWindow {
+            window = existing
+        } else {
+            let hosting = NSHostingController(rootView: SettingsView(store: store))
+            // Only constrain minSize from SwiftUI so AppKit allows free resizing to any larger size.
+            hosting.sizingOptions = [.minSize]
+
+            let created = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 780, height: 620),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            created.title = "Arch 設定"
+            created.isReleasedWhenClosed = false
+            created.contentMinSize = NSSize(width: 680, height: 480)
+            created.contentViewController = hosting
+            created.delegate = self
+
+            if !created.setFrameUsingName(Self.settingsAutosaveName) {
+                created.center()
+            }
+            created.setFrameAutosaveName(Self.settingsAutosaveName)
+
+            settingsWindow = created
+            window = created
+        }
+
+        if let parent = preferredBrowserWindow(excluding: window) {
+            if window.parent !== parent {
+                window.parent?.removeChildWindow(window)
+                parent.addChildWindow(window, ordered: .above)
+            }
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func attachSettingsWindowIfVisible(to mainWindow: NSWindow) {
+        guard let window = settingsWindow,
+              window.isVisible,
+              mainWindow !== window,
+              mainWindow.isVisible else { return }
+        if window.parent !== mainWindow {
+            window.parent?.removeChildWindow(window)
+            mainWindow.addChildWindow(window, ordered: .above)
+        }
+    }
+
+    private func preferredBrowserWindow(excluding excluded: NSWindow) -> NSWindow? {
+        if let main = NSApp.mainWindow, main !== excluded, main.isVisible {
+            return main
+        }
+        if let key = NSApp.keyWindow, key !== excluded, key.isVisible {
+            return key
+        }
+        return NSApp.windows.first { $0 !== excluded && $0.isVisible && !$0.isSheet }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing === settingsWindow else { return }
+        closing.saveFrame(usingName: Self.settingsAutosaveName)
+        closing.parent?.removeChildWindow(closing)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard let resized = notification.object as? NSWindow, resized === settingsWindow else { return }
+        resized.saveFrame(usingName: Self.settingsAutosaveName)
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard let moved = notification.object as? NSWindow, moved === settingsWindow else { return }
+        moved.saveFrame(usingName: Self.settingsAutosaveName)
     }
 
     func applicationWillResignActive(_ notification: Notification) {
@@ -47,6 +138,7 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        settingsWindow?.saveFrame(usingName: Self.settingsAutosaveName)
         WebKitSPI.markLaunchStable()
         onWillTerminate?()
     }
@@ -84,6 +176,13 @@ struct ArchApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 860)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    appDelegate.showSettingsWindow(store: store)
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("New Tab") {
                     store.presentCommandBar(mode: .newTab)
@@ -272,10 +371,5 @@ struct ArchApp: App {
                 }
             }
         }
-
-        Settings {
-            SettingsView(store: store)
-        }
-        .windowResizability(.contentMinSize)
     }
 }
