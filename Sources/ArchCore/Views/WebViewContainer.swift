@@ -172,6 +172,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         var onNavigateBack: (() -> Void)?
         var onNavigateForward: (() -> Void)?
         nonisolated(unsafe) private var mouseMonitor: Any?
+        nonisolated(unsafe) private var interactionRecoveryObservers: [NSObjectProtocol] = []
 
         init(onNavigateBack: (() -> Void)?, onNavigateForward: (() -> Void)?) {
             self.onNavigateBack = onNavigateBack
@@ -182,9 +183,49 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             if let mouseMonitor {
                 NSEvent.removeMonitor(mouseMonitor)
             }
+            for observer in interactionRecoveryObservers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        private func installInteractionRecoveryObserversIfNeeded() {
+            guard interactionRecoveryObservers.isEmpty else { return }
+            let names: [Notification.Name] = [
+                NSMenu.didEndTrackingNotification,
+                NSPopover.didCloseNotification,
+                NSWindow.didEndSheetNotification
+            ]
+            for name in names {
+                let token = NotificationCenter.default.addObserver(
+                    forName: name,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.restoreWindowInteractivityIfNeeded()
+                    }
+                }
+                interactionRecoveryObservers.append(token)
+            }
+        }
+
+        /// Guard against macOS menu/popover/sheet dismissal leaving the browser window
+        /// ignoring mouse events or stranded without key focus.
+        private func restoreWindowInteractivityIfNeeded() {
+            guard let window = configuredWindow, window.isVisible else { return }
+            if window.ignoresMouseEvents {
+                window.ignoresMouseEvents = false
+            }
+            if NSApp.isActive,
+               NSApp.keyWindow == nil,
+               window.attachedSheet == nil,
+               !window.isMiniaturized {
+                window.makeKey()
+            }
         }
 
         func configureIfNeeded(window: NSWindow) {
+            installInteractionRecoveryObserversIfNeeded()
             if mouseMonitor == nil {
                 mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
                     guard let self, let targetWindow = self.configuredWindow else { return event }
@@ -253,13 +294,19 @@ public final class WindowDragNSView: NSView {
 
         // Wait for actual drag movement (>= 2pt) before entering AppKit's window-drag loop
         // so plain single clicks in header/footer chrome exit cleanly on mouseUp.
+        // Never block `until: .distantFuture` because menu/popover dismissal can swallow a mouseUp.
+        guard (NSEvent.pressedMouseButtons & 1) != 0 else { return }
         let origin = event.locationInWindow
-        while let next = window.nextEvent(
-            matching: [.leftMouseDragged, .leftMouseUp],
-            until: .distantFuture,
-            inMode: .eventTracking,
-            dequeue: true
-        ) {
+        let deadline = Date(timeIntervalSinceNow: 0.75)
+        while Date() < deadline, (NSEvent.pressedMouseButtons & 1) != 0 {
+            guard let next = window.nextEvent(
+                matching: [.leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown, .appKitDefined],
+                until: deadline,
+                inMode: .eventTracking,
+                dequeue: true
+            ) else {
+                return
+            }
             switch next.type {
             case .leftMouseDragged:
                 let dx = next.locationInWindow.x - origin.x
@@ -271,7 +318,9 @@ public final class WindowDragNSView: NSView {
             case .leftMouseUp:
                 return
             default:
-                break
+                // Repost unrelated event and abort tracking so clicks/keys are never swallowed.
+                NSApp.postEvent(next, atStart: true)
+                return
             }
         }
     }
