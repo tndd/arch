@@ -59,10 +59,19 @@ public struct CommandBarView: View {
         case .recentTabs:
             guard targetFolderID == nil else { return [] }
             var items: [CommandSuggestion] = []
-            let sortedSpaces = store.activeSpaces.sorted { a, _ in a.id == store.activeSpaceID }
-            for space in sortedSpaces {
+            var seenIDs = Set<UUID>()
+            let activeSpace = store.activeSpace
+            let activeCombined = (store.sharedFavorites + activeSpace.tabs)
+                .sorted { $0.lastAccessedAt > $1.lastAccessedAt }
+            for tab in activeCombined where seenIDs.insert(tab.id).inserted {
+                items.append(.switchTab(space: activeSpace, tab: tab))
+                if items.count >= Self.maxVisibleTabs {
+                    return items
+                }
+            }
+            for space in store.activeSpaces where space.id != activeSpace.id {
                 let tabs = space.tabs.sorted { $0.lastAccessedAt > $1.lastAccessedAt }
-                for tab in tabs {
+                for tab in tabs where seenIDs.insert(tab.id).inserted {
                     items.append(.switchTab(space: space, tab: tab))
                     if items.count >= Self.maxVisibleTabs {
                         return items

@@ -55,7 +55,7 @@ public struct SidebarView: View {
             GeometryReader { scrollGeo in
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 6) {
-                        if !store.activeSpace.favoriteTabs.isEmpty || dragSession.draggingTabID != nil {
+                        if !store.sharedFavorites.isEmpty || dragSession.draggingTabID != nil {
                             favoritesGrid(palette: p)
                         }
 
@@ -114,7 +114,7 @@ public struct SidebarView: View {
         let iconSize = (colCount >= 4 ? 17.5 : (colCount == 3 ? 19.0 : 20.5)) * rawScale
 
         return Group {
-            if store.activeSpace.favoriteTabs.isEmpty {
+            if store.sharedFavorites.isEmpty {
                 RoundedRectangle(cornerRadius: 10)
                     .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
                     .foregroundStyle(isFavoritesDropTargeted ? Color.accentColor : palette.secondaryText.opacity(0.4))
@@ -126,7 +126,7 @@ public struct SidebarView: View {
                     }
             } else {
                 LazyVGrid(columns: columns, spacing: 7) {
-                    ForEach(store.activeSpace.favoriteTabs) { tab in
+                    ForEach(store.sharedFavorites) { tab in
                         let isSelected = store.activeTab?.id == tab.id
                         let isLifted = dragSession.draggingTabID == tab.id
 

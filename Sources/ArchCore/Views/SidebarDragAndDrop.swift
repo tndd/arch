@@ -76,8 +76,8 @@ internal struct TabLiveReorderDropDelegate: DropDelegate {
               dragSession.canSwapNow() else {
             return
         }
-        let sourceIsFavorite = store.activeSpace.tabs.first(where: { $0.id == sourceID })?.isFavorite == true
-        let targetIsFavorite = store.activeSpace.tabs.first(where: { $0.id == targetTabID })?.isFavorite == true
+        let sourceIsFavorite = store.tab(withID: sourceID)?.isFavorite == true
+        let targetIsFavorite = store.tab(withID: targetTabID)?.isFavorite == true
         if sourceIsFavorite && !targetIsFavorite {
             // Avoid LazyVGrid fade-out ghost when moving directly from Favorites onto a Pinned/Today tab
             store.reorderOrMoveTab(sourceID, onto: targetTabID)
@@ -106,7 +106,7 @@ internal struct FavoritesAreaDropDelegate: DropDelegate {
     func dropEntered(info: DropInfo) {
         isTargeted = true
         guard let sourceID = dragSession.draggingTabID,
-              let tab = store.activeSpace.tabs.first(where: { $0.id == sourceID }),
+              let tab = store.tab(withID: sourceID),
               !tab.isFavorite,
               dragSession.canSwapNow() else {
             return
@@ -140,7 +140,7 @@ internal struct PinnedSectionDropDelegate: DropDelegate {
         isTargeted = true
         guard dragSession.canSwapNow() else { return }
         if let sourceTabID = dragSession.draggingTabID,
-           let tab = store.activeSpace.tabs.first(where: { $0.id == sourceTabID }),
+           let tab = store.tab(withID: sourceTabID),
            (!tab.isPinned || tab.isFavorite || tab.folderID != nil) {
             // Avoid LazyVGrid fade-out ghost when moving out of Favorites into Pinned
             if tab.isFavorite {
@@ -182,7 +182,7 @@ internal struct TodaySectionDropDelegate: DropDelegate {
     func dropEntered(info: DropInfo) {
         isTargeted = true
         guard let sourceTabID = dragSession.draggingTabID,
-              let tab = store.activeSpace.tabs.first(where: { $0.id == sourceTabID }),
+              let tab = store.tab(withID: sourceTabID),
               (tab.isPinned || tab.isFavorite),
               dragSession.canSwapNow() else {
             return
@@ -227,7 +227,7 @@ internal struct FolderLiveDropDelegate: DropDelegate {
                 store.reorderFolder(sourceFolderID, onto: targetFolderID)
             }
         } else if let sourceTabID = dragSession.draggingTabID,
-                  let tab = store.activeSpace.tabs.first(where: { $0.id == sourceTabID }),
+                  let tab = store.tab(withID: sourceTabID),
                   tab.folderID != targetFolderID {
             if tab.isFavorite {
                 store.moveTabToPinned(sourceTabID, folderID: targetFolderID, before: nil)
