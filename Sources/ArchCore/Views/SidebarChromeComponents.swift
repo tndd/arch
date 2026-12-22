@@ -1,0 +1,422 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Isolated Header Bar (Prevents Navigation/Loading State from Invalidating Tab List)
+
+internal struct SidebarHeaderBarView: View {
+    let store: BrowserStore
+    let uiScale: CGFloat
+    let secondaryText: Color
+
+    private var activeRuntime: TabRuntimeState? {
+        guard let tab = store.activeTab else { return nil }
+        return store.runtimeState(for: tab.id)
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Color.clear
+                .frame(width: 68, height: 22)
+
+            Spacer(minLength: 4)
+
+            headerIconButton(
+                systemName: "arrow.left",
+                disabled: !(activeRuntime?.canGoBack ?? false),
+                help: "Back (⌘[)"
+            ) {
+                store.goBack()
+            }
+
+            headerIconButton(
+                systemName: "arrow.right",
+                disabled: !(activeRuntime?.canGoForward ?? false),
+                help: "Forward (⌘])"
+            ) {
+                store.goForward()
+            }
+
+            headerIconButton(
+                systemName: (activeRuntime?.isLoading ?? false) ? "xmark" : "arrow.clockwise",
+                help: "Reload (⌘R)"
+            ) {
+                store.reloadOrStop()
+            }
+
+            headerIconButton(
+                systemName: "sidebar.left",
+                help: "Hide Sidebar (⌘S)"
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    store.toggleSidebar()
+                }
+            }
+        }
+        .frame(height: 24)
+        .background(WindowDragRegionView())
+    }
+
+    private func headerIconButton(
+        systemName: String,
+        disabled: Bool = false,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .emphasis))
+                .foregroundStyle(disabled ? secondaryText.opacity(0.32) : secondaryText)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
+    }
+}
+
+// MARK: - Isolated URL Pill (Prevents AdBlock Counter / Popover State from Invalidating Tab List)
+
+internal struct SidebarURLBarView: View {
+    @Bindable var store: BrowserStore
+    let fontSize: CGFloat
+    let uiScale: CGFloat
+    let palette: SidebarThemePalette
+
+    private var activeRuntime: TabRuntimeState? {
+        guard let tab = store.activeTab else { return nil }
+        return store.runtimeState(for: tab.id)
+    }
+
+    private var shouldShowKeyIcon: Bool {
+        store.bitwardenSettings.isEnabled && (activeRuntime?.hasLoginInput ?? false)
+    }
+
+    var body: some View {
+        let isDarkActive = store.isDarkModeActiveForCurrentSite
+        let translationStatus = store.activeTabTranslationStatus
+        let isTranslated: Bool = {
+            if case .translated = translationStatus { return true }
+            return false
+        }()
+        let isTranslating: Bool = {
+            switch translationStatus {
+            case .extracting, .translating: return true
+            default: return false
+            }
+        }()
+        let showKey = shouldShowKeyIcon || (store.isSiteControlPresented && store.siteControlActiveTab == .passwords)
+        let showTranslate = store.shouldShowURLBarTranslateIcon || store.isTranslationPopoverPresented
+
+        HStack(spacing: 3) {
+            Text(store.activeHost ?? (store.activeURLString.isEmpty ? "Search or enter URL..." : store.activeURLString))
+                .font(store.appearanceSettings.uiFont(size: max(11, fontSize - 0.5), role: .body))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundStyle(store.activeURLString.isEmpty ? palette.secondaryText : palette.primaryText.opacity(0.9))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    store.presentCommandBar(mode: .editCurrentURL)
+                }
+
+            // Site Control (Sliders) + contextual Key icon (shown to the RIGHT of Sliders ONLY on login/password input pages)
+            HStack(spacing: 2) {
+                Button {
+                    if store.isSiteControlPresented && store.siteControlActiveTab != .passwords {
+                        store.isSiteControlPresented = false
+                    } else {
+                        store.siteControlActiveTab = .overview
+                        store.isSiteControlPresented = true
+                    }
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .emphasis))
+                            .foregroundStyle(
+                                (store.isSiteControlPresented && store.siteControlActiveTab != .passwords) || isDarkActive
+                                    ? palette.primaryText
+                                    : palette.secondaryText
+                            )
+                            .frame(width: 22, height: 20)
+                            .background(
+                                (store.isSiteControlPresented && store.siteControlActiveTab != .passwords)
+                                    ? palette.activeSurfaceFill
+                                    : .clear,
+                                in: RoundedRectangle(cornerRadius: 5)
+                            )
+                            .contentShape(Rectangle())
+
+                        if isDarkActive {
+                            Circle()
+                                .fill(Color.yellow)
+                                .frame(width: 5, height: 5)
+                                .offset(x: -1, y: 1)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Site Control Center (Ad Blocker, Dark Mode & Passwords)")
+
+                if showKey {
+                    Button {
+                        if store.isSiteControlPresented && store.siteControlActiveTab == .passwords {
+                            store.isSiteControlPresented = false
+                        } else {
+                            store.siteControlActiveTab = .passwords
+                            store.isSiteControlPresented = true
+                        }
+                    } label: {
+                        Image(systemName: store.isBitwardenUnlocked ? "key.fill" : "key")
+                            .font(store.appearanceSettings.uiSymbolFont(size: 11 * uiScale, role: .emphasis))
+                            .foregroundStyle(
+                                (store.isSiteControlPresented && store.siteControlActiveTab == .passwords) || store.isBitwardenUnlocked
+                                    ? palette.primaryText
+                                    : palette.secondaryText
+                            )
+                            .frame(width: 22, height: 20)
+                            .background(
+                                (store.isSiteControlPresented && store.siteControlActiveTab == .passwords)
+                                    ? palette.activeSurfaceFill
+                                    : .clear,
+                                in: RoundedRectangle(cornerRadius: 5)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Bitwarden Passwords & Passkeys")
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .popover(isPresented: $store.isSiteControlPresented, arrowEdge: .trailing) {
+                SiteControlPopoverView(store: store)
+            }
+
+            // Contextual Translate icon (shown to the RIGHT of Settings/Key ONLY on translatable foreign-language pages)
+            if showTranslate {
+                Button {
+                    store.isTranslationPopoverPresented.toggle()
+                } label: {
+                    Group {
+                        if isTranslating {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "translate")
+                                .font(store.appearanceSettings.uiSymbolFont(size: 11 * uiScale, role: .emphasis))
+                                .foregroundStyle(
+                                    isTranslated
+                                        ? Color.accentColor
+                                        : (store.isTranslationPopoverPresented ? palette.primaryText : palette.secondaryText)
+                                )
+                        }
+                    }
+                    .frame(width: 22, height: 20)
+                    .background(
+                        (store.isTranslationPopoverPresented || isTranslated) ? palette.activeSurfaceFill : .clear,
+                        in: RoundedRectangle(cornerRadius: 5)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isTranslated ? "Translated — click for options (⌘⇧T)" : "Translate this page (⌘⇧T)")
+                .popover(isPresented: $store.isTranslationPopoverPresented, arrowEdge: .bottom) {
+                    TranslationPopoverView(store: store)
+                }
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6.5 * uiScale)
+        .background(palette.surfaceFill, in: RoundedRectangle(cornerRadius: 8))
+        .animation(.easeInOut(duration: 0.16), value: showTranslate)
+        .animation(.easeInOut(duration: 0.16), value: showKey)
+    }
+}
+
+// MARK: - Favorite Tile Card (Arc-style Favicon-Tinted Selected Border & Fill)
+
+internal struct FavoriteTileCardView: View {
+    let host: String?
+    let iconURL: URL?
+    let fallbackText: String
+    let isSelected: Bool
+    let tileHeight: CGFloat
+    let iconSize: CGFloat
+    let palette: SidebarThemePalette
+
+    @State private var accentColor: Color?
+
+    private var resolvedAccent: Color {
+        if let accentColor {
+            return accentColor
+        }
+        if let host, !host.isEmpty,
+           let cached = FaviconCache.shared.accentColor(forHost: host, iconURL: iconURL, isDarkBackground: palette.isDarkTheme) {
+            return cached
+        }
+        return palette.primaryText.opacity(palette.isDarkTheme ? 0.52 : 0.36)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        FaviconView(
+            host: host,
+            iconURL: iconURL,
+            fallbackText: fallbackText,
+            size: iconSize,
+            isDarkBackground: palette.isDarkTheme
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: tileHeight)
+        .background {
+            if isSelected {
+                ZStack {
+                    shape.fill(palette.activeSurfaceFill)
+                    shape.fill(resolvedAccent.opacity(palette.isDarkTheme ? 0.22 : 0.14))
+                }
+            } else {
+                shape.fill(palette.surfaceFill)
+            }
+        }
+        .overlay {
+            if isSelected {
+                shape.strokeBorder(
+                    resolvedAccent.opacity(palette.isDarkTheme ? 0.92 : 0.82),
+                    lineWidth: 2.0
+                )
+            }
+        }
+        .onAppear {
+            refreshAccentColor()
+        }
+        .onChange(of: host) { _, _ in
+            refreshAccentColor()
+        }
+        .onChange(of: iconURL) { _, _ in
+            refreshAccentColor()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .archFaviconDidUpdate)) { notification in
+            if let updatedHost = notification.object as? String,
+               let currentHost = host?.lowercased(),
+               updatedHost == currentHost {
+                refreshAccentColor()
+            }
+        }
+    }
+
+    private func refreshAccentColor() {
+        guard let host, !host.isEmpty else {
+            accentColor = nil
+            return
+        }
+        accentColor = FaviconCache.shared.accentColor(forHost: host, iconURL: iconURL, isDarkBackground: palette.isDarkTheme)
+    }
+}
+
+// MARK: - Isolated Space Header Row (Local Hover State & Collapsible Pinned Toggle)
+
+internal struct SidebarSpaceHeaderRowView: View {
+    let store: BrowserStore
+    let fontSize: CGFloat
+    let uiScale: CGFloat
+    let palette: SidebarThemePalette
+
+    @State private var isHovered: Bool = false
+
+    private var isCollapsed: Bool {
+        store.activeSpace.isPinnedSectionCollapsed
+    }
+
+    private var showChevron: Bool {
+        isCollapsed || isHovered
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    store.toggleActiveSpacePinnedCollapsed()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    if showChevron {
+                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                            .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize - 4.0), role: .label))
+                            .foregroundStyle(palette.secondaryText.opacity(isCollapsed ? 0.9 : 0.85))
+                            .frame(width: 11, alignment: .center)
+                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                    }
+
+                    Text(store.activeSpace.name)
+                        .font(store.appearanceSettings.uiFont(size: max(11, fontSize - 1.5), role: .label))
+                        .foregroundStyle(palette.secondaryText)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isCollapsed ? "Expand Pinned Tabs" : "Collapse Pinned Tabs")
+
+            Menu {
+                Button("New Folder… (⌘⇧F)") {
+                    store.presentNewFolderSheet(parentFolderID: nil)
+                }
+                Button("Edit Space…") {
+                    store.editingSpaceID = store.activeSpaceID
+                    store.isSpaceEditorPresented = true
+                }
+                Button("New Space… (⌘⇧N)") {
+                    store.editingSpaceID = nil
+                    store.isSpaceEditorPresented = true
+                }
+                if !store.activeSpace.todayTabs.isEmpty {
+                    Divider()
+                    Button("Clear Today Tabs (⌘⇧K)") {
+                        store.clearTodayTabs()
+                    }
+                }
+                if store.activeSpaces.count > 1 {
+                    Divider()
+                    Button {
+                        store.archiveSpace(store.activeSpaceID)
+                    } label: {
+                        Label("Archive Space", systemImage: "archivebox")
+                    }
+                    Button("Delete Space", role: .destructive) {
+                        store.deleteSpace(store.activeSpaceID)
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
+                    .foregroundStyle(palette.secondaryText)
+                    .frame(width: 22, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .opacity(isHovered ? 0.88 : 0.0)
+            .allowsHitTesting(isHovered)
+            .help("Space Options")
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4.5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? palette.surfaceFill : .clear)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .animation(.easeInOut(duration: 0.14), value: isHovered)
+        .animation(.easeInOut(duration: 0.16), value: isCollapsed)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
