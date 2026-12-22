@@ -542,7 +542,6 @@ public enum AdBlockEngine {
             const countedElements = new WeakSet();
             function countHiddenOnce() {
                 ensureCosmeticStyle();
-                if (document.hidden) return;
                 let newlyHidden = 0;
                 try {
                     const nodes = document.querySelectorAll(combinedSelector);
@@ -560,15 +559,14 @@ public enum AdBlockEngine {
 
             ensureCosmeticStyle();
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', () => {
-                    ensureCosmeticStyle();
-                    setTimeout(countHiddenOnce, 400);
-                }, { once: true });
+                document.addEventListener('DOMContentLoaded', countHiddenOnce, { once: true });
             } else {
-                setTimeout(countHiddenOnce, 400);
+                countHiddenOnce();
             }
             window.addEventListener('load', () => {
-                setTimeout(countHiddenOnce, 1200);
+                if (!document.hidden) {
+                    setTimeout(countHiddenOnce, 1000);
+                }
             }, { once: true });
 
             // Only re-mount <style> if a framework replaces <head> children — NEVER observe
