@@ -12,12 +12,20 @@ let useSwiftTestingPackage: Bool = {
         return override == "1" || override.lowercased() == "true"
     }
     let fm = FileManager.default
-    var frameworkCandidates: [String] = []
+    let suffix = "Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework"
+    var developerDirs: [String] = []
     if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !devDir.isEmpty {
-        frameworkCandidates.append("\(devDir)/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework")
+        developerDirs.append(devDir)
     }
-    frameworkCandidates.append("/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework")
-    return !frameworkCandidates.contains { fm.fileExists(atPath: $0) }
+    if let selected = try? fm.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link"), !selected.isEmpty {
+        developerDirs.append(selected)
+    }
+    if let apps = try? fm.contentsOfDirectory(atPath: "/Applications") {
+        for app in apps where app.hasPrefix("Xcode") && app.hasSuffix(".app") {
+            developerDirs.append("/Applications/\(app)/Contents/Developer")
+        }
+    }
+    return !developerDirs.contains { fm.fileExists(atPath: "\($0)/\(suffix)") }
 }()
 
 var packageDependencies: [Package.Dependency] = [
