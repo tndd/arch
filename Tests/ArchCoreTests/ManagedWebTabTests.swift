@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import WebKit
 import ArchCore
 
 // 旧 ArchCheck §11g / §18 / §19(後半) / §20 からの移行。
@@ -229,21 +230,69 @@ struct ManagedWebTabTests {
         )
     }
 
-    // ManagedWebTab's WKUIDelegate must answer the open-panel request;
-    // without it, <input type=file> clicks never reach a Finder panel
+    // Clicking an <input type=file> must reach ManagedWebTab's WKUIDelegate
+    // open-panel handler; without it, file inputs never reach a Finder panel.
+    // The presenter seam answers in place of a real NSOpenPanel so the whole
+    // loop (click -> delegate -> chosen file back into the page) is exercised
+    // without UI.
     @MainActor
     @Test("ManagedWebTab answers runOpenPanel so file inputs open a Finder panel")
-    func answersRunOpenPanel() {
+    func answersRunOpenPanel() async {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("arch-openpanel-\(UUID().uuidString)", isDirectory: true)
         let tempURL = tempDir.appendingPathComponent("state.json")
         defer { try? FileManager.default.removeItem(at: tempDir) }
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let chosenFile = tempDir.appendingPathComponent("picked.txt")
+        FileManager.default.createFile(atPath: chosenFile.path, contents: Data("x".utf8))
 
         let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
         let tab = store.openTab(url: URL(string: "https://example.com")!)
         let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
-        let selector = NSSelectorFromString("webView:runOpenPanelWith:initiatedByFrame:completionHandler:")
-        #expect(managed.webView.uiDelegate === managed
-            && managed.responds(to: selector))
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+
+        var receivedParameters: WKOpenPanelParameters?
+        managed.openPanelPresenter = { parameters, completion in
+            receivedParameters = parameters
+            completion([chosenFile])
+        }
+
+        var didFinish = false
+        managed.onDidFinishLoad = { _, _ in didFinish = true }
+        managed.webView.loadHTMLString(
+            "<html><body><input type='file' id='arch-upload' multiple></body></html>",
+            baseURL: URL(string: "https://example.com/upload")
+        )
+        let loadDeadline = Date().addingTimeInterval(2.5)
+        while !didFinish && Date() < loadDeadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(didFinish)
+
+        _ = try? await managed.evaluateJSInPageWorld("document.getElementById('arch-upload').click()")
+        let panelDeadline = Date().addingTimeInterval(2.5)
+        while receivedParameters == nil && Date() < panelDeadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard let receivedParameters else {
+            Issue.record("runOpenPanel was not called for the file input click")
+            return
+        }
+        // The page asked for a multi-select file chooser (input has `multiple`,
+        // no directory selection), and the delegate must see exactly that.
+        #expect(receivedParameters.allowsMultipleSelection)
+        #expect(!receivedParameters.allowsDirectories)
+
+        // The chosen file must land back in the page's input.
+        var filesInPage: String?
+        let filesDeadline = Date().addingTimeInterval(2.5)
+        while Date() < filesDeadline {
+            filesInPage = try? await managed.evaluateJSInPageWorld(
+                "(() => { const f = document.getElementById('arch-upload').files; return f.length + ':' + (f.length ? f[0].name : ''); })()"
+            )
+            if filesInPage == "1:picked.txt" { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(filesInPage == "1:picked.txt")
     }
 }
