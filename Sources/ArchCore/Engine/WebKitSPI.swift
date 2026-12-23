@@ -19,6 +19,7 @@ private final class PageSuspendController {
     var isTransitioning: Bool = false
     var animationsPaused: Bool = false
     var isTornDown: Bool = false
+    var pendingSuspendTask: Task<Void, Never>?
 
     var orderedPendingActions: [@MainActor () -> Void] = []
     var coalescedDeferredActions: [String: @MainActor () -> Void] = [:]
@@ -155,6 +156,10 @@ public enum WebKitSPI {
             // Always resume paused animations so caret blink & spinners never get stuck frozen
             resumeAnimationsIfNeeded(for: webView)
             // Never leave a page stranded in suspended state if SPIs were turned off
+            if let ctrl = suspendControllers.object(forKey: webView) {
+                ctrl.pendingSuspendTask?.cancel()
+                ctrl.pendingSuspendTask = nil
+            }
             if isSuspendedOrSuspending(webView) {
                 requestResume(for: webView)
             }
@@ -170,8 +175,14 @@ public enum WebKitSPI {
             resumeAnimationsIfNeeded(for: webView)
         }
 
-        if !settings.enableDeepPageSuspend, isSuspendedOrSuspending(webView) {
-            requestResume(for: webView)
+        if !settings.enableDeepPageSuspend {
+            if let ctrl = suspendControllers.object(forKey: webView) {
+                ctrl.pendingSuspendTask?.cancel()
+                ctrl.pendingSuspendTask = nil
+            }
+            if isSuspendedOrSuspending(webView) {
+                requestResume(for: webView)
+            }
         }
 
         applyPreferences(webView.configuration.preferences, settings: settings)
@@ -237,10 +248,17 @@ public enum WebKitSPI {
         return created
     }
 
+    /// Default grace delay before automatic background `_suspendPage:` runs, so brief tab
+    /// switches and SPA post-shell hydration (fetch/WebSocket/GraphQL, e.g. Muse #64) can finish
+    /// cleanly instead of getting frozen mid-load.
+    public static let defaultDeepSuspendGraceDelay: Duration = .seconds(15)
+
     /// Cleans up any pending callbacks/waiters when a `ManagedWebTab` is unloaded.
     public static func unregister(_ webView: WKWebView) {
         if let ctrl = suspendControllers.object(forKey: webView) {
             ctrl.isTornDown = true
+            ctrl.pendingSuspendTask?.cancel()
+            ctrl.pendingSuspendTask = nil
             ctrl.orderedPendingActions.removeAll()
             ctrl.coalescedDeferredActions.removeAll()
             ctrl.coalescedOrder.removeAll()
@@ -265,9 +283,14 @@ public enum WebKitSPI {
         for webView: WKWebView,
         settings: ExperimentalEngineSettings,
         isAudible: Bool = false,
-        isInitialLoadSettled: Bool = true
+        isInitialLoadSettled: Bool = true,
+        deepSuspendGrace: Duration = defaultDeepSuspendGraceDelay
     ) {
         if !isBackground {
+            if let ctrl = suspendControllers.object(forKey: webView) {
+                ctrl.pendingSuspendTask?.cancel()
+                ctrl.pendingSuspendTask = nil
+            }
             // Always unfreeze animations if we previously paused them, even if the user
             // toggled `enableBackgroundAnimationFreeze` off in the meantime (prevents
             // permanent cursor blink / spinner freeze reported in #24).
@@ -302,10 +325,32 @@ public enum WebKitSPI {
             // `isAudible` from BrowserStore's unified check, which includes the grace period
             // past the last observed sound; the instant `_isPlayingAudio` probe below stays
             // as a second line of defense for callers that cannot know the grace state.
-            if !isAudible && !getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false) {
-                let ctrl = controller(for: webView)
+            guard !isAudible && !getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false) else {
+                return
+            }
+            let ctrl = controller(for: webView)
+            guard !ctrl.isTornDown, !ctrl.isKnownSuspended, ctrl.desiredState != .suspended else {
+                return
+            }
+            if deepSuspendGrace <= .zero {
+                ctrl.pendingSuspendTask?.cancel()
+                ctrl.pendingSuspendTask = nil
                 ctrl.desiredState = .suspended
                 driveTransition(for: webView)
+            } else if ctrl.pendingSuspendTask == nil {
+                ctrl.pendingSuspendTask = Task { @MainActor [weak webView] in
+                    try? await Task.sleep(for: deepSuspendGrace)
+                    guard !Task.isCancelled, let webView else { return }
+                    guard let activeCtrl = suspendControllers.object(forKey: webView),
+                          !activeCtrl.isTornDown else { return }
+                    activeCtrl.pendingSuspendTask = nil
+                    guard !isSafeModeActive,
+                          !getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false) else {
+                        return
+                    }
+                    activeCtrl.desiredState = .suspended
+                    driveTransition(for: webView)
+                }
             }
         }
     }
@@ -348,6 +393,8 @@ public enum WebKitSPI {
 
         let ctrl = controller(for: webView)
         guard !ctrl.isTornDown else { return }
+        ctrl.pendingSuspendTask?.cancel()
+        ctrl.pendingSuspendTask = nil
         ctrl.desiredState = .active
         ctrl.orderedPendingActions.append(action)
         driveTransition(for: webView)
@@ -358,6 +405,8 @@ public enum WebKitSPI {
         guard isSuspendedOrSuspending(webView) else { return }
         let ctrl = controller(for: webView)
         guard !ctrl.isTornDown else { return }
+        ctrl.pendingSuspendTask?.cancel()
+        ctrl.pendingSuspendTask = nil
         ctrl.desiredState = .active
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             ctrl.resumeWaiters.append(cont)
@@ -400,6 +449,8 @@ public enum WebKitSPI {
         }
         guard !ctrl.isTornDown else { return false }
 
+        ctrl.pendingSuspendTask?.cancel()
+        ctrl.pendingSuspendTask = nil
         ctrl.desiredState = .suspended
         if isPageSuspended(webView) {
             ctrl.isKnownSuspended = true
@@ -423,6 +474,8 @@ public enum WebKitSPI {
     private static func requestResume(for webView: WKWebView) {
         let ctrl = controller(for: webView)
         guard !ctrl.isTornDown else { return }
+        ctrl.pendingSuspendTask?.cancel()
+        ctrl.pendingSuspendTask = nil
         ctrl.desiredState = .active
         driveTransition(for: webView)
     }

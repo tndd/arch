@@ -147,6 +147,7 @@ struct ManagedWebTabTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.deepSuspendGraceDelay = .zero
         store.updateExperimentalSettings {
             $0.masterSPIEnabled = true
             $0.enableDeepPageSuspend = true
@@ -628,5 +629,58 @@ struct ManagedWebTabTests {
         }
         #expect(mainHasNav == "true")
         #expect(iframeGuard == "true")
+    }
+
+    @MainActor
+    @Test("Deep Page Suspend respects grace period on background switch and is skipped during prewarm (#64)")
+    func deepPageSuspendGraceProtectsSPAHydration() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-deep-grace-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        var spi = ExperimentalEngineSettings()
+        spi.masterSPIEnabled = true
+        spi.enableDeepPageSuspend = true
+
+        let tab = BrowserTab(title: "Muse", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        managed.webView.loadHTMLString("<html><body>SPA shell</body></html>", baseURL: URL(string: "https://muse.ai/"))
+        let deadline = Date().addingTimeInterval(3.0)
+        while !finished && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(managed.hasSettledInitialLoad)
+
+        // 1. Prewarm parking disables Deep Page Suspend entirely
+        managed.setBackgroundPowerState(true, settings: spi, isAudible: false, allowDeepPageSuspend: false)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
+
+        // 2. Normal background switch with grace period keeps page awake immediately
+        managed.setBackgroundPowerState(true, settings: spi, isAudible: false, deepSuspendGrace: .milliseconds(400))
+        #expect(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
+
+        // 3. Returning to the tab inside the grace window cancels the pending suspend
+        managed.setBackgroundPowerState(false, settings: spi)
+        try? await Task.sleep(for: .milliseconds(550))
+        #expect(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
+
+        // 4. Staying backgrounded past the grace window triggers Deep Page Suspend
+        managed.setBackgroundPowerState(true, settings: spi, isAudible: false, deepSuspendGrace: .milliseconds(120))
+        let suspendDeadline = Date().addingTimeInterval(2.0)
+        while !WebKitSPI.isSuspendedOrSuspending(managed.webView) && Date() < suspendDeadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(WebKitSPI.isSuspendedOrSuspending(managed.webView))
+
+        // Clean resume
+        managed.setBackgroundPowerState(false, settings: spi)
+        _ = await WebKitSPI.resumePage(managed.webView)
     }
 }

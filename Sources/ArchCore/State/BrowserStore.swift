@@ -167,6 +167,8 @@ public final class BrowserStore {
     internal var displayHoldCommitGrace: Duration = .milliseconds(120)
     /// Upper bound for Display Hold on a cold tab before revealing the live WebView anyway.
     internal var displayHoldFallbackTimeout: Duration = .milliseconds(1500)
+    /// Grace period before automatic Deep Page Suspend fires after switching away from a tab (#64).
+    public var deepSuspendGraceDelay: Duration = WebKitSPI.defaultDeepSuspendGraceDelay
 
     /// On-device Apple Translation framework state
     public var translationConfiguration: TranslationSession.Configuration?
