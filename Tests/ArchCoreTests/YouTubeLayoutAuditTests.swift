@@ -10,7 +10,11 @@ import ArchCore
 //   "Refactored AdBlock hides ads without data-arch-* DOM attributes, tolerates malformed selectors, and supports custom YouTube :has() rules" -> stealthAndResilience()
 //   "Live YouTube search & rich-grid pages pass YouTubeLayoutAudit with zero hollow cards or ad leaks" -> liveYouTubeAudit()
 //   ※ live 監査は旧 ArchCheck でも `--live-youtube` 引数指定時のみ実行。移行後は環境変数 ARCH_RUN_LIVE_YOUTUBE が無い限り無効化する。
-@Suite("YouTubeLayoutAudit", .serialized)
+@Suite(
+    "YouTubeLayoutAudit",
+    .serialized,
+    .enabled(if: ProcessInfo.processInfo.environment["ARCH_SKIP_SLOW_TESTS"] != "1")
+)
 struct YouTubeLayoutAuditTests {
 
     @MainActor
