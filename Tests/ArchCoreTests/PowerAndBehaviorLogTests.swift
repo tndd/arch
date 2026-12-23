@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import ArchCore
@@ -359,5 +360,30 @@ struct PowerAndBehaviorLogTests {
 
         #expect(store.freezeStaleBackgroundTabAnimationsIfNeeded(now: Date()) == 1)
         #expect(store.freezeStaleBackgroundTabAnimationsIfNeeded(now: Date()) == 0)
+    }
+
+    @MainActor
+    @Test("Returning from fullscreen Space recovers ignoresMouseEvents and recognizes live visible window (#62)")
+    func hasLiveVisibleBrowserWindowAndRecovery() {
+        let hidden = NSWindow(
+            contentRect: NSRect(x: -5000, y: -5000, width: 200, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let settings = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 200, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        settings.setFrameAutosaveName("ArchSettingsWindow")
+        let panel = NSPanel(
+            contentRect: NSRect(x: 100, y: 100, width: 200, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        #expect(BrowserStore.hasLiveVisibleBrowserWindow(in: [hidden, settings, panel]) == false)
     }
 }

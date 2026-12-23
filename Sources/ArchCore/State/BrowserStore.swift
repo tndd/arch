@@ -532,8 +532,26 @@ public final class BrowserStore {
         NSApp.terminate(nil)
     }
 
+    /// Returns true if any non-panel, non-settings browser window is currently visible,
+    /// unminiaturized, and unoccluded on screen.
+    public static func hasLiveVisibleBrowserWindow(in windows: [NSWindow]) -> Bool {
+        windows.contains { win in
+            !(win is NSPanel)
+                && win.frameAutosaveName != "ArchSettingsWindow"
+                && win.isVisible
+                && !win.isMiniaturized
+                && win.occlusionState.contains(.visible)
+        }
+    }
+
     public func handleAppDidBecomeActive() {
         isAppActive = true
+        if !hasVisibleMainWindow, !stoppedTabsForWindowClose,
+           Self.hasLiveVisibleBrowserWindow(in: NSApp.windows) {
+            // Recover immediately if macOS delayed/dropped didChangeOcclusionStateNotification
+            // when switching back from a fullscreen Space (#62).
+            hasVisibleMainWindow = true
+        }
         logBehavior("appDidBecomeActive", tabID: activeTab?.id, spaceID: activeSpaceID)
         refreshSystemDarkMode()
         // While the last-window-close stop is in effect there is no window to show
@@ -544,6 +562,16 @@ public final class BrowserStore {
             if window.ignoresMouseEvents {
                 window.ignoresMouseEvents = false
             }
+        }
+        if NSApp.keyWindow == nil,
+           let main = NSApp.windows.first(where: {
+               !( $0 is NSPanel)
+                   && $0.frameAutosaveName != "ArchSettingsWindow"
+                   && $0.isVisible
+                   && !$0.isMiniaturized
+                   && $0.attachedSheet == nil
+           }) {
+            main.makeKey()
         }
     }
 
