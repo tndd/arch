@@ -71,6 +71,7 @@ extension BrowserStore {
 
         managedTabs[tab.id] = managed
         loadedTabIDs.insert(tab.id)
+        syncIdleSleepMonitorState()
         if tab.id == activeTab?.id && !contentReadyTabIDs.contains(tab.id) {
             scheduleDisplayHoldFallbackIfNeeded(for: tab.id)
         }
@@ -99,6 +100,7 @@ extension BrowserStore {
         audibleSnapshotTabIDs.remove(tabID)
         sleepDisablerSnapshotTabIDs.remove(tabID)
         powerKeptLoggedTabIDs.remove(tabID)
+        syncIdleSleepMonitorState()
     }
 
     internal func resumeActiveTabIfNeeded() {

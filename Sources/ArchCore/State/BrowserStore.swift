@@ -382,7 +382,7 @@ public final class BrowserStore {
                 await self?.recompileAdBlocker(reloadActive: false)
                 self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
             }
-            startIdleSleepMonitor()
+            syncIdleSleepMonitorState()
             startSystemAppearanceObserver()
             let restoredTabCount = sharedFavorites.count + spaces.reduce(0) { $0 + $1.tabs.count }
             logBehavior("appLaunched", detail: "spaces=\(spaces.count) tabs=\(restoredTabCount)")
@@ -494,6 +494,7 @@ public final class BrowserStore {
             stoppedTabsForWindowClose = false
             resumeActiveTabIfNeeded()
         }
+        syncIdleSleepMonitorState()
         if openMainWindowCount == 1 {
             scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(500))
         }
@@ -518,6 +519,7 @@ public final class BrowserStore {
     internal func stopAllTabsForWindowClose() {
         cancelFavoritePrewarm()
         stoppedTabsForWindowClose = true
+        stopIdleSleepMonitor()
         for (tabID, managed) in managedTabs {
             managed.setMediaPlaybackSuspended(true)
             managed.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: false)

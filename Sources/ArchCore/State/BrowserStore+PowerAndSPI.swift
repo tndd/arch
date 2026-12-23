@@ -347,12 +347,39 @@ extension BrowserStore {
         }
     }
 
+    public var isIdleSleepMonitorRunning: Bool {
+        idleSleepMonitorTask != nil
+    }
+
+    /// Starts the coalesced 60s monitor only while at least one WebView is loaded and the app
+    /// is not in the last-window-closed stopped state, allowing macOS App Nap when idle.
+    internal func syncIdleSleepMonitorState() {
+        guard allowsAutomaticFavoritePrewarm else { return }
+        if !loadedTabIDs.isEmpty && !stoppedTabsForWindowClose {
+            if idleSleepMonitorTask == nil {
+                startIdleSleepMonitor()
+            }
+        } else {
+            stopIdleSleepMonitor()
+        }
+    }
+
+    internal func stopIdleSleepMonitor() {
+        idleSleepMonitorTask?.cancel()
+        idleSleepMonitorTask = nil
+    }
+
     internal func startIdleSleepMonitor() {
         idleSleepMonitorTask?.cancel()
         idleSleepMonitorTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
+                // 10s tolerance enables macOS timer coalescing so idle CPU wakeups align with system ticks.
+                try? await Task.sleep(for: .seconds(60), tolerance: .seconds(10))
                 guard !Task.isCancelled, let self else { break }
+                guard !self.loadedTabIDs.isEmpty, !self.stoppedTabsForWindowClose else {
+                    self.idleSleepMonitorTask = nil
+                    break
+                }
                 // Sampling runs even when idle auto-sleep is off: it is the supply that keeps
                 // the audible grace period fed for every other stop path, and it drives the
                 // re-backgrounding of the visible tab while the app is inactive.
