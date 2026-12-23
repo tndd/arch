@@ -8,13 +8,23 @@ import ObjectiveC.runtime
 extension WebKitSPI {
     // MARK: - Live Process & Tab Diagnostics
 
+    /// Fast single-property audio check via `_isPlayingAudio` without probing all 7 diagnostic SPIs.
+    public static func isPlayingAudio(_ webView: WKWebView) -> Bool {
+        getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false)
+    }
+
+    /// Fast single-property sleep-disabler check via `_hasSleepDisabler` without probing all 7 diagnostic SPIs.
+    public static func hasSleepDisabler(_ webView: WKWebView) -> Bool {
+        getBool(on: webView, selectorName: "_hasSleepDisabler", defaultValue: false)
+    }
+
     public static func inspectTab(_ webView: WKWebView) -> WebKitTabDiagnostics {
         WebKitTabDiagnostics(
             webProcessPID: getInt32(on: webView, selectorName: "_webProcessIdentifier", defaultValue: 0),
             gpuProcessPID: getInt32(on: webView, selectorName: "_gpuProcessIdentifier", defaultValue: 0),
             isSuspended: isPageSuspended(webView),
-            isPlayingAudio: getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false),
-            hasSleepDisabler: getBool(on: webView, selectorName: "_hasSleepDisabler", defaultValue: false),
+            isPlayingAudio: isPlayingAudio(webView),
+            hasSleepDisabler: hasSleepDisabler(webView),
             webProcessState: getInt(on: webView, selectorName: "_webProcessState", defaultValue: -1),
             layerUpdateCount: getUInt(on: webView, selectorName: "_countOfUpdatesWithLayerChanges", defaultValue: 0)
         )
@@ -81,7 +91,81 @@ extension WebKitSPI {
         return entries
     }
 
-    // MARK: - Safe ABI-Checked ObjC Dispatch Helpers
+    // MARK: - Safe ABI-Checked ObjC Dispatch Helpers (With Verified IMP Cache)
+
+    @MainActor
+    private enum VerifiedIMPCache {
+        enum SignatureKind: Hashable {
+            case setFeatureBool
+            case setBool
+            case getBool
+            case getInt32
+            case getInt
+            case getUInt
+            case voidCompletion
+        }
+
+        struct Key: Hashable {
+            let classID: ObjectIdentifier
+            let selectorName: String
+            let kind: SignatureKind
+        }
+
+        enum Entry {
+            case resolved(Selector, IMP)
+            case unavailable
+        }
+
+        static var entries: [Key: Entry] = [:]
+
+        static func resolve(
+            on target: NSObject,
+            selectorName: String,
+            kind: SignatureKind,
+            validateEncoding: (String) -> Bool
+        ) -> (Selector, IMP)? {
+            let targetClass: AnyClass = type(of: target)
+            let key = Key(classID: ObjectIdentifier(targetClass), selectorName: selectorName, kind: kind)
+            if let cached = entries[key] {
+                switch cached {
+                case .resolved(let sel, let imp):
+                    return (sel, imp)
+                case .unavailable:
+                    return nil
+                }
+            }
+
+            let sel = NSSelectorFromString(selectorName)
+            guard target.responds(to: sel),
+                  let method = class_getInstanceMethod(targetClass, sel),
+                  let encPtr = method_getTypeEncoding(method) else {
+                entries[key] = .unavailable
+                return nil
+            }
+            let enc = String(cString: encPtr)
+            guard validateEncoding(enc) else {
+                entries[key] = .unavailable
+                return nil
+            }
+            let imp = method_getImplementation(method)
+            entries[key] = .resolved(sel, imp)
+            return (sel, imp)
+        }
+    }
+
+    private static func resolveVerifiedIMP(
+        on target: NSObject,
+        selectorName: String,
+        kind: VerifiedIMPCache.SignatureKind,
+        validateEncoding: (String) -> Bool
+    ) -> (Selector, IMP)? {
+        VerifiedIMPCache.resolve(
+            on: target,
+            selectorName: selectorName,
+            kind: kind,
+            validateEncoding: validateEncoding
+        )
+    }
 
     private static func featureObject(forKey key: String) -> NSObject? {
         if cachedFeaturesByKey == nil {
@@ -104,45 +188,43 @@ extension WebKitSPI {
     }
 
     internal static func setFeatureEnabled(_ enabled: Bool, key: String, on prefs: WKPreferences) {
-        guard let feature = featureObject(forKey: key) else { return }
-        let sel = NSSelectorFromString("_setEnabled:forFeature:")
-        guard prefs.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: prefs), sel),
-              let encPtr = method_getTypeEncoding(method) else { return }
-        let enc = String(cString: encPtr)
-        // Expected: v28@0:8B16@20 (void return, BOOL + id arguments)
-        guard enc.hasPrefix("v"), enc.contains("B"), enc.contains("@") else { return }
+        guard let feature = featureObject(forKey: key),
+              let (sel, rawIMP) = resolveVerifiedIMP(
+                  on: prefs,
+                  selectorName: "_setEnabled:forFeature:",
+                  kind: .setFeatureBool,
+                  validateEncoding: { $0.hasPrefix("v") && $0.contains("B") && $0.contains("@") }
+              ) else { return }
         typealias Fn = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
-        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        let imp = unsafeBitCast(rawIMP, to: Fn.self)
         performSafely("_setEnabled:forFeature:") {
             imp(prefs, sel, enabled, feature)
         }
     }
 
     internal static func setBool(_ value: Bool, on target: NSObject, selectorName: String) {
-        let sel = NSSelectorFromString(selectorName)
-        guard target.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: target), sel),
-              let encPtr = method_getTypeEncoding(method) else { return }
-        let enc = String(cString: encPtr)
-        // Expected: v20@0:8B16 or v20@0:8c16
-        guard enc.hasPrefix("v"), (enc.contains("B") || enc.contains("c")) else { return }
+        guard let (sel, rawIMP) = resolveVerifiedIMP(
+            on: target,
+            selectorName: selectorName,
+            kind: .setBool,
+            validateEncoding: { $0.hasPrefix("v") && ($0.contains("B") || $0.contains("c")) }
+        ) else { return }
         typealias Fn = @convention(c) (AnyObject, Selector, Bool) -> Void
-        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        let imp = unsafeBitCast(rawIMP, to: Fn.self)
         performSafely(selectorName) {
             imp(target, sel, value)
         }
     }
 
     internal static func getBool(on target: NSObject, selectorName: String, defaultValue: Bool) -> Bool {
-        let sel = NSSelectorFromString(selectorName)
-        guard target.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: target), sel),
-              let encPtr = method_getTypeEncoding(method) else { return defaultValue }
-        let enc = String(cString: encPtr)
-        guard enc.hasPrefix("B") || enc.hasPrefix("c") else { return defaultValue }
+        guard let (sel, rawIMP) = resolveVerifiedIMP(
+            on: target,
+            selectorName: selectorName,
+            kind: .getBool,
+            validateEncoding: { $0.hasPrefix("B") || $0.hasPrefix("c") }
+        ) else { return defaultValue }
         typealias Fn = @convention(c) (AnyObject, Selector) -> Bool
-        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        let imp = unsafeBitCast(rawIMP, to: Fn.self)
         var result = defaultValue
         performSafely(selectorName) {
             result = imp(target, sel)
@@ -151,14 +233,14 @@ extension WebKitSPI {
     }
 
     private static func getInt32(on target: NSObject, selectorName: String, defaultValue: Int32) -> Int32 {
-        let sel = NSSelectorFromString(selectorName)
-        guard target.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: target), sel),
-              let encPtr = method_getTypeEncoding(method) else { return defaultValue }
-        let enc = String(cString: encPtr)
-        guard enc.hasPrefix("i") else { return defaultValue }
+        guard let (sel, rawIMP) = resolveVerifiedIMP(
+            on: target,
+            selectorName: selectorName,
+            kind: .getInt32,
+            validateEncoding: { $0.hasPrefix("i") }
+        ) else { return defaultValue }
         typealias Fn = @convention(c) (AnyObject, Selector) -> Int32
-        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        let imp = unsafeBitCast(rawIMP, to: Fn.self)
         var result = defaultValue
         performSafely(selectorName) {
             result = imp(target, sel)
@@ -167,14 +249,14 @@ extension WebKitSPI {
     }
 
     private static func getInt(on target: NSObject, selectorName: String, defaultValue: Int) -> Int {
-        let sel = NSSelectorFromString(selectorName)
-        guard target.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: target), sel),
-              let encPtr = method_getTypeEncoding(method) else { return defaultValue }
-        let enc = String(cString: encPtr)
-        guard enc.hasPrefix("q") else { return defaultValue }
+        guard let (sel, rawIMP) = resolveVerifiedIMP(
+            on: target,
+            selectorName: selectorName,
+            kind: .getInt,
+            validateEncoding: { $0.hasPrefix("q") }
+        ) else { return defaultValue }
         typealias Fn = @convention(c) (AnyObject, Selector) -> Int
-        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        let imp = unsafeBitCast(rawIMP, to: Fn.self)
         var result = defaultValue
         performSafely(selectorName) {
             result = imp(target, sel)
@@ -183,14 +265,14 @@ extension WebKitSPI {
     }
 
     private static func getUInt(on target: NSObject, selectorName: String, defaultValue: UInt) -> UInt {
-        let sel = NSSelectorFromString(selectorName)
-        guard target.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: target), sel),
-              let encPtr = method_getTypeEncoding(method) else { return defaultValue }
-        let enc = String(cString: encPtr)
-        guard enc.hasPrefix("Q") else { return defaultValue }
+        guard let (sel, rawIMP) = resolveVerifiedIMP(
+            on: target,
+            selectorName: selectorName,
+            kind: .getUInt,
+            validateEncoding: { $0.hasPrefix("Q") }
+        ) else { return defaultValue }
         typealias Fn = @convention(c) (AnyObject, Selector) -> UInt
-        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        let imp = unsafeBitCast(rawIMP, to: Fn.self)
         var result = defaultValue
         performSafely(selectorName) {
             result = imp(target, sel)
@@ -209,14 +291,14 @@ extension WebKitSPI {
     }
 
     internal static func callVoidCompletionSPI(on target: NSObject, selectorName: String) {
-        let sel = NSSelectorFromString(selectorName)
-        guard target.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: target), sel),
-              let encPtr = method_getTypeEncoding(method) else { return }
-        let enc = String(cString: encPtr)
-        guard enc.hasPrefix("v"), enc.contains("@?") else { return }
+        guard let (sel, rawIMP) = resolveVerifiedIMP(
+            on: target,
+            selectorName: selectorName,
+            kind: .voidCompletion,
+            validateEncoding: { $0.hasPrefix("v") && $0.contains("@?") }
+        ) else { return }
         typealias Fn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
-        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        let imp = unsafeBitCast(rawIMP, to: Fn.self)
         let block = makeNoopObjCBlock()
         let blockObj = unsafeBitCast(block, to: AnyObject.self)
         withExtendedLifetime(block) {
@@ -231,14 +313,14 @@ extension WebKitSPI {
         selectorName: String,
         timeoutSeconds: Double = 2.0
     ) async -> Bool {
-        let sel = NSSelectorFromString(selectorName)
-        guard target.responds(to: sel),
-              let method = class_getInstanceMethod(type(of: target), sel),
-              let encPtr = method_getTypeEncoding(method) else { return false }
-        let enc = String(cString: encPtr)
-        guard enc.hasPrefix("v"), enc.contains("@?") else { return false }
+        guard let (sel, rawIMP) = resolveVerifiedIMP(
+            on: target,
+            selectorName: selectorName,
+            kind: .voidCompletion,
+            validateEncoding: { $0.hasPrefix("v") && $0.contains("@?") }
+        ) else { return false }
         typealias Fn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
-        let imp = unsafeBitCast(method_getImplementation(method), to: Fn.self)
+        let imp = unsafeBitCast(rawIMP, to: Fn.self)
 
         return await withCheckedContinuation { continuation in
             let box = OneShotBoolContinuation(continuation)

@@ -635,7 +635,12 @@ public final class ManagedWebTab: NSObject {
     /// call sites (tab switch, settings toggles, manual sleep); asynchronous call sites should
     /// prefer `isAudiblyPlaying()`, which also consults the public media playback state.
     public func isPlayingAudioNow() -> Bool {
-        spiDiagnostics().isPlayingAudio
+        WebKitSPI.isPlayingAudio(webView)
+    }
+
+    /// Synchronous sleep-disabler check via WebKit's Private SPI (`_hasSleepDisabler`).
+    public func hasSleepDisablerNow() -> Bool {
+        WebKitSPI.hasSleepDisabler(webView)
     }
 
     /// Unified "do not stop this tab" check for every power path: a tab counts as playing when

@@ -75,7 +75,7 @@ extension BrowserStore {
     internal func sampleSleepDisablers() {
         guard experimentalSettings.masterSPIEnabled, !WebKitSPI.isSafeModeActive else { return }
         var current: Set<UUID> = []
-        for (tabID, managed) in managedTabs where managed.spiDiagnostics().hasSleepDisabler {
+        for (tabID, managed) in managedTabs where managed.hasSleepDisablerNow() {
             current.insert(tabID)
         }
         for tabID in current.subtracting(sleepDisablerSnapshotTabIDs) {
