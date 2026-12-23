@@ -96,8 +96,90 @@ extension BrowserStore {
     /// expired, apply the backgrounding it skipped. `silentBackgroundedTabIDs` restricts the
     /// writes to the audible→silent transition only, so a tab that stays silent receives no
     /// per-minute writes (and nothing here persists state).
+    /// Staged intermediate power gear: background silent tabs idle for 5+ minutes get CSS/Web
+    /// animations frozen even on AC power (instant resume, zero reload, saves GPU/CPU before the 20m unload).
+    internal static let stagedAnimationFreezeIdleInterval: TimeInterval = 5 * 60
+
+    public var effectiveExperimentalSettings: ExperimentalEngineSettings {
+        guard powerSettings.adaptiveBatteryPowerSaving else {
+            return experimentalSettings
+        }
+        return systemPowerProfile.effectiveExperimentalSettings(from: experimentalSettings)
+    }
+
+    public var effectiveMaxAutoPrewarmFavoriteCount: Int {
+        guard powerSettings.adaptiveBatteryPowerSaving else {
+            return Self.maxAutoPrewarmFavoriteCount
+        }
+        return systemPowerProfile.effectiveMaxAutoPrewarmFavoriteCount(base: Self.maxAutoPrewarmFavoriteCount)
+    }
+
+    public var effectiveMaxRetainedHiddenWebViews: Int {
+        guard powerSettings.adaptiveBatteryPowerSaving else {
+            return OpaqueWebHostNSView.maxRetainedHiddenWebViews
+        }
+        return systemPowerProfile.effectiveMaxRetainedHiddenWebViews(base: OpaqueWebHostNSView.maxRetainedHiddenWebViews)
+    }
+
+    internal func startSystemPowerMonitor() {
+        systemPowerProfile = SystemPowerProfile.current()
+        systemPowerMonitor = SystemPowerMonitor { [weak self] profile in
+            self?.applySystemPowerProfile(profile)
+        }
+    }
+
+    /// Applies a new macOS power/thermal profile (from `SystemPowerMonitor` or unit tests),
+    /// dynamically stepping WebKit power settings up or down without discarding loaded tabs.
+    public func applySystemPowerProfile(_ profile: SystemPowerProfile) {
+        guard systemPowerProfile != profile else { return }
+        systemPowerProfile = profile
+        logBehavior("powerProfileChanged", detail: profile.localizedSummary)
+        applyEffectiveExperimentalSettingsToAllTabs()
+        if effectiveMaxAutoPrewarmFavoriteCount == 0 {
+            cancelFavoritePrewarm()
+        }
+    }
+
+    internal func applyEffectiveExperimentalSettingsToAllTabs() {
+        let effective = effectiveExperimentalSettings
+        let currentID = activeTab?.id
+        for (tabID, managed) in managedTabs {
+            managed.applyExperimentalSettings(effective)
+            if tabID != currentID || !isBrowserForegroundVisible {
+                managed.setBackgroundPowerState(true, settings: effective, isAudible: isAudibleTab(tabID))
+            }
+        }
+    }
+
+    /// Freezes CSS/Web animations on non-audible background tabs that have been idle for at least
+    /// `stagedAnimationFreezeIdleInterval` (5m) — an intermediate power gear that wakes instantaneously
+    /// when the tab is re-selected.
+    @discardableResult
+    public func freezeStaleBackgroundTabAnimationsIfNeeded(now: Date = Date()) -> Int {
+        let effective = effectiveExperimentalSettings
+        guard effective.masterSPIEnabled, !WebKitSPI.isSafeModeActive else { return 0 }
+        let currentID = activeTab?.id
+        var freezeSettings = effective
+        freezeSettings.enableBackgroundAnimationFreeze = true
+
+        var frozenCount = 0
+        for (tabID, managed) in managedTabs where tabID != currentID {
+            guard !stagedAnimationFrozenTabIDs.contains(tabID),
+                  managed.hasSettledInitialLoad,
+                  !isAudibleTab(tabID, now: now),
+                  let tab = tab(withID: tabID),
+                  now.timeIntervalSince(tab.lastAccessedAt) >= Self.stagedAnimationFreezeIdleInterval else {
+                continue
+            }
+            managed.setBackgroundPowerState(true, settings: freezeSettings, isAudible: false)
+            stagedAnimationFrozenTabIDs.insert(tabID)
+            frozenCount += 1
+        }
+        return frozenCount
+    }
+
     internal func rebackgroundInactiveVisibleTabIfNeeded() {
-        guard !isAppActive,
+        guard !isBrowserForegroundVisible,
               let tabID = activeTab?.id,
               let managed = managedTabs[tabID],
               !silentBackgroundedTabIDs.contains(tabID) else { return }
@@ -105,7 +187,7 @@ extension BrowserStore {
         if powerSettings.pauseMediaInBackgroundTabs {
             managed.setMediaPlaybackSuspended(true)
         }
-        managed.setBackgroundPowerState(true, settings: experimentalSettings)
+        managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings)
         silentBackgroundedTabIDs.insert(tabID)
     }
 
@@ -117,8 +199,16 @@ extension BrowserStore {
     public func updatePowerSettings(_ mutate: (inout PowerSettings) -> Void) {
         let previousPauseMedia = powerSettings.pauseMediaInBackgroundTabs
         let previousPrewarmFavorites = powerSettings.prewarmFavoriteTabs
+        let previousAdaptive = powerSettings.adaptiveBatteryPowerSaving
         mutate(&powerSettings)
         scheduleSave()
+
+        if previousAdaptive != powerSettings.adaptiveBatteryPowerSaving {
+            applyEffectiveExperimentalSettingsToAllTabs()
+            if effectiveMaxAutoPrewarmFavoriteCount == 0 {
+                cancelFavoritePrewarm()
+            }
+        }
 
         if previousPrewarmFavorites != powerSettings.prewarmFavoriteTabs {
             if powerSettings.prewarmFavoriteTabs {
@@ -240,6 +330,7 @@ extension BrowserStore {
         guard allowsAutomaticFavoritePrewarm,
               powerSettings.prewarmFavoriteTabs,
               !stoppedTabsForWindowClose,
+              effectiveMaxAutoPrewarmFavoriteCount > 0,
               !ProcessInfo.processInfo.isLowPowerModeEnabled else {
             return
         }
@@ -258,12 +349,14 @@ extension BrowserStore {
     @discardableResult
     public func prewarmFavoriteTabs(
         inSpaceID spaceID: UUID? = nil,
-        maxCount: Int = BrowserStore.maxAutoPrewarmFavoriteCount,
+        maxCount: Int? = nil,
         perTabTimeout: Duration = .milliseconds(4500),
         interTabCooldown: Duration = .milliseconds(250),
         requireOpenWindow: Bool = false
     ) async -> Int {
-        guard powerSettings.prewarmFavoriteTabs, !stoppedTabsForWindowClose else { return 0 }
+        let defaultCap = requireOpenWindow ? effectiveMaxAutoPrewarmFavoriteCount : Self.maxAutoPrewarmFavoriteCount
+        let resolvedMaxCount = maxCount ?? defaultCap
+        guard powerSettings.prewarmFavoriteTabs, !stoppedTabsForWindowClose, resolvedMaxCount > 0 else { return 0 }
         if requireOpenWindow && openMainWindowCount == 0 {
             return 0
         }
@@ -274,7 +367,7 @@ extension BrowserStore {
 
         let candidates = sharedFavorites
             .filter { $0.url != nil && !loadedTabIDs.contains($0.id) && $0.id != activeTab?.id }
-            .prefix(max(0, maxCount))
+            .prefix(max(0, resolvedMaxCount))
 
         var prewarmedCount = 0
         for tab in candidates {
@@ -283,7 +376,7 @@ extension BrowserStore {
                   !stoppedTabsForWindowClose else {
                 break
             }
-            if requireOpenWindow && ProcessInfo.processInfo.isLowPowerModeEnabled {
+            if requireOpenWindow && (ProcessInfo.processInfo.isLowPowerModeEnabled || effectiveMaxAutoPrewarmFavoriteCount == 0) {
                 break
             }
             guard !loadedTabIDs.contains(tab.id),
@@ -314,7 +407,7 @@ extension BrowserStore {
             // Once settled (or timed out), park in background power state if still unselected.
             if activeTab?.id != liveTab.id, loadedTabIDs.contains(liveTab.id) {
                 silentBackgroundedTabIDs.insert(liveTab.id)
-                managed.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: false)
+                managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: false)
             }
 
             if interTabCooldown > .zero {
@@ -347,17 +440,45 @@ extension BrowserStore {
         }
     }
 
+    public var isIdleSleepMonitorRunning: Bool {
+        idleSleepMonitorTask != nil
+    }
+
+    /// Starts the coalesced 60s monitor only while at least one WebView is loaded and the app
+    /// is not in the last-window-closed stopped state, allowing macOS App Nap when idle.
+    internal func syncIdleSleepMonitorState() {
+        guard allowsAutomaticFavoritePrewarm else { return }
+        if !loadedTabIDs.isEmpty && !stoppedTabsForWindowClose {
+            if idleSleepMonitorTask == nil {
+                startIdleSleepMonitor()
+            }
+        } else {
+            stopIdleSleepMonitor()
+        }
+    }
+
+    internal func stopIdleSleepMonitor() {
+        idleSleepMonitorTask?.cancel()
+        idleSleepMonitorTask = nil
+    }
+
     internal func startIdleSleepMonitor() {
         idleSleepMonitorTask?.cancel()
         idleSleepMonitorTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
+                // 10s tolerance enables macOS timer coalescing so idle CPU wakeups align with system ticks.
+                try? await Task.sleep(for: .seconds(60), tolerance: .seconds(10))
                 guard !Task.isCancelled, let self else { break }
+                guard !self.loadedTabIDs.isEmpty, !self.stoppedTabsForWindowClose else {
+                    self.idleSleepMonitorTask = nil
+                    break
+                }
                 // Sampling runs even when idle auto-sleep is off: it is the supply that keeps
                 // the audible grace period fed for every other stop path, and it drives the
                 // re-backgrounding of the visible tab while the app is inactive.
                 self.sampleAudibleTabs()
                 self.rebackgroundInactiveVisibleTabIfNeeded()
+                _ = self.freezeStaleBackgroundTabAnimationsIfNeeded()
                 if self.powerSettings.autoSleepIdleTabs {
                     _ = await self.sleepIdleBackgroundTabs()
                 }
@@ -379,18 +500,14 @@ extension BrowserStore {
 
     public func updateExperimentalSettings(_ mutate: (inout ExperimentalEngineSettings) -> Void) {
         mutate(&experimentalSettings)
-        for managed in managedTabs.values {
-            managed.applyExperimentalSettings(experimentalSettings)
-        }
+        applyEffectiveExperimentalSettingsToAllTabs()
         scheduleSave()
     }
 
     public func resetSPISafeMode() {
         WebKitSPI.resetSafeMode()
         spiSafeModeRevision += 1
-        for managed in managedTabs.values {
-            managed.applyExperimentalSettings(experimentalSettings)
-        }
+        applyEffectiveExperimentalSettingsToAllTabs()
         showToast("Safe Mode cleared — Private SPIs re-enabled")
     }
 

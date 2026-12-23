@@ -121,6 +121,7 @@ public final class BrowserStore {
     public var experimentalSettings: ExperimentalEngineSettings
     public var bitwardenSettings: BitwardenSettings
     public var spiSafeModeRevision: Int = 0
+    public var systemPowerProfile: SystemPowerProfile = SystemPowerProfile()
     public var siteZoomLevels: [String: Double]
     public var compiledRuleCount: Int = 0
     public var isSystemDarkMode: Bool = BrowserStore.detectSystemDarkMode()
@@ -193,6 +194,23 @@ public final class BrowserStore {
     /// while the app is inactive.
     @ObservationIgnored
     internal var isAppActive = true
+    /// Mirrors display wake state (`NSWorkspace.screensDidSleepNotification` / `screensDidWakeNotification`).
+    @ObservationIgnored
+    internal var isScreenAwake = true
+    /// Mirrors console session active state (screen lock / Fast User Switching).
+    @ObservationIgnored
+    internal var isUserSessionActive = true
+    /// Mirrors whether at least one browser main window is currently unoccluded and unminiaturized.
+    @ObservationIgnored
+    internal var hasVisibleMainWindow = true
+    /// Tracks the previous composite foreground visibility to avoid redundant pause/resume transitions.
+    @ObservationIgnored
+    private var lastForegroundVisible = true
+
+    /// True only when Arch is active, has an open unoccluded window, and the Mac's display & user session are awake.
+    public var isBrowserForegroundVisible: Bool {
+        isAppActive && !stoppedTabsForWindowClose && isScreenAwake && isUserSessionActive && hasVisibleMainWindow
+    }
     /// Append-only behavior log ("strong history") writer. The log files live next to
     /// state.json in a `BehaviorLog/` folder. Runtime wiring only; events are recorded
     /// through `logBehavior`, which honors `powerSettings.behaviorLogEnabled`.
@@ -210,6 +228,9 @@ public final class BrowserStore {
     /// idle monitor logs that decision once per tab instead of every tick. Runtime only.
     @ObservationIgnored
     internal var powerKeptLoggedTabIDs: Set<UUID> = []
+    /// Background tabs whose CSS/Web animations were frozen by the 5-minute staged power step.
+    @ObservationIgnored
+    internal var stagedAnimationFrozenTabIDs: Set<UUID> = []
     /// Store-initiated navigation kind ("back" / "forward" / "reload" / "typed") waiting
     /// to label the next URL change of that tab in the behavior log. Runtime only.
     @ObservationIgnored
@@ -249,10 +270,13 @@ public final class BrowserStore {
     @ObservationIgnored
     nonisolated(unsafe) internal var idleSleepMonitorTask: Task<Void, Never>?
     @ObservationIgnored
+    nonisolated(unsafe) internal var systemPowerMonitor: SystemPowerMonitor?
+    @ObservationIgnored
     nonisolated(unsafe) private var appearanceObserver: NSObjectProtocol?
 
     deinit {
         idleSleepMonitorTask?.cancel()
+        systemPowerMonitor?.stop()
         if let appearanceObserver {
             DistributedNotificationCenter.default().removeObserver(appearanceObserver)
         }
@@ -382,8 +406,9 @@ public final class BrowserStore {
                 await self?.recompileAdBlocker(reloadActive: false)
                 self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
             }
-            startIdleSleepMonitor()
+            syncIdleSleepMonitorState()
             startSystemAppearanceObserver()
+            startSystemPowerMonitor()
             let restoredTabCount = sharedFavorites.count + spaces.reduce(0) { $0 + $1.tabs.count }
             logBehavior("appLaunched", detail: "spaces=\(spaces.count) tabs=\(restoredTabCount)")
         }
@@ -432,25 +457,69 @@ public final class BrowserStore {
         dismissTransientPopovers()
         isAppActive = false
         logBehavior("appWillResignActive", tabID: activeTab?.id, spaceID: activeSpaceID)
-        // The visible tab used to stay fully foreground whenever Arch lost focus (other app,
-        // minimised, idle) because backgrounding only ever ran on tab switches. Apply the same
-        // background power state to it here; `handleAppDidBecomeActive` resumes it on return.
-        // An audible tab (playing now, or within the grace period) keeps its media and stays
-        // out of `silentBackgroundedTabIDs`, so the idle monitor re-backgrounds it once its
-        // playback has ended and the grace has expired.
-        guard let id = activeTab?.id, let managed = managedTabs[id] else { return }
-        let audible = isAudibleTab(id)
-        if audible {
-            silentBackgroundedTabIDs.remove(id)
-        } else {
-            if powerSettings.pauseMediaInBackgroundTabs {
-                managed.setMediaPlaybackSuspended(true)
+        reconcileForegroundVisibility(reason: "appResignActive")
+    }
+
+    public func handleScreensDidSleep() {
+        guard isScreenAwake else { return }
+        isScreenAwake = false
+        logBehavior("screensDidSleep", tabID: activeTab?.id, spaceID: activeSpaceID)
+        reconcileForegroundVisibility(reason: "screensDidSleep")
+    }
+
+    public func handleScreensDidWake() {
+        guard !isScreenAwake else { return }
+        isScreenAwake = true
+        logBehavior("screensDidWake", tabID: activeTab?.id, spaceID: activeSpaceID)
+        reconcileForegroundVisibility(reason: "screensDidWake")
+    }
+
+    public func handleSessionDidResignActive() {
+        guard isUserSessionActive else { return }
+        isUserSessionActive = false
+        logBehavior("sessionDidResignActive", tabID: activeTab?.id, spaceID: activeSpaceID)
+        reconcileForegroundVisibility(reason: "sessionResignActive")
+    }
+
+    public func handleSessionDidBecomeActive() {
+        guard !isUserSessionActive else { return }
+        isUserSessionActive = true
+        logBehavior("sessionDidBecomeActive", tabID: activeTab?.id, spaceID: activeSpaceID)
+        reconcileForegroundVisibility(reason: "sessionBecomeActive")
+    }
+
+    public func handleMainWindowOcclusionChanged(isVisible: Bool) {
+        guard hasVisibleMainWindow != isVisible else { return }
+        hasVisibleMainWindow = isVisible
+        logBehavior(isVisible ? "windowVisible" : "windowOccluded", tabID: activeTab?.id, spaceID: activeSpaceID)
+        reconcileForegroundVisibility(reason: isVisible ? "windowVisible" : "windowOccluded")
+    }
+
+    /// Unified foreground/background power transition driven by app activation, display sleep,
+    /// screen lock, window occlusion, and last-window-close state. Preserves the audible tab grace exemption.
+    internal func reconcileForegroundVisibility(reason: String) {
+        let nowVisible = isBrowserForegroundVisible
+        let previousVisible = lastForegroundVisible
+        lastForegroundVisible = nowVisible
+
+        if !nowVisible {
+            guard !stoppedTabsForWindowClose else { return }
+            guard let id = activeTab?.id, let managed = managedTabs[id] else { return }
+            let audible = isAudibleTab(id)
+            if audible {
+                silentBackgroundedTabIDs.remove(id)
+            } else {
+                if powerSettings.pauseMediaInBackgroundTabs {
+                    managed.setMediaPlaybackSuspended(true)
+                }
+                silentBackgroundedTabIDs.insert(id)
             }
-            silentBackgroundedTabIDs.insert(id)
+            // Same grace-aware handoff as tab switching: Deep Page Suspend must not re-decide
+            // audibility on an instant snapshot after the store already granted the exemption.
+            managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: audible)
+        } else if !previousVisible {
+            resumeActiveTabIfNeeded()
         }
-        // Same grace-aware handoff as tab switching: Deep Page Suspend must not re-decide
-        // audibility on an instant snapshot after the store already granted the exemption.
-        managed.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: audible)
     }
 
     /// Called when macOS is about to sleep. With `quitOnSystemSleep` on, Arch terminates through
@@ -468,15 +537,9 @@ public final class BrowserStore {
         logBehavior("appDidBecomeActive", tabID: activeTab?.id, spaceID: activeSpaceID)
         refreshSystemDarkMode()
         // While the last-window-close stop is in effect there is no window to show
-        // the visible tab in, so activation alone must not resume it: switching back
-        // to Arch with Cmd+Tab opens no window, yet would otherwise lift the media
-        // suspension and background state applied by `stopAllTabsForWindowClose`.
-        // The only resume trigger in that state is a window appearing
-        // (`handleMainWindowAppeared`). The tab also stays in
-        // `silentBackgroundedTabIDs`, matching its still-stopped state.
-        if !stoppedTabsForWindowClose {
-            resumeActiveTabIfNeeded()
-        }
+        // the visible tab in, so activation alone must not resume it (`isBrowserForegroundVisible`
+        // remains false while `stoppedTabsForWindowClose` is true).
+        reconcileForegroundVisibility(reason: "appBecomeActive")
         for window in NSApp.windows where window.isVisible && !(window is NSPanel) {
             if window.ignoresMouseEvents {
                 window.ignoresMouseEvents = false
@@ -490,10 +553,13 @@ public final class BrowserStore {
     /// leaves Arch the active app, so reopening a window fires no become-active.
     public func handleMainWindowAppeared() {
         openMainWindowCount += 1
+        hasVisibleMainWindow = true
         if stoppedTabsForWindowClose {
             stoppedTabsForWindowClose = false
-            resumeActiveTabIfNeeded()
+            lastForegroundVisible = false
+            reconcileForegroundVisibility(reason: "windowAppeared")
         }
+        syncIdleSleepMonitorState()
         if openMainWindowCount == 1 {
             scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(500))
         }
@@ -518,9 +584,11 @@ public final class BrowserStore {
     internal func stopAllTabsForWindowClose() {
         cancelFavoritePrewarm()
         stoppedTabsForWindowClose = true
+        lastForegroundVisible = false
+        stopIdleSleepMonitor()
         for (tabID, managed) in managedTabs {
             managed.setMediaPlaybackSuspended(true)
-            managed.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: false)
+            managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: false)
             silentBackgroundedTabIDs.insert(tabID)
         }
         logBehavior("windowClosed", detail: "stopped \(managedTabs.count) tab\(managedTabs.count == 1 ? "" : "s")")

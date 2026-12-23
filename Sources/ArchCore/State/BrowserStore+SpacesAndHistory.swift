@@ -99,8 +99,9 @@ extension BrowserStore {
             }
         }
         if let newActiveTabID {
+            stagedAnimationFrozenTabIDs.remove(newActiveTabID)
             touchLastAccessed(tabID: newActiveTabID, at: now)
-            managedTabs[newActiveTabID]?.setBackgroundPowerState(false, settings: experimentalSettings)
+            managedTabs[newActiveTabID]?.setBackgroundPowerState(false, settings: effectiveExperimentalSettings)
             managedTabs[newActiveTabID]?.setMediaPlaybackSuspended(false)
         }
 

@@ -14,7 +14,7 @@ extension BrowserStore {
             darkModeSettings: darkModeSettings,
             useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
             webFontConfig: appearanceSettings.webFontConfig,
-            experimentalSettings: experimentalSettings,
+            experimentalSettings: effectiveExperimentalSettings,
             bitwardenSettings: bitwardenSettings
         )
     }
@@ -71,6 +71,7 @@ extension BrowserStore {
 
         managedTabs[tab.id] = managed
         loadedTabIDs.insert(tab.id)
+        syncIdleSleepMonitorState()
         if tab.id == activeTab?.id && !contentReadyTabIDs.contains(tab.id) {
             scheduleDisplayHoldFallbackIfNeeded(for: tab.id)
         }
@@ -99,13 +100,16 @@ extension BrowserStore {
         audibleSnapshotTabIDs.remove(tabID)
         sleepDisablerSnapshotTabIDs.remove(tabID)
         powerKeptLoggedTabIDs.remove(tabID)
+        stagedAnimationFrozenTabIDs.remove(tabID)
+        syncIdleSleepMonitorState()
     }
 
     internal func resumeActiveTabIfNeeded() {
         guard let id = activeTab?.id else { return }
         silentBackgroundedTabIDs.remove(id)
+        stagedAnimationFrozenTabIDs.remove(id)
         touchLastAccessed(tabID: id, at: Date())
-        managedTabs[id]?.setBackgroundPowerState(false, settings: experimentalSettings)
+        managedTabs[id]?.setBackgroundPowerState(false, settings: effectiveExperimentalSettings)
         managedTabs[id]?.setMediaPlaybackSuspended(false)
     }
 

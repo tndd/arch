@@ -10,6 +10,7 @@ public final class OpaqueWebHostNSView: NSView {
     /// Maximum number of recently visited `WKWebView`s kept attached (hidden) in the host
     /// hierarchy so switching back to heavy SPAs (e.g. Gemini) avoids full tile/layer rebuilds (#24).
     public static let maxRetainedHiddenWebViews = 6
+    public var maxRetainedHiddenWebViewsLimit: Int = OpaqueWebHostNSView.maxRetainedHiddenWebViews
     private var recentWebViewOrder: [ObjectIdentifier] = []
 
     public var hostCornerRadius: CGFloat = 8 {
@@ -130,7 +131,8 @@ public final class OpaqueWebHostNSView: NSView {
         let liveIDs = Set(subviews.map { ObjectIdentifier($0) })
         recentWebViewOrder.removeAll { !liveIDs.contains($0) }
 
-        let maxTotal = max(Self.maxRetainedHiddenWebViews + 1, protectedIDs.count)
+        let effectiveRetention = max(1, maxRetainedHiddenWebViewsLimit)
+        let maxTotal = max(effectiveRetention + 1, protectedIDs.count)
         while recentWebViewOrder.count > maxTotal {
             guard let evictIdx = recentWebViewOrder.firstIndex(where: { !protectedIDs.contains($0) }) else {
                 break
@@ -149,33 +151,40 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
     public let warmingTabs: [ManagedWebTab]
     public let warmingTabIDs: [UUID]
     public let cornerRadius: CGFloat
+    public let maxRetainedHiddenWebViews: Int
 
     public init(
         managedTab: ManagedWebTab?,
         warmingTabs: [ManagedWebTab] = [],
-        cornerRadius: CGFloat = 8
+        cornerRadius: CGFloat = 8,
+        maxRetainedHiddenWebViews: Int = OpaqueWebHostNSView.maxRetainedHiddenWebViews
     ) {
         self.managedTab = managedTab
         self.tabID = managedTab?.tabID
         self.warmingTabs = warmingTabs
         self.warmingTabIDs = warmingTabs.map(\.tabID)
         self.cornerRadius = cornerRadius
+        self.maxRetainedHiddenWebViews = maxRetainedHiddenWebViews
     }
 
     public nonisolated static func == (lhs: WebViewContainer, rhs: WebViewContainer) -> Bool {
         lhs.tabID == rhs.tabID
             && lhs.warmingTabIDs == rhs.warmingTabIDs
             && abs(lhs.cornerRadius - rhs.cornerRadius) < 0.01
+            && lhs.maxRetainedHiddenWebViews == rhs.maxRetainedHiddenWebViews
     }
 
     public func makeNSView(context: Context) -> OpaqueWebHostNSView {
-        OpaqueWebHostNSView(cornerRadius: cornerRadius)
+        let host = OpaqueWebHostNSView(cornerRadius: cornerRadius)
+        host.maxRetainedHiddenWebViewsLimit = maxRetainedHiddenWebViews
+        return host
     }
 
     public func updateNSView(_ nsView: OpaqueWebHostNSView, context: Context) {
         if abs(nsView.hostCornerRadius - cornerRadius) > 0.01 {
             nsView.hostCornerRadius = cornerRadius
         }
+        nsView.maxRetainedHiddenWebViewsLimit = maxRetainedHiddenWebViews
         nsView.displayWebView(
             managedTab?.webView,
             warmingWebViews: warmingTabs.map(\.webView)
@@ -189,17 +198,24 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
 public struct WindowChromeConfigurator: NSViewRepresentable {
     public var onNavigateBack: (() -> Void)?
     public var onNavigateForward: (() -> Void)?
+    public var onWindowOcclusionChanged: ((Bool) -> Void)?
 
     public init(
         onNavigateBack: (() -> Void)? = nil,
-        onNavigateForward: (() -> Void)? = nil
+        onNavigateForward: (() -> Void)? = nil,
+        onWindowOcclusionChanged: ((Bool) -> Void)? = nil
     ) {
         self.onNavigateBack = onNavigateBack
         self.onNavigateForward = onNavigateForward
+        self.onWindowOcclusionChanged = onWindowOcclusionChanged
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(onNavigateBack: onNavigateBack, onNavigateForward: onNavigateForward)
+        Coordinator(
+            onNavigateBack: onNavigateBack,
+            onNavigateForward: onNavigateForward,
+            onWindowOcclusionChanged: onWindowOcclusionChanged
+        )
     }
 
     public func makeNSView(context: Context) -> NSView {
@@ -215,6 +231,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
     public func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.onNavigateBack = onNavigateBack
         context.coordinator.onNavigateForward = onNavigateForward
+        context.coordinator.onWindowOcclusionChanged = onWindowOcclusionChanged
         if let window = nsView.window {
             context.coordinator.configureIfNeeded(window: window)
         }
@@ -225,12 +242,19 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         private weak var configuredWindow: NSWindow?
         var onNavigateBack: (() -> Void)?
         var onNavigateForward: (() -> Void)?
+        var onWindowOcclusionChanged: ((Bool) -> Void)?
         nonisolated(unsafe) private var mouseMonitor: Any?
         nonisolated(unsafe) private var interactionRecoveryObservers: [NSObjectProtocol] = []
+        nonisolated(unsafe) private var windowVisibilityObservers: [NSObjectProtocol] = []
 
-        init(onNavigateBack: (() -> Void)?, onNavigateForward: (() -> Void)?) {
+        init(
+            onNavigateBack: (() -> Void)?,
+            onNavigateForward: (() -> Void)?,
+            onWindowOcclusionChanged: ((Bool) -> Void)?
+        ) {
             self.onNavigateBack = onNavigateBack
             self.onNavigateForward = onNavigateForward
+            self.onWindowOcclusionChanged = onWindowOcclusionChanged
         }
 
         deinit {
@@ -240,6 +264,44 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             for observer in interactionRecoveryObservers {
                 NotificationCenter.default.removeObserver(observer)
             }
+            for observer in windowVisibilityObservers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        private func installWindowVisibilityObservers(for window: NSWindow) {
+            for observer in windowVisibilityObservers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            windowVisibilityObservers.removeAll()
+            let names: [Notification.Name] = [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification
+            ]
+            for name in names {
+                let token = NotificationCenter.default.addObserver(
+                    forName: name,
+                    object: window,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.notifyWindowVisibility()
+                    }
+                }
+                windowVisibilityObservers.append(token)
+            }
+        }
+
+        private func notifyWindowVisibility() {
+            let anyBrowserWindowVisible = NSApp.windows.contains { win in
+                !(win is NSPanel)
+                    && win.frameAutosaveName != "ArchSettingsWindow"
+                    && win.isVisible
+                    && !win.isMiniaturized
+                    && win.occlusionState.contains(.visible)
+            }
+            onWindowOcclusionChanged?(anyBrowserWindowVisible)
         }
 
         private func installInteractionRecoveryObserversIfNeeded() {
@@ -305,6 +367,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
 
             guard configuredWindow !== window else { return }
             configuredWindow = window
+            installWindowVisibilityObservers(for: window)
 
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true

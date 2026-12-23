@@ -74,7 +74,10 @@ public struct MainWindowView: View {
         .background(
             WindowChromeConfigurator(
                 onNavigateBack: { store.goBack() },
-                onNavigateForward: { store.goForward() }
+                onNavigateForward: { store.goForward() },
+                onWindowOcclusionChanged: { isVisible in
+                    store.handleMainWindowOcclusionChanged(isVisible: isVisible)
+                }
             )
         )
         .sheet(isPresented: $store.isSpaceEditorPresented) {
@@ -146,7 +149,8 @@ private struct WebCanvasSectionView: View {
                         WebViewContainer(
                             managedTab: displayed,
                             warmingTabs: warming,
-                            cornerRadius: hasDRMBanner ? 0 : 8
+                            cornerRadius: hasDRMBanner ? 0 : 8,
+                            maxRetainedHiddenWebViews: store.effectiveMaxRetainedHiddenWebViews
                         )
                         .equatable()
 

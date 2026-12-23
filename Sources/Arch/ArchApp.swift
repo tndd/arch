@@ -8,11 +8,24 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var onWillResignActive: (() -> Void)?
     var onDidBecomeActive: (() -> Void)?
     var onWillSleep: (() -> Void)?
+    var onScreensDidSleep: (() -> Void)?
+    var onScreensDidWake: (() -> Void)?
+    var onSessionDidResignActive: (() -> Void)?
+    var onSessionDidBecomeActive: (() -> Void)?
 
-    private var willSleepObserver: NSObjectProtocol?
-    private var mainWindowObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var workspaceObservers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var mainWindowObserver: NSObjectProtocol?
     private var settingsWindow: NSWindow?
     private static let settingsAutosaveName = "ArchSettingsWindow"
+
+    deinit {
+        for observer in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        if let mainWindowObserver {
+            NotificationCenter.default.removeObserver(mainWindowObserver)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Ensure SwiftPM-launched executable behaves like a foreground macOS GUI app
@@ -30,15 +43,24 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
 
-        willSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.willSleepNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.onWillSleep?()
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        workspaceObservers = [
+            wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.onWillSleep?() }
+            },
+            wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.onScreensDidSleep?() }
+            },
+            wsCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.onScreensDidWake?() }
+            },
+            wsCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.onSessionDidResignActive?() }
+            },
+            wsCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.onSessionDidBecomeActive?() }
             }
-        }
+        ]
 
         mainWindowObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeMainNotification,
@@ -170,6 +192,18 @@ struct ArchApp: App {
                     }
                     appDelegate.onWillSleep = { [store] in
                         store.handleSystemWillSleep()
+                    }
+                    appDelegate.onScreensDidSleep = { [store] in
+                        store.handleScreensDidSleep()
+                    }
+                    appDelegate.onScreensDidWake = { [store] in
+                        store.handleScreensDidWake()
+                    }
+                    appDelegate.onSessionDidResignActive = { [store] in
+                        store.handleSessionDidResignActive()
+                    }
+                    appDelegate.onSessionDidBecomeActive = { [store] in
+                        store.handleSessionDidBecomeActive()
                     }
                 }
         }
