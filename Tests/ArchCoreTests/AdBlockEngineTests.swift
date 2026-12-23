@@ -143,7 +143,10 @@ struct AdBlockEngineTests {
     }
 
     @MainActor
-    @Test("Second compile of unchanged rules resolves the same store lists")
+    @Test(
+        "Second compile of unchanged rules resolves the same store lists",
+        .enabled(if: ProcessInfo.processInfo.environment["ARCH_SKIP_SLOW_TESTS"] != "1")
+    )
     func compileReusesStoreCacheForUnchangedRules() async {
         // Each chunk is keyed in the store by a hash of its content, so
         // compiling the same settings twice must resolve the same list
@@ -156,7 +159,10 @@ struct AdBlockEngineTests {
         #expect(firstLists.map(\.identifier) == secondLists.map(\.identifier))
     }
 
-    @Test("WebKit WKContentRuleListStore compiles rules without error")
+    @Test(
+        "WebKit WKContentRuleListStore compiles rules without error",
+        .enabled(if: ProcessInfo.processInfo.environment["ARCH_SKIP_SLOW_TESTS"] != "1")
+    )
     func contentRuleListCompiles() async {
         // The bundled set is far beyond what WebKit accepts as a single
         // list, so compilation consumes the per-source chunks; every chunk
@@ -265,7 +271,10 @@ struct AdBlockEngineTests {
     }
 
     @MainActor
-    @Test("Fast manifest cache reuses compiled WKContentRuleList identifiers without rebuilding JSON")
+    @Test(
+        "Fast manifest cache reuses compiled WKContentRuleList identifiers without rebuilding JSON",
+        .enabled(if: ProcessInfo.processInfo.environment["ARCH_SKIP_SLOW_TESTS"] != "1")
+    )
     func fastManifestCacheReusesCompiledLists() async {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("arch-adblock-manifest-\(UUID().uuidString)", isDirectory: true)
