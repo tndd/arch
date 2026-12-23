@@ -199,7 +199,12 @@ struct AdBlockEngineTests {
         let adSettings = makeSettings()
         let compiled = AdBlockEngine.buildRules(from: adSettings)
         let ytScript = AdBlockEngine.cosmeticUserScriptSource(settings: adSettings, compiled: compiled)
-        #expect(!ytScript.contains("setInterval(handleYouTubePlayerAd, 120)") && ytScript.contains("MutationObserver") && ytScript.contains("visibilitychange"))
+        #expect(!ytScript.contains("setInterval(handleYouTubePlayerAd, 120)")
+            && ytScript.contains("MutationObserver")
+            && ytScript.contains("visibilitychange")
+            && ytScript.contains("isPlaybackRoute")
+            && !ytScript.contains("new Proxy(origArrPush")
+            && !ytScript.contains("new Proxy(origMapHas"))
     }
 
     @Test("AdBlock avoids tripping YouTube anti-adblock network canaries")

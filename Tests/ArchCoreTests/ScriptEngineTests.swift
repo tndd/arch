@@ -58,4 +58,26 @@ struct ScriptEngineTests {
             && trSettings.effectiveBehavior(forHost: "github.com") == .off
             && trSettings.effectiveBehavior(forHost: "example.com") == .prompt)
     }
+
+    @Test("Injected client scripts minimize background DOM/GPU work on dynamic SPAs")
+    func injectedScriptsAvoidNoisyObserversAndIdleGPULayers() {
+        let scrollbarJS = OverlayScrollbarEngine.scriptSource(isEnabled: true)
+        #expect(!scrollbarJS.contains("will-change: transform, height;"))
+        #expect(scrollbarJS.contains("layoutDirty"))
+        #expect(scrollbarJS.contains("document.hidden"))
+
+        let vaultJS = WebAuthnBridge.clientWorldVaultScriptSource(
+            passkeyEnabled: true,
+            promptSavePasswords: true,
+            channelToken: "testtoken"
+        )
+        #expect(!vaultJS.contains("attributeFilter: ['type', 'style', 'class'"))
+        #expect(vaultJS.contains("nodeMayContainInput"))
+        #expect(vaultJS.contains("focusin"))
+        #expect(vaultJS.contains("document.hidden"))
+
+        let faviconJS = PageSupportScripts.faviconExtractorJS
+        #expect(faviconJS.contains("isIconLinkNode"))
+        #expect(faviconJS.contains("schedulePickIcon"))
+    }
 }
