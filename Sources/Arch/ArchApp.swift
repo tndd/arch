@@ -174,6 +174,10 @@ struct ArchApp: App {
     init() {
         // Prefer overlay scrollbars inside Arch's own process without altering global macOS settings
         UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
+        // Disable macOS WebKit smart dashes/quotes/text replacement before any WKWebView boots
+        // so programmatic `document.execCommand("insertText")` (e.g. GitHub's image upload
+        // placeholder `<!-- Uploading "image.png"... -->`) is never corrupted into `—>` (#6, #65).
+        WebKitSPI.registerDefaultTextSubstitutionPreferences()
     }
 
     var body: some Scene {

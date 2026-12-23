@@ -146,7 +146,9 @@ public final class ManagedWebTab: NSObject {
         }
         config.userContentController = controller
 
+        WebKitSPI.registerDefaultTextSubstitutionPreferences()
         let archWebView = ArchWebView(frame: .zero, configuration: config)
+        WebKitSPI.disableAutomaticTextSubstitutions(on: archWebView)
         self.webView = archWebView
         // Rely on `config.applicationNameForUserAgent` (native WebKit Safari UA) instead of overriding
         // `customUserAgent` so HTTP headers, navigator.userAgent, and workers match real macOS Safari 100%.
