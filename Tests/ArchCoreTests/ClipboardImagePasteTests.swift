@@ -40,6 +40,18 @@ struct ClipboardImagePasteTests {
         pb.setData(png, forType: .png)
         #expect(!ClipboardImagePasteStager.shouldStageImageFile(on: pb))
 
+        // Browser "Copy Image" (PNG + image-only HTML wrapper) MUST be staged (#65)
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+        pb.setString("<meta charset='utf-8'><img src=\"https://example.com/pic.png\" alt=\"pic\">", forType: .html)
+        #expect(ClipboardImagePasteStager.shouldStageImageFile(on: pb))
+
+        // Rich HTML containing text + image must NOT overwrite copied text
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+        pb.setString("<p>Hello world</p><img src=\"https://example.com/pic.png\">", forType: .html)
+        #expect(!ClipboardImagePasteStager.shouldStageImageFile(on: pb))
+
         // Raw TIFF-only image (typical macOS screenshot / copy-image) is staged to image.png
         pb.clearContents()
         pb.setData(tiff, forType: .tiff)
@@ -88,7 +100,15 @@ struct ClipboardImagePasteTests {
             Issue.record("Expected ManagedWebTab.webView to be ArchWebView")
             return
         }
-        archWebView.frame = NSRect(x: 0, y: 0, width: 480, height: 320)
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 480, height: 320),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = archWebView
+        window.makeFirstResponder(archWebView)
+        defer { window.contentView = nil }
 
         var didFinish = false
         managed.onDidFinishLoad = { _, _ in didFinish = true }
@@ -120,40 +140,32 @@ struct ClipboardImagePasteTests {
         </body></html>
         """
         archWebView.loadHTMLString(html, baseURL: URL(string: "https://github.com/tndd/arch/issues/6"))
-        let loadDeadline = Date().addingTimeInterval(2.5)
+        let loadDeadline = Date().addingTimeInterval(5.0)
         while !didFinish && Date() < loadDeadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
 
-        // Preserve and restore general pasteboard around the live WKWebView paste check
-        let pb = NSPasteboard.general
-        let savedItems: [[(NSPasteboard.PasteboardType, Data)]] = (pb.pasteboardItems ?? []).map { item in
-            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
-        }
-        defer {
+        let result = await GeneralPasteboardTestLock.withLock {
+            let pb = NSPasteboard.general
+            let saved = GeneralPasteboardTestLock.snapshotItems(from: pb)
+            defer { GeneralPasteboardTestLock.restoreItems(saved, to: pb) }
+
+            let (png, tiff) = makeTestImageData()
             pb.clearContents()
-            let objs = savedItems.map { pairs -> NSPasteboardItem in
-                let item = NSPasteboardItem()
-                for (t, d) in pairs { item.setData(d, forType: t) }
-                return item
+            pb.setData(png, forType: .png)
+            pb.setData(tiff, forType: .tiff)
+
+            _ = try? await managed.evaluateJSInPageWorld("document.getElementById('ta').focus();")
+            archWebView.paste(nil)
+
+            var out = "waiting"
+            let pasteDeadline = Date().addingTimeInterval(5.0)
+            while out == "waiting" && Date() < pasteDeadline {
+                out = (try? await managed.evaluateJSInPageWorld("window.__pasteResult")) ?? "waiting"
+                if out != "waiting" { break }
+                try? await Task.sleep(for: .milliseconds(50))
             }
-            if !objs.isEmpty { pb.writeObjects(objs) }
-        }
-
-        let (png, tiff) = makeTestImageData()
-        pb.clearContents()
-        pb.setData(png, forType: .png)
-        pb.setData(tiff, forType: .tiff)
-
-        _ = try? await managed.evaluateJSInPageWorld("document.getElementById('ta').focus();")
-        archWebView.paste(nil)
-
-        var result = "waiting"
-        let pasteDeadline = Date().addingTimeInterval(2.5)
-        while result == "waiting" && Date() < pasteDeadline {
-            result = (try? await managed.evaluateJSInPageWorld("window.__pasteResult")) ?? "waiting"
-            if result != "waiting" { break }
-            try? await Task.sleep(for: .milliseconds(50))
+            return out
         }
 
         #expect(result.contains(#""syncName":"image.png""#))

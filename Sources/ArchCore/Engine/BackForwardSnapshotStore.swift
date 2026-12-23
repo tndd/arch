@@ -150,9 +150,14 @@ public final class ArchWebView: WKWebView {
     nonisolated(unsafe) private var trackingTimer: Timer?
     private var trackingTicksRemaining: Int = 0
     private var lastHorizontalDeltaX: CGFloat = 0
+    nonisolated(unsafe) private var pasteboardRestoreWorkItem: DispatchWorkItem?
+    /// Keep staged `image.png` on the pasteboard long enough for WebKit's async IPC read even
+    /// under heavy load or Low Power Mode (#6, #63, #65); guarded by `changeCount`.
+    internal static let pasteboardRestoreDelay: TimeInterval = 1.5
 
     deinit {
         trackingTimer?.invalidate()
+        pasteboardRestoreWorkItem?.cancel()
     }
 
     public override func viewDidMoveToWindow() {
@@ -191,9 +196,13 @@ public final class ArchWebView: WKWebView {
     }
 
     private func schedulePasteboardRestore(_ token: ClipboardImagePasteStager.StagedPasteRestore) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+        pasteboardRestoreWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.pasteboardRestoreWorkItem = nil
             ClipboardImagePasteStager.restoreIfUnchanged(token)
         }
+        pasteboardRestoreWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteboardRestoreDelay, execute: item)
     }
 
     public override func scrollWheel(with event: NSEvent) {
