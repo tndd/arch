@@ -349,52 +349,52 @@ public struct SidebarView: View {
         }
     }
 
+    /// Shows the bottom-bar space indicator dots/pill only when more than one active Space exists (#66).
+    public static func shouldShowSpaceIndicator(activeSpaceCount: Int) -> Bool {
+        activeSpaceCount > 1
+    }
+
     // MARK: - Bottom Bar (Left: History Drawer, Center: Centered Spaces, Right: New Space +)
 
     private func bottomArcBar(palette: SidebarThemePalette) -> some View {
         ZStack {
-            HStack(spacing: 5) {
-                ForEach(store.activeSpaces) { space in
-                    let isSelected = space.id == store.activeSpaceID
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            store.selectSpace(space.id)
-                        }
-                    } label: {
-                        if isSelected {
-                            Image(systemName: space.iconName)
-                                .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
-                                .foregroundStyle(palette.primaryText)
-                                .frame(width: 22, height: 22)
-                                .background(palette.activeSurfaceFill.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
-                        } else {
-                            Circle()
-                                .fill(palette.secondaryText.opacity(0.65))
-                                .frame(width: 5.5, height: 5.5)
-                                .frame(width: 16, height: 22)
+            if Self.shouldShowSpaceIndicator(activeSpaceCount: store.activeSpaces.count) {
+                HStack(spacing: 6) {
+                    ForEach(store.activeSpaces) { space in
+                        let isSelected = space.id == store.activeSpaceID
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                store.selectSpace(space.id)
+                            }
+                        } label: {
+                            Capsule()
+                                .fill(isSelected ? palette.primaryText.opacity(0.92) : palette.secondaryText.opacity(0.55))
+                                .frame(width: isSelected ? 18 : 6, height: 6)
+                                .frame(minWidth: isSelected ? 22 : 14, minHeight: 22)
                                 .contentShape(Rectangle())
                         }
-                    }
-                    .buttonStyle(.plain)
-                    .help("\(space.name) (Isolated Cookies)")
-                    .contextMenu {
-                        Button("Edit Space…") {
-                            store.editingSpaceID = space.id
-                            store.isSpaceEditorPresented = true
-                        }
-                        if store.activeSpaces.count > 1 {
-                            Divider()
-                            Button("Archive Space") {
-                                store.archiveSpace(space.id)
+                        .buttonStyle(.plain)
+                        .help("\(space.name) (Isolated Cookies)")
+                        .contextMenu {
+                            Button("Edit Space…") {
+                                store.editingSpaceID = space.id
+                                store.isSpaceEditorPresented = true
                             }
-                            Button("Delete Space", role: .destructive) {
-                                store.deleteSpace(space.id)
+                            if store.activeSpaces.count > 1 {
+                                Divider()
+                                Button("Archive Space") {
+                                    store.archiveSpace(space.id)
+                                }
+                                Button("Delete Space", role: .destructive) {
+                                    store.deleteSpace(space.id)
+                                }
                             }
                         }
                     }
                 }
+                .animation(.easeInOut(duration: 0.18), value: store.activeSpaceID)
+                .padding(.horizontal, 28)
             }
-            .padding(.horizontal, 28)
 
             HStack {
                 Button {
