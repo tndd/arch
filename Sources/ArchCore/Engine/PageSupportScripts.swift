@@ -251,11 +251,44 @@ public enum PageSupportScripts {
             }
         }
 
+        let debounceTimer = null;
+        function schedulePickIcon() {
+            if (document.hidden) return;
+            if (debounceTimer) return;
+            debounceTimer = setTimeout(() => {
+                debounceTimer = null;
+                pickBestIcon();
+            }, 250);
+        }
+
+        function isIconLinkNode(node) {
+            if (!node || node.nodeType !== 1 || node.tagName !== 'LINK') return false;
+            const rel = (node.getAttribute('rel') || '').toLowerCase();
+            return rel.includes('icon');
+        }
+
         pickBestIcon();
         setTimeout(pickBestIcon, 600);
         if (document.head) {
-            const obs = new MutationObserver(() => pickBestIcon());
-            obs.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+            const obs = new MutationObserver((records) => {
+                for (let i = 0; i < records.length; i++) {
+                    const r = records[i];
+                    if (r.type === 'attributes') {
+                        if (isIconLinkNode(r.target)) {
+                            schedulePickIcon();
+                            return;
+                        }
+                        continue;
+                    }
+                    for (let j = 0; j < r.addedNodes.length; j++) {
+                        if (isIconLinkNode(r.addedNodes[j])) {
+                            schedulePickIcon();
+                            return;
+                        }
+                    }
+                }
+            });
+            obs.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'rel'] });
         }
     })();
     """
