@@ -246,6 +246,12 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         nonisolated(unsafe) private var mouseMonitor: Any?
         nonisolated(unsafe) private var interactionRecoveryObservers: [NSObjectProtocol] = []
         nonisolated(unsafe) private var windowVisibilityObservers: [NSObjectProtocol] = []
+        nonisolated(unsafe) private var workspaceSpaceObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var occlusionDebounceTask: Task<Void, Never>?
+        nonisolated(unsafe) private var spaceSettleCheckTask: Task<Void, Never>?
+        /// Debounce window occlusion->hidden transitions so fullscreen Space switch animations
+        /// never freeze/suspend the active tab mid-transition (#62).
+        private static let occlusionHideDebounce: Duration = .milliseconds(250)
 
         init(
             onNavigateBack: (() -> Void)?,
@@ -258,6 +264,8 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         }
 
         deinit {
+            occlusionDebounceTask?.cancel()
+            spaceSettleCheckTask?.cancel()
             if let mouseMonitor {
                 NSEvent.removeMonitor(mouseMonitor)
             }
@@ -266,6 +274,9 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             }
             for observer in windowVisibilityObservers {
                 NotificationCenter.default.removeObserver(observer)
+            }
+            if let workspaceSpaceObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(workspaceSpaceObserver)
             }
         }
 
@@ -291,17 +302,53 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 }
                 windowVisibilityObservers.append(token)
             }
+
+            if workspaceSpaceObserver == nil {
+                workspaceSpaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                    forName: NSWorkspace.activeSpaceDidChangeNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.handleActiveSpaceChanged()
+                    }
+                }
+            }
+        }
+
+        private func handleActiveSpaceChanged() {
+            restoreWindowInteractivityIfNeeded()
+            notifyWindowVisibility()
+            // Re-check once macOS finishes the fullscreen Space slide animation in case
+            // `occlusionState` lagged behind `activeSpaceDidChangeNotification` (#62).
+            spaceSettleCheckTask?.cancel()
+            spaceSettleCheckTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, let self else { return }
+                self.restoreWindowInteractivityIfNeeded()
+                self.notifyWindowVisibility()
+            }
         }
 
         private func notifyWindowVisibility() {
-            let anyBrowserWindowVisible = NSApp.windows.contains { win in
-                !(win is NSPanel)
-                    && win.frameAutosaveName != "ArchSettingsWindow"
-                    && win.isVisible
-                    && !win.isMiniaturized
-                    && win.occlusionState.contains(.visible)
+            let anyBrowserWindowVisible = BrowserStore.hasLiveVisibleBrowserWindow(in: NSApp.windows)
+            if anyBrowserWindowVisible {
+                occlusionDebounceTask?.cancel()
+                occlusionDebounceTask = nil
+                onWindowOcclusionChanged?(true)
+                return
             }
-            onWindowOcclusionChanged?(anyBrowserWindowVisible)
+
+            occlusionDebounceTask?.cancel()
+            occlusionDebounceTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: Self.occlusionHideDebounce)
+                guard !Task.isCancelled, let self else { return }
+                self.occlusionDebounceTask = nil
+                let stillHidden = !BrowserStore.hasLiveVisibleBrowserWindow(in: NSApp.windows)
+                if stillHidden {
+                    self.onWindowOcclusionChanged?(false)
+                }
+            }
         }
 
         private func installInteractionRecoveryObserversIfNeeded() {
