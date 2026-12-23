@@ -233,6 +233,8 @@ public final class BrowserStore {
     @ObservationIgnored
     internal var compiledAdBlockRules: CompiledAdBlockRules
     @ObservationIgnored
+    internal let tabScriptTemplates = TabUserScriptTemplateCache()
+    @ObservationIgnored
     internal let stateFileURL: URL
     @ObservationIgnored
     internal let historyFileURL: URL

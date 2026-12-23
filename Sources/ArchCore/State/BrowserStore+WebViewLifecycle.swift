@@ -6,6 +6,26 @@ import WebKit
 extension BrowserStore {
     // MARK: - WebView Lifecycle
 
+    internal func makeTabEngineConfiguration() -> TabEngineConfiguration {
+        TabEngineConfiguration(
+            contentRuleLists: compiledContentRuleLists,
+            adBlockSettings: adBlockSettings,
+            compiledAdBlock: compiledAdBlockRules,
+            darkModeSettings: darkModeSettings,
+            useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
+            webFontConfig: appearanceSettings.webFontConfig,
+            experimentalSettings: experimentalSettings,
+            bitwardenSettings: bitwardenSettings
+        )
+    }
+
+    internal func refreshUserScriptsInAllTabs() {
+        let config = makeTabEngineConfiguration()
+        for managed in managedTabs.values {
+            managed.updateUserScripts(configuration: config, scriptTemplates: tabScriptTemplates)
+        }
+    }
+
     @discardableResult
     public func ensureManagedTab(for tab: BrowserTab, in space: Space) -> ManagedWebTab {
         if let existing = managedTabs[tab.id] {
@@ -17,14 +37,8 @@ extension BrowserStore {
             tab: tab,
             space: space,
             profileID: resolvedProfileID,
-            contentRuleLists: compiledContentRuleLists,
-            adBlockSettings: adBlockSettings,
-            compiledAdBlock: compiledAdBlockRules,
-            darkModeSettings: darkModeSettings,
-            useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
-            webFontConfig: appearanceSettings.webFontConfig,
-            experimentalSettings: experimentalSettings,
-            bitwardenSettings: bitwardenSettings
+            configuration: makeTabEngineConfiguration(),
+            scriptTemplates: tabScriptTemplates
         )
 
         managed.onMetadataChanged = { [weak self] tabID, title, urlString in

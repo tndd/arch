@@ -82,7 +82,7 @@ public final class ManagedWebTab: NSObject {
     /// so zero `window.webkit.messageHandlers` or `window.__arch*` globals are ever exposed to websites.
     private let bridgeChannelToken: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")
 
-    public init(
+    public convenience init(
         tab: BrowserTab,
         space: Space,
         profileID: UUID? = nil,
@@ -95,12 +95,32 @@ public final class ManagedWebTab: NSObject {
         experimentalSettings: ExperimentalEngineSettings = ExperimentalEngineSettings(),
         bitwardenSettings: BitwardenSettings = BitwardenSettings()
     ) {
+        let config = TabEngineConfiguration(
+            contentRuleLists: contentRuleLists,
+            adBlockSettings: adBlockSettings,
+            compiledAdBlock: compiledAdBlock,
+            darkModeSettings: darkModeSettings,
+            useOverlayScrollbars: useOverlayScrollbars,
+            webFontConfig: webFontConfig,
+            experimentalSettings: experimentalSettings,
+            bitwardenSettings: bitwardenSettings
+        )
+        self.init(tab: tab, space: space, profileID: profileID, configuration: config, scriptTemplates: nil)
+    }
+
+    public init(
+        tab: BrowserTab,
+        space: Space,
+        profileID: UUID? = nil,
+        configuration engineConfig: TabEngineConfiguration,
+        scriptTemplates: TabUserScriptTemplateCache? = nil
+    ) {
         self.tabID = tab.id
         self.spaceID = space.id
         self.runtime = TabRuntimeState(title: tab.title, url: tab.url)
         let initialSettled = (tab.url == nil)
         self.hasSettledInitialLoad = initialSettled
-        self.latestExperimentalSettings = experimentalSettings
+        self.latestExperimentalSettings = engineConfig.experimentalSettings
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: profileID ?? space.profileID)
@@ -112,12 +132,12 @@ public final class ManagedWebTab: NSObject {
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         WebKitSPI.applyConfiguration(
             config,
-            settings: experimentalSettings,
+            settings: engineConfig.experimentalSettings,
             isInitialLoadSettled: initialSettled
         )
 
         let controller = WKUserContentController()
-        for contentRuleList in contentRuleLists {
+        for contentRuleList in engineConfig.contentRuleLists {
             controller.add(contentRuleList)
         }
         config.userContentController = controller
@@ -128,7 +148,7 @@ public final class ManagedWebTab: NSObject {
         // `customUserAgent` so HTTP headers, navigator.userAgent, and workers match real macOS Safari 100%.
         self.webView.allowsBackForwardNavigationGestures = true
         self.webView.allowsMagnification = true
-        self.webView.isInspectable = experimentalSettings.enableWebInspector
+        self.webView.isInspectable = engineConfig.experimentalSettings.enableWebInspector
         // Keep WKWebView opaque (drawsBackground = true) so WindowServer can occlusion-cull
         // behind the web viewport instead of alpha-blending the entire screen every frame.
         self.webView.underPageBackgroundColor = .windowBackgroundColor
@@ -154,14 +174,7 @@ public final class ManagedWebTab: NSObject {
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archWebAuthn")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archAutofill")
 
-        updateUserScripts(
-            adBlockSettings: adBlockSettings,
-            compiledAdBlock: compiledAdBlock,
-            darkModeSettings: darkModeSettings,
-            useOverlayScrollbars: useOverlayScrollbars,
-            webFontConfig: webFontConfig,
-            bitwardenSettings: bitwardenSettings
-        )
+        updateUserScripts(configuration: engineConfig, scriptTemplates: scriptTemplates)
 
         setupObservations()
         powerStateObserver = NotificationCenter.default.addObserver(
@@ -295,187 +308,16 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
-    /// Document-start user script (injected in `.defaultClient` across all frames) that matches
-    /// Chromium/Arc behavior for non-controlled `<video>` elements (#35):
-    /// 1. Suppresses WebKit's native Shadow DOM play-button / media-control overlay on `video:not([controls])`
-    ///    (React sets `.muted = true` as a JS property without the `[muted]` HTML attribute, so matching
-    ///    `video:not([controls])` is required and never affects custom HTML players or `<video controls>`).
-    /// 2. Automatically resumes decorative muted `autoplay` / `loop` videos via lightweight capture-phase
-    ///    media events and `visibilitychange` (zero polling, zero MutationObserver).
-    internal static let nonControlledVideoOverlayFixCSS: String = """
-    video:not([controls])::-webkit-media-controls,
-    video:not([controls])::-webkit-media-controls-panel,
-    video:not([controls])::-webkit-media-controls-start-playback-button,
-    video:not([controls])::-webkit-media-controls-overlay-play-button,
-    video:not([controls])::-webkit-media-controls-play-button {
-        display: none !important;
-        opacity: 0 !important;
-        pointer-events: none !important;
-        -webkit-appearance: none !important;
-        width: 0 !important;
-        height: 0 !important;
+    internal static var nonControlledVideoOverlayFixCSS: String {
+        PageSupportScripts.nonControlledVideoOverlayFixCSS
     }
-    """
 
     internal static var nonControlledVideoOverlayFixJS: String {
-        nonControlledVideoOverlayFixJS(lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        PageSupportScripts.nonControlledVideoOverlayFixJS
     }
 
-    /// macOS の低電力モード（または強い熱制御）中、WebKit は `autoplay` 属性付き動画の再生を
-    /// ユーザー操作まで拒否し、`HTMLMediaElement::shouldForceControlsDisplay()` によって
-    /// `controls` 属性が無くてもモダンメディアコントロール（中央の再生ボタン）を強制表示する。
-    /// Chromium（Arc）はこの制限を持たないため Arc では出ない。低電力モードの切替で出たり
-    /// 出なかったりするのはこのため（#35）。
-    ///
-    /// 対策: `controls` 無しの `autoplay` 動画の再生が `NotAllowedError` で拒否されたら、
-    /// `autoplay` 属性を外して強制表示条件を偽にし、`controls` 属性を一度付け外しして
-    /// コントロール側 MutationObserver に可視性を再評価させてボタンを消す。元の自動再生意図は
-    /// 保持し、最初の信頼済みユーザー操作（クリック・キー入力）で `play()` し直す。
-    /// 低電力モード中だけ挿入時点で検知する MutationObserver を動かし、表示前に消す。
     internal static func nonControlledVideoOverlayFixJS(lowPowerMode: Bool) -> String {
-        """
-    (() => {
-        if (window.__archVideoPolicy) return;
-        const STYLE_ID = 'arch-non-controlled-video-overlay-fix';
-        const CSS_TEXT = \(String(reflecting: ManagedWebTab.nonControlledVideoOverlayFixCSS));
-        let lowPower = \(lowPowerMode ? "true" : "false");
-        const pending = new Set();
-        let gestureArmed = false;
-        let observer = null;
-        function isNonControlled(v) {
-            return Boolean(v) && v.tagName === 'VIDEO' && !v.controls && !v.hasAttribute('controls');
-        }
-        function playPending() {
-            for (const v of Array.from(pending)) {
-                if (!v.isConnected || !v.paused || v.ended) {
-                    pending.delete(v);
-                    continue;
-                }
-                try {
-                    const p = v.play();
-                    if (p && typeof p.then === 'function') {
-                        p.then(() => { pending.delete(v); if (!pending.size) disarmGesture(); }, () => {});
-                    }
-                } catch (_) {}
-            }
-            if (!pending.size) disarmGesture();
-        }
-        function onGesture(e) {
-            if (e && e.isTrusted === false) return;
-            playPending();
-        }
-        const GESTURES = ['pointerdown', 'mousedown', 'keydown', 'touchend'];
-        function armGesture() {
-            if (gestureArmed) return;
-            gestureArmed = true;
-            for (const t of GESTURES) window.addEventListener(t, onGesture, true);
-        }
-        function disarmGesture() {
-            if (!gestureArmed) return;
-            gestureArmed = false;
-            for (const t of GESTURES) window.removeEventListener(t, onGesture, true);
-        }
-        function suppressForcedStartButton(v) {
-            if (!isNonControlled(v)) return;
-            if (v.hasAttribute('autoplay')) v.removeAttribute('autoplay');
-            // Re-run modern media controls' availability check (it observes only `controls`).
-            v.setAttribute('controls', '');
-            v.removeAttribute('controls');
-            pending.add(v);
-            armGesture();
-        }
-        function probeAutoplay(v) {
-            if (!isNonControlled(v) || !v.hasAttribute('autoplay') || !v.paused || pending.has(v)) return;
-            let p;
-            try { p = v.play(); } catch (_) { return; }
-            if (p && typeof p.catch === 'function') {
-                p.catch((err) => {
-                    if (err && err.name === 'NotAllowedError') suppressForcedStartButton(v);
-                });
-            }
-        }
-        function scan(node) {
-            if (!node || node.nodeType !== 1) return;
-            if (node.tagName === 'VIDEO') { probeAutoplay(node); return; }
-            if (!node.firstElementChild) return;
-            const videos = node.getElementsByTagName('video');
-            for (let i = 0; i < videos.length; i++) probeAutoplay(videos[i]);
-        }
-        function startObserver() {
-            if (observer) return;
-            observer = new MutationObserver((records) => {
-                for (const r of records) {
-                    if (r.type === 'attributes') { probeAutoplay(r.target); continue; }
-                    for (const n of r.addedNodes) scan(n);
-                }
-            });
-            observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['autoplay'] });
-            scan(document.documentElement);
-        }
-        function stopObserver() {
-            if (!observer) return;
-            observer.disconnect();
-            observer = null;
-        }
-        Object.defineProperty(window, '__archVideoPolicy', {
-            value: Object.freeze({
-                setLowPower(enabled) {
-                    lowPower = Boolean(enabled);
-                    if (lowPower) { startObserver(); } else { stopObserver(); playPending(); }
-                },
-                pendingCount() { return pending.size; }
-            }),
-            configurable: false, enumerable: false, writable: false
-        });
-        if (lowPower) startObserver();
-        function ensureStyle() {
-            if (document.getElementById(STYLE_ID)) return;
-            const mount = document.head || document.documentElement;
-            if (!mount) return;
-            const style = document.createElement('style');
-            style.id = STYLE_ID;
-            style.textContent = CSS_TEXT;
-            mount.appendChild(style);
-        }
-        function tryResumeVideo(v) {
-            if (!v || v.tagName !== 'VIDEO') return;
-            if (v.controls || v.hasAttribute('controls')) return;
-            if (pending.has(v)) return;
-            if (v.hasAttribute('autoplay') && v.paused && !v.ended) { probeAutoplay(v); return; }
-            const isMuted = Boolean(v.muted || v.defaultMuted || v.hasAttribute('muted'));
-            const isDecorativeAutoplay = Boolean(v.autoplay || v.loop || v.hasAttribute('autoplay') || v.hasAttribute('loop'));
-            if (isMuted && isDecorativeAutoplay && v.paused && !v.ended) {
-                try {
-                    const p = v.play();
-                    if (p && typeof p.catch === 'function') p.catch(() => {});
-                } catch (_) {}
-            }
-        }
-        function resumeAll() {
-            ensureStyle();
-            if (document.hidden) return;
-            const videos = document.querySelectorAll('video');
-            for (const v of videos) {
-                tryResumeVideo(v);
-            }
-        }
-        ensureStyle();
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', resumeAll, { once: true });
-        } else {
-            resumeAll();
-        }
-        document.addEventListener('loadeddata', (e) => {
-            if (!document.hidden) tryResumeVideo(e.target);
-        }, true);
-        document.addEventListener('canplay', (e) => {
-            if (!document.hidden) tryResumeVideo(e.target);
-        }, true);
-        document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) resumeAll();
-        });
-    })();
-    """
+        PageSupportScripts.nonControlledVideoOverlayFixJS(lowPowerMode: lowPowerMode)
     }
 
     /// Pushes a macOS Low Power Mode change into the main frame's video policy so the
@@ -495,34 +337,8 @@ public final class ManagedWebTab: NSObject {
         guard webView.window != nil, !webView.isHidden, !WebKitSPI.isSuspendedOrSuspending(webView) else {
             return
         }
-        let js = """
-        (() => {
-            const STYLE_ID = 'arch-non-controlled-video-overlay-fix';
-            if (!document.getElementById(STYLE_ID)) {
-                const mount = document.head || document.documentElement;
-                if (mount) {
-                    const style = document.createElement('style');
-                    style.id = STYLE_ID;
-                    style.textContent = \(String(reflecting: ManagedWebTab.nonControlledVideoOverlayFixCSS));
-                    mount.appendChild(style);
-                }
-            }
-            const videos = document.querySelectorAll('video');
-            for (const v of videos) {
-                if (v.controls || v.hasAttribute('controls')) continue;
-                const isMuted = Boolean(v.muted || v.defaultMuted || v.hasAttribute('muted'));
-                const isDecorativeAutoplay = Boolean(v.autoplay || v.loop || v.hasAttribute('autoplay') || v.hasAttribute('loop'));
-                if (isMuted && isDecorativeAutoplay && v.paused && !v.ended) {
-                    try {
-                        const p = v.play();
-                        if (p && typeof p.catch === 'function') p.catch(() => {});
-                    } catch (_) {}
-                }
-            }
-        })();
-        """
         WebKitSPI.performSafely("resumeMutedAutoplayVideos") {
-            webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+            webView.evaluateJavaScript(PageSupportScripts.resumeMutedAutoplayVideosJS, in: nil, in: .defaultClient, completionHandler: nil)
         }
     }
 
@@ -536,6 +352,18 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func updateContentRules(
+        configuration: TabEngineConfiguration,
+        scriptTemplates: TabUserScriptTemplateCache? = nil
+    ) {
+        let controller = webView.configuration.userContentController
+        controller.removeAllContentRuleLists()
+        for contentRuleList in configuration.contentRuleLists {
+            controller.add(contentRuleList)
+        }
+        updateUserScripts(configuration: configuration, scriptTemplates: scriptTemplates)
+    }
+
+    public func updateContentRules(
         contentRuleLists: [WKContentRuleList],
         adBlockSettings: AdBlockSettings,
         compiledAdBlock: CompiledAdBlockRules,
@@ -544,67 +372,65 @@ public final class ManagedWebTab: NSObject {
         webFontConfig: WebFontConfig = WebFontConfig(),
         bitwardenSettings: BitwardenSettings = BitwardenSettings()
     ) {
-        let controller = webView.configuration.userContentController
-        controller.removeAllContentRuleLists()
-        for contentRuleList in contentRuleLists {
-            controller.add(contentRuleList)
-        }
-        updateUserScripts(
-            adBlockSettings: adBlockSettings,
-            compiledAdBlock: compiledAdBlock,
-            darkModeSettings: darkModeSettings,
-            useOverlayScrollbars: useOverlayScrollbars,
-            webFontConfig: webFontConfig,
-            bitwardenSettings: bitwardenSettings
+        updateContentRules(
+            configuration: TabEngineConfiguration(
+                contentRuleLists: contentRuleLists,
+                adBlockSettings: adBlockSettings,
+                compiledAdBlock: compiledAdBlock,
+                darkModeSettings: darkModeSettings,
+                useOverlayScrollbars: useOverlayScrollbars,
+                webFontConfig: webFontConfig,
+                experimentalSettings: latestExperimentalSettings,
+                bitwardenSettings: bitwardenSettings
+            ),
+            scriptTemplates: nil
         )
     }
 
     public func updateUserScripts(
-        adBlockSettings: AdBlockSettings,
-        compiledAdBlock: CompiledAdBlockRules,
-        darkModeSettings: DarkModeSettings,
-        useOverlayScrollbars: Bool = true,
-        webFontConfig: WebFontConfig = WebFontConfig(),
-        bitwardenSettings: BitwardenSettings = BitwardenSettings()
+        configuration: TabEngineConfiguration,
+        scriptTemplates: TabUserScriptTemplateCache? = nil
     ) {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
 
         // 1. Dark Mode (isolated .defaultClient world)
-        let darkStartSource = DarkModeEngine.documentStartScript(settings: darkModeSettings)
-        let darkScript = WKUserScript(
+        let darkStartSource = scriptTemplates?.darkModeScript(settings: configuration.darkModeSettings)
+            ?? DarkModeEngine.documentStartScript(settings: configuration.darkModeSettings)
+        controller.addUserScript(WKUserScript(
             source: darkStartSource,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true,
             in: .defaultClient
-        )
-        controller.addUserScript(darkScript)
+        ))
 
         // 2. Overlay Scrollbars (isolated .defaultClient world)
-        if useOverlayScrollbars {
-            let scrollbarScript = WKUserScript(
-                source: OverlayScrollbarEngine.scriptSource(isEnabled: true),
+        if configuration.useOverlayScrollbars {
+            let scrollbarSource = scriptTemplates?.overlayScrollbarEnabledScript()
+                ?? OverlayScrollbarEngine.scriptSource(isEnabled: true)
+            controller.addUserScript(WKUserScript(
+                source: scrollbarSource,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true,
                 in: .defaultClient
-            )
-            controller.addUserScript(scrollbarScript)
+            ))
         }
 
         // 2b. Web Font Rendering & Family (isolated .defaultClient world)
-        if webFontConfig.needsInjection {
-            let fontScript = WKUserScript(
-                source: WebFontEngine.scriptSource(config: webFontConfig),
+        if configuration.webFontConfig.needsInjection {
+            let fontSource = scriptTemplates?.webFontScript(config: configuration.webFontConfig)
+                ?? WebFontEngine.scriptSource(config: configuration.webFontConfig)
+            controller.addUserScript(WKUserScript(
+                source: fontSource,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true,
                 in: .defaultClient
-            )
-            controller.addUserScript(fontScript)
+            ))
         }
 
         // 2c. Non-controlled video overlay fix & muted autoplay recovery across all frames (#35)
         controller.addUserScript(WKUserScript(
-            source: Self.nonControlledVideoOverlayFixJS,
+            source: PageSupportScripts.nonControlledVideoOverlayFixJS,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false,
             in: .defaultClient
@@ -612,11 +438,28 @@ public final class ManagedWebTab: NSObject {
 
         // 3. AdBlock: general cosmetic + telemetry relay in .defaultClient; YouTube JSON/player hooks in .page
         let ytEventChannel = "__yt_ab_\(bridgeChannelToken)"
-        let generalCosmetic = AdBlockEngine.generalCosmeticClientScriptSource(
-            settings: adBlockSettings,
-            compiled: compiledAdBlock,
-            eventChannel: ytEventChannel
-        )
+        let generalCosmetic: String
+        let youtubeHooks: String
+        if let scriptTemplates {
+            let pair = scriptTemplates.adBlockScripts(
+                settings: configuration.adBlockSettings,
+                compiled: configuration.compiledAdBlock,
+                eventChannel: ytEventChannel
+            )
+            generalCosmetic = pair.generalCosmetic
+            youtubeHooks = pair.youtubeHooks
+        } else {
+            generalCosmetic = AdBlockEngine.generalCosmeticClientScriptSource(
+                settings: configuration.adBlockSettings,
+                compiled: configuration.compiledAdBlock,
+                eventChannel: ytEventChannel
+            )
+            youtubeHooks = AdBlockEngine.youtubePageUserScriptSource(
+                settings: configuration.adBlockSettings,
+                compiled: configuration.compiledAdBlock,
+                eventChannel: ytEventChannel
+            )
+        }
         if !generalCosmetic.isEmpty {
             controller.addUserScript(WKUserScript(
                 source: generalCosmetic,
@@ -625,11 +468,6 @@ public final class ManagedWebTab: NSObject {
                 in: .defaultClient
             ))
         }
-        let youtubeHooks = AdBlockEngine.youtubePageUserScriptSource(
-            settings: adBlockSettings,
-            compiled: compiledAdBlock,
-            eventChannel: ytEventChannel
-        )
         if !youtubeHooks.isEmpty {
             controller.addUserScript(WKUserScript(
                 source: youtubeHooks,
@@ -640,19 +478,18 @@ public final class ManagedWebTab: NSObject {
         }
 
         // 4. Favicon observer (isolated .defaultClient world)
-        let faviconObserverScript = WKUserScript(
-            source: Self.faviconExtractorJS,
+        controller.addUserScript(WKUserScript(
+            source: PageSupportScripts.faviconExtractorJS,
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true,
             in: .defaultClient
-        )
-        controller.addUserScript(faviconObserverScript)
+        ))
 
         // 5. Bitwarden Autofill / Save (isolated .defaultClient) + stealth WebAuthn shim (.page when enabled)
-        if bitwardenSettings.isEnabled {
+        if configuration.bitwardenSettings.isEnabled {
             let clientVaultJS = WebAuthnBridge.clientWorldVaultScriptSource(
-                passkeyEnabled: bitwardenSettings.enablePasskeyBridge,
-                promptSavePasswords: bitwardenSettings.promptToSavePasswords,
+                passkeyEnabled: configuration.bitwardenSettings.enablePasskeyBridge,
+                promptSavePasswords: configuration.bitwardenSettings.promptToSavePasswords,
                 channelToken: bridgeChannelToken
             )
             controller.addUserScript(WKUserScript(
@@ -662,7 +499,7 @@ public final class ManagedWebTab: NSObject {
                 in: .defaultClient
             ))
 
-            if bitwardenSettings.enablePasskeyBridge {
+            if configuration.bitwardenSettings.enablePasskeyBridge {
                 let pagePasskeyJS = WebAuthnBridge.pageWorldPasskeyShimSource(channelToken: bridgeChannelToken)
                 controller.addUserScript(WKUserScript(
                     source: pagePasskeyJS,
@@ -674,57 +511,28 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
-    private static let faviconExtractorJS: String = """
-    (function() {
-        let lastSent = '';
-        function pickBestIcon() {
-            const links = Array.from(document.querySelectorAll('link[rel~="icon"]'));
-            if (!links.length) return;
-            const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-            let bestHref = '';
-            let bestScore = -999;
-
-            for (const link of links) {
-                const href = link.href;
-                if (!href || !href.startsWith('http')) continue;
-                const rel = (link.getAttribute('rel') || '').toLowerCase();
-                if (rel.includes('mask-icon') || rel.includes('apple-touch-icon')) continue;
-                const type = (link.getAttribute('type') || '').toLowerCase();
-                const media = (link.getAttribute('media') || '').toLowerCase();
-                const lower = href.toLowerCase();
-
-                let score = 10;
-                if (type.includes('svg') || lower.endsWith('.svg')) score += 40;
-                else if (type.includes('png') || lower.endsWith('.png')) score += 25;
-                if (media.includes('dark')) score += prefersDark ? 60 : -50;
-                if (media.includes('light')) score += prefersDark ? -30 : 60;
-                if (lower.includes('dark')) score += prefersDark ? 20 : -20;
-
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestHref = href;
-                }
-            }
-
-            if (bestHref && bestHref !== lastSent) {
-                lastSent = bestHref;
-                try {
-                    window.webkit?.messageHandlers?.archFavicon?.postMessage({
-                        host: window.location.hostname || '',
-                        href: bestHref
-                    });
-                } catch (_) {}
-            }
-        }
-
-        pickBestIcon();
-        setTimeout(pickBestIcon, 600);
-        if (document.head) {
-            const obs = new MutationObserver(() => pickBestIcon());
-            obs.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
-        }
-    })();
-    """
+    public func updateUserScripts(
+        adBlockSettings: AdBlockSettings,
+        compiledAdBlock: CompiledAdBlockRules,
+        darkModeSettings: DarkModeSettings,
+        useOverlayScrollbars: Bool = true,
+        webFontConfig: WebFontConfig = WebFontConfig(),
+        bitwardenSettings: BitwardenSettings = BitwardenSettings()
+    ) {
+        updateUserScripts(
+            configuration: TabEngineConfiguration(
+                contentRuleLists: [],
+                adBlockSettings: adBlockSettings,
+                compiledAdBlock: compiledAdBlock,
+                darkModeSettings: darkModeSettings,
+                useOverlayScrollbars: useOverlayScrollbars,
+                webFontConfig: webFontConfig,
+                experimentalSettings: latestExperimentalSettings,
+                bitwardenSettings: bitwardenSettings
+            ),
+            scriptTemplates: nil
+        )
+    }
 
     public func applyDarkModeLive(settings: DarkModeSettings) {
         WebKitSPI.performOrDeferUntilResumed(webView, key: "darkMode") { [weak self] in
