@@ -612,4 +612,12 @@ struct BrowserStoreTests {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: tempDir.path)) ?? []
         #expect(!names.contains { $0.hasPrefix("state.backup-") })
     }
+
+    @Test("Bottom space indicator hides when only one active Space exists (#66)")
+    func bottomSpaceIndicatorVisibility() {
+        #expect(SidebarView.shouldShowSpaceIndicator(activeSpaceCount: 0) == false)
+        #expect(SidebarView.shouldShowSpaceIndicator(activeSpaceCount: 1) == false)
+        #expect(SidebarView.shouldShowSpaceIndicator(activeSpaceCount: 2) == true)
+        #expect(SidebarView.shouldShowSpaceIndicator(activeSpaceCount: 4) == true)
+    }
 }
