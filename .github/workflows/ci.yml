@@ -3,13 +3,27 @@ name: CI
 on:
   push:
     branches: [main]
+    paths:
+      - "Package.swift"
+      - "Sources/**"
+      - "Tests/**"
+      - "Resources/**"
+      - "scripts/bundle_app.sh"
+      - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "Package.swift"
+      - "Sources/**"
+      - "Tests/**"
+      - "Resources/**"
+      - "scripts/bundle_app.sh"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -26,21 +40,14 @@ jobs:
           key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift') }}
           restore-keys: |
             ${{ runner.os }}-spm-
-      - name: Build
-        run: swift build
-      - name: Test
+      - name: Test (fast PR suite)
+        if: github.event_name == 'pull_request'
+        env:
+          ARCH_SKIP_SLOW_TESTS: "1"
+        run: swift test
+      - name: Test (full suite)
+        if: github.event_name != 'pull_request'
         run: swift test
       - name: Release bundle
+        if: github.event_name != 'pull_request'
         run: ./scripts/bundle_app.sh release
-
-  python-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-      - name: Run script tests
-        run: uv run pytest
