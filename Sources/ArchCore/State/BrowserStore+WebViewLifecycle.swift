@@ -103,18 +103,18 @@ extension BrowserStore {
         var updatedURL: String?
         var tabSpaceID: UUID?
 
-        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
-            tabSpaceID = activeSpaceID
-            let previousHost = URLResolver.host(for: sharedFavorites[fIdx].url)
-            if let title, !title.isEmpty, sharedFavorites[fIdx].title != title {
-                sharedFavorites[fIdx].title = title
-                if !sharedFavorites[fIdx].canResetToPinnedURL {
-                    sharedFavorites[fIdx].pinnedTitle = title
+        mutateTab(tabID) { tab, spaceID in
+            tabSpaceID = spaceID
+            let previousHost = URLResolver.host(for: tab.url)
+            if let title, !title.isEmpty, tab.title != title {
+                tab.title = title
+                if (tab.isPinned || tab.isFavorite) && !tab.canResetToPinnedURL {
+                    tab.pinnedTitle = title
                 }
                 didChange = true
             }
-            if let urlString, !urlString.isEmpty, sharedFavorites[fIdx].urlString != urlString {
-                sharedFavorites[fIdx].urlString = urlString
+            if let urlString, !urlString.isEmpty, tab.urlString != urlString {
+                tab.urlString = urlString
                 didChange = true
                 didChangeURL = true
                 let nextHost = URLResolver.host(for: URL(string: urlString))
@@ -123,36 +123,8 @@ extension BrowserStore {
                     tabsAwaitingFaviconAfterHostChange.insert(tabID)
                 }
             }
-            updatedTitle = sharedFavorites[fIdx].title
-            updatedURL = sharedFavorites[fIdx].urlString
-        } else {
-            for sIdx in spaces.indices {
-                if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
-                    tabSpaceID = spaces[sIdx].id
-                    let previousHost = URLResolver.host(for: spaces[sIdx].tabs[tIdx].url)
-                    if let title, !title.isEmpty, spaces[sIdx].tabs[tIdx].title != title {
-                        spaces[sIdx].tabs[tIdx].title = title
-                        if (spaces[sIdx].tabs[tIdx].isPinned || spaces[sIdx].tabs[tIdx].isFavorite)
-                            && !spaces[sIdx].tabs[tIdx].canResetToPinnedURL {
-                            spaces[sIdx].tabs[tIdx].pinnedTitle = title
-                        }
-                        didChange = true
-                    }
-                    if let urlString, !urlString.isEmpty, spaces[sIdx].tabs[tIdx].urlString != urlString {
-                        spaces[sIdx].tabs[tIdx].urlString = urlString
-                        didChange = true
-                        didChangeURL = true
-                        let nextHost = URLResolver.host(for: URL(string: urlString))
-                        didChangeHost = (previousHost != nextHost)
-                        if didChangeHost {
-                            tabsAwaitingFaviconAfterHostChange.insert(tabID)
-                        }
-                    }
-                    updatedTitle = spaces[sIdx].tabs[tIdx].title
-                    updatedURL = spaces[sIdx].tabs[tIdx].urlString
-                    break
-                }
-            }
+            updatedTitle = tab.title
+            updatedURL = tab.urlString
         }
         if didChange {
             scheduleSave()
@@ -199,69 +171,38 @@ extension BrowserStore {
     internal func updateTabFavicon(tabID: UUID, iconURLString: String) {
         tabsAwaitingFaviconAfterHostChange.remove(tabID)
         guard !iconURLString.isEmpty else { return }
-        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
-            var didChange = false
-            if sharedFavorites[fIdx].faviconURLString != iconURLString {
-                sharedFavorites[fIdx].faviconURLString = iconURLString
-                didChange = true
+        let didChange = mutateTab(tabID) { tab, _ -> Bool in
+            var changed = false
+            if tab.faviconURLString != iconURLString {
+                tab.faviconURLString = iconURLString
+                changed = true
             }
-            let tab = sharedFavorites[fIdx]
-            let currentHost = URLResolver.host(for: tab.url)
-            let homeHost = URLResolver.host(for: tab.homeURL)
-            if tab.pinnedFaviconURLString == nil || (currentHost != nil && currentHost == homeHost) {
-                if sharedFavorites[fIdx].pinnedFaviconURLString != iconURLString {
-                    sharedFavorites[fIdx].pinnedFaviconURLString = iconURLString
-                    didChange = true
-                }
-            }
-            if didChange {
-                scheduleSave()
-            }
-            return
-        }
-        for sIdx in spaces.indices {
-            if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
-                var didChange = false
-                if spaces[sIdx].tabs[tIdx].faviconURLString != iconURLString {
-                    spaces[sIdx].tabs[tIdx].faviconURLString = iconURLString
-                    didChange = true
-                }
-                let tab = spaces[sIdx].tabs[tIdx]
-                if tab.isPinned || tab.isFavorite {
-                    let currentHost = URLResolver.host(for: tab.url)
-                    let homeHost = URLResolver.host(for: tab.homeURL)
-                    if tab.pinnedFaviconURLString == nil || (currentHost != nil && currentHost == homeHost) {
-                        if spaces[sIdx].tabs[tIdx].pinnedFaviconURLString != iconURLString {
-                            spaces[sIdx].tabs[tIdx].pinnedFaviconURLString = iconURLString
-                            didChange = true
-                        }
+            if tab.isPinned || tab.isFavorite {
+                let currentHost = URLResolver.host(for: tab.url)
+                let homeHost = URLResolver.host(for: tab.homeURL)
+                if tab.pinnedFaviconURLString == nil || (currentHost != nil && currentHost == homeHost) {
+                    if tab.pinnedFaviconURLString != iconURLString {
+                        tab.pinnedFaviconURLString = iconURLString
+                        changed = true
                     }
                 }
-                if didChange {
-                    scheduleSave()
-                }
-                return
             }
+            return changed
+        } ?? false
+        if didChange {
+            scheduleSave()
         }
     }
 
     internal func clearTabFaviconIfUnreported(tabID: UUID) {
         guard tabsAwaitingFaviconAfterHostChange.remove(tabID) != nil else { return }
-        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
-            if sharedFavorites[fIdx].faviconURLString != nil {
-                sharedFavorites[fIdx].faviconURLString = nil
-                scheduleSave()
-            }
-            return
-        }
-        for sIdx in spaces.indices {
-            if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
-                if spaces[sIdx].tabs[tIdx].faviconURLString != nil {
-                    spaces[sIdx].tabs[tIdx].faviconURLString = nil
-                    scheduleSave()
-                }
-                return
-            }
+        let didChange = mutateTab(tabID) { tab, _ -> Bool in
+            guard tab.faviconURLString != nil else { return false }
+            tab.faviconURLString = nil
+            return true
+        } ?? false
+        if didChange {
+            scheduleSave()
         }
     }
 

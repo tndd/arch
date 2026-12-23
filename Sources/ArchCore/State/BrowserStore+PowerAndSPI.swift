@@ -342,15 +342,8 @@ extension BrowserStore {
         // Being touched means the tab is in use again, so a future idle-sleep decision
         // that keeps it awake is a fresh decision worth logging again.
         powerKeptLoggedTabIDs.remove(tabID)
-        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
-            sharedFavorites[fIdx].lastAccessedAt = date
-            return
-        }
-        for sIdx in spaces.indices {
-            if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
-                spaces[sIdx].tabs[tIdx].lastAccessedAt = date
-                return
-            }
+        mutateTab(tabID) { tab, _ in
+            tab.lastAccessedAt = date
         }
     }
 
