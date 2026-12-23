@@ -97,7 +97,7 @@ extension BrowserStore {
     /// writes to the audible→silent transition only, so a tab that stays silent receives no
     /// per-minute writes (and nothing here persists state).
     internal func rebackgroundInactiveVisibleTabIfNeeded() {
-        guard !isAppActive,
+        guard !isBrowserForegroundVisible,
               let tabID = activeTab?.id,
               let managed = managedTabs[tabID],
               !silentBackgroundedTabIDs.contains(tabID) else { return }

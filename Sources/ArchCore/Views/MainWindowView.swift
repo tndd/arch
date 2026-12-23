@@ -74,7 +74,10 @@ public struct MainWindowView: View {
         .background(
             WindowChromeConfigurator(
                 onNavigateBack: { store.goBack() },
-                onNavigateForward: { store.goForward() }
+                onNavigateForward: { store.goForward() },
+                onWindowOcclusionChanged: { isVisible in
+                    store.handleMainWindowOcclusionChanged(isVisible: isVisible)
+                }
             )
         )
         .sheet(isPresented: $store.isSpaceEditorPresented) {
