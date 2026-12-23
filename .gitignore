@@ -3,6 +3,8 @@
 .swiftpm/
 dist/
 *.xcodeproj
+# Package.swift conditionally includes swift-testing on CLT-only macOS environments
+Package.resolved
 
 __pycache__/
 .venv/
