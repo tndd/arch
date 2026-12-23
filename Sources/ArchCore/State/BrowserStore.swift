@@ -247,7 +247,16 @@ public final class BrowserStore {
     @ObservationIgnored
     internal var tabsAwaitingFaviconAfterHostChange: Set<UUID> = []
     @ObservationIgnored
-    private var appearanceObserver: NSObjectProtocol?
+    nonisolated(unsafe) internal var idleSleepMonitorTask: Task<Void, Never>?
+    @ObservationIgnored
+    nonisolated(unsafe) private var appearanceObserver: NSObjectProtocol?
+
+    deinit {
+        idleSleepMonitorTask?.cancel()
+        if let appearanceObserver {
+            DistributedNotificationCenter.default().removeObserver(appearanceObserver)
+        }
+    }
 
     public init(stateFileURL: URL? = nil, enableWebKitCompilation: Bool = true) {
         let resolvedURL = stateFileURL ?? Self.defaultStateFileURL()

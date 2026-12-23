@@ -77,7 +77,7 @@ public final class ManagedWebTab: NSObject {
     public var onCredentialsSubmitted: ((String, String, String, String, String) -> Void)?
 
     internal var observations: [NSKeyValueObservation] = []
-    private var powerStateObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var powerStateObserver: NSObjectProtocol?
     /// Per-tab random token for `.page` <-> `.defaultClient` CustomEvent channels
     /// so zero `window.webkit.messageHandlers` or `window.__arch*` globals are ever exposed to websites.
     private let bridgeChannelToken: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")
@@ -195,6 +195,9 @@ public final class ManagedWebTab: NSObject {
 
     deinit {
         observations.forEach { $0.invalidate() }
+        if let powerStateObserver {
+            NotificationCenter.default.removeObserver(powerStateObserver)
+        }
     }
 
     public func teardown() {

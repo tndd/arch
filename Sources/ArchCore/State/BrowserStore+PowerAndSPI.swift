@@ -348,10 +348,11 @@ extension BrowserStore {
     }
 
     internal func startIdleSleepMonitor() {
-        Task { @MainActor [weak self] in
+        idleSleepMonitorTask?.cancel()
+        idleSleepMonitorTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
-                guard let self else { break }
+                guard !Task.isCancelled, let self else { break }
                 // Sampling runs even when idle auto-sleep is off: it is the supply that keeps
                 // the audible grace period fed for every other stop path, and it drives the
                 // re-backgrounding of the visible tab while the app is inactive.
