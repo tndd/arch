@@ -405,9 +405,16 @@ extension BrowserStore {
             prewarmingFavoriteTabIDs.remove(liveTab.id)
 
             // Once settled (or timed out), park in background power state if still unselected.
+            // Skip immediate Deep Page Suspend during prewarm so heavy SPAs (e.g. Muse #64) can
+            // finish client-side fetch/WebSocket hydration instead of freezing on a shell skeleton.
             if activeTab?.id != liveTab.id, loadedTabIDs.contains(liveTab.id) {
                 silentBackgroundedTabIDs.insert(liveTab.id)
-                managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: false)
+                managed.setBackgroundPowerState(
+                    true,
+                    settings: effectiveExperimentalSettings,
+                    isAudible: false,
+                    allowDeepPageSuspend: false
+                )
             }
 
             if interTabCooldown > .zero {

@@ -165,7 +165,12 @@ extension BrowserStore {
         logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: audible ? "backgroundedAudibleExempt" : "backgrounded")
         // Pass the grace-aware judgment down so Deep Page Suspend inside WebKitSPI applies
         // the same exemption instead of re-deciding on an instant `_isPlayingAudio` snapshot.
-        managedTabs[tabID]?.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: audible)
+        managedTabs[tabID]?.setBackgroundPowerState(
+            true,
+            settings: effectiveExperimentalSettings,
+            isAudible: audible,
+            deepSuspendGrace: deepSuspendGraceDelay
+        )
     }
 
     public func selectTabAtIndex(_ oneBasedIndex: Int) {
