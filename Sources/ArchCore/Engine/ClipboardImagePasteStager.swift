@@ -22,32 +22,72 @@ public enum ClipboardImagePasteStager {
         public let savedItems: [SavedItem]
     }
 
-    private static let textOrFileTypes: Set<NSPasteboard.PasteboardType> = [
+    private static let fileTypes: Set<NSPasteboard.PasteboardType> = [
         .fileURL,
-        .string,
-        .html,
-        .rtf,
-        .rtfd,
         NSPasteboard.PasteboardType("public.file-url"),
         NSPasteboard.PasteboardType("NSFilenamesPboardType")
     ]
+
+    private static let richTextTypes: Set<NSPasteboard.PasteboardType> = [
+        .rtf,
+        .rtfd
+    ]
+
+    private static let jpegType = NSPasteboard.PasteboardType("public.jpeg")
 
     public static func defaultStagingRoot() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("arch-paste-images", isDirectory: true)
     }
 
-    /// True only when the pasteboard contains pure raw image data (PNG/TIFF) without text or file URLs.
+    /// Returns true when an HTML pasteboard payload is purely an image wrapper
+    /// (e.g. browser "Copy Image" writing `<meta charset='utf-8'><img src="...">`)
+    /// with no visible text content that staging would discard.
+    public static func isImageOnlyHTML(_ html: String) -> Bool {
+        let lower = html.lowercased()
+        guard lower.contains("<img") else { return false }
+        var stripped = html
+        let stripPatterns = [
+            "<!--[\\s\\S]*?-->",
+            "<script[\\s\\S]*?</script>",
+            "<style[\\s\\S]*?</style>",
+            "<title[\\s\\S]*?</title>",
+            "<[^>]+>"
+        ]
+        for pattern in stripPatterns {
+            stripped = stripped.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        stripped = stripped.replacingOccurrences(of: "&nbsp;", with: " ", options: .caseInsensitive)
+        return stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// True when the pasteboard contains image data (PNG/TIFF/JPEG) without existing file URLs,
+    /// rich text, non-empty plain text, or text-bearing HTML (so browser "Copy Image" and macOS
+    /// screenshots are staged cleanly while text/rich-text copies are untouched).
     public static func shouldStageImageFile(on pasteboard: NSPasteboard) -> Bool {
         guard let types = pasteboard.types, !types.isEmpty else { return false }
         let typeSet = Set(types)
-        if !typeSet.isDisjoint(with: textOrFileTypes) {
+        if !typeSet.isDisjoint(with: fileTypes) || !typeSet.isDisjoint(with: richTextTypes) {
             return false
         }
-        return typeSet.contains(.png) || typeSet.contains(.tiff)
+        guard typeSet.contains(.png) || typeSet.contains(.tiff) || typeSet.contains(jpegType) else {
+            return false
+        }
+        if typeSet.contains(.string),
+           let text = pasteboard.string(forType: .string),
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        if typeSet.contains(.html),
+           let html = pasteboard.string(forType: .html),
+           !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !isImageOnlyHTML(html) {
+            return false
+        }
+        return true
     }
 
-    /// Extracts PNG bytes directly when present, or converts raw TIFF clipboard data to PNG.
+    /// Extracts PNG bytes directly when present, or converts raw TIFF/JPEG clipboard data to PNG.
     public static func extractPNGData(from pasteboard: NSPasteboard) -> Data? {
         if let png = pasteboard.data(forType: .png), !png.isEmpty {
             return png
@@ -55,6 +95,13 @@ public enum ClipboardImagePasteStager {
         if let tiff = pasteboard.data(forType: .tiff),
            !tiff.isEmpty,
            let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]),
+           !png.isEmpty {
+            return png
+        }
+        if let jpeg = pasteboard.data(forType: jpegType),
+           !jpeg.isEmpty,
+           let rep = NSBitmapImageRep(data: jpeg),
            let png = rep.representation(using: .png, properties: [:]),
            !png.isEmpty {
             return png
