@@ -322,18 +322,25 @@ extension WebAuthnBridge {
 
             // Detect visible login / password / passkey input fields so Arch can show the contextual
             // Key icon in the URL bar ONLY on pages where credentials can actually be entered.
+            const LOGIN_SELECTORS = [
+                'input[type="password"]',
+                'input[autocomplete~="current-password"]',
+                'input[autocomplete~="new-password"]',
+                'input[autocomplete~="username"]',
+                'input[autocomplete~="webauthn"]',
+                'input[autocomplete="one-time-code"]'
+            ].join(', ');
+
             let lastLoginPresence = null;
+            let pendingWhileHidden = false;
             function checkLoginFormPresence() {
+                if (document.hidden) {
+                    pendingWhileHidden = true;
+                    return;
+                }
+                pendingWhileHidden = false;
                 try {
-                    const selectors = [
-                        'input[type="password"]',
-                        'input[autocomplete~="current-password"]',
-                        'input[autocomplete~="new-password"]',
-                        'input[autocomplete~="username"]',
-                        'input[autocomplete~="webauthn"]',
-                        'input[autocomplete="one-time-code"]'
-                    ].join(', ');
-                    const candidates = document.querySelectorAll(selectors);
+                    const candidates = document.querySelectorAll(LOGIN_SELECTORS);
                     let found = false;
                     for (const el of candidates) {
                         if (el.disabled || el.readOnly) continue;
@@ -357,11 +364,22 @@ extension WebAuthnBridge {
 
             let loginDetectTimer = null;
             function scheduleLoginDetect() {
+                if (document.hidden) {
+                    pendingWhileHidden = true;
+                    return;
+                }
                 if (loginDetectTimer) return;
                 loginDetectTimer = setTimeout(() => {
                     loginDetectTimer = null;
                     checkLoginFormPresence();
-                }, 220);
+                }, 260);
+            }
+
+            function nodeMayContainInput(node) {
+                if (!node || node.nodeType !== 1) return false;
+                const tag = node.tagName;
+                if (tag === 'INPUT' || tag === 'FORM') return true;
+                return Boolean(node.firstElementChild && node.querySelector('input'));
             }
 
             if (document.readyState === 'loading') {
@@ -371,13 +389,54 @@ extension WebAuthnBridge {
             }
             setTimeout(checkLoginFormPresence, 750);
 
-            const loginObserver = new MutationObserver(scheduleLoginDetect);
+            document.addEventListener('focusin', (e) => {
+                if (e.target && e.target.tagName === 'INPUT') {
+                    scheduleLoginDetect();
+                }
+            }, true);
+
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && pendingWhileHidden) {
+                    scheduleLoginDetect();
+                }
+            }, { passive: true });
+
+            // Avoid observing noisy `class` / `style` attributes across the whole DOM tree;
+            // only react when `<input>` / `<form>` nodes are added/removed or input attributes change.
+            const loginObserver = new MutationObserver((records) => {
+                if (document.hidden) {
+                    pendingWhileHidden = true;
+                    return;
+                }
+                for (let i = 0; i < records.length; i++) {
+                    const r = records[i];
+                    if (r.type === 'attributes') {
+                        if (r.target && r.target.tagName === 'INPUT') {
+                            scheduleLoginDetect();
+                            return;
+                        }
+                        continue;
+                    }
+                    for (let j = 0; j < r.addedNodes.length; j++) {
+                        if (nodeMayContainInput(r.addedNodes[j])) {
+                            scheduleLoginDetect();
+                            return;
+                        }
+                    }
+                    for (let j = 0; j < r.removedNodes.length; j++) {
+                        if (nodeMayContainInput(r.removedNodes[j])) {
+                            scheduleLoginDetect();
+                            return;
+                        }
+                    }
+                }
+            });
             if (document.documentElement) {
                 loginObserver.observe(document.documentElement, {
                     childList: true,
                     subtree: true,
                     attributes: true,
-                    attributeFilter: ['type', 'style', 'class', 'hidden', 'autocomplete']
+                    attributeFilter: ['type', 'hidden', 'autocomplete']
                 });
             }
         })();
