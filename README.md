@@ -1,68 +1,174 @@
-# Arch
+<div align="center">
+  <img src="Resources/AppIcon.png" width="96" height="96" alt="Arch" />
+  <h1>Arch</h1>
+  <p>Swift・SwiftUI・AppKit・WebKit で構築された、軽量な macOS ネイティブ Arc 風ブラウザ</p>
+  <p>
+    <img src="https://img.shields.io/badge/macOS-15.0%2B-000000?logo=apple&logoColor=white" alt="macOS 15.0+" />
+    <img src="https://img.shields.io/badge/Swift-6.0-F05138?logo=swift&logoColor=white" alt="Swift 6.0" />
+    <img src="https://img.shields.io/badge/Engine-WebKit-006CFF?logo=safari&logoColor=white" alt="WebKit" />
+    <img src="https://img.shields.io/badge/Package%20Manager-SwiftPM-F05138?logo=swift&logoColor=white" alt="SwiftPM" />
+  </p>
+  <p>
+    <strong>日本語</strong> | <a href="README.en.md">English</a> | <a href="README.zh.md">中文</a>
+  </p>
+</div>
 
-A lightweight macOS-native Arc-inspired browser built with **Swift + SwiftUI + AppKit + WebKit (`WKWebView`)** using SwiftPM.
+---
 
-## Features (MVP)
+Arch は、Arc に着想を得た操作感と WebKit の軽量さ・省電力性を両立する macOS ネイティブブラウザです。拡張機能に頼ることなく、広告・トラッカーブロック、強制ダークモード、オンデバイス翻訳、Bitwarden 連携・パスキー対応などを標準で備えています。
 
-- **Arc-style UI & Vertical Sidebar**
-  - Frameless full-bleed window themed with each Space's gradient color
-  - Collapsible vertical sidebar (`⌘S`) with Favorites grid, Pinned tabs, and Today tabs (`Clear` button included)
-  - Live background tabs (switching tabs keeps WebViews alive without reloading)
-- **Spaces with Profile Isolation**
-  - Each Space uses its own `WKWebsiteDataStore(forIdentifier:)`, isolating cookies, sessions, and storage across Spaces
-- **Command Bar (`⌘T` / `⌘L`)**
-  - Jump to open tabs across Spaces, open URLs, search Google, or type `>` to run built-in commands
-- **Built-in Ad Blocker (uBlock-inspired)**
-  - Native WebKit `WKContentRuleList` engine blocking major ad networks & trackers + cosmetic element hiding
-  - Per-site pause/resume toggle
-  - Custom uBlock/ABP-style filters (`||domain.com^`, `##.selector`, `domain.com##.selector`)
-- **Built-in Forced Dark Mode (Dark Reader-inspired)**
-  - Real-time live updates (no reload needed) for Brightness, Contrast, Sepia, Grayscale, Dynamic/Filter strategy, and Custom CSS
-  - Global + per-site overrides
+## 主な機能
 
-## Build & Run
+- **Arc 風 UI と縦型サイドバー**
+  - スペースごとのグラデーションテーマに合わせたフレームレスウィンドウ
+  - 折りたたみ可能な縦型サイドバー（`⌘S`）に、共有 Favorites グリッド、Pinned タブ・フォルダ（`⌘⇧F`）、Today タブ（一括クリア対応 `⌘⇧K`）を集約
+  - 履歴（`⌘Y`）・スペース管理（`⌘⇧L`）・アクティビティログを備えた Library ドロワー
+  - ドラッグ＆ドロップによるタブ・フォルダ整理と、音声再生状態を考慮したタブ休止による省電力設計
+- **スペースごとのプロファイル分離**
+  - 各スペースに独立した `WKWebsiteDataStore(forIdentifier:)` を割り当て、Cookie・ログインセッション・ストレージを完全に分離
+- **コマンドバー（`⌘T` / `⌘L`）**
+  - URL の直接入力、検索サジェスト、スペース横断でのタブ切り替え、`>` プレフィックスによる組み込みアクション実行に対応
+- **組み込み広告・トラッカーブロッカー**
+  - WebKit ネイティブの `WKContentRuleList` とコスメティックフィルタ（CSS 非表示）を併用し、軽量かつ高速に遮断
+  - EasyList・EasyPrivacy・Fanboy Annoyances および日本向け補足リスト（`japan-ads` / `japan-trackers`）をビルド時変換して同梱（合計 111,310 件のネットワーク遮断ルール、40,933 件のグローバルコスメティックセレクタ、27,673 件のドメイン別セレクタ）
+  - YouTube 向けルール、サイト単位の一時停止 / 再開（`⌘⇧B`）、uBlock / ABP 形式のカスタムフィルタ（`||domain.com^`、`##.selector`、`domain.com##.selector`）に対応
+- **組み込み強制ダークモード**
+  - 明るさ・コントラスト・セピア・グレースケール・方式（Dynamic / Filter）・カスタム CSS をリロードなしでリアルタイム反映
+  - グローバル設定とサイト別の上書き設定、ショートカットによる即時切替（`⌘⇧D`）に対応
+- **オンデバイス翻訳（`⌘⇧T`）**
+  - Apple の `NaturalLanguage` / `Translation` フレームワークを利用し、ページ内容を端末内で翻訳
+  - 日本語・英語・中国語（簡体字 / 繁体字）・韓国語・フランス語・ドイツ語・スペイン語・イタリア語・ポルトガル語の 10 言語をターゲットに指定可能。リロードなしで即座に原文へ復元
+- **Bitwarden 連携とパスキー（WebAuthn）**
+  - 公式 Bitwarden CLI（`bw`）と連携し、保管庫の検索・自動入力・TOTP 生成に対応
+  - Keychain・Touch ID 連携と、自動消去・マスク属性付きセキュアクリップボード（`org.nspasteboard.ConcealedType` / `TransientType`）を採用
+  - `SwiftCBOR` による正準 CBOR エンコーディングを用いたネイティブ WebAuthn / パスキー対応
+- **ページ内検索・DRM ハンドオフ・詳細設定**
+  - ページ内検索（`⌘F` / `⌘G` / `⌘⇧G`）、戻る/進むスナップショット、オーバーレイスクロールバー
+  - Safari で開く DRM ハンドオフ（`⌘⇧O`）
+  - 設定ウィンドウ（`⌘,`）の 7 カテゴリ（外観 / 翻訳 / 省電力 / パスワード / 広告ブロック / ダークモード / 実験的機能）
 
-Run directly with SwiftPM:
+## 動作環境
+
+- **OS**: macOS 15.0 (Sequoia) 以降
+- **開発ツール**: Swift 6 ツールチェーン（Xcode 16+ または Command Line Tools）
+  - Command Line Tools のみの環境でも `Package.swift` が自動で `swift-testing` パッケージへフォールバックします
+- **任意**:
+  - [Bitwarden CLI](https://bitwarden.com/help/cli/)（`brew install bitwarden-cli`）— パスワード管理・パスキー連携を利用する場合
+  - [uv](https://docs.astral.sh/uv/)（Python 3.11+）— メンテナンス / 診断スクリプトの実行・テストに利用
+
+## ビルド・起動
+
+### SwiftPM で直接起動
 
 ```bash
 swift run
 ```
 
-Run self-verification tests (including live WebKit `WKContentRuleList` compilation):
+### アプリバンドル（`.app`）の作成とインストール
+
+`dist/Arch.app` にリリースビルドをパッケージ化します。
+
+```bash
+./scripts/bundle_app.sh release
+open dist/Arch.app
+```
+
+`/Applications/Arch.app` に直接インストールする場合は `--install` を付けます。
+
+```bash
+./scripts/bundle_app.sh release --install
+```
+
+コード署名に独自の証明書を使う場合は環境変数 `ARCH_CODESIGN_IDENTITY` を指定してください（未指定かつ `Arch Local Signing` がない場合は ad-hoc 署名されます）。
+
+## テスト
+
+Swift のユニットテスト・結合テスト（WebKit の `WKContentRuleList` コンパイル検証を含む）:
 
 ```bash
 swift test
 ```
 
-Package as a standalone `dist/Arch.app` bundle:
+重いテスト（AdBlockEngine / YouTubeLayoutAudit）をスキップして高速実行する場合:
 
 ```bash
-./scripts/bundle_app.sh
-open dist/Arch.app
+ARCH_SKIP_SLOW_TESTS=1 swift test
 ```
 
-## Shortcuts
+Python スクリプトのテスト:
 
-| Shortcut | Action |
+```bash
+uv run pytest
+```
+
+## ショートカット一覧
+
+| ショートカット | 動作 |
 | :--- | :--- |
-| `⌘,` | Open Settings (Font Size, UI Size, Favorites Columns) |
-| `⌘T` | Open Command Bar (New Tab) |
-| `⌘L` | Open Command Bar (Edit Current URL) |
-| `⌘D` | Pin / Unpin Active Tab (Pinned Shelf) |
-| `⌘⇧F` | New Folder |
-| `⌘W` | Close Today Tab / Sleep Pinned Tab |
-| `⌘S` | Toggle Vertical Sidebar |
-| `⌘Y` | Toggle History Slide Drawer |
-| `⌘R` | Reload / Stop |
-| `⌘+` / `⌘-` / `⌘0` | Zoom In / Zoom Out / Reset Page Zoom |
-| `⌘[` / `⌘]` | Back / Forward |
-| `⌘⌥↑` / `⌘⌥↓` | Previous / Next Tab |
-| `⌘⌥←` / `⌘⌥→` | Previous / Next Space |
-| `⌘⇧K` | Clear Today Tabs |
-| `⌘⇧C` | Copy Current URL |
-| `⌘⇧O` | Open Current Page in Safari (DRM Handoff) |
-| `⌘⇧D` | Quick Toggle Forced Dark Mode |
-| `⌘⇧B` | Toggle Ad Blocker on Current Site |
-| `⌘⇧T` | Translate Current Page On-Device / Show Original |
-| `⌘1`–`⌘9` | Switch Tab in Current Space |
-| `⌃1`–`⌃9` | Switch Space |
+| `⌘,` | 設定を開く |
+| `⌘T` | コマンドバーを開く（新規タブ） |
+| `⌘L` | コマンドバーを開く（現在の URL を編集） |
+| `⌘D` | アクティブなタブをピン留め / 解除 |
+| `⌘⇧F` | 新規フォルダを作成 |
+| `⌘W` | Today タブを閉じる / Pinned タブを休止 |
+| `⌘S` | 縦型サイドバーの表示 / 非表示 |
+| `⌘Y` | Library: 履歴ドロワーの表示 / 非表示 |
+| `⌘⇧L` | Library: スペースドロワーの表示 / 非表示 |
+| `⌘F` / `⌘G` / `⌘⇧G` | ページ内検索 / 次を検索 / 前を検索 |
+| `⌘R` | 再読み込み / 読み込み停止 |
+| `⌘+`（`⌘=`）/ `⌘-` / `⌘0` | 拡大 / 縮小 / 標準サイズ |
+| `⌘[` / `⌘]` | 戻る / 進む |
+| `⌘⌥↑` / `⌘⌥↓` | 前 / 次のタブ |
+| `⌘⌥←` / `⌘⌥→` | 前 / 次のスペース |
+| `⌘⇧N` | 新規スペースを作成 |
+| `⌘⇧K` | Today タブをすべてクリア |
+| `⌘⇧C` | 現在の URL をコピー |
+| `⌘⇧O` | 現在のページを Safari で開く（DRM ハンドオフ） |
+| `⌘⇧D` | 強制ダークモードのクイック切替 |
+| `⌘⇧B` | 現在のサイトで広告ブロックを切替 |
+| `⌘⇧T` | 現在のページをオンデバイス翻訳 / 原文表示 |
+| `⌘1`–`⌘9` | 現在のスペース内のタブを切替 |
+| `⌃1`–`⌃9` | スペースを切替 |
+
+## メンテナンススクリプト
+
+### 広告ブロックフィルタリストの再変換
+
+[easylist.to](https://easylist.to/) から取得した上流リストと `scripts/adblock/*.txt` を WebKit 向け JSON へ変換します。
+
+```bash
+python3 scripts/convert_adblock_lists.py \
+  --source easylist=path/to/easylist.txt \
+  --source easyprivacy=path/to/easyprivacy.txt \
+  --source annoyances=path/to/fanboy-annoyance.txt \
+  --source japan-ads=scripts/adblock/japan-ads.txt \
+  --source japan-trackers=scripts/adblock/japan-trackers.txt \
+  --out Sources/ArchCore/Resources/AdBlock
+```
+
+### スリープ時バッテリー消費の分析
+
+`pmset -g log` と Arch の BehaviorLog（JSONL）を突合して省電力性能を確認できます。
+
+```bash
+uv run scripts/analyze_battery.py
+```
+
+## ディレクトリ構成
+
+```text
+arch/
+├── Sources/
+│   ├── Arch/              # エントリポイント・AppDelegate・メニュー/ショートカット
+│   ├── ArchCore/
+│   │   ├── Engine/        # WebKit・広告ブロック・ダークモード・翻訳・Bitwarden・WebAuthn
+│   │   ├── Models/        # データモデル・URL 解決・拡張設定
+│   │   ├── Resources/     # 変換済み AdBlock ルール JSON / レポート
+│   │   ├── State/         # BrowserStore（状態管理・永続化・省電力・BehaviorLog）
+│   │   └── Views/         # SwiftUI ビュー（サイドバー・コマンドバー・設定・ドロワー）
+│   └── ArchObjCBridge/    # Objective-C ブリッジ
+├── Tests/ArchCoreTests/   # ユニットテスト・WebKit 統合テスト
+├── Resources/             # アプリアイコン (AppIcon.icns / AppIcon.png)
+├── scripts/               # バンドル作成・AdBlock 変換・バッテリー分析スクリプト
+└── Package.swift          # SwiftPM 定義
+```
