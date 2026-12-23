@@ -333,8 +333,8 @@ extension WebAuthnBridge {
 
             let lastLoginPresence = null;
             let pendingWhileHidden = false;
-            function checkLoginFormPresence() {
-                if (document.hidden) {
+            function checkLoginFormPresence(allowWhenHidden) {
+                if (!allowWhenHidden && document.hidden) {
                     pendingWhileHidden = true;
                     return;
                 }
@@ -371,7 +371,7 @@ extension WebAuthnBridge {
                 if (loginDetectTimer) return;
                 loginDetectTimer = setTimeout(() => {
                     loginDetectTimer = null;
-                    checkLoginFormPresence();
+                    checkLoginFormPresence(false);
                 }, 260);
             }
 
@@ -383,11 +383,11 @@ extension WebAuthnBridge {
             }
 
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', checkLoginFormPresence, { once: true });
+                document.addEventListener('DOMContentLoaded', () => checkLoginFormPresence(true), { once: true });
             } else {
-                checkLoginFormPresence();
+                checkLoginFormPresence(true);
             }
-            setTimeout(checkLoginFormPresence, 750);
+            setTimeout(() => checkLoginFormPresence(true), 750);
 
             document.addEventListener('focusin', (e) => {
                 if (e.target && e.target.tagName === 'INPUT') {
