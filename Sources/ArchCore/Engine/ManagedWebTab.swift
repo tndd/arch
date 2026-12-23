@@ -54,6 +54,10 @@ public final class ManagedWebTab: NSObject {
     public let runtime: TabRuntimeState
     public let snapshotCache = BackForwardSnapshotCache(maxEntries: 8)
     private var snapshotCaptureTask: Task<Void, Never>?
+    private var lastSnapshotCapture: (itemID: ObjectIdentifier?, urlString: String, at: ContinuousClock.Instant)?
+    /// Minimum interval before re-capturing the exact same history item & URL, preventing
+    /// redundant GPU readbacks across `load` -> `decidePolicyFor` -> `url KVO` -> `didFinish`.
+    internal static let snapshotDedupeWindow: Duration = .milliseconds(1500)
 
     public var onMetadataChanged: ((UUID, String?, String?) -> Void)?
     public var onOpenNewTab: ((URL, UUID) -> Void)?
@@ -219,6 +223,7 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAutofill", contentWorld: .defaultClient)
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = nil
+        lastSnapshotCapture = nil
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
         snapshotCache.clear()
@@ -274,16 +279,34 @@ public final class ManagedWebTab: NSObject {
 
     /// Captures a lightweight snapshot of the currently rendered page into `snapshotCache`
     /// so back/forward trackpad swipe animations always show the real page content (#16).
-    public func captureCurrentPageSnapshotIfReady() {
+    /// When `requireVisibleInFront` is true (used for automatic post-load captures), hidden
+    /// or background-prewarming WebViews behind another visible tab skip GPU readback.
+    public func captureCurrentPageSnapshotIfReady(requireVisibleInFront: Bool = false) {
         guard !WebKitSPI.isSuspendedOrSuspending(webView),
+              !webView.isHidden,
               webView.bounds.width >= 32,
               webView.bounds.height >= 32 else {
             return
+        }
+        if requireVisibleInFront {
+            guard webView.window != nil,
+                  webView.superview?.subviews.last === webView else {
+                return
+            }
         }
         let currentItem = webView.backForwardList.currentItem
         let itemID = currentItem.map { ObjectIdentifier($0) }
         let urlString = currentItem?.url.absoluteString ?? webView.url?.absoluteString ?? ""
         guard !urlString.isEmpty else { return }
+
+        let now = ContinuousClock.now
+        if let last = lastSnapshotCapture,
+           last.itemID == itemID,
+           last.urlString == urlString,
+           now - last.at < Self.snapshotDedupeWindow {
+            return
+        }
+        lastSnapshotCapture = (itemID: itemID, urlString: urlString, at: now)
 
         let config = WKSnapshotConfiguration()
         let cappedWidth = min(webView.bounds.width, 1200)
@@ -303,11 +326,13 @@ public final class ManagedWebTab: NSObject {
     }
 
     internal func scheduleSettledSnapshotCapture() {
+        // Under Low Power Mode skip speculative post-load GPU snapshots; navigation-time capture still runs.
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(380))
             guard !Task.isCancelled, let self else { return }
-            self.captureCurrentPageSnapshotIfReady()
+            self.captureCurrentPageSnapshotIfReady(requireVisibleInFront: true)
         }
     }
 

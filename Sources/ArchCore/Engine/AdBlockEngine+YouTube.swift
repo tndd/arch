@@ -350,35 +350,27 @@ extension AdBlockEngine {
 
             try {
                 const origMapHas = Map.prototype.has;
-                const proxiedMapHas = new Proxy(origMapHas, {
-                    apply(target, thisArg, args) {
-                        if (args?.[0] === 'onSnackbarMessage') {
-                            if (!stallTriggered) markStallIfNeeded();
-                            queueMicrotask(dismissInterruptionToast);
-                            setTimeout(dismissInterruptionToast, 80);
-                        }
-                        return Reflect.apply(target, thisArg, args);
+                Map.prototype.has = maskNative(function has(key) {
+                    if (key === 'onSnackbarMessage') {
+                        if (!stallTriggered) markStallIfNeeded();
+                        queueMicrotask(dismissInterruptionToast);
+                        setTimeout(dismissInterruptionToast, 80);
                     }
-                });
-                maskNative(proxiedMapHas, 'has');
-                Map.prototype.has = proxiedMapHas;
+                    return origMapHas.call(this, key);
+                }, 'has');
             } catch (_) {}
 
             try {
                 const origArrPush = Array.prototype.push;
-                const proxiedArrPush = new Proxy(origArrPush, {
-                    apply(target, thisArg, args) {
-                        const item = args?.[0];
-                        if (item && typeof item === 'object' && item.constructor?.name === 'Uint8Array'
-                            && item.buffer?.byteLength === item.length
-                            && (item.length === 104 || item.length === 105)) {
-                            markStallIfNeeded();
-                        }
-                        return Reflect.apply(target, thisArg, args);
+                Array.prototype.push = maskNative(function push(item) {
+                    if (arguments.length === 1
+                        && item instanceof Uint8Array
+                        && (item.length === 104 || item.length === 105)
+                        && item.buffer.byteLength === item.length) {
+                        markStallIfNeeded();
                     }
-                });
-                maskNative(proxiedArrPush, 'push');
-                Array.prototype.push = proxiedArrPush;
+                    return origArrPush.apply(this, arguments);
+                }, 'push');
             } catch (_) {}
 
             // =================================================================
@@ -770,7 +762,19 @@ extension AdBlockEngine {
                 handleYouTubePlayerAd();
                 syncAdBurstTimer();
 
+                let observedPlayer = null;
+                function isPlaybackRoute() {
+                    const p = location.pathname || '';
+                    return p.startsWith('/watch') || p.startsWith('/embed/') || p.startsWith('/shorts/') || p.startsWith('/live/');
+                }
+
                 const ytObserver = new MutationObserver(() => {
+                    if (!observedPlayer && isPlaybackRoute()) {
+                        const found = document.querySelector('#movie_player, .html5-video-player');
+                        if (found) {
+                            bindObservers();
+                        }
+                    }
                     scheduleYouTubeAdCheck();
                     syncAdBurstTimer();
                 });
@@ -779,12 +783,15 @@ extension AdBlockEngine {
                     ytObserver.disconnect();
                     const player = document.querySelector('#movie_player, .html5-video-player');
                     const popupContainer = document.querySelector('ytd-popup-container');
+                    observedPlayer = player || null;
                     if (player) {
                         ytObserver.observe(player, { attributes: true, attributeFilter: ['class'], childList: true });
                         if (popupContainer) {
                             ytObserver.observe(popupContainer, { childList: true, subtree: true });
                         }
-                    } else if (document.documentElement) {
+                    } else if (isPlaybackRoute() && document.documentElement) {
+                        // Only fall back to subtree observation while waiting for the player on playback routes;
+                        // home/search/channel feeds rely on yt-navigate-finish / yt-page-data-updated instead.
                         ytObserver.observe(document.documentElement, { childList: true, subtree: true });
                     }
                 }

@@ -381,7 +381,6 @@ public final class BrowserStore {
             Task { @MainActor [weak self] in
                 await self?.recompileAdBlocker(reloadActive: false)
                 self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
-                await self?.refreshBitwardenStatus()
             }
             startIdleSleepMonitor()
             startSystemAppearanceObserver()

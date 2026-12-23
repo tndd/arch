@@ -49,7 +49,7 @@ extension BrowserStore {
     }
 
     public func refreshBitwardenStatus() async {
-        guard let cli = resolvedBitwardenCLIPath else {
+        guard bitwardenSettings.isEnabled, let cli = resolvedBitwardenCLIPath else {
             bitwardenStatus = nil
             isBitwardenUnlocked = false
             return

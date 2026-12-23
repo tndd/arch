@@ -81,12 +81,12 @@ public enum OverlayScrollbarEngine {
                             pointer-events: none;
                             cursor: default;
                             transition: width 0.14s ease, background 0.14s ease;
-                            will-change: transform, height;
                         }
                         .track.visible .thumb,
                         .track.hovered .thumb,
                         .thumb.dragging {
                             pointer-events: auto;
+                            will-change: transform;
                         }
                         .track.hovered .thumb,
                         .thumb.dragging {
@@ -104,6 +104,8 @@ public enum OverlayScrollbarEngine {
                 let hideTimer = null;
                 let isDragging = false;
                 let isEdgeHovered = false;
+                let isVisible = false;
+                let layoutDirty = true;
                 let dragStartY = 0;
                 let dragStartScrollTop = 0;
                 let rafScheduled = false;
@@ -118,9 +120,15 @@ public enum OverlayScrollbarEngine {
 
                 function updateThumb() {
                     rafScheduled = false;
+                    if (document.hidden) {
+                        layoutDirty = true;
+                        return;
+                    }
+                    layoutDirty = false;
                     const { scrollHeight, clientHeight, scrollTop } = scrollMetrics();
                     const maxScroll = scrollHeight - clientHeight;
                     if (maxScroll <= 4 || clientHeight <= 40) {
+                        isVisible = false;
                         track.classList.remove('visible');
                         thumb.style.display = 'none';
                         return;
@@ -137,19 +145,26 @@ public enum OverlayScrollbarEngine {
                 }
 
                 function scheduleUpdate() {
+                    if (document.hidden) {
+                        layoutDirty = true;
+                        return;
+                    }
                     if (rafScheduled) return;
                     rafScheduled = true;
                     requestAnimationFrame(updateThumb);
                 }
 
                 function showTemporarily() {
+                    if (document.hidden) return;
                     const { scrollHeight, clientHeight } = scrollMetrics();
                     if (scrollHeight - clientHeight <= 4) return;
+                    isVisible = true;
                     track.classList.add('visible');
                     if (hideTimer) clearTimeout(hideTimer);
                     if (!isDragging && !isEdgeHovered) {
                         hideTimer = setTimeout(() => {
                             if (!isDragging && !isEdgeHovered) {
+                                isVisible = false;
                                 track.classList.remove('visible');
                             }
                         }, 900);
@@ -162,12 +177,28 @@ public enum OverlayScrollbarEngine {
                 }, { passive: true });
 
                 window.addEventListener('resize', () => {
-                    scheduleUpdate();
+                    if (isVisible || isEdgeHovered || isDragging) {
+                        scheduleUpdate();
+                    } else {
+                        layoutDirty = true;
+                    }
                 }, { passive: true });
 
-                // Reveal scrollbar smoothly when pointer hovers near the right edge of the viewport
+                // Single pointer handler: handles thumb drag OR right-edge hover reveal.
                 window.addEventListener('mousemove', (e) => {
-                    if (isDragging) return;
+                    if (document.hidden) return;
+                    if (isDragging) {
+                        const { scrollHeight, clientHeight } = scrollMetrics();
+                        const maxScroll = scrollHeight - clientHeight;
+                        if (maxScroll <= 0) return;
+                        const trackHeight = Math.max(40, clientHeight - 8);
+                        const thumbHeight = parseFloat(thumb.style.height) || 36;
+                        const maxThumbY = Math.max(1, trackHeight - thumbHeight);
+                        const deltaY = e.clientY - dragStartY;
+                        const nextScroll = dragStartScrollTop + (deltaY / maxThumbY) * maxScroll;
+                        window.scrollTo(window.scrollX, Math.max(0, Math.min(maxScroll, nextScroll)));
+                        return;
+                    }
                     const nearRight = (window.innerWidth - e.clientX) <= 18;
                     if (nearRight !== isEdgeHovered) {
                         isEdgeHovered = nearRight;
@@ -187,24 +218,12 @@ public enum OverlayScrollbarEngine {
                     e.preventDefault();
                     e.stopPropagation();
                     isDragging = true;
+                    isVisible = true;
                     thumb.classList.add('dragging');
                     track.classList.add('visible', 'hovered');
                     dragStartY = e.clientY;
                     dragStartScrollTop = scrollMetrics().scrollTop;
                 });
-
-                window.addEventListener('mousemove', (e) => {
-                    if (!isDragging) return;
-                    const { scrollHeight, clientHeight } = scrollMetrics();
-                    const maxScroll = scrollHeight - clientHeight;
-                    if (maxScroll <= 0) return;
-                    const trackHeight = Math.max(40, clientHeight - 8);
-                    const thumbHeight = parseFloat(thumb.style.height) || 36;
-                    const maxThumbY = Math.max(1, trackHeight - thumbHeight);
-                    const deltaY = e.clientY - dragStartY;
-                    const nextScroll = dragStartScrollTop + (deltaY / maxThumbY) * maxScroll;
-                    window.scrollTo(window.scrollX, Math.max(0, Math.min(maxScroll, nextScroll)));
-                }, { passive: true });
 
                 window.addEventListener('mouseup', () => {
                     if (!isDragging) return;
@@ -213,11 +232,25 @@ public enum OverlayScrollbarEngine {
                     showTemporarily();
                 }, { passive: true });
 
-                // Keep thumb accurate when SPA content height changes
+                // Defer height-change recalculations while the scrollbar is hidden so dynamic SPAs
+                // never trigger wasted rAF + layout reads on every content mutation.
                 if (typeof ResizeObserver !== 'undefined') {
-                    const ro = new ResizeObserver(() => scheduleUpdate());
+                    const ro = new ResizeObserver(() => {
+                        if (isVisible || isEdgeHovered || isDragging) {
+                            scheduleUpdate();
+                        } else {
+                            layoutDirty = true;
+                        }
+                    });
                     ro.observe(root);
                 }
+
+                document.addEventListener('visibilitychange', () => {
+                    if (!document.hidden && layoutDirty && (isVisible || isEdgeHovered)) {
+                        scheduleUpdate();
+                    }
+                }, { passive: true });
+
                 scheduleUpdate();
             }
 

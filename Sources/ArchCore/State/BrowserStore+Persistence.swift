@@ -108,7 +108,7 @@ extension BrowserStore {
         saveWorkItem?.cancel()
         let item = Self.makeStateSaveWorkItem(snapshot: makePersistedSnapshot(), url: stateFileURL)
         saveWorkItem = item
-        Self.persistenceQueue.asyncAfter(deadline: .now() + 0.35, execute: item)
+        Self.persistenceQueue.asyncAfter(deadline: .now() + 1.5, execute: item)
     }
 
     public func saveImmediately() {
@@ -133,7 +133,7 @@ extension BrowserStore {
         historySaveWorkItem?.cancel()
         let item = Self.makeHistorySaveWorkItem(entries: history, url: historyFileURL)
         historySaveWorkItem = item
-        Self.persistenceQueue.asyncAfter(deadline: .now() + 0.5, execute: item)
+        Self.persistenceQueue.asyncAfter(deadline: .now() + 2.0, execute: item)
     }
 
     nonisolated private static func makeStateSaveWorkItem(
