@@ -47,15 +47,12 @@ internal struct SidebarTabRowView: View {
                     .frame(height: max(28, fontSize + 12 * uiScale))
                     .padding(.leading, CGFloat(indentLevel * 14))
             } else {
-                tabRowBody(indent: indentLevel, selected: isSelected, hovered: isHovered)
+                tabRowBody(indent: indentLevel, selected: isSelected, hovered: isHovered, interactive: true)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .transition(.identity)
         .matchedGeometryEffect(id: tab.id, in: tabFlightNamespace)
-        .onTapGesture {
-            store.selectTab(tab.id)
-        }
         .onHover { hovering in
             isHovered = hovering
         }
@@ -63,7 +60,7 @@ internal struct SidebarTabRowView: View {
             dragSession.beginDraggingTab(tab.id)
             return NSItemProvider(object: tab.id.uuidString as NSString)
         }, preview: {
-            tabRowBody(indent: 0, selected: true, hovered: false)
+            tabRowBody(indent: 0, selected: true, hovered: false, interactive: false)
                 .frame(width: max(160, sidebarWidth - 20))
                 .background(store.activeSpace.primaryColor.color.opacity(0.95), in: RoundedRectangle(cornerRadius: 8))
                 .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
@@ -81,7 +78,7 @@ internal struct SidebarTabRowView: View {
         }
     }
 
-    private func tabRowBody(indent: Int, selected: Bool, hovered: Bool) -> some View {
+    private func tabRowBody(indent: Int, selected: Bool, hovered: Bool, interactive: Bool) -> some View {
         let rt = runtime
         let loaded = isLoaded
         let isAwayFromPinned = tab.isPinned && tab.isAwayFromPinnedURL(currentURLString: rt?.url?.absoluteString ?? tab.urlString)
@@ -101,7 +98,7 @@ internal struct SidebarTabRowView: View {
             return tab.displayTitle
         }()
 
-        return HStack(spacing: isAwayFromPinned ? 6 : 8) {
+        let labelContent = HStack(spacing: isAwayFromPinned ? 6 : 8) {
             if rt?.isLoading == true {
                 ProgressView()
                     .controlSize(.mini)
@@ -134,6 +131,23 @@ internal struct SidebarTabRowView: View {
                 )
 
             Spacer(minLength: 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+
+        // Use a dedicated Button for row selection alongside sibling close/sleep Buttons so
+        // macOS SwiftUI never lets .onDrag/.onDrop/nested Button arbitration swallow clicks (#61).
+        return HStack(spacing: 4) {
+            if interactive {
+                Button {
+                    store.selectTab(tab.id)
+                } label: {
+                    labelContent
+                }
+                .buttonStyle(.plain)
+            } else {
+                labelContent
+            }
 
             if tab.isPinned {
                 if hovered {

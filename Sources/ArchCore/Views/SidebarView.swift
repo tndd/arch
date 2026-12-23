@@ -174,6 +174,7 @@ public struct SidebarView: View {
                 }
             }
         }
+        .clipped()
         .onDrop(
             of: [UTType.text],
             delegate: FavoritesAreaDropDelegate(
@@ -350,7 +351,7 @@ public struct SidebarView: View {
     }
 
     /// Shows the bottom-bar space indicator dots/pill only when more than one active Space exists (#66).
-    public static func shouldShowSpaceIndicator(activeSpaceCount: Int) -> Bool {
+    nonisolated public static func shouldShowSpaceIndicator(activeSpaceCount: Int) -> Bool {
         activeSpaceCount > 1
     }
 
