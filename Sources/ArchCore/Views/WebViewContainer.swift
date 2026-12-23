@@ -10,6 +10,7 @@ public final class OpaqueWebHostNSView: NSView {
     /// Maximum number of recently visited `WKWebView`s kept attached (hidden) in the host
     /// hierarchy so switching back to heavy SPAs (e.g. Gemini) avoids full tile/layer rebuilds (#24).
     public static let maxRetainedHiddenWebViews = 6
+    public var maxRetainedHiddenWebViewsLimit: Int = OpaqueWebHostNSView.maxRetainedHiddenWebViews
     private var recentWebViewOrder: [ObjectIdentifier] = []
 
     public var hostCornerRadius: CGFloat = 8 {
@@ -130,7 +131,8 @@ public final class OpaqueWebHostNSView: NSView {
         let liveIDs = Set(subviews.map { ObjectIdentifier($0) })
         recentWebViewOrder.removeAll { !liveIDs.contains($0) }
 
-        let maxTotal = max(Self.maxRetainedHiddenWebViews + 1, protectedIDs.count)
+        let effectiveRetention = max(1, maxRetainedHiddenWebViewsLimit)
+        let maxTotal = max(effectiveRetention + 1, protectedIDs.count)
         while recentWebViewOrder.count > maxTotal {
             guard let evictIdx = recentWebViewOrder.firstIndex(where: { !protectedIDs.contains($0) }) else {
                 break
@@ -149,33 +151,40 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
     public let warmingTabs: [ManagedWebTab]
     public let warmingTabIDs: [UUID]
     public let cornerRadius: CGFloat
+    public let maxRetainedHiddenWebViews: Int
 
     public init(
         managedTab: ManagedWebTab?,
         warmingTabs: [ManagedWebTab] = [],
-        cornerRadius: CGFloat = 8
+        cornerRadius: CGFloat = 8,
+        maxRetainedHiddenWebViews: Int = OpaqueWebHostNSView.maxRetainedHiddenWebViews
     ) {
         self.managedTab = managedTab
         self.tabID = managedTab?.tabID
         self.warmingTabs = warmingTabs
         self.warmingTabIDs = warmingTabs.map(\.tabID)
         self.cornerRadius = cornerRadius
+        self.maxRetainedHiddenWebViews = maxRetainedHiddenWebViews
     }
 
     public nonisolated static func == (lhs: WebViewContainer, rhs: WebViewContainer) -> Bool {
         lhs.tabID == rhs.tabID
             && lhs.warmingTabIDs == rhs.warmingTabIDs
             && abs(lhs.cornerRadius - rhs.cornerRadius) < 0.01
+            && lhs.maxRetainedHiddenWebViews == rhs.maxRetainedHiddenWebViews
     }
 
     public func makeNSView(context: Context) -> OpaqueWebHostNSView {
-        OpaqueWebHostNSView(cornerRadius: cornerRadius)
+        let host = OpaqueWebHostNSView(cornerRadius: cornerRadius)
+        host.maxRetainedHiddenWebViewsLimit = maxRetainedHiddenWebViews
+        return host
     }
 
     public func updateNSView(_ nsView: OpaqueWebHostNSView, context: Context) {
         if abs(nsView.hostCornerRadius - cornerRadius) > 0.01 {
             nsView.hostCornerRadius = cornerRadius
         }
+        nsView.maxRetainedHiddenWebViewsLimit = maxRetainedHiddenWebViews
         nsView.displayWebView(
             managedTab?.webView,
             warmingWebViews: warmingTabs.map(\.webView)

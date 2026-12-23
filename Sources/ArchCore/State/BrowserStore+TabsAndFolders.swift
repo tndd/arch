@@ -139,7 +139,8 @@ extension BrowserStore {
 
         // Order matters: initiate page resume first so deferred media un-suspension flushes cleanly on resume
         silentBackgroundedTabIDs.remove(tabID)
-        managedTabs[tabID]?.setBackgroundPowerState(false, settings: experimentalSettings)
+        stagedAnimationFrozenTabIDs.remove(tabID)
+        managedTabs[tabID]?.setBackgroundPowerState(false, settings: effectiveExperimentalSettings)
         managedTabs[tabID]?.setMediaPlaybackSuspended(false)
         scheduleSave()
     }
@@ -164,7 +165,7 @@ extension BrowserStore {
         logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: audible ? "backgroundedAudibleExempt" : "backgrounded")
         // Pass the grace-aware judgment down so Deep Page Suspend inside WebKitSPI applies
         // the same exemption instead of re-deciding on an instant `_isPlayingAudio` snapshot.
-        managedTabs[tabID]?.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: audible)
+        managedTabs[tabID]?.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: audible)
     }
 
     public func selectTabAtIndex(_ oneBasedIndex: Int) {

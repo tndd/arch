@@ -559,12 +559,17 @@ public struct SettingsView: View {
                     set: { enabled in store.updatePowerSettings { $0.sleepHiddenSpacesOnSwitch = enabled } }
                 ))
 
+                Toggle("バッテリー駆動・発熱時に省電力設定を自動強化", isOn: Binding(
+                    get: { store.powerSettings.adaptiveBatteryPowerSaving },
+                    set: { enabled in store.updatePowerSettings { $0.adaptiveBatteryPowerSaving = enabled } }
+                ))
+
                 Toggle("Mac のスリープ時に Arch を自動終了", isOn: Binding(
                     get: { store.powerSettings.quitOnSystemSleep },
                     set: { enabled in store.updatePowerSettings { $0.quitOnSystemSleep = enabled } }
                 ))
 
-                Text("音声を再生中のタブは休止・一時停止の対象外となるため、バックグラウンドの YouTube や音楽再生は途切れません。Mac スリープ時の自動終了を有効にすると、次回起動時にタブが復元されます。")
+                Text("電源アダプタ接続時は軽快さを優先し、バッテリー駆動・低電力モード・発熱時のみ裏タブのアニメーション凍結や事前読み込み上限を自動調整します。音声再生中のタブは常に保護されます。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -580,7 +585,12 @@ public struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("現在のメモリ使用状況") {
+            Section("現在の電源状態とメモリ使用状況") {
+                LabeledContent("検出中の電源プロファイル") {
+                    Text(store.systemPowerProfile.localizedSummary)
+                        .foregroundStyle(.secondary)
+                }
+
                 LabeledContent("メモリに読み込み済みの WebView") {
                     Text("\(store.loadedTabIDs.count) 件")
                         .monospacedDigit()

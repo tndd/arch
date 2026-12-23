@@ -149,7 +149,8 @@ private struct WebCanvasSectionView: View {
                         WebViewContainer(
                             managedTab: displayed,
                             warmingTabs: warming,
-                            cornerRadius: hasDRMBanner ? 0 : 8
+                            cornerRadius: hasDRMBanner ? 0 : 8,
+                            maxRetainedHiddenWebViews: store.effectiveMaxRetainedHiddenWebViews
                         )
                         .equatable()
 

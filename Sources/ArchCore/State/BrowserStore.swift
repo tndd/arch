@@ -121,6 +121,7 @@ public final class BrowserStore {
     public var experimentalSettings: ExperimentalEngineSettings
     public var bitwardenSettings: BitwardenSettings
     public var spiSafeModeRevision: Int = 0
+    public var systemPowerProfile: SystemPowerProfile = SystemPowerProfile()
     public var siteZoomLevels: [String: Double]
     public var compiledRuleCount: Int = 0
     public var isSystemDarkMode: Bool = BrowserStore.detectSystemDarkMode()
@@ -227,6 +228,9 @@ public final class BrowserStore {
     /// idle monitor logs that decision once per tab instead of every tick. Runtime only.
     @ObservationIgnored
     internal var powerKeptLoggedTabIDs: Set<UUID> = []
+    /// Background tabs whose CSS/Web animations were frozen by the 5-minute staged power step.
+    @ObservationIgnored
+    internal var stagedAnimationFrozenTabIDs: Set<UUID> = []
     /// Store-initiated navigation kind ("back" / "forward" / "reload" / "typed") waiting
     /// to label the next URL change of that tab in the behavior log. Runtime only.
     @ObservationIgnored
@@ -266,10 +270,13 @@ public final class BrowserStore {
     @ObservationIgnored
     nonisolated(unsafe) internal var idleSleepMonitorTask: Task<Void, Never>?
     @ObservationIgnored
+    nonisolated(unsafe) internal var systemPowerMonitor: SystemPowerMonitor?
+    @ObservationIgnored
     nonisolated(unsafe) private var appearanceObserver: NSObjectProtocol?
 
     deinit {
         idleSleepMonitorTask?.cancel()
+        systemPowerMonitor?.stop()
         if let appearanceObserver {
             DistributedNotificationCenter.default().removeObserver(appearanceObserver)
         }
@@ -401,6 +408,7 @@ public final class BrowserStore {
             }
             syncIdleSleepMonitorState()
             startSystemAppearanceObserver()
+            startSystemPowerMonitor()
             let restoredTabCount = sharedFavorites.count + spaces.reduce(0) { $0 + $1.tabs.count }
             logBehavior("appLaunched", detail: "spaces=\(spaces.count) tabs=\(restoredTabCount)")
         }
@@ -508,7 +516,7 @@ public final class BrowserStore {
             }
             // Same grace-aware handoff as tab switching: Deep Page Suspend must not re-decide
             // audibility on an instant snapshot after the store already granted the exemption.
-            managed.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: audible)
+            managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: audible)
         } else if !previousVisible {
             resumeActiveTabIfNeeded()
         }
@@ -580,7 +588,7 @@ public final class BrowserStore {
         stopIdleSleepMonitor()
         for (tabID, managed) in managedTabs {
             managed.setMediaPlaybackSuspended(true)
-            managed.setBackgroundPowerState(true, settings: experimentalSettings, isAudible: false)
+            managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: false)
             silentBackgroundedTabIDs.insert(tabID)
         }
         logBehavior("windowClosed", detail: "stopped \(managedTabs.count) tab\(managedTabs.count == 1 ? "" : "s")")

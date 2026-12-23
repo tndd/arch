@@ -70,6 +70,7 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
+                .linkedFramework("IOKit"),
                 .linkedFramework("NaturalLanguage"),
                 .linkedFramework("Translation"),
                 .linkedFramework("WebKit")

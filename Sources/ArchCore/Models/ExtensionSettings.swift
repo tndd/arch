@@ -572,6 +572,10 @@ public struct PowerSettings: Codable, Equatable, Sendable {
     public var prewarmFavoriteTabs: Bool
     /// Keep loaded Favorite grid tabs exempt from automatic idle sleep (manual sleep & Cmd+W still work).
     public var excludeFavoritesFromIdleSleep: Bool
+    /// Automatically step up non-intrusive power saving (animation freeze, tile retention reduction,
+    /// narrower prewarm & hidden-view caps) on battery power, Low Power Mode, or thermal pressure,
+    /// while preserving full responsiveness on AC power.
+    public var adaptiveBatteryPowerSaving: Bool
 
     public static let idleMinuteOptions: [Int] = [5, 10, 15, 20, 30, 60]
 
@@ -583,7 +587,8 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         quitOnSystemSleep: Bool = true,
         behaviorLogEnabled: Bool = true,
         prewarmFavoriteTabs: Bool = true,
-        excludeFavoritesFromIdleSleep: Bool = true
+        excludeFavoritesFromIdleSleep: Bool = true,
+        adaptiveBatteryPowerSaving: Bool = true
     ) {
         self.autoSleepIdleTabs = autoSleepIdleTabs
         self.idleSleepMinutes = idleSleepMinutes
@@ -593,10 +598,11 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         self.behaviorLogEnabled = behaviorLogEnabled
         self.prewarmFavoriteTabs = prewarmFavoriteTabs
         self.excludeFavoritesFromIdleSleep = excludeFavoritesFromIdleSleep
+        self.adaptiveBatteryPowerSaving = adaptiveBatteryPowerSaving
     }
 
     private enum CodingKeys: String, CodingKey {
-        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep, behaviorLogEnabled, prewarmFavoriteTabs, excludeFavoritesFromIdleSleep
+        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep, behaviorLogEnabled, prewarmFavoriteTabs, excludeFavoritesFromIdleSleep, adaptiveBatteryPowerSaving
     }
 
     /// Custom decoder so state.json files written before a field existed still load,
@@ -611,6 +617,7 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         behaviorLogEnabled = try c.decodeIfPresent(Bool.self, forKey: .behaviorLogEnabled) ?? true
         prewarmFavoriteTabs = try c.decodeIfPresent(Bool.self, forKey: .prewarmFavoriteTabs) ?? true
         excludeFavoritesFromIdleSleep = try c.decodeIfPresent(Bool.self, forKey: .excludeFavoritesFromIdleSleep) ?? true
+        adaptiveBatteryPowerSaving = try c.decodeIfPresent(Bool.self, forKey: .adaptiveBatteryPowerSaving) ?? true
     }
 }
 
