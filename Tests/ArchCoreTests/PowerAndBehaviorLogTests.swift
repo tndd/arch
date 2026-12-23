@@ -228,4 +228,136 @@ struct PowerAndBehaviorLogTests {
         #expect(reloaded.powerSettings.prewarmFavoriteTabs == false)
         #expect(reloaded.powerSettings.excludeFavoritesFromIdleSleep == false)
     }
+
+    @MainActor
+    @Test("Display sleep, screen lock, and window occlusion drive foreground visibility cleanly")
+    func displaySleepSessionLockAndOcclusionDriveVisibility() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-vis-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        let tab = store.openTab(url: URL(string: "https://example.com")!)
+        _ = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        #expect(store.isBrowserForegroundVisible == true)
+
+        // Display turns off while Arch is still active
+        store.handleScreensDidSleep()
+        #expect(store.isBrowserForegroundVisible == false)
+        store.handleScreensDidWake()
+        #expect(store.isBrowserForegroundVisible == true)
+
+        // Screen lock / Fast User Switching
+        store.handleSessionDidResignActive()
+        #expect(store.isBrowserForegroundVisible == false)
+        store.handleSessionDidBecomeActive()
+        #expect(store.isBrowserForegroundVisible == true)
+
+        // Window fully occluded or minimized
+        store.handleMainWindowOcclusionChanged(isVisible: false)
+        #expect(store.isBrowserForegroundVisible == false)
+        // Multiple invisible conditions compose safely: waking screen while still occluded stays invisible
+        store.handleScreensDidSleep()
+        store.handleScreensDidWake()
+        #expect(store.isBrowserForegroundVisible == false)
+        store.handleMainWindowOcclusionChanged(isVisible: true)
+        #expect(store.isBrowserForegroundVisible == true)
+    }
+
+    @MainActor
+    @Test("SystemPowerProfile scales prewarm, hidden retention, and non-intrusive SPI flags by power and thermal state")
+    func adaptivePowerProfileScalesSafely() {
+        let baseSPI = ExperimentalEngineSettings()
+        #expect(baseSPI.enableBackgroundAnimationFreeze == false)
+        #expect(baseSPI.disableAggressiveTileRetention == false)
+        #expect(baseSPI.enableNearSuspendedAssertions == false)
+
+        // 1. AC power (nominal): preserves full responsiveness
+        let ac = SystemPowerProfile(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal)
+        #expect(ac.effectiveMaxAutoPrewarmFavoriteCount(base: 6) == 6)
+        #expect(ac.effectiveMaxRetainedHiddenWebViews(base: 6) == 6)
+        #expect(ac.effectiveExperimentalSettings(from: baseSPI) == baseSPI)
+
+        // 2. Battery power (nominal): narrows prewarm/retention and enables instant-resume SPI savings
+        let battery = SystemPowerProfile(powerSource: .battery, isLowPowerMode: false, thermalState: .nominal)
+        #expect(battery.effectiveMaxAutoPrewarmFavoriteCount(base: 6) == 2)
+        #expect(battery.effectiveMaxRetainedHiddenWebViews(base: 6) == 4)
+        let battSPI = battery.effectiveExperimentalSettings(from: baseSPI)
+        #expect(battSPI.enableBackgroundAnimationFreeze == true)
+        #expect(battSPI.disableAggressiveTileRetention == true)
+        #expect(battSPI.enableNearSuspendedAssertions == false)
+        #expect(battSPI.enableDeepPageSuspend == false)
+
+        // 3. Low Power Mode or serious thermal pressure: stops auto-prewarm, shrinks retention to 2, enables NearSuspended
+        let thermal = SystemPowerProfile(powerSource: .ac, isLowPowerMode: false, thermalState: .serious)
+        #expect(thermal.effectiveMaxAutoPrewarmFavoriteCount(base: 6) == 0)
+        #expect(thermal.effectiveMaxRetainedHiddenWebViews(base: 6) == 2)
+        let thermalSPI = thermal.effectiveExperimentalSettings(from: baseSPI)
+        #expect(thermalSPI.enableNearSuspendedAssertions == true)
+        #expect(thermalSPI.enableDeepPageSuspend == false)
+
+        // 4. Master SPI kill-switch is always respected
+        var disabledMaster = baseSPI
+        disabledMaster.masterSPIEnabled = false
+        #expect(thermal.effectiveExperimentalSettings(from: disabledMaster).masterSPIEnabled == false)
+        #expect(thermal.effectiveExperimentalSettings(from: disabledMaster).enableBackgroundAnimationFreeze == false)
+
+        // 5. Store toggle `adaptiveBatteryPowerSaving` switches adaptive caps on/off live
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-adaptive-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        store.applySystemPowerProfile(battery)
+        #expect(store.effectiveMaxAutoPrewarmFavoriteCount == 2)
+        #expect(store.effectiveMaxRetainedHiddenWebViews == 4)
+        #expect(store.effectiveExperimentalSettings.enableBackgroundAnimationFreeze == true)
+
+        store.updatePowerSettings { $0.adaptiveBatteryPowerSaving = false }
+        #expect(store.effectiveMaxAutoPrewarmFavoriteCount == BrowserStore.maxAutoPrewarmFavoriteCount)
+        #expect(store.effectiveMaxRetainedHiddenWebViews == OpaqueWebHostNSView.maxRetainedHiddenWebViews)
+        #expect(store.effectiveExperimentalSettings.enableBackgroundAnimationFreeze == false)
+    }
+
+    @MainActor
+    @Test("Staged 5-minute background animation freeze targets stale background tabs only once and skips active tab")
+    func stagedBackgroundAnimationFreezeTargetsStaleTabs() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-staged-freeze-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        store.applySystemPowerProfile(SystemPowerProfile(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
+
+        let bgTab = store.openTab(url: URL(string: "https://bg.example")!, activate: false)
+        let bgManaged = store.ensureManagedTab(for: bgTab, in: store.activeSpace)
+        var bgFinished = false
+        bgManaged.onDidFinishLoad = { _, _ in bgFinished = true }
+        bgManaged.webView.loadHTMLString("<html><body>BG</body></html>", baseURL: URL(string: "https://bg.example"))
+        let deadline = Date().addingTimeInterval(2.5)
+        while !bgFinished && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+
+        let activeTab = store.openTab(url: URL(string: "https://active.example")!, activate: true)
+        _ = store.ensureManagedTab(for: activeTab, in: store.activeSpace)
+
+        // Fresh background tab (< 5m idle) is not frozen yet
+        #expect(store.freezeStaleBackgroundTabAnimationsIfNeeded(now: Date()) == 0)
+
+        // Backdate both tabs by 6 minutes: only the background tab gets frozen, and only once
+        let stale = Date().addingTimeInterval(-6 * 60)
+        if let idx = store.spaces[store.activeSpaceIndex].tabs.firstIndex(where: { $0.id == bgTab.id }) {
+            store.spaces[store.activeSpaceIndex].tabs[idx].lastAccessedAt = stale
+        }
+        if let idx = store.spaces[store.activeSpaceIndex].tabs.firstIndex(where: { $0.id == activeTab.id }) {
+            store.spaces[store.activeSpaceIndex].tabs[idx].lastAccessedAt = stale
+        }
+
+        #expect(store.freezeStaleBackgroundTabAnimationsIfNeeded(now: Date()) == 1)
+        #expect(store.freezeStaleBackgroundTabAnimationsIfNeeded(now: Date()) == 0)
+    }
 }

@@ -42,7 +42,9 @@ struct SettingsDecodingTests {
             Issue.record("Failed to decode legacy PowerSettings JSON")
             return
         }
-        #expect(decoded.behaviorLogEnabled == true && decoded.quitOnSystemSleep == false)
+        #expect(decoded.behaviorLogEnabled == true
+            && decoded.quitOnSystemSleep == false
+            && decoded.adaptiveBatteryPowerSaving == true)
     }
 
     // ExperimentalEngineSettings backward compatibility: state.json written while
