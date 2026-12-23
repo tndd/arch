@@ -118,6 +118,31 @@ public enum WebKitSPI {
         }
     }
 
+    // MARK: - Text Substitution Compatibility (Smart Dashes / Smart Quotes)
+
+    /// Disables macOS WebKit's automatic dash/quote/text substitutions at the `UserDefaults` level
+    /// before the first `WKWebView` initializes WebKit's process-wide `TextCheckerState` (#6, #65).
+    /// Without this, macOS `WKWebView` rewrites `--` to `—` (U+2014) and `"` to `”` (U+201D) even
+    /// during programmatic `document.execCommand("insertText", ...)`, breaking GitHub's React
+    /// Markdown uploader (`<!-- Uploading "image.png"... -->` -> `<!-- Uploading "image.png"... —>`).
+    public static func registerDefaultTextSubstitutionPreferences() {
+        let defaults = UserDefaults.standard
+        defaults.set(false, forKey: "WebAutomaticDashSubstitutionEnabled")
+        defaults.set(false, forKey: "WebAutomaticQuoteSubstitutionEnabled")
+        defaults.set(false, forKey: "WebAutomaticTextReplacementEnabled")
+    }
+
+    /// Disables automatic dash, quote, and text substitutions on a live `WKWebView` instance (#6, #65).
+    /// Necessary in addition to `registerDefaultTextSubstitutionPreferences()` because WebKit caches
+    /// `TextCheckerState` per `WebPageProxy` once any `WKWebView` has been created in the process.
+    public static func disableAutomaticTextSubstitutions(on webView: WKWebView) {
+        registerDefaultTextSubstitutionPreferences()
+        guard !isSafeModeActive else { return }
+        setBool(false, on: webView, selectorName: "setAutomaticDashSubstitutionEnabled:")
+        setBool(false, on: webView, selectorName: "setAutomaticQuoteSubstitutionEnabled:")
+        setBool(false, on: webView, selectorName: "setAutomaticTextReplacementEnabled:")
+    }
+
     // MARK: - Apply Configuration & Live Preferences
 
     public static func applyConfiguration(
