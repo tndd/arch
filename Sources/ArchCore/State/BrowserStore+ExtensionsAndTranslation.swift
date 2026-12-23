@@ -44,17 +44,11 @@ extension BrowserStore {
         self.compiledContentRuleLists = ruleLists
         self.compiledAdBlockRules = compiled
         self.compiledRuleCount = compiled.ruleCount
+        self.tabScriptTemplates.invalidateAdBlockCache()
 
+        let engineConfig = makeTabEngineConfiguration()
         for managed in managedTabs.values {
-            managed.updateContentRules(
-                contentRuleLists: ruleLists,
-                adBlockSettings: adBlockSettings,
-                compiledAdBlock: compiled,
-                darkModeSettings: darkModeSettings,
-                useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
-                webFontConfig: appearanceSettings.webFontConfig,
-                bitwardenSettings: bitwardenSettings
-            )
+            managed.updateContentRules(configuration: engineConfig, scriptTemplates: tabScriptTemplates)
         }
         if reloadActive {
             loadedActiveManagedTab?.reload()
@@ -122,46 +116,27 @@ extension BrowserStore {
     }
 
     internal func applyDarkModeEverywhere() {
+        let engineConfig = makeTabEngineConfiguration()
         for managed in managedTabs.values {
-            managed.updateUserScripts(
-                adBlockSettings: adBlockSettings,
-                compiledAdBlock: compiledAdBlockRules,
-                darkModeSettings: darkModeSettings,
-                useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
-                webFontConfig: appearanceSettings.webFontConfig,
-                bitwardenSettings: bitwardenSettings
-            )
+            managed.updateUserScripts(configuration: engineConfig, scriptTemplates: tabScriptTemplates)
             managed.applyDarkModeLive(settings: darkModeSettings)
         }
     }
 
     internal func applyOverlayScrollbarEverywhere() {
         let enabled = appearanceSettings.useOverlayScrollbars
-        let webFontConfig = appearanceSettings.webFontConfig
+        let engineConfig = makeTabEngineConfiguration()
         for managed in managedTabs.values {
-            managed.updateUserScripts(
-                adBlockSettings: adBlockSettings,
-                compiledAdBlock: compiledAdBlockRules,
-                darkModeSettings: darkModeSettings,
-                useOverlayScrollbars: enabled,
-                webFontConfig: webFontConfig,
-                bitwardenSettings: bitwardenSettings
-            )
+            managed.updateUserScripts(configuration: engineConfig, scriptTemplates: tabScriptTemplates)
             managed.applyOverlayScrollbarLive(isEnabled: enabled)
         }
     }
 
     internal func applyWebFontEverywhere() {
         let webFontConfig = appearanceSettings.webFontConfig
+        let engineConfig = makeTabEngineConfiguration()
         for managed in managedTabs.values {
-            managed.updateUserScripts(
-                adBlockSettings: adBlockSettings,
-                compiledAdBlock: compiledAdBlockRules,
-                darkModeSettings: darkModeSettings,
-                useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
-                webFontConfig: webFontConfig,
-                bitwardenSettings: bitwardenSettings
-            )
+            managed.updateUserScripts(configuration: engineConfig, scriptTemplates: tabScriptTemplates)
             managed.applyWebFontLive(config: webFontConfig)
         }
     }

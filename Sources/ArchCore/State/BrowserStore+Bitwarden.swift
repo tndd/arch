@@ -44,16 +44,7 @@ extension BrowserStore {
             BitwardenKeychain.deleteAll()
             refreshBitwardenKeychainState()
         }
-        for managed in managedTabs.values {
-            managed.updateUserScripts(
-                adBlockSettings: adBlockSettings,
-                compiledAdBlock: compiledAdBlockRules,
-                darkModeSettings: darkModeSettings,
-                useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
-                webFontConfig: appearanceSettings.webFontConfig,
-                bitwardenSettings: bitwardenSettings
-            )
-        }
+        refreshUserScriptsInAllTabs()
         scheduleSave()
     }
 

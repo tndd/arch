@@ -233,6 +233,8 @@ public final class BrowserStore {
     @ObservationIgnored
     internal var compiledAdBlockRules: CompiledAdBlockRules
     @ObservationIgnored
+    internal let tabScriptTemplates = TabUserScriptTemplateCache()
+    @ObservationIgnored
     internal let stateFileURL: URL
     @ObservationIgnored
     internal let historyFileURL: URL
@@ -245,7 +247,16 @@ public final class BrowserStore {
     @ObservationIgnored
     internal var tabsAwaitingFaviconAfterHostChange: Set<UUID> = []
     @ObservationIgnored
-    private var appearanceObserver: NSObjectProtocol?
+    nonisolated(unsafe) internal var idleSleepMonitorTask: Task<Void, Never>?
+    @ObservationIgnored
+    nonisolated(unsafe) private var appearanceObserver: NSObjectProtocol?
+
+    deinit {
+        idleSleepMonitorTask?.cancel()
+        if let appearanceObserver {
+            DistributedNotificationCenter.default().removeObserver(appearanceObserver)
+        }
+    }
 
     public init(stateFileURL: URL? = nil, enableWebKitCompilation: Bool = true) {
         let resolvedURL = stateFileURL ?? Self.defaultStateFileURL()
@@ -548,17 +559,50 @@ public final class BrowserStore {
         return activeSpace.tabs.first(where: { $0.id == activeTabID })
     }
 
-    /// Looks up a tab across the shared Favorites grid and all Spaces.
-    public func tab(withID tabID: UUID) -> BrowserTab? {
-        if let favorite = sharedFavorites.first(where: { $0.id == tabID }) {
-            return favorite
+    /// Location of a tab inside either `sharedFavorites` or a specific Space's `tabs`.
+    internal enum TabLocation: Equatable {
+        case favorite(Int)
+        case space(spaceIndex: Int, tabIndex: Int)
+    }
+
+    internal func locateTab(_ tabID: UUID) -> TabLocation? {
+        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
+            return .favorite(fIdx)
         }
-        for space in spaces {
-            if let tab = space.tabs.first(where: { $0.id == tabID }) {
-                return tab
+        for sIdx in spaces.indices {
+            if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
+                return .space(spaceIndex: sIdx, tabIndex: tIdx)
             }
         }
         return nil
+    }
+
+    /// Mutates the tab identified by `tabID` regardless of whether it lives in `sharedFavorites`
+    /// or inside a Space's `tabs`, returning the owning space ID (or `activeSpaceID` for shared favorites).
+    @discardableResult
+    internal func mutateTab<Result>(
+        _ tabID: UUID,
+        _ body: (inout BrowserTab, UUID) -> Result
+    ) -> Result? {
+        guard let location = locateTab(tabID) else { return nil }
+        switch location {
+        case .favorite(let fIdx):
+            return body(&sharedFavorites[fIdx], activeSpaceID)
+        case .space(let sIdx, let tIdx):
+            let spaceID = spaces[sIdx].id
+            return body(&spaces[sIdx].tabs[tIdx], spaceID)
+        }
+    }
+
+    /// Looks up a tab across the shared Favorites grid and all Spaces.
+    public func tab(withID tabID: UUID) -> BrowserTab? {
+        guard let location = locateTab(tabID) else { return nil }
+        switch location {
+        case .favorite(let fIdx):
+            return sharedFavorites[fIdx]
+        case .space(let sIdx, let tIdx):
+            return spaces[sIdx].tabs[tIdx]
+        }
     }
 
     /// Flattened visual order for the given Space (shared Favorites grid first, followed by

@@ -200,4 +200,45 @@ struct RenderingPipelineTests {
         #expect(notSuspendedDuringBoot)
         #expect(restoredAfterSettle)
     }
+
+    @MainActor
+    @Test("TabUserScriptTemplateCache reuses templates across tabs and substitutes per-tab event channels")
+    func scriptTemplateCacheReusesTemplates() {
+        let cache = TabUserScriptTemplateCache()
+        let adSettings = AdBlockSettings(
+            isEnabled: true,
+            blockAds: true,
+            blockTrackers: false,
+            blockAnnoyances: false,
+            customFilters: "##.promo\nexample.com##.ad-slot"
+        )
+        let compiled = AdBlockEngine.buildRules(from: AdBlockSettings(
+            isEnabled: true,
+            blockAds: false,
+            blockTrackers: false,
+            blockAnnoyances: false,
+            customFilters: "##.promo\nexample.com##.ad-slot"
+        ))
+        let first = cache.adBlockScripts(settings: adSettings, compiled: compiled, eventChannel: "__yt_ab_tabA")
+        let second = cache.adBlockScripts(settings: adSettings, compiled: compiled, eventChannel: "__yt_ab_tabB")
+        #expect(first.generalCosmetic.contains("__yt_ab_tabA") && !first.generalCosmetic.contains("__yt_ab_tabB"))
+        #expect(second.generalCosmetic.contains("__yt_ab_tabB") && !second.generalCosmetic.contains("__yt_ab_tabA"))
+        #expect(first.youtubeHooks.contains("__yt_ab_tabA") && second.youtubeHooks.contains("__yt_ab_tabB"))
+
+        let dark1 = cache.darkModeScript(settings: DarkModeSettings(global: DarkModeSiteConfig(activation: .on)))
+        let dark2 = cache.darkModeScript(settings: DarkModeSettings(global: DarkModeSiteConfig(activation: .off)))
+        #expect(dark1 != dark2)
+    }
+
+    @MainActor
+    @Test("WebKitSPI single-property getters match full tab diagnostics")
+    func spiSinglePropertyGettersMatchDiagnostics() {
+        let webView = WKWebView(frame: .zero)
+        let diag = WebKitSPI.inspectTab(webView)
+        #expect(WebKitSPI.isPlayingAudio(webView) == diag.isPlayingAudio)
+        #expect(WebKitSPI.hasSleepDisabler(webView) == diag.hasSleepDisabler)
+        // Call twice to exercise verified IMP cache hit path
+        #expect(WebKitSPI.isPlayingAudio(webView) == diag.isPlayingAudio)
+        #expect(WebKitSPI.hasSleepDisabler(webView) == diag.hasSleepDisabler)
+    }
 }

@@ -75,7 +75,7 @@ extension BrowserStore {
     internal func sampleSleepDisablers() {
         guard experimentalSettings.masterSPIEnabled, !WebKitSPI.isSafeModeActive else { return }
         var current: Set<UUID> = []
-        for (tabID, managed) in managedTabs where managed.spiDiagnostics().hasSleepDisabler {
+        for (tabID, managed) in managedTabs where managed.hasSleepDisablerNow() {
             current.insert(tabID)
         }
         for tabID in current.subtracting(sleepDisablerSnapshotTabIDs) {
@@ -342,23 +342,17 @@ extension BrowserStore {
         // Being touched means the tab is in use again, so a future idle-sleep decision
         // that keeps it awake is a fresh decision worth logging again.
         powerKeptLoggedTabIDs.remove(tabID)
-        if let fIdx = sharedFavorites.firstIndex(where: { $0.id == tabID }) {
-            sharedFavorites[fIdx].lastAccessedAt = date
-            return
-        }
-        for sIdx in spaces.indices {
-            if let tIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == tabID }) {
-                spaces[sIdx].tabs[tIdx].lastAccessedAt = date
-                return
-            }
+        mutateTab(tabID) { tab, _ in
+            tab.lastAccessedAt = date
         }
     }
 
     internal func startIdleSleepMonitor() {
-        Task { @MainActor [weak self] in
+        idleSleepMonitorTask?.cancel()
+        idleSleepMonitorTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
-                guard let self else { break }
+                guard !Task.isCancelled, let self else { break }
                 // Sampling runs even when idle auto-sleep is off: it is the supply that keeps
                 // the audible grace period fed for every other stop path, and it drives the
                 // re-backgrounding of the visible tab while the app is inactive.

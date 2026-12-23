@@ -183,25 +183,18 @@ extension BrowserStore {
     }
 
     internal func tabForLog(_ tabID: UUID) -> BrowserTab? {
-        if let favorite = sharedFavorites.first(where: { $0.id == tabID }) {
-            return favorite
-        }
-        for space in spaces {
-            if let tab = space.tabs.first(where: { $0.id == tabID }) {
-                return tab
-            }
-        }
-        return nil
+        tab(withID: tabID)
     }
 
     internal func spaceID(ofTab tabID: UUID) -> UUID? {
-        if sharedFavorites.contains(where: { $0.id == tabID }) {
+        switch locateTab(tabID) {
+        case .favorite:
             return activeSpaceID
+        case .space(let sIdx, _):
+            return spaces[sIdx].id
+        case nil:
+            return nil
         }
-        for space in spaces where space.tabs.contains(where: { $0.id == tabID }) {
-            return space.id
-        }
-        return nil
     }
 
     /// Records the termination itself, distinguishing a sleep-triggered quit
