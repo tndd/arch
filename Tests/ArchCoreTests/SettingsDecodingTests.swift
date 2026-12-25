@@ -121,7 +121,14 @@ struct SettingsDecodingTests {
             && bitwarden?.cliPath == "/opt/bw"
             && bitwarden?.serverURL == "https://vault.bitwarden.com")
         let translation = try? JSONDecoder().decode(TranslationSettings.self, from: Data(#"{"targetLanguage":"en"}"#.utf8))
-        #expect(translation?.targetLanguage == "en" && translation?.behavior == .prompt)
+        #expect(translation?.targetLanguage == "en" && translation?.behavior == .iconOnly)
+
+        // Legacy state with `.prompt` before migration automatically migrates to `.iconOnly` (#87),
+        // while an explicit post-migration `.prompt` choice is preserved.
+        let legacyPrompt = try? JSONDecoder().decode(TranslationSettings.self, from: Data(#"{"behavior":"Ask"}"#.utf8))
+        #expect(legacyPrompt?.behavior == .iconOnly)
+        let explicitPrompt = try? JSONDecoder().decode(TranslationSettings.self, from: Data(#"{"behavior":"Ask","didMigratePromptDefault":true}"#.utf8))
+        #expect(explicitPrompt?.behavior == .prompt)
         let darkMode = try? JSONDecoder().decode(DarkModeSettings.self, from: Data(#"{"siteOverrides":{}}"#.utf8))
         #expect(darkMode?.global.activation == .off && darkMode?.siteOverrides.isEmpty == true)
     }

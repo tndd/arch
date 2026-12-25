@@ -205,6 +205,9 @@ public final class BrowserStore {
     public var tabTranslationStates: [UUID: PageTranslationStatus] = [:]
     public var tabDetectedLanguages: [UUID: String] = [:]
     public var isTranslationPopoverPresented: Bool = false
+    /// Monotonic token incremented once when a foreign-language page finishes loading under
+    /// `.iconOnly` mode so the URL bar translate icon glows once to draw attention (#87).
+    public var translationIconFlashToken: Int = 0
     public var dismissedPromptDomains: Set<String> = []
 
     @ObservationIgnored

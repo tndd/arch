@@ -258,10 +258,19 @@ extension BrowserStore {
                    !self.isSiteControlPresented {
                     self.isTranslationPopoverPresented = true
                 }
-            case .iconOnly, .off:
+            case .iconOnly:
+                if self.activeTab?.id == tabID {
+                    self.triggerTranslationIconFlash()
+                }
+            case .off:
                 break
             }
         }
+    }
+
+    /// Triggers a single subtle glow pulse on the top-left URL bar translate icon (#87).
+    public func triggerTranslationIconFlash() {
+        translationIconFlashToken &+= 1
     }
 
     public func toggleOrTranslateActiveTab(sourceLanguageCode: String? = nil, targetLanguageCode: String? = nil) {

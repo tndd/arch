@@ -293,9 +293,9 @@ public enum TranslationBehavior: String, Codable, CaseIterable, Identifiable, Se
     public var summary: String {
         switch self {
         case .prompt: return "外国語ページを開いたとき URL バーに翻訳アイコンを表示し、翻訳するか確認します。"
-        case .iconOnly: return "ポップオーバーを自動で開かず、URL バーに翻訳アイコンだけを表示します。"
+        case .iconOnly: return "ポップオーバーを自動で開かず、URL バーの翻訳アイコンを一回光らせてお知らせします。"
         case .autoTranslate: return "外国語ページの読み込み後にオンデバイスで自動翻訳します。"
-        case .off: return "自動の言語検出を無効にします（⌘⇧T による手動翻訳は引き続き利用できます）。"
+        case .off: return "自動の言語検出を無効にします（⌘⌥T による手動翻訳は引き続き利用できます）。"
         }
     }
 }
@@ -311,21 +311,26 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     public var behavior: TranslationBehavior
     public var alwaysTranslateDomains: Set<String>
     public var neverTranslateDomains: Set<String>
+    /// Tracks one-time migration from the legacy `.prompt` default to `.iconOnly` (#87)
+    /// so existing users stop receiving auto-popups while explicit `.prompt` choices persist.
+    public var didMigratePromptDefault: Bool
 
     public init(
         targetLanguage: String = "ja",
-        behavior: TranslationBehavior = .prompt,
+        behavior: TranslationBehavior = .iconOnly,
         alwaysTranslateDomains: Set<String> = [],
-        neverTranslateDomains: Set<String> = []
+        neverTranslateDomains: Set<String> = [],
+        didMigratePromptDefault: Bool = true
     ) {
         self.targetLanguage = targetLanguage
         self.behavior = behavior
         self.alwaysTranslateDomains = alwaysTranslateDomains
         self.neverTranslateDomains = neverTranslateDomains
+        self.didMigratePromptDefault = didMigratePromptDefault
     }
 
     private enum CodingKeys: String, CodingKey {
-        case targetLanguage, behavior, alwaysTranslateDomains, neverTranslateDomains
+        case targetLanguage, behavior, alwaysTranslateDomains, neverTranslateDomains, didMigratePromptDefault
     }
 
     /// Custom decoder so missing keys fall back to defaults instead of failing
@@ -334,7 +339,14 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = TranslationSettings()
         targetLanguage = try c.decodeIfPresent(String.self, forKey: .targetLanguage) ?? defaults.targetLanguage
-        behavior = try c.decodeIfPresent(TranslationBehavior.self, forKey: .behavior) ?? defaults.behavior
+        let decodedMigrated = try c.decodeIfPresent(Bool.self, forKey: .didMigratePromptDefault) ?? false
+        let decodedBehavior = try c.decodeIfPresent(TranslationBehavior.self, forKey: .behavior) ?? defaults.behavior
+        if !decodedMigrated && decodedBehavior == .prompt {
+            behavior = .iconOnly
+        } else {
+            behavior = decodedBehavior
+        }
+        didMigratePromptDefault = true
         alwaysTranslateDomains = try c.decodeIfPresent(Set<String>.self, forKey: .alwaysTranslateDomains) ?? defaults.alwaysTranslateDomains
         neverTranslateDomains = try c.decodeIfPresent(Set<String>.self, forKey: .neverTranslateDomains) ?? defaults.neverTranslateDomains
     }
