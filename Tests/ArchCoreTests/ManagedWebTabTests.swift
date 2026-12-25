@@ -832,4 +832,38 @@ struct ManagedWebTabTests {
 
         managed.teardown()
     }
+
+    @MainActor
+    @Test("OpaqueWebHostNSView restores WKWebView firstResponder on tab switch without stealing from native text fields (#91)")
+    func restoresWebViewFirstResponderWithoutStealingNativeTextInput() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 800, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = OpaqueWebHostNSView(cornerRadius: 8)
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+        let nativeField = NSTextField(frame: NSRect(x: 620, y: 20, width: 150, height: 24))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        container.addSubview(host)
+        container.addSubview(nativeField)
+        window.contentView = container
+
+        let wvA = ArchWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let wvB = ArchWebView(frame: .zero, configuration: WKWebViewConfiguration())
+
+        host.displayWebView(wvA)
+        #expect(window.firstResponder === wvA || (window.firstResponder as? NSView)?.isDescendant(of: wvA) == true)
+
+        // Switching to wvB transfers firstResponder from hidden wvA to visible wvB
+        host.displayWebView(wvB)
+        #expect(window.firstResponder === wvB || (window.firstResponder as? NSView)?.isDescendant(of: wvB) == true)
+
+        // When a visible native text field (e.g. CommandBar/FindBar) holds focus, switching tabs must not steal it
+        window.makeFirstResponder(nativeField)
+        let nativeEditor = window.firstResponder
+        host.displayWebView(wvA)
+        #expect(window.firstResponder === nativeEditor)
+    }
 }

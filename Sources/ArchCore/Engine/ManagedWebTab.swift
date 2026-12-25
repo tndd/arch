@@ -184,6 +184,7 @@ public final class ManagedWebTab: NSObject {
         }
         archWebView.onBecameVisibleInWindow = { [weak self] in
             self?.resumeMutedAutoplayVideosIfNeeded()
+            self?.restoreCaretAndInputReadinessIfNeeded()
         }
 
         self.webView.navigationDelegate = self
@@ -413,6 +414,37 @@ public final class ManagedWebTab: NSObject {
         }
         WebKitSPI.performSafely("resumeMutedAutoplayVideos") {
             webView.evaluateJavaScript(PageSupportScripts.resumeMutedAutoplayVideosJS, in: nil, in: .defaultClient, completionHandler: nil)
+        }
+    }
+
+    /// Ensures WebKit's text caret blink animation and selection paint state recover cleanly
+    /// whenever a tab returns to the foreground (fixes disappearing cursor in contenteditable
+    /// inputs such as Muse without dispatching synthetic blur events, #91).
+    public func restoreCaretAndInputReadinessIfNeeded(allowFirstResponderRestore: Bool = true) {
+        guard webView.window != nil, !webView.isHidden else { return }
+        WebKitSPI.ensureAnimationsPlaying(for: webView)
+        if allowFirstResponderRestore {
+            OpaqueWebHostNSView.restoreWebViewFirstResponderIfAppropriate(for: webView, in: webView.window)
+        }
+        guard !WebKitSPI.isSuspendedOrSuspending(webView) else { return }
+        let nudgeJS = """
+        (() => {
+            const el = document.activeElement;
+            if (!el) return;
+            const editable = el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && /^(text|search|url|email|password|tel|number)?$/i.test(el.type || 'text'));
+            if (!editable) return;
+            if (el.isContentEditable) {
+                const sel = window.getSelection && window.getSelection();
+                if (sel && sel.rangeCount > 0) {
+                    const r = sel.getRangeAt(0).cloneRange();
+                    sel.removeAllRanges();
+                    sel.addRange(r);
+                }
+            }
+        })();
+        """
+        WebKitSPI.performSafely("restoreCaretReadiness") {
+            webView.evaluateJavaScript(nudgeJS, in: nil, in: .defaultClient, completionHandler: nil)
         }
     }
 

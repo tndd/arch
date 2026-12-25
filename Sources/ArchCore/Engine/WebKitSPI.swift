@@ -303,6 +303,19 @@ public enum WebKitSPI {
         }
     }
 
+    /// Unconditionally resumes WebKit animations (including text caret blink animations)
+    /// when a WebView returns to the foreground, guarding against missed pause/play pairings (#91).
+    public static func ensureAnimationsPlaying(for webView: WKWebView) {
+        guard !isSafeModeActive else { return }
+        if let ctrl = suspendControllers.object(forKey: webView) {
+            ctrl.animationsPaused = false
+        }
+        performOrDeferUntilResumed(webView, key: "animations") { [weak webView] in
+            guard let webView else { return }
+            callVoidCompletionSPI(on: webView, selectorName: "_playAllAnimationsWithCompletionHandler:")
+        }
+    }
+
     public static func setBackgroundState(
         isBackground: Bool,
         for webView: WKWebView,
