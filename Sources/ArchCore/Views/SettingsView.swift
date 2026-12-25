@@ -398,6 +398,42 @@ public struct SettingsView: View {
                 }
             }
 
+            Section("サイドバーのぼかし") {
+                Toggle("macOS すりガラス（ぼかし）を有効にする", isOn: Binding(
+                    get: { store.appearanceSettings.isSidebarBlurEnabled },
+                    set: { enabled in store.updateAppearance { $0.isSidebarBlurEnabled = enabled } }
+                ))
+
+                Picker("マテリアル（質感）", selection: Binding(
+                    get: { store.appearanceSettings.sidebarBlurMaterial },
+                    set: { material in store.updateAppearance { $0.sidebarBlurMaterial = material } }
+                )) {
+                    ForEach(SidebarBlurMaterial.allCases) { material in
+                        Text(material.displayName).tag(material)
+                    }
+                }
+                .disabled(!store.appearanceSettings.isSidebarBlurEnabled)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("テーマ色の濃さ")
+                        Spacer()
+                        Text("\(Int((store.appearanceSettings.sidebarThemeOpacity * 100).rounded()))%")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { store.appearanceSettings.sidebarThemeOpacity },
+                            set: { val in store.updateAppearance { $0.sidebarThemeOpacity = val } }
+                        ),
+                        in: 0.0...1.0,
+                        step: 0.05
+                    )
+                }
+                .disabled(!store.appearanceSettings.isSidebarBlurEnabled)
+            }
+
             Section("レイアウト") {
                 Picker("グリッドの列数", selection: Binding(
                     get: { store.appearanceSettings.favoriteColumns },

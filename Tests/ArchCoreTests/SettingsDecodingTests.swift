@@ -19,6 +19,22 @@ struct SettingsDecodingTests {
         let legacyJSON = #"{"sidebarFontSize":14.0,"uiScale":1.2,"favoriteColumns":2,"bezelThickness":6.0}"#
         let migratedAppearance = try? JSONDecoder().decode(AppearanceSettings.self, from: Data(legacyJSON.utf8))
         #expect(migratedAppearance?.uiScale == 1.0 && migratedAppearance?.sidebarFontSize == 15.0)
+        #expect(migratedAppearance?.isSidebarBlurEnabled == true)
+        #expect(migratedAppearance?.sidebarBlurMaterial == .sidebar)
+        #expect(migratedAppearance?.sidebarThemeOpacity == 0.55)
+    }
+
+    @Test("AppearanceSettings decodes and clamps sidebar blur preferences")
+    func appearanceSidebarBlurDecoding() throws {
+        let customJSON = #"{"isSidebarBlurEnabled":false,"sidebarBlurMaterial":"hudWindow","sidebarThemeOpacity":1.5,"calibrationVersion":2}"#
+        let decoded = try JSONDecoder().decode(AppearanceSettings.self, from: Data(customJSON.utf8))
+        #expect(decoded.isSidebarBlurEnabled == false)
+        #expect(decoded.sidebarBlurMaterial == .hudWindow)
+        #expect(decoded.sidebarThemeOpacity == 1.0)
+
+        let negativeJSON = #"{"sidebarThemeOpacity":-0.25,"calibrationVersion":2}"#
+        let clampedLow = try JSONDecoder().decode(AppearanceSettings.self, from: Data(negativeJSON.utf8))
+        #expect(clampedLow.sidebarThemeOpacity == 0.0)
     }
 
     @Test("PowerSettings decodes legacy JSON without quitOnSystemSleep, defaulting it on")

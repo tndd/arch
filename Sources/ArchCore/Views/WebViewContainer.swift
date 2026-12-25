@@ -196,15 +196,18 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
 /// with an opaque backing store AND installs a local NSEvent monitor for hardware mouse
 /// Back (button 3) / Forward (button 4) side buttons without touching middle-click (button 2).
 public struct WindowChromeConfigurator: NSViewRepresentable {
+    public var isWindowTranslucent: Bool
     public var onNavigateBack: (() -> Void)?
     public var onNavigateForward: (() -> Void)?
     public var onWindowOcclusionChanged: ((Bool) -> Void)?
 
     public init(
+        isWindowTranslucent: Bool = false,
         onNavigateBack: (() -> Void)? = nil,
         onNavigateForward: (() -> Void)? = nil,
         onWindowOcclusionChanged: ((Bool) -> Void)? = nil
     ) {
+        self.isWindowTranslucent = isWindowTranslucent
         self.onNavigateBack = onNavigateBack
         self.onNavigateForward = onNavigateForward
         self.onWindowOcclusionChanged = onWindowOcclusionChanged
@@ -221,9 +224,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
     public func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
         let coordinator = context.coordinator
+        let translucent = isWindowTranslucent
         DispatchQueue.main.async { [weak view] in
             guard let window = view?.window else { return }
-            coordinator.configureIfNeeded(window: window)
+            coordinator.configureIfNeeded(window: window, isWindowTranslucent: translucent)
         }
         return view
     }
@@ -233,9 +237,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         context.coordinator.onNavigateForward = onNavigateForward
         context.coordinator.onWindowOcclusionChanged = onWindowOcclusionChanged
         let coordinator = context.coordinator
+        let translucent = isWindowTranslucent
         DispatchQueue.main.async { [weak nsView] in
             guard let window = nsView?.window else { return }
-            coordinator.configureIfNeeded(window: window)
+            coordinator.configureIfNeeded(window: window, isWindowTranslucent: translucent)
         }
     }
 
@@ -471,7 +476,15 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             }
         }
 
-        func configureIfNeeded(window: NSWindow) {
+        func configureIfNeeded(window: NSWindow, isWindowTranslucent: Bool = false) {
+            let desiredOpaque = !isWindowTranslucent
+            let desiredBackgroundColor: NSColor = isWindowTranslucent ? .clear : .windowBackgroundColor
+            if window.isOpaque != desiredOpaque {
+                window.isOpaque = desiredOpaque
+            }
+            if window.backgroundColor != desiredBackgroundColor {
+                window.backgroundColor = desiredBackgroundColor
+            }
             installInteractionRecoveryObserversIfNeeded()
             if mouseMonitor == nil {
                 mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
@@ -507,10 +520,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             }
             window.collectionBehavior.insert(.fullScreenPrimary)
             window.collectionBehavior.remove(.fullScreenAuxiliary)
-            // Keep the window opaque when no behind-window vibrancy is active so WindowServer
-            // skips desktop background blending under the browser window.
-            window.isOpaque = true
-            window.backgroundColor = .windowBackgroundColor
+            // Opacity/background are synced at the top of configureIfNeeded based on
+            // whether behind-window sidebar vibrancy is enabled.
+            window.isOpaque = desiredOpaque
+            window.backgroundColor = desiredBackgroundColor
             // Must be false so sidebar items (Favorites, tabs, folders) start drag-and-drop cleanly
             // instead of moving the entire window.
             window.isMovableByWindowBackground = false
