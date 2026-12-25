@@ -99,6 +99,10 @@ extension ManagedWebTab: WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
         // Middle-click or Cmd-click opens link in a new tab
         if navigationAction.navigationType == .linkActivated,
            let url = navigationAction.request.url {
@@ -113,6 +117,33 @@ extension ManagedWebTab: WKNavigationDelegate {
             captureCurrentPageSnapshotIfReady()
         }
         decisionHandler(.allow)
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
+    ) {
+        let httpResponse = navigationResponse.response as? HTTPURLResponse
+        let contentDisposition = httpResponse?.value(forHTTPHeaderField: "Content-Disposition")
+        if BrowserDownloadManager.shouldDownloadNavigationResponse(
+            canShowMIMEType: navigationResponse.canShowMIMEType,
+            isForMainFrame: navigationResponse.isForMainFrame,
+            contentDisposition: contentDisposition,
+            mimeType: navigationResponse.response.mimeType
+        ) {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        onDownloadCreated?(download, navigationAction.request.url)
+    }
+
+    public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        onDownloadCreated?(download, navigationResponse.response.url)
     }
 }
 

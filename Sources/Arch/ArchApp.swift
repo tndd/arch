@@ -364,6 +364,13 @@ struct ArchApp: App {
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
 
+                Button("Library: Downloads") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        store.toggleLibraryDrawer(section: .downloads)
+                    }
+                }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+
                 Button("Toggle Forced Dark Mode") {
                     store.toggleDarkModeQuick()
                 }

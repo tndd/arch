@@ -66,6 +66,7 @@ public final class ManagedWebTab: NSObject {
     public var onDidFailLoad: ((UUID) -> Void)?
     public var onDidFailLoadWithError: ((UUID, URL?, String) -> Void)?
     public var onWebProcessTerminated: ((UUID, URL?) -> Void)?
+    public var onDownloadCreated: ((WKDownload, URL?) -> Void)?
     /// True once the tab's first navigation has settled (finished or failed) or if the tab had
     /// no initial URL. While false, `.suspend` scheduling and `_suspendPage:` are held back so
     /// initial loads cannot stall in a suspended background process.

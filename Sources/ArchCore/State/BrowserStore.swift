@@ -14,6 +14,7 @@ public enum CommandBarMode: Equatable, Sendable {
 public enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     case spaces = "スペース"
     case history = "履歴"
+    case downloads = "ダウンロード"
     case activity = "アクティビティ"
     public var id: String { rawValue }
 }
@@ -156,6 +157,12 @@ public final class BrowserStore {
     @ObservationIgnored
     internal var bitwardenSessionToken: String?
     public var toastMessage: String?
+    public var toastActionTitle: String?
+    @ObservationIgnored
+    internal var toastActionHandler: (@MainActor () -> Void)?
+    public var downloads: [DownloadItem] = []
+    @ObservationIgnored
+    public let downloadManager: BrowserDownloadManager = BrowserDownloadManager()
     public var dismissedDRMDomains: Set<String> = []
 
     /// Tracks which tab IDs currently have live WKWebViews in memory (for Arc-style pinned tab sleep indicator).
@@ -419,6 +426,22 @@ public final class BrowserStore {
         }
         self.commandBarMode = .newTab
         self.isCommandBarPresented = true
+
+        self.downloadManager.onItemsChanged = { [weak self] items in
+            self?.downloads = items
+        }
+        self.downloadManager.onDownloadCompleted = { [weak self] item in
+            guard let self else { return }
+            self.logBehavior("downloadCompleted", url: item.sourceURL?.absoluteString, detail: item.filename)
+            self.showToast("ダウンロード完了: \(item.filename)", actionTitle: "Finderで表示") { [weak self] in
+                self?.revealDownloadInFinder(id: item.id)
+            }
+        }
+        self.downloadManager.onDownloadFailed = { [weak self] item, reason in
+            guard let self else { return }
+            self.logBehavior("downloadFailed", url: item.sourceURL?.absoluteString, detail: "\(item.filename): \(reason)")
+            self.showToast("ダウンロード失敗: \(item.filename)")
+        }
 
         if enableWebKitCompilation {
             Task { @MainActor [weak self] in

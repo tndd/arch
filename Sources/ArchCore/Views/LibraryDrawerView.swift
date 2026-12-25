@@ -27,7 +27,10 @@ public struct LibraryDrawerView: View {
     private var drawerWidth: CGFloat {
         // Activity gets the wide (Spaces-class) width so a full day of events
         // can be scanned by time without wrapping every row.
-        store.activeLibrarySection == .history ? 460 : 760
+        switch store.activeLibrarySection {
+        case .history, .downloads: return 460
+        case .spaces, .activity: return 760
+        }
     }
 
     public var body: some View {
@@ -43,6 +46,8 @@ public struct LibraryDrawerView: View {
                     spacesLibraryPanel
                 case .history:
                     historyLibraryPanel
+                case .downloads:
+                    downloadsLibraryPanel
                 case .activity:
                     activityLibraryPanel
                 }
@@ -85,6 +90,13 @@ public struct LibraryDrawerView: View {
             )
 
             railButton(
+                section: .downloads,
+                icon: "arrow.down.circle",
+                label: "ダウンロード",
+                badgeCount: store.activeDownloadCount
+            )
+
+            railButton(
                 section: .activity,
                 icon: "waveform.path.ecg",
                 label: "アクティビティ"
@@ -111,7 +123,7 @@ public struct LibraryDrawerView: View {
         .background(Color(.sRGB, red: 0.17, green: 0.17, blue: 0.19, opacity: 0.98))
     }
 
-    private func railButton(section: LibrarySection, icon: String, label: String) -> some View {
+    private func railButton(section: LibrarySection, icon: String, label: String, badgeCount: Int = 0) -> some View {
         let isSelected = store.activeLibrarySection == section
 
         return Button {
@@ -120,14 +132,27 @@ public struct LibraryDrawerView: View {
             }
         } label: {
             VStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(isSelected ? Color(red: 0.56, green: 0.72, blue: 1.0) : Color(red: 0.50, green: 0.65, blue: 0.90).opacity(0.85))
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: icon)
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(isSelected ? Color(red: 0.56, green: 0.72, blue: 1.0) : Color(red: 0.50, green: 0.65, blue: 0.90).opacity(0.85))
+                    if badgeCount > 0 {
+                        Text("\(badgeCount)")
+                            .font(.system(size: 9, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor, in: Capsule())
+                            .offset(x: 8, y: -4)
+                    }
+                }
                 Text(label)
-                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
                     .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
             }
-            .frame(width: 66, height: 64)
+            .frame(width: 68, height: 64)
             .background(
                 isSelected ? Color.white.opacity(0.11) : .clear,
                 in: RoundedRectangle(cornerRadius: 11)

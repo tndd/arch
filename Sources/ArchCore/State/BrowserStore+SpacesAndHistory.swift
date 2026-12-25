@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import WebKit
 
 extension BrowserStore {
     // MARK: - Browsing History
@@ -293,13 +294,76 @@ extension BrowserStore {
         }
     }
 
-    public func showToast(_ message: String) {
+    public func showToast(
+        _ message: String,
+        actionTitle: String? = nil,
+        action: (@MainActor () -> Void)? = nil
+    ) {
         toastMessage = message
+        toastActionTitle = actionTitle
+        toastActionHandler = action
         toastTask?.cancel()
+        let duration: Duration = (actionTitle != nil) ? .milliseconds(4500) : .milliseconds(1800)
         toastTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(1800))
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
             self?.toastMessage = nil
+            self?.toastActionTitle = nil
+            self?.toastActionHandler = nil
         }
+    }
+
+    public func performToastAction() {
+        let handler = toastActionHandler
+        toastTask?.cancel()
+        toastMessage = nil
+        toastActionTitle = nil
+        toastActionHandler = nil
+        handler?()
+    }
+
+    // MARK: - Downloads (#77)
+
+    public var activeDownloadCount: Int {
+        downloads.filter { $0.status == .downloading }.count
+    }
+
+    public func handleDownloadCreated(_ download: WKDownload, suggestedURL: URL?) {
+        _ = downloadManager.attach(download, suggestedURL: suggestedURL)
+        logBehavior("downloadStarted", url: suggestedURL?.absoluteString)
+        showToast("ダウンロードを開始しました", actionTitle: "一覧を表示") { [weak self] in
+            self?.openDownloadsLibrary()
+        }
+    }
+
+    public func openDownloadsLibrary() {
+        dismissTransientPopovers()
+        activeLibrarySection = .downloads
+        isHistoryDrawerPresented = true
+    }
+
+    public func cancelDownload(id: UUID) {
+        downloadManager.cancelDownload(id: id)
+    }
+
+    public func retryDownload(id: UUID) {
+        let webView = loadedActiveManagedTab?.webView ?? managedTabs.values.first?.webView
+        downloadManager.retryDownload(id: id, using: webView)
+    }
+
+    public func revealDownloadInFinder(id: UUID) {
+        downloadManager.revealInFinder(id: id)
+    }
+
+    public func openDownload(id: UUID) {
+        downloadManager.openDownloadedFile(id: id)
+    }
+
+    public func removeDownload(id: UUID) {
+        downloadManager.removeItem(id: id)
+    }
+
+    public func clearCompletedDownloads() {
+        downloadManager.clearFinishedItems()
     }
 }
