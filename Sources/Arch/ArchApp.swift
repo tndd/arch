@@ -12,6 +12,10 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var onScreensDidWake: (() -> Void)?
     var onSessionDidResignActive: (() -> Void)?
     var onSessionDidBecomeActive: (() -> Void)?
+    var onOpenExternalURLs: (([URL]) -> Void)?
+
+    private var pendingExternalURLs: [URL] = []
+    private var lastHandledURLKey: (url: String, at: Date)?
 
     nonisolated(unsafe) private var workspaceObservers: [NSObjectProtocol] = []
     nonisolated(unsafe) private var mainWindowObserver: NSObjectProtocol?
@@ -151,6 +155,46 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         moved.saveFrame(usingName: Self.settingsAutosaveName)
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let filtered = urls.filter { url in
+            let now = Date()
+            if let last = lastHandledURLKey,
+               last.url == url.absoluteString,
+               now.timeIntervalSince(last.at) < 0.3 {
+                return false
+            }
+            lastHandledURLKey = (url: url.absoluteString, at: now)
+            return true
+        }
+        guard !filtered.isEmpty else { return }
+        if let onOpenExternalURLs {
+            onOpenExternalURLs(filtered)
+        } else {
+            pendingExternalURLs.append(contentsOf: filtered)
+        }
+    }
+
+    func flushPendingExternalURLsIfNeeded() {
+        guard let onOpenExternalURLs, !pendingExternalURLs.isEmpty else { return }
+        let queued = pendingExternalURLs
+        pendingExternalURLs.removeAll()
+        onOpenExternalURLs(queued)
+    }
+
+    func bringMainBrowserWindowToFront() {
+        if let win = NSApp.windows.first(where: {
+            !($0 is NSPanel)
+                && $0.frameAutosaveName != Self.settingsAutosaveName
+                && $0 !== settingsWindow
+        }) {
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
+            }
+            win.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func applicationWillResignActive(_ notification: Notification) {
         onWillResignActive?()
     }
@@ -169,7 +213,24 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 @main
 struct ArchApp: App {
     @NSApplicationDelegateAdaptor(ArchAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var store = BrowserStore()
+
+    private static let mainWindowID = "main-browser-window"
+
+    @MainActor
+    private func handleExternalURLs(_ urls: [URL]) {
+        let opened = store.openExternalURLs(urls)
+        guard !opened.isEmpty else { return }
+        if store.openMainWindowCount == 0 {
+            openWindow(id: Self.mainWindowID)
+            DispatchQueue.main.async {
+                appDelegate.bringMainBrowserWindowToFront()
+            }
+        } else {
+            appDelegate.bringMainBrowserWindowToFront()
+        }
+    }
 
     init() {
         // Prefer overlay scrollbars inside Arch's own process without altering global macOS settings
@@ -181,10 +242,13 @@ struct ArchApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Arch") {
+        WindowGroup("Arch", id: Self.mainWindowID) {
             MainWindowView(store: store)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .toolbar(removing: .title)
+                .onOpenURL { url in
+                    handleExternalURLs([url])
+                }
                 .onAppear {
                     appDelegate.onWillTerminate = { [store] in
                         store.logAppTerminating()
@@ -211,8 +275,13 @@ struct ArchApp: App {
                     appDelegate.onSessionDidBecomeActive = { [store] in
                         store.handleSessionDidBecomeActive()
                     }
+                    appDelegate.onOpenExternalURLs = { urls in
+                        handleExternalURLs(urls)
+                    }
+                    appDelegate.flushPendingExternalURLsIfNeeded()
                 }
         }
+        .handlesExternalEvents(matching: [])
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 860)
         .commands {
