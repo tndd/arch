@@ -164,6 +164,9 @@ internal struct SidebarURLBarView: View {
     let uiScale: CGFloat
     let palette: SidebarThemePalette
 
+    @State private var isTranslateIconFlashing: Bool = false
+    @State private var translateFlashTask: Task<Void, Never>?
+
     private var activeRuntime: TabRuntimeState? {
         guard let tab = store.activeTab else { return nil }
         return store.runtimeState(for: tab.id)
@@ -348,16 +351,30 @@ internal struct SidebarURLBarView: View {
                             Image(systemName: "translate")
                                 .font(store.appearanceSettings.uiSymbolFont(size: 11 * uiScale, role: .emphasis))
                                 .foregroundStyle(
-                                    isTranslated
+                                    (isTranslated || isTranslateIconFlashing)
                                         ? Color.accentColor
                                         : (store.isTranslationPopoverPresented ? palette.primaryText : palette.secondaryText)
                                 )
+                                .scaleEffect(isTranslateIconFlashing ? 1.18 : 1.0)
                         }
                     }
                     .frame(width: 22, height: 20)
                     .background(
-                        (store.isTranslationPopoverPresented || isTranslated) ? palette.activeSurfaceFill : .clear,
+                        isTranslateIconFlashing
+                            ? Color.accentColor.opacity(0.28)
+                            : ((store.isTranslationPopoverPresented || isTranslated) ? palette.activeSurfaceFill : .clear),
                         in: RoundedRectangle(cornerRadius: 5)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(
+                                isTranslateIconFlashing ? Color.accentColor.opacity(0.85) : .clear,
+                                lineWidth: 1.0
+                            )
+                    )
+                    .shadow(
+                        color: isTranslateIconFlashing ? Color.accentColor.opacity(0.65) : .clear,
+                        radius: isTranslateIconFlashing ? 6 : 0
                     )
                     .contentShape(Rectangle())
                 }
@@ -375,6 +392,27 @@ internal struct SidebarURLBarView: View {
         .background(palette.surfaceFill, in: RoundedRectangle(cornerRadius: 8))
         .animation(.easeInOut(duration: 0.16), value: showTranslate)
         .animation(.easeInOut(duration: 0.16), value: showKey)
+        .onChange(of: store.translationIconFlashToken) { _, _ in
+            runSingleTranslateIconFlash()
+        }
+        .onDisappear {
+            translateFlashTask?.cancel()
+            translateFlashTask = nil
+        }
+    }
+
+    private func runSingleTranslateIconFlash() {
+        translateFlashTask?.cancel()
+        withAnimation(.easeOut(duration: 0.24)) {
+            isTranslateIconFlashing = true
+        }
+        translateFlashTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.42)) {
+                isTranslateIconFlashing = false
+            }
+        }
     }
 }
 
