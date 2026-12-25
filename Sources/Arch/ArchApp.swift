@@ -183,7 +183,8 @@ struct ArchApp: App {
     var body: some Scene {
         WindowGroup("Arch") {
             MainWindowView(store: store)
-                .toolbarVisibility(.hidden, for: .windowToolbar)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                .toolbar(removing: .title)
                 .windowToolbarFullScreenVisibility(.onHover)
                 .onAppear {
                     appDelegate.onWillTerminate = { [store] in
