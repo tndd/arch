@@ -107,6 +107,9 @@ extension BrowserStore {
                 resetFindMatchCountsForContextChange()
             }
         }
+        if isCommandBarPresented {
+            isCommandBarPresented = false
+        }
 
         if let previousActiveTabID, previousActiveTabID != tabID {
             suspendBackgroundedTab(previousActiveTabID, at: now)
@@ -215,6 +218,9 @@ extension BrowserStore {
     /// - Command: toggle membership in `selectedTabIDs`
     /// - Plain click: clear multi-selection and open the clicked tab immediately
     public func handleTabClick(_ tabID: UUID, modifiers: NSEvent.ModifierFlags = [], inSpaceID: UUID? = nil) {
+        if isCommandBarPresented {
+            isCommandBarPresented = false
+        }
         let flags = modifiers.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.shift) {
             selectTabRange(to: tabID)

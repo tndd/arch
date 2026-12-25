@@ -1,0 +1,492 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import ArchCore
+
+@Suite("SidebarInteraction", .serialized)
+struct SidebarInteractionTests {
+    @MainActor
+    private func makeTestStore() -> (BrowserStore, URL) {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-sidebar-test-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        return (store, tempDir)
+    }
+
+    @MainActor
+    private func findViews<T: NSView>(of type: T.Type, in root: NSView) -> [T] {
+        var result: [T] = []
+        if let matched = root as? T {
+            result.append(matched)
+        }
+        for sub in root.subviews {
+            result.append(contentsOf: findViews(of: type, in: sub))
+        }
+        return result
+    }
+
+    @MainActor
+    private func configureGeometry(on session: SidebarDragSession) {
+        session.gridColumns = 2
+        session.gridSpacing = 7
+        session.gridTileSize = CGSize(width: 98, height: 48)
+        session.gridSectionFrame = CGRect(x: 8, y: 80, width: 204, height: 48)
+
+        session.pinnedHeaderFrame = CGRect(x: 8, y: 136, width: 204, height: 24)
+        session.pinnedTopTabsFrame = CGRect(x: 8, y: 164, width: 204, height: 108)
+        session.pinnedSectionFrame = CGRect(x: 8, y: 164, width: 204, height: 148)
+
+        session.todayDividerFrame = CGRect(x: 8, y: 320, width: 204, height: 12)
+        session.todaySectionFrame = CGRect(x: 8, y: 368, width: 204, height: 140)
+
+        session.rowWidth = 204
+        session.rowHeight = 32
+        session.rowSpacing = 4
+    }
+
+    @MainActor
+    @Test("CommandBar open at minimum window width never blocks first click on sidebar tab (including row edges)")
+    func commandBarDoesNotBlockSidebarTabClickEvenAtNarrowWidth() async throws {
+        let (store, tempDir) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let tab1 = store.openTab(url: URL(string: "https://example.com")!, activate: false, isPinned: true)
+        let tab2 = store.openTab(url: URL(string: "https://swift.org")!, activate: false, isPinned: false)
+        store.presentCommandBar(mode: .newTab)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 860, height: 640),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let hostingView = NSHostingView(rootView: MainWindowView(store: store))
+        hostingView.frame = NSRect(x: 0, y: 0, width: 860, height: 640)
+        window.contentView = hostingView
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window.layoutIfNeeded()
+        hostingView.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(100))
+        hostingView.layoutSubtreeIfNeeded()
+
+        let interactionViews = findViews(of: SidebarItemInteractionNSView.self, in: hostingView)
+        #expect(!interactionViews.isEmpty)
+
+        // Every tab row interaction view should cover the full padded row height (>= 28pt)
+        let tabRowViews = interactionViews.filter { $0.convert($0.bounds, to: nil).width > 150 }
+        #expect(!tabRowViews.isEmpty)
+        for rowView in tabRowViews {
+            let rect = rowView.convert(rowView.bounds, to: nil)
+            #expect(rect.height >= 28.0)
+            let samplePoints = [
+                NSPoint(x: rect.midX, y: rect.midY),
+                NSPoint(x: rect.minX + 3, y: rect.midY),
+                NSPoint(x: rect.maxX - 3, y: rect.midY),
+                NSPoint(x: rect.midX, y: rect.minY + 3),
+                NSPoint(x: rect.midX, y: rect.maxY - 3)
+            ]
+            for pt in samplePoints {
+                let hit = hostingView.hitTest(pt)
+                #expect(hit === rowView)
+            }
+        }
+
+        // Click the right edge of a tab row while CommandBar is presented
+        let target = try #require(tabRowViews.last)
+        let rect = target.convert(target.bounds, to: nil)
+        let clickPoint = NSPoint(x: rect.maxX - 10, y: rect.minY + 4)
+
+        let downEvent = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: clickPoint,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 10,
+            clickCount: 1,
+            pressure: 1.0
+        ))
+        let upEvent = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: clickPoint,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.04,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 11,
+            clickCount: 1,
+            pressure: 0.0
+        ))
+
+        NSApp.sendEvent(downEvent)
+        try? await Task.sleep(for: .milliseconds(30))
+        NSApp.sendEvent(upEvent)
+        try? await Task.sleep(for: .milliseconds(80))
+
+        #expect(store.isCommandBarPresented == false)
+        #expect(store.activeTab != nil)
+        _ = (tab1, tab2)
+    }
+
+    @MainActor
+    @Test("Dragging a Flow or Stock tab live-displaces sibling tabs before drop and cancels cleanly on Escape")
+    func liveTabDisplacementBeforeDropAndCancel() {
+        let (store, tempDir) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Clear seeded today tabs so our order is deterministic: [t1, t2, t3]
+        store.clearTodayTabs()
+        let t3 = store.openTab(url: URL(string: "https://three.example")!, activate: false)
+        let t2 = store.openTab(url: URL(string: "https://two.example")!, activate: false)
+        let t1 = store.openTab(url: URL(string: "https://one.example")!, activate: false)
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t1.id, t2.id, t3.id])
+
+        let session = SidebarDragSession()
+        configureGeometry(on: session)
+
+        let visual = DraggedTabVisual(
+            tabID: t1.id,
+            title: t1.displayTitle,
+            host: "one.example",
+            iconURL: nil,
+            count: 1,
+            isDarkBackground: true,
+            startedAsTile: false
+        )
+        session.beginTabDrag(
+            ids: [t1.id],
+            visual: visual,
+            store: store,
+            itemFrameInSidebar: CGRect(x: 8, y: 368, width: 204, height: 32),
+            cursorInSidebar: CGPoint(x: 100, y: 384),
+            installMonitors: false
+        )
+
+        #expect(session.previewTarget == .today(index: 0))
+        #expect(session.isHoveringGrid == false)
+
+        // Move down into slot 1 (y = 368 + 36 + 16 = 420): t2 is displaced upward before dropping!
+        session.updateDrag(at: CGPoint(x: 100, y: 420), store: store)
+        #expect(session.previewTarget == .today(index: 1))
+        #expect(session.projectedTodayTabs(base: store.activeSpace.todayTabs, store: store).map(\.id) == [t2.id, t1.id, t3.id])
+        // Store must remain untouched while dragging
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t1.id, t2.id, t3.id])
+
+        // Move further down into slot 2 (y = 368 + 72 + 16 = 456): t3 is also displaced upward
+        session.updateDrag(at: CGPoint(x: 100, y: 456), store: store)
+        #expect(session.previewTarget == .today(index: 2))
+        #expect(session.projectedTodayTabs(base: store.activeSpace.todayTabs, store: store).map(\.id) == [t2.id, t3.id, t1.id])
+
+        // Cancel drag restores original state without mutating store
+        session.cancelDrag()
+        #expect(session.isDragging == false)
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t1.id, t2.id, t3.id])
+
+        // Drag again and drop at index 1
+        session.beginTabDrag(
+            ids: [t1.id],
+            visual: visual,
+            store: store,
+            itemFrameInSidebar: CGRect(x: 8, y: 368, width: 204, height: 32),
+            cursorInSidebar: CGPoint(x: 100, y: 384),
+            installMonitors: false
+        )
+        session.updateDrag(at: CGPoint(x: 100, y: 420), store: store)
+        let committed = session.finishDrag(store: store)
+        #expect(committed == true)
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t2.id, t1.id, t3.id])
+    }
+
+    @MainActor
+    @Test("Dragging a tab into Grid morphs to tile mode and leaving Grid morphs back to tab mode bidirectionally")
+    func tabToTileMorphingAcrossGridBoundary() {
+        let (store, tempDir) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let initialFavCount = store.sharedFavorites.count
+        let flowTab = store.openTab(url: URL(string: "https://morph.example")!, activate: false)
+
+        let session = SidebarDragSession()
+        configureGeometry(on: session)
+
+        let visual = DraggedTabVisual(
+            tabID: flowTab.id,
+            title: "Morph",
+            host: "morph.example",
+            iconURL: nil,
+            count: 1,
+            isDarkBackground: true,
+            startedAsTile: false
+        )
+        session.beginTabDrag(
+            ids: [flowTab.id],
+            visual: visual,
+            store: store,
+            itemFrameInSidebar: CGRect(x: 8, y: 368, width: 204, height: 32),
+            cursorInSidebar: CGPoint(x: 100, y: 384),
+            installMonitors: false
+        )
+
+        // Starts in Flow as a tab shape
+        #expect(session.isHoveringGrid == false)
+        #expect(session.projectedFavorites(base: store.sharedFavorites, store: store).count == initialFavCount)
+
+        // Drag up into Grid (slot 0: x = 30, y = 100) -> morphs to tile shape & displaces existing Grid tiles!
+        session.updateDrag(at: CGPoint(x: 30, y: 100), store: store)
+        #expect(session.isHoveringGrid == true)
+        #expect(session.previewTarget == .favorites(index: 0))
+        let projectedInGrid = session.projectedFavorites(base: store.sharedFavorites, store: store)
+        #expect(projectedInGrid.count == initialFavCount + 1)
+        #expect(projectedInGrid.first?.id == flowTab.id)
+
+        // Move across Grid to column 1 (x = 150, y = 100) -> tile slot shifts to index 1
+        session.updateDrag(at: CGPoint(x: 150, y: 100), store: store)
+        #expect(session.isHoveringGrid == true)
+        #expect(session.previewTarget == .favorites(index: 1))
+
+        // Drag back out of Grid into Stock (y = 180) -> morphs back to tab shape & Grid shrinks back
+        session.updateDrag(at: CGPoint(x: 100, y: 180), store: store)
+        #expect(session.isHoveringGrid == false)
+        if case .pinned(let folderID, _) = session.previewTarget {
+            #expect(folderID == nil)
+        } else {
+            Issue.record("Expected previewTarget in Stock after leaving Grid, got \(String(describing: session.previewTarget))")
+        }
+        #expect(session.projectedFavorites(base: store.sharedFavorites, store: store).count == initialFavCount)
+
+        // Drag back into Grid and drop -> promoted to Grid tile at exact slot
+        session.updateDrag(at: CGPoint(x: 30, y: 100), store: store)
+        #expect(session.isHoveringGrid == true)
+        #expect(session.finishDrag(store: store) == true)
+        #expect(store.sharedFavorites.first?.id == flowTab.id)
+    }
+
+    @MainActor
+    @Test("Hysteresis prevents slot jitter right on row boundaries")
+    func slotHysteresisPreventsBoundaryJitter() {
+        let pitch: CGFloat = 36
+        let minY: CGFloat = 300
+
+        // Currently at index 0; crossing boundary (336) by only 2pt (< 4pt hysteresis) stays at 0
+        let stillZero = SidebarDragSession.computeListInsertionIndex(
+            cursorY: minY + pitch + 2,
+            sectionMinY: minY,
+            rowPitch: pitch,
+            itemCount: 3,
+            currentIndex: 0,
+            hysteresis: 4.0
+        )
+        #expect(stillZero == 0)
+
+        // Crossing by 5pt (>= 4pt hysteresis) cleanly advances to index 1
+        let movedToOne = SidebarDragSession.computeListInsertionIndex(
+            cursorY: minY + pitch + 5,
+            sectionMinY: minY,
+            rowPitch: pitch,
+            itemCount: 3,
+            currentIndex: 0,
+            hysteresis: 4.0
+        )
+        #expect(movedToOne == 1)
+
+        // Moving back up: 2pt above boundary (334) stays at 1; 5pt above boundary (331) returns to 0
+        let stillOne = SidebarDragSession.computeListInsertionIndex(
+            cursorY: minY + pitch - 2,
+            sectionMinY: minY,
+            rowPitch: pitch,
+            itemCount: 3,
+            currentIndex: 1,
+            hysteresis: 4.0
+        )
+        #expect(stillOne == 1)
+
+        let backToZero = SidebarDragSession.computeListInsertionIndex(
+            cursorY: minY + pitch - 5,
+            sectionMinY: minY,
+            rowPitch: pitch,
+            itemCount: 3,
+            currentIndex: 1,
+            hysteresis: 4.0
+        )
+        #expect(backToZero == 0)
+    }
+
+    @MainActor
+    @Test("End-to-end AppKit mouseDown/mouseDragged/mouseUp reorders Flow tabs and promotes tab to Grid in live MainWindowView")
+    func endToEndAppKitDragInMainWindowView() async throws {
+        let (store, tempDir) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        store.clearTodayTabs()
+        let t2 = store.openTab(url: URL(string: "https://second.example")!, activate: false)
+        let t1 = store.openTab(url: URL(string: "https://first.example")!, activate: false)
+        store.isCommandBarPresented = false
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t1.id, t2.id])
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let hostingView = NSHostingView(rootView: MainWindowView(store: store))
+        hostingView.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        window.contentView = hostingView
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        window.layoutIfNeeded()
+        hostingView.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(120))
+        hostingView.layoutSubtreeIfNeeded()
+
+        let interactionViews = findViews(of: SidebarItemInteractionNSView.self, in: hostingView)
+        // Find the bottom-most two tab rows (Flow tabs t1 above t2 in screen coordinates;
+        // in AppKit bottom-left window coords, higher minY is visually higher on screen).
+        let rowViews = interactionViews
+            .filter { $0.convert($0.bounds, to: nil).width > 150 }
+            .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
+        #expect(rowViews.count >= 2)
+
+        let topFlowRow = rowViews[rowViews.count - 2]
+        let bottomFlowRow = rowViews[rowViews.count - 1]
+        let topRect = topFlowRow.convert(topFlowRow.bounds, to: nil)
+        let bottomRect = bottomFlowRow.convert(bottomFlowRow.bounds, to: nil)
+
+        let startPt = NSPoint(x: topRect.midX, y: topRect.midY)
+        let midPt = NSPoint(x: topRect.midX, y: topRect.midY - 8)
+        let endPt = NSPoint(x: bottomRect.midX, y: bottomRect.midY - 4)
+
+        let downEvent = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: startPt,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 100,
+            clickCount: 1,
+            pressure: 1.0
+        ))
+        let startDragEvent = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDragged,
+            location: midPt,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.02,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 101,
+            clickCount: 1,
+            pressure: 1.0
+        ))
+        let moveEvent = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDragged,
+            location: endPt,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.05,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 102,
+            clickCount: 1,
+            pressure: 1.0
+        ))
+        let upEvent = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: endPt,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.08,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 103,
+            clickCount: 1,
+            pressure: 0.0
+        ))
+
+        // Trigger mouseDown + initial mouseDragged directly on the view, then deliver follow-up drag & mouseUp via NSApp
+        topFlowRow.mouseDown(with: downEvent)
+        topFlowRow.mouseDragged(with: startDragEvent)
+        try? await Task.sleep(for: .milliseconds(30))
+        NSApp.sendEvent(moveEvent)
+        try? await Task.sleep(for: .milliseconds(30))
+        NSApp.sendEvent(upEvent)
+        try? await Task.sleep(for: .milliseconds(60))
+
+        // Flow tab t1 should now be reordered below t2!
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t2.id, t1.id])
+
+        // Next, drag Flow tab t2 up onto the Grid tile area and verify it promotes into sharedFavorites!
+        try? await Task.sleep(for: .milliseconds(60))
+        hostingView.layoutSubtreeIfNeeded()
+        let updatedViews = findViews(of: SidebarItemInteractionNSView.self, in: hostingView)
+        let tileViews = updatedViews.filter {
+            let r = $0.convert($0.bounds, to: nil)
+            return r.width > 40 && r.width < 140 && r.height >= 36
+        }
+        let updatedRows = updatedViews
+            .filter { $0.convert($0.bounds, to: nil).width > 150 }
+            .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
+        let tileTarget = try #require(tileViews.first)
+        let tileRect = tileTarget.convert(tileTarget.bounds, to: nil)
+        let flowRowToPromote = try #require(updatedRows.dropLast().last)
+        let promoteStartRect = flowRowToPromote.convert(flowRowToPromote.bounds, to: nil)
+
+        let pDown = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: promoteStartRect.midX, y: promoteStartRect.midY),
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 200,
+            clickCount: 1,
+            pressure: 1.0
+        ))
+        let pDrag1 = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDragged,
+            location: NSPoint(x: promoteStartRect.midX, y: promoteStartRect.midY + 8),
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.02,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 201,
+            clickCount: 1,
+            pressure: 1.0
+        ))
+        let pDragGrid = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDragged,
+            location: NSPoint(x: tileRect.midX, y: tileRect.midY),
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.05,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 202,
+            clickCount: 1,
+            pressure: 1.0
+        ))
+        let pUpGrid = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: NSPoint(x: tileRect.midX, y: tileRect.midY),
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.08,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 203,
+            clickCount: 1,
+            pressure: 0.0
+        ))
+
+        let favCountBefore = store.sharedFavorites.count
+        flowRowToPromote.mouseDown(with: pDown)
+        flowRowToPromote.mouseDragged(with: pDrag1)
+        try? await Task.sleep(for: .milliseconds(30))
+        NSApp.sendEvent(pDragGrid)
+        try? await Task.sleep(for: .milliseconds(30))
+        NSApp.sendEvent(pUpGrid)
+        try? await Task.sleep(for: .milliseconds(60))
+
+        #expect(store.sharedFavorites.count == favCountBefore + 1)
+        #expect(store.sharedFavorites.contains(where: { $0.id == t2.id }))
+    }
+}

@@ -162,89 +162,80 @@ public struct CommandBarView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .top) {
-            // Visual dimming only — never intercept clicks so tabs, tiles, and page controls respond on the first click.
-            (store.activeTab == nil ? Color.clear : Color.black.opacity(0.28))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+        VStack(spacing: 0) {
+            // Arc-style generous single-row search input
+            HStack(spacing: 13) {
+                Image(systemName: "magnifyingglass")
+                    .font(store.appearanceSettings.uiSymbolFont(size: 16.5, role: .emphasis))
+                    .foregroundStyle(.secondary)
 
-            VStack(spacing: 0) {
-                // Arc-style generous single-row search input
-                HStack(spacing: 13) {
-                    Image(systemName: "magnifyingglass")
-                        .font(store.appearanceSettings.uiSymbolFont(size: 16.5, role: .emphasis))
-                        .foregroundStyle(.secondary)
-
-                    TextField(placeholderText, text: $query)
-                        .textFieldStyle(.plain)
-                        .font(store.appearanceSettings.uiFont(size: 17.5, role: .body))
-                        .focused($isInputFocused)
-                        .onSubmit {
-                            executeSelected()
-                        }
-                        .onChange(of: query) { _, newValue in
-                            selectedIndex = 0
-                            scheduleSuggestionFetch(for: newValue)
-                        }
-
-                    if !query.isEmpty {
-                        Button {
-                            query = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 14.5))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .buttonStyle(.plain)
+                TextField(placeholderText, text: $query)
+                    .textFieldStyle(.plain)
+                    .font(store.appearanceSettings.uiFont(size: 17.5, role: .body))
+                    .focused($isInputFocused)
+                    .onSubmit {
+                        executeSelected()
                     }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 18)
-
-                if !suggestions.isEmpty {
-                    Divider()
-                        .opacity(0.45)
-
-                    VStack(spacing: 4) {
-                        ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
-                            suggestionRow(suggestion, isSelected: index == selectedIndex)
-                                .contentShape(RoundedRectangle(cornerRadius: 10))
-                                .onTapGesture {
-                                    selectedIndex = index
-                                    executeSelected()
-                                }
-                                .onHover { hovering in
-                                    if hovering {
-                                        selectedIndex = index
-                                    }
-                                }
-                        }
+                    .onChange(of: query) { _, newValue in
+                        selectedIndex = 0
+                        scheduleSuggestionFetch(for: newValue)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
+
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .frame(maxWidth: 700)
-            .background(
-                OutsideClickMonitorView {
-                    if store.isCommandBarPresented {
-                        dismiss()
+            .padding(.horizontal, 20)
+            .padding(.vertical, 18)
+
+            if !suggestions.isEmpty {
+                Divider()
+                    .opacity(0.45)
+
+                VStack(spacing: 4) {
+                    ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                        suggestionRow(suggestion, isSelected: index == selectedIndex)
+                            .contentShape(RoundedRectangle(cornerRadius: 10))
+                            .onTapGesture {
+                                selectedIndex = index
+                                executeSelected()
+                            }
+                            .onHover { hovering in
+                                if hovering {
+                                    selectedIndex = index
+                                }
+                            }
                     }
                 }
-            )
-            .background(
-                Color(.sRGB, red: 0.11, green: 0.11, blue: 0.13, opacity: 0.96),
-                in: RoundedRectangle(cornerRadius: 14)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(.white.opacity(0.14), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.45), radius: 34, y: 16)
-            .environment(\.colorScheme, .dark)
-            .padding(.horizontal, 40)
-            .padding(.top, 165)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+            }
         }
+        .frame(maxWidth: 700)
+        .background(
+            OutsideClickMonitorView {
+                if store.isCommandBarPresented {
+                    dismiss()
+                }
+            }
+        )
+        .background(
+            Color(.sRGB, red: 0.11, green: 0.11, blue: 0.13, opacity: 0.96),
+            in: RoundedRectangle(cornerRadius: 14)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(.white.opacity(0.14), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.45), radius: 34, y: 16)
+        .environment(\.colorScheme, .dark)
         .onAppear {
             if store.commandBarMode == .editCurrentURL {
                 query = store.activeURLString
@@ -499,12 +490,16 @@ private final class OutsideClickAnchorNSView: NSView {
             let localPoint = self.convert(event.locationInWindow, from: nil)
             if !self.bounds.contains(localPoint) {
                 let callback = self.onOutsideClick
-                // Dismiss without animation delay so clicking a sidebar tab behind an open
-                // command bar always reaches the target cleanly on the very first click (#72).
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    callback?()
+                // Defer dismissal to the next main-queue turn so AppKit delivers this
+                // mouseDown directly to the target view (e.g. a sidebar tab or tile)
+                // before SwiftUI tears down the CommandBar view hierarchy and resigns
+                // the text field's first responder.
+                DispatchQueue.main.async {
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        callback?()
+                    }
                 }
             }
             return event
