@@ -499,7 +499,11 @@ private final class OutsideClickAnchorNSView: NSView {
             let localPoint = self.convert(event.locationInWindow, from: nil)
             if !self.bounds.contains(localPoint) {
                 let callback = self.onOutsideClick
-                DispatchQueue.main.async {
+                // Dismiss without animation delay so clicking a sidebar tab behind an open
+                // command bar always reaches the target cleanly on the very first click (#72).
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
                     callback?()
                 }
             }

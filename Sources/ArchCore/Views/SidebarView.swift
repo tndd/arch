@@ -55,7 +55,7 @@ public struct SidebarView: View {
             GeometryReader { scrollGeo in
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 6) {
-                        if !store.sharedFavorites.isEmpty || dragSession.draggingTabID != nil {
+                        if !store.sharedFavorites.isEmpty || dragSession.isDragging {
                             favoritesGrid(palette: p)
                         }
 
@@ -128,40 +128,53 @@ public struct SidebarView: View {
                 LazyVGrid(columns: columns, spacing: 7) {
                     ForEach(store.sharedFavorites) { tab in
                         let isSelected = store.activeTab?.id == tab.id
-                        let isLifted = dragSession.draggingTabID == tab.id
+                        let isMultiSelected = store.isTabMultiSelected(tab.id)
+                        let isLifted = dragSession.isDraggingTab(tab.id)
+                        let isDropTarget = dragSession.hoverTargetTabID == tab.id && !isLifted
 
-                        ZStack {
-                            if isLifted {
-                                RoundedRectangle(cornerRadius: 10)
-                                    .fill(palette.surfaceFill.opacity(0.35))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                            .foregroundStyle(palette.primaryText.opacity(0.22))
-                                    )
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: tileHeight)
-                            } else {
-                                favoriteTileContent(tab: tab, isSelected: isSelected, tileHeight: tileHeight, iconSize: iconSize, palette: palette)
+                        favoriteTileContent(
+                            tab: tab,
+                            isSelected: isSelected,
+                            tileHeight: tileHeight,
+                            iconSize: iconSize,
+                            palette: palette
+                        )
+                        .opacity(isLifted ? 0.38 : 1.0)
+                        .overlay {
+                            if isMultiSelected {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color.accentColor.opacity(0.85), lineWidth: 1.5)
+                            }
+                            if isDropTarget {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color.accentColor, lineWidth: 2.0)
                             }
                         }
-                        .contentShape(RoundedRectangle(cornerRadius: 10))
-                        .transition(.identity)
-                        .onTapGesture {
-                            store.selectTab(tab.id)
+                        .overlay {
+                            SidebarItemInteractionOverlay(
+                                onClick: { modifiers in
+                                    store.handleTabClick(tab.id, modifiers: modifiers)
+                                },
+                                onPrepareDrag: {
+                                    let ids = store.effectiveActionTabIDs(for: tab.id)
+                                    dragSession.beginDraggingTabs(ids)
+                                    return .init(
+                                        payload: SidebarDragPayload.encodeTabs(ids),
+                                        title: tab.displayTitle,
+                                        count: ids.count,
+                                        isDarkBackground: palette.isDarkTheme
+                                    )
+                                },
+                                onDragEnded: {
+                                    dragSession.endDrag()
+                                }
+                            )
                         }
+                        .contentShape(RoundedRectangle(cornerRadius: 10))
                         .help(tab.displayTitle)
-                        .onDrag({
-                            dragSession.beginDraggingTab(tab.id)
-                            return NSItemProvider(object: tab.id.uuidString as NSString)
-                        }, preview: {
-                            favoriteTileContent(tab: tab, isSelected: true, tileHeight: tileHeight, iconSize: iconSize, palette: palette)
-                                .frame(width: max(56, (store.sidebarWidth - 32) / CGFloat(colCount)))
-                                .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-                        })
                         .onDrop(
                             of: [UTType.text],
-                            delegate: TabLiveReorderDropDelegate(
+                            delegate: TabDropDelegate(
                                 targetTabID: tab.id,
                                 store: store,
                                 dragSession: dragSession
@@ -175,6 +188,13 @@ public struct SidebarView: View {
             }
         }
         .clipped()
+        .overlay {
+            if isFavoritesDropTargeted && dragSession.isDragging && dragSession.hoverTargetTabID == nil {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
         .onDrop(
             of: [UTType.text],
             delegate: FavoritesAreaDropDelegate(

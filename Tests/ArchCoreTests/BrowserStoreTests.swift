@@ -620,4 +620,93 @@ struct BrowserStoreTests {
         #expect(SidebarView.shouldShowSpaceIndicator(activeSpaceCount: 2) == true)
         #expect(SidebarView.shouldShowSpaceIndicator(activeSpaceCount: 4) == true)
     }
+
+    @MainActor
+    @Test("Shift range selection and bulk drag/folder moves preserve visual order (#73)")
+    func shiftMultiSelectAndBulkMoves() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-multiselect-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.sharedFavorites = []
+        store.spaces[store.activeSpaceIndex].folders = []
+        store.spaces[store.activeSpaceIndex].tabs = []
+
+        let folder = store.createFolder(name: "Research")
+        let t1 = store.openTab(url: URL(string: "https://one.example")!, activate: false)
+        let t2 = store.openTab(url: URL(string: "https://two.example")!, activate: false)
+        let t3 = store.openTab(url: URL(string: "https://three.example")!, activate: false)
+        let t4 = store.openTab(url: URL(string: "https://four.example")!, activate: false)
+        // Visible Flow order (newest opened at top): [t4, t3, t2, t1]
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t4.id, t3.id, t2.id, t1.id])
+
+        // Plain click selects t4 and sets anchor
+        store.handleTabClick(t4.id)
+        #expect(store.activeTab?.id == t4.id)
+        #expect(store.selectedTabIDs.isEmpty)
+
+        // Shift-click t2 selects [t4, t3, t2] in visual order
+        store.handleTabClick(t2.id, modifiers: .shift)
+        #expect(store.selectedTabIDs == Set([t4.id, t3.id, t2.id]))
+        #expect(store.effectiveActionTabIDs(for: t3.id) == [t4.id, t3.id, t2.id])
+
+        // Cmd-click t3 toggles it out -> [t4, t2]
+        store.handleTabClick(t3.id, modifiers: .command)
+        #expect(store.selectedTabIDs == Set([t4.id, t2.id]))
+        #expect(store.effectiveActionTabIDs(for: t4.id) == [t4.id, t2.id])
+
+        // Bulk move [t4, t2] into folder preserves relative order
+        store.moveTabsToPinned([t4.id, t2.id], folderID: folder.id, before: nil)
+        #expect(store.activeSpace.tabs(inFolder: folder.id).map(\.id) == [t4.id, t2.id])
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t3.id, t1.id])
+
+        // Bulk move from Stock (Folder) -> Grid (Favorites)
+        store.moveTabsToFavorites([t4.id, t2.id], before: nil)
+        #expect(store.sharedFavorites.map(\.id) == [t4.id, t2.id])
+        #expect(store.activeSpace.tabs(inFolder: folder.id).isEmpty)
+
+        // Bulk reorder back into Flow before t1
+        store.reorderOrMoveTabs([t4.id, t2.id], onto: t1.id)
+        #expect(store.sharedFavorites.isEmpty)
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t3.id, t4.id, t2.id, t1.id])
+
+        // Switching spaces clears selection
+        let otherSpace = store.spaces.first(where: { $0.id != store.activeSpaceID })!
+        store.selectSpace(otherSpace.id)
+        #expect(store.selectedTabIDs.isEmpty)
+
+        // Bulk delete removes all selected tabs cleanly
+        store.selectSpace(store.spaces[0].id)
+        store.handleTabClick(t3.id)
+        store.handleTabClick(t2.id, modifiers: .shift)
+        let batch = store.effectiveActionTabIDs(for: t3.id)
+        store.deleteTabs(batch)
+        #expect(store.activeSpace.todayTabs.map(\.id) == [t1.id])
+        #expect(store.selectedTabIDs.isEmpty)
+    }
+
+    @MainActor
+    @Test("Sidebar drag selection returns single tab when dragging unselected row (#73)")
+    func dragUnselectedRowTargetsSingleTab() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-drag-single-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.sharedFavorites = []
+        store.spaces[store.activeSpaceIndex].tabs = []
+
+        let t1 = store.openTab(url: URL(string: "https://a.example")!, activate: false)
+        let t2 = store.openTab(url: URL(string: "https://b.example")!, activate: false)
+        let t3 = store.openTab(url: URL(string: "https://c.example")!, activate: false)
+
+        store.handleTabClick(t3.id)
+        store.handleTabClick(t2.id, modifiers: .shift)
+        #expect(store.selectedTabIDs == Set([t3.id, t2.id]))
+        // Clicking/dragging t1 (not in selection) affects only t1
+        #expect(store.effectiveActionTabIDs(for: t1.id) == [t1.id])
+    }
 }
