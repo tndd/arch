@@ -139,20 +139,16 @@ private struct SpaceThemeBackdropView: View {
             endPoint: .bottomTrailing
         )
 
-        HStack(spacing: 0) {
-            // Apply macOS behind-window vibrancy strictly to the sidebar region;
-            // keep the web canvas side and its bezels completely opaque.
+        ZStack {
+            // Apply macOS behind-window vibrancy across the entire chrome frame
+            // (sidebar + surrounding bezels/corners) so there is no seam at the sidebar edge;
+            // the WebView canvas itself remains completely opaque on top.
             if isBlurActive {
-                ZStack {
-                    SidebarVibrancyBackdropView(material: activeSpace.sidebarBlurMaterial)
-                    themeGradient.opacity(themeOpacity)
-                }
-                .frame(width: store.sidebarWidth + 6)
-                .frame(maxHeight: .infinity)
+                SidebarVibrancyBackdropView(material: activeSpace.sidebarBlurMaterial)
+                themeGradient.opacity(themeOpacity)
+            } else {
+                themeGradient
             }
-
-            themeGradient
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea()
         .overlay(alignment: .top) {
