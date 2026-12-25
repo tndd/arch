@@ -921,57 +921,96 @@ private struct FloatingDraggedTabCard: View {
     let fontSize: CGFloat
     let palette: SidebarThemePalette
 
+    @State private var hasLifted: Bool = false
+
+    private var tileAccent: Color {
+        if let host = visual.host, !host.isEmpty,
+           let cached = FaviconCache.shared.accentColor(
+               forHost: host,
+               iconURL: visual.iconURL,
+               isDarkBackground: palette.isDarkTheme
+           ) {
+            return cached
+        }
+        return palette.primaryText.opacity(palette.isDarkTheme ? 0.52 : 0.36)
+    }
+
     var body: some View {
-        let cardWidth = asTile ? max(48, tileSize.width) : rowWidth
-        let cardHeight = asTile ? max(38, tileSize.height) : rowHeight
+        let targetTileWidth = max(48, tileSize.width)
+        let targetTileHeight = max(38, tileSize.height)
+        let cardWidth = asTile ? targetTileWidth : rowWidth
+        let cardHeight = asTile ? targetTileHeight : rowHeight
         let cornerRadius: CGFloat = asTile ? 10 : 8
-        let cardCenter = CGPoint(
-            x: dragLocation.x + (asTile ? 0 : grabOffset.x),
-            y: dragLocation.y + (asTile ? 0 : grabOffset.y)
-        )
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-        ZStack(alignment: .leading) {
-            if asTile {
-                FaviconView(
-                    host: visual.host,
-                    iconURL: visual.iconURL,
-                    fallbackText: visual.title,
-                    size: tileIconSize,
-                    isDarkBackground: palette.isDarkTheme
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        let baseIconSize = max(tileIconSize, rowIconSize)
+        let iconScale = asTile
+            ? (tileIconSize / max(1, baseIconSize))
+            : (rowIconSize / max(1, baseIconSize))
+        let rowIconLeading: CGFloat = 10
+        let iconOffsetX: CGFloat = asTile
+            ? (cardWidth - baseIconSize) / 2
+            : rowIconLeading - (baseIconSize - rowIconSize) / 2
+
+        // Keep exact grab point in the starting shape, and glide smoothly to center
+        // when morphing into the opposite shape so the card always sits naturally under the pointer.
+        let clampedTabOffset = CGPoint(
+            x: min(max(grabOffset.x, -rowWidth * 0.46), rowWidth * 0.46),
+            y: min(max(grabOffset.y, -rowHeight * 0.45), rowHeight * 0.45)
+        )
+        let clampedTileOffset = CGPoint(
+            x: min(max(grabOffset.x, -targetTileWidth * 0.42), targetTileWidth * 0.42),
+            y: min(max(grabOffset.y, -targetTileHeight * 0.42), targetTileHeight * 0.42)
+        )
+        let activeOffset: CGPoint = {
+            if visual.startedAsTile {
+                return asTile ? clampedTileOffset : .zero
             } else {
-                HStack(spacing: 8) {
-                    FaviconView(
-                        host: visual.host,
-                        iconURL: visual.iconURL,
-                        fallbackText: visual.title,
-                        size: rowIconSize,
-                        isDarkBackground: palette.isDarkTheme
-                    )
-                    Text(visual.title)
-                        .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .foregroundStyle(palette.primaryText)
-                    Spacer(minLength: 4)
-                }
-                .padding(.horizontal, 10)
+                return asTile ? .zero : clampedTabOffset
+            }
+        }()
+
+        ZStack(alignment: .leading) {
+            // Title text fades and scales cleanly inside the clipped morphing container.
+            Text(visual.title)
+                .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundStyle(palette.primaryText)
+                .frame(maxWidth: max(20, rowWidth - (rowIconLeading + rowIconSize + 20)), alignment: .leading)
+                .offset(x: rowIconLeading + rowIconSize + 8)
+                .opacity(asTile ? 0.0 : 1.0)
+                .scaleEffect(asTile ? 0.84 : 1.0, anchor: .leading)
+
+            // Single persistent FaviconView glides from left edge to tile center while resizing.
+            FaviconView(
+                host: visual.host,
+                iconURL: visual.iconURL,
+                fallbackText: visual.title,
+                size: baseIconSize,
+                isDarkBackground: palette.isDarkTheme
+            )
+            .scaleEffect(iconScale)
+            .offset(x: iconOffsetX)
+        }
+        .frame(width: cardWidth, height: cardHeight, alignment: .leading)
+        .background {
+            ZStack {
+                shape.fill(
+                    palette.isDarkTheme
+                        ? Color(.sRGB, red: 0.17, green: 0.18, blue: 0.22, opacity: asTile ? 0.96 : 0.94)
+                        : Color(.sRGB, red: 0.97, green: 0.97, blue: 0.99, opacity: 0.97)
+                )
+                shape.fill(tileAccent.opacity(asTile ? (palette.isDarkTheme ? 0.18 : 0.11) : 0.0))
             }
         }
-        .frame(width: cardWidth, height: cardHeight)
-        .background {
-            shape.fill(
-                palette.isDarkTheme
-                    ? Color(.sRGB, red: 0.17, green: 0.18, blue: 0.22, opacity: 0.94)
-                    : Color(.sRGB, red: 0.97, green: 0.97, blue: 0.99, opacity: 0.96)
-            )
-        }
+        .clipShape(shape)
         .overlay {
             shape.strokeBorder(
-                palette.isDarkTheme ? Color.white.opacity(0.22) : Color.black.opacity(0.14),
-                lineWidth: 0.9
+                asTile
+                    ? tileAccent.opacity(palette.isDarkTheme ? 0.65 : 0.55)
+                    : (palette.isDarkTheme ? Color.white.opacity(0.22) : Color.black.opacity(0.14)),
+                lineWidth: asTile ? 1.25 : 0.9
             )
         }
         .overlay(alignment: asTile ? .topTrailing : .trailing) {
@@ -985,8 +1024,19 @@ private struct FloatingDraggedTabCard: View {
                     .padding(asTile ? 4 : 6)
             }
         }
-        .shadow(color: .black.opacity(palette.isDarkTheme ? 0.45 : 0.22), radius: 12, y: 5)
-        .position(cardCenter)
+        .scaleEffect(hasLifted ? 1.03 : 1.0)
+        .shadow(
+            color: .black.opacity(palette.isDarkTheme ? 0.46 : 0.22),
+            radius: asTile ? 14 : 12,
+            y: asTile ? 6 : 5
+        )
+        .offset(x: activeOffset.x, y: activeOffset.y)
+        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: asTile)
+        .animation(.spring(response: 0.20, dampingFraction: 0.78), value: hasLifted)
+        .position(dragLocation)
+        .onAppear {
+            hasLifted = true
+        }
     }
 }
 
