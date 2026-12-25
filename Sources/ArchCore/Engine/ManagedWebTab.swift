@@ -64,10 +64,21 @@ public final class ManagedWebTab: NSObject {
     public var onDidCommitNavigation: ((UUID, URL?) -> Void)?
     public var onDidFinishLoad: ((UUID, URL?) -> Void)?
     public var onDidFailLoad: ((UUID) -> Void)?
+    public var onDidFailLoadWithError: ((UUID, URL?, String) -> Void)?
+    public var onWebProcessTerminated: ((UUID, URL?) -> Void)?
     /// True once the tab's first navigation has settled (finished or failed) or if the tab had
     /// no initial URL. While false, `.suspend` scheduling and `_suspendPage:` are held back so
     /// initial loads cannot stall in a suspended background process.
     public private(set) var hasSettledInitialLoad: Bool
+    /// True once the post-`didFinish` SPA hydration grace window has elapsed (#70).
+    /// Until then, `WKPreferences.inactiveSchedulingPolicy` remains `.throttle` even when the
+    /// user configured `.suspend`, preventing WebKit from freezing client-side fetch/WebSocket
+    /// hydration during brief tab switches or Display Hold.
+    public private(set) var hasCompletedHydrationGrace: Bool
+    public var hydrationGraceDelay: Duration = WebKitSPI.defaultDeepSuspendGraceDelay
+    private var suspendPolicyPromotionTask: Task<Void, Never>?
+    private var pendingInitialURL: URL?
+    private var didStartInitialLoad: Bool = false
     private var latestExperimentalSettings: ExperimentalEngineSettings
     internal var cancelledLoadRecoveryTask: Task<Void, Never>?
     /// Answers open-panel (file chooser) requests in place of an NSOpenPanel.
@@ -121,13 +132,16 @@ public final class ManagedWebTab: NSObject {
         space: Space,
         profileID: UUID? = nil,
         configuration engineConfig: TabEngineConfiguration,
-        scriptTemplates: TabUserScriptTemplateCache? = nil
+        scriptTemplates: TabUserScriptTemplateCache? = nil,
+        autoStartLoad: Bool = true
     ) {
         self.tabID = tab.id
         self.spaceID = space.id
         self.runtime = TabRuntimeState(title: tab.title, url: tab.url)
         let initialSettled = (tab.url == nil)
         self.hasSettledInitialLoad = initialSettled
+        self.hasCompletedHydrationGrace = initialSettled || engineConfig.experimentalSettings.inactiveSchedulingPolicy != .suspend
+        self.pendingInitialURL = tab.url
         self.latestExperimentalSettings = engineConfig.experimentalSettings
 
         let config = WKWebViewConfiguration()
@@ -198,9 +212,17 @@ public final class ManagedWebTab: NSObject {
             }
         }
 
-        if let initialURL = tab.url {
-            self.webView.load(URLRequest(url: initialURL))
+        if autoStartLoad {
+            startInitialLoadIfNeeded()
         }
+    }
+
+    /// Starts loading the tab's initial URL once (called after callbacks are wired by `BrowserStore`).
+    public func startInitialLoadIfNeeded() {
+        guard !didStartInitialLoad, let initialURL = pendingInitialURL else { return }
+        didStartInitialLoad = true
+        pendingInitialURL = nil
+        self.webView.load(URLRequest(url: initialURL))
     }
 
     deinit {
@@ -232,6 +254,8 @@ public final class ManagedWebTab: NSObject {
         lastSnapshotCapture = nil
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
+        suspendPolicyPromotionTask?.cancel()
+        suspendPolicyPromotionTask = nil
         let popups = openPopups
         openPopups.removeAll()
         for popup in popups {
@@ -709,28 +733,69 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
-    /// Marks the tab's first navigation as settled and restores the user's configured
-    /// `inactiveSchedulingPolicy` (e.g. `.suspend`) if it was relaxed during initial boot.
+    /// Marks the tab's first navigation as settled and schedules promotion of
+    /// `inactiveSchedulingPolicy` from `.throttle` to `.suspend` after `hydrationGraceDelay`
+    /// so SPAs (e.g. Muse, #64, #70) can finish post-shell fetch/WebSocket hydration cleanly.
     internal func markInitialLoadSettled() {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
         guard !hasSettledInitialLoad else { return }
         hasSettledInitialLoad = true
+
+        guard latestExperimentalSettings.inactiveSchedulingPolicy == .suspend else {
+            hasCompletedHydrationGrace = true
+            WebKitSPI.applyEffectiveInactiveSchedulingPolicy(
+                latestExperimentalSettings.inactiveSchedulingPolicy,
+                isInitialLoadSettled: true,
+                to: webView.configuration.preferences
+            )
+            return
+        }
+
+        if hydrationGraceDelay <= .zero {
+            hasCompletedHydrationGrace = true
+            WebKitSPI.applyEffectiveInactiveSchedulingPolicy(
+                .suspend,
+                isInitialLoadSettled: true,
+                to: webView.configuration.preferences
+            )
+            return
+        }
+
+        hasCompletedHydrationGrace = false
         WebKitSPI.applyEffectiveInactiveSchedulingPolicy(
-            latestExperimentalSettings.inactiveSchedulingPolicy,
-            isInitialLoadSettled: true,
+            .suspend,
+            isInitialLoadSettled: false,
             to: webView.configuration.preferences
         )
+        suspendPolicyPromotionTask?.cancel()
+        let delay = hydrationGraceDelay
+        suspendPolicyPromotionTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.suspendPolicyPromotionTask = nil
+            self.hasCompletedHydrationGrace = true
+            WebKitSPI.applyEffectiveInactiveSchedulingPolicy(
+                self.latestExperimentalSettings.inactiveSchedulingPolicy,
+                isInitialLoadSettled: self.hasSettledInitialLoad,
+                to: self.webView.configuration.preferences
+            )
+        }
     }
 
     /// Delegates experimental WebKit SPI preference updates to the isolated `WebKitSPI` module.
     public func applyExperimentalSettings(_ settings: ExperimentalEngineSettings) {
         latestExperimentalSettings = settings
         webView.isInspectable = settings.enableWebInspector
+        if settings.inactiveSchedulingPolicy != .suspend {
+            suspendPolicyPromotionTask?.cancel()
+            suspendPolicyPromotionTask = nil
+            hasCompletedHydrationGrace = true
+        }
         WebKitSPI.applyLivePreferences(
             to: webView,
             settings: settings,
-            isInitialLoadSettled: hasSettledInitialLoad
+            isInitialLoadSettled: hasSettledInitialLoad && hasCompletedHydrationGrace
         )
     }
 

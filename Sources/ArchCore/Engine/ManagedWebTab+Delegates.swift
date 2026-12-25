@@ -26,6 +26,7 @@ extension ManagedWebTab: WKNavigationDelegate {
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        onWebProcessTerminated?(tabID, webView.url)
         // Recover automatically when WebContent terminates so pages don't stay frozen and unclickable (#36).
         WebKitSPI.ensureResumed(webView) { [weak webView] in
             webView?.reload()
@@ -57,6 +58,8 @@ extension ManagedWebTab: WKNavigationDelegate {
             }
             return
         }
+        let nsError = error as NSError
+        onDidFailLoadWithError?(tabID, webView.url, "\(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
         markInitialLoadSettled()
         onDidFailLoad?(tabID)
     }
