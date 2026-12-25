@@ -8,6 +8,7 @@ internal struct SidebarTabRowView: View {
     let store: BrowserStore
     @Bindable var dragSession: SidebarDragSession
     let tab: BrowserTab
+    let section: DropSectionKind
     let indentLevel: Int
     let fontSize: CGFloat
     let rowIconSize: CGFloat
@@ -30,10 +31,6 @@ internal struct SidebarTabRowView: View {
         dragSession.isDraggingTab(tab.id)
     }
 
-    private var isDropTarget: Bool {
-        dragSession.hoverTargetTabID == tab.id && !isLifted
-    }
-
     private var isInlineRenaming: Bool {
         store.inlineRenamingTabID == tab.id
     }
@@ -48,15 +45,13 @@ internal struct SidebarTabRowView: View {
 
     var body: some View {
         tabRowBody(indent: indentLevel, selected: isSelected, multiSelected: isMultiSelected, hovered: isHovered)
-            .opacity(isLifted ? 0.36 : 1.0)
-            .overlay(alignment: .top) {
-                if isDropTarget {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.accentColor)
-                        .frame(height: 2.5)
-                        .padding(.leading, CGFloat(8 + indentLevel * 14))
-                        .padding(.trailing, 8)
-                        .offset(y: -2)
+            .opacity(isLifted ? 0.42 : 1.0)
+            .overlay {
+                if isLifted {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .foregroundStyle(palette.primaryText.opacity(0.22))
+                        .padding(.leading, CGFloat(indentLevel * 14))
                         .allowsHitTesting(false)
                 }
             }
@@ -68,6 +63,7 @@ internal struct SidebarTabRowView: View {
                 of: [UTType.text],
                 delegate: TabDropDelegate(
                     targetTabID: tab.id,
+                    section: section,
                     store: store,
                     dragSession: dragSession
                 )
@@ -152,10 +148,11 @@ internal struct SidebarTabRowView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .overlay {
-            if !isInlineRenaming {
+            if !isInlineRenaming && !isLifted {
                 // AppKit overlay guarantees first-click activation (#72), reliable drags across sections (#69),
                 // Shift/Cmd multi-select (#73), and double-click inline rename (#74).
                 SidebarItemInteractionOverlay(
+                    dragSession: dragSession,
                     onClick: { modifiers in
                         store.handleTabClick(tab.id, modifiers: modifiers)
                     },
@@ -164,7 +161,7 @@ internal struct SidebarTabRowView: View {
                     },
                     onPrepareDrag: {
                         let ids = store.effectiveActionTabIDs(for: tab.id)
-                        dragSession.beginDraggingTabs(ids)
+                        dragSession.beginDraggingTabs(ids, store: store)
                         return .init(
                             payload: SidebarDragPayload.encodeTabs(ids),
                             title: rowTitle,
@@ -231,14 +228,14 @@ internal struct SidebarTabRowView: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(
                     multiSelected
-                        ? Color.accentColor.opacity(palette.isDarkTheme ? 0.30 : 0.20)
+                        ? palette.activeSurfaceFill.opacity(0.85)
                         : (selected ? palette.activeSurfaceFill : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
                 )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(
-                    multiSelected ? Color.accentColor.opacity(0.65) : .clear,
+                    multiSelected ? palette.primaryText.opacity(0.24) : .clear,
                     lineWidth: 1
                 )
                 .allowsHitTesting(false)
@@ -396,7 +393,10 @@ internal struct FolderTreeView: View {
     let tabFlightNamespace: Namespace.ID
 
     @State private var isHovered: Bool = false
-    @State private var isDropTargeted: Bool = false
+
+    private var isDropTargeted: Bool {
+        dragSession.hoverTargetFolderID == folder.id && dragSession.isDragging
+    }
 
     private var isLifted: Bool {
         dragSession.draggingFolderID == folder.id
@@ -419,8 +419,7 @@ internal struct FolderTreeView: View {
                     delegate: FolderDropDelegate(
                         targetFolderID: folder.id,
                         store: store,
-                        dragSession: dragSession,
-                        isTargeted: $isDropTargeted
+                        dragSession: dragSession
                     )
                 )
                 .contextMenu {
@@ -445,7 +444,11 @@ internal struct FolderTreeView: View {
             }
 
             if folder.isExpanded && !isLifted {
-                let childTabs = store.activeSpace.tabs(inFolder: folder.id)
+                let childTabs = dragSession.projectedPinnedTabs(
+                    base: store.activeSpace.tabs(inFolder: folder.id),
+                    folderID: folder.id,
+                    store: store
+                )
                 let childFolders = store.activeSpace.childFolders(of: folder.id)
 
                 if childTabs.isEmpty && childFolders.isEmpty {
@@ -460,6 +463,7 @@ internal struct FolderTreeView: View {
                             store: store,
                             dragSession: dragSession,
                             tab: tab,
+                            section: .pinned(folderID: folder.id),
                             indentLevel: depth + 1,
                             fontSize: fontSize,
                             rowIconSize: iconSize,
@@ -520,6 +524,7 @@ internal struct FolderTreeView: View {
             .overlay {
                 if !isInlineRenaming {
                     SidebarItemInteractionOverlay(
+                        dragSession: dragSession,
                         onClick: { _ in
                             withAnimation(.easeInOut(duration: 0.14)) {
                                 store.toggleFolderExpanded(id: folder.id)
@@ -559,11 +564,7 @@ internal struct FolderTreeView: View {
         .padding(.vertical, 6 * uiScale)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(isDropTargeted ? Color.accentColor.opacity(0.28) : (isHovered ? palette.surfaceFill.opacity(0.7) : .clear))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(isDropTargeted ? Color.accentColor : .clear, lineWidth: 1.5)
+                .fill(isDropTargeted ? palette.activeSurfaceFill.opacity(0.92) : (isHovered ? palette.surfaceFill.opacity(0.7) : .clear))
         )
     }
 }

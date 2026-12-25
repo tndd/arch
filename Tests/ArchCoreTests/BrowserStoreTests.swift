@@ -771,4 +771,48 @@ struct BrowserStoreTests {
         reloaded.deleteTab(tab.id)
         #expect(reloaded.inlineRenamingTabID == nil)
     }
+
+    @MainActor
+    @Test("placeTabs inserts single and multiple tabs at exact live-preview indices across Grid, Stock, Folder, and Flow")
+    func placeTabsExactIndices() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-placetabs-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.sharedFavorites = []
+        store.spaces[store.activeSpaceIndex].folders = []
+        store.spaces[store.activeSpaceIndex].tabs = []
+
+        let folder = store.createFolder(name: "Work")
+        let g1 = store.openTab(url: URL(string: "https://g1.example")!, activate: false, isFavorite: true)
+        let g2 = store.openTab(url: URL(string: "https://g2.example")!, activate: false, isFavorite: true)
+        // New tabs open at top: [g2, g1]
+        #expect(store.sharedFavorites.map(\.id) == [g2.id, g1.id])
+
+        let f1 = store.openTab(url: URL(string: "https://f1.example")!, activate: false)
+        let f2 = store.openTab(url: URL(string: "https://f2.example")!, activate: false)
+        let f3 = store.openTab(url: URL(string: "https://f3.example")!, activate: false)
+        store.renameTab(id: f2.id, title: "Custom F2")
+
+        // Move f2 from Flow into Grid at exact index 1 (between g2 and g1)
+        store.placeTabs([f2.id], at: .favorites(index: 1))
+        #expect(store.sharedFavorites.map(\.id) == [g2.id, f2.id, g1.id])
+        #expect(store.tab(withID: f2.id)?.displayTitle == "Custom F2")
+
+        // Move [f3, f1] into folder at index 0
+        store.placeTabs([f3.id, f1.id], at: .pinned(folderID: folder.id, index: 0))
+        #expect(store.activeSpace.tabs(inFolder: folder.id).map(\.id) == [f3.id, f1.id])
+
+        // Reorder f2 within Grid to index 0
+        store.placeTabs([f2.id], at: .favorites(index: 0))
+        #expect(store.sharedFavorites.map(\.id) == [f2.id, g2.id, g1.id])
+
+        // Move [g2, f1] into Flow at index 0
+        store.placeTabs([g2.id, f1.id], at: .today(index: 0))
+        #expect(store.activeSpace.todayTabs.map(\.id) == [g2.id, f1.id])
+        #expect(store.sharedFavorites.map(\.id) == [f2.id, g1.id])
+        #expect(store.activeSpace.tabs(inFolder: folder.id).map(\.id) == [f3.id])
+    }
 }

@@ -871,6 +871,126 @@ extension BrowserStore {
         }
     }
 
+    // MARK: - Exact Drop-Target Placement (#69, #73)
+
+    public enum SidebarTabDropTarget: Equatable, Sendable {
+        case favorites(index: Int)
+        case pinned(folderID: UUID?, index: Int)
+        case today(index: Int)
+    }
+
+    /// Moves `tabIDs` (in the provided order) to the exact section and index shown by the
+    /// live sidebar drag preview, preserving custom titles and pinned metadata appropriately.
+    public func placeTabs(_ tabIDs: [UUID], at target: SidebarTabDropTarget) {
+        var uniqueIDs: [UUID] = []
+        var seen: Set<UUID> = []
+        for id in tabIDs where seen.insert(id).inserted {
+            uniqueIDs.append(id)
+        }
+        guard !uniqueIDs.isEmpty else { return }
+
+        let sIdx = activeSpaceIndex
+        var extracted: [UUID: BrowserTab] = [:]
+
+        for id in uniqueIDs {
+            if let fIdx = sharedFavorites.firstIndex(where: { $0.id == id }) {
+                extracted[id] = sharedFavorites[fIdx]
+            } else {
+                for spaceIdx in spaces.indices {
+                    if let tIdx = spaces[spaceIdx].tabs.firstIndex(where: { $0.id == id }) {
+                        extracted[id] = spaces[spaceIdx].tabs[tIdx]
+                        break
+                    }
+                }
+            }
+        }
+
+        var movingTabs: [BrowserTab] = uniqueIDs.compactMap { extracted[$0] }
+        guard !movingTabs.isEmpty else { return }
+
+        sharedFavorites.removeAll { seen.contains($0.id) }
+        for spaceIdx in spaces.indices {
+            spaces[spaceIdx].tabs.removeAll { seen.contains($0.id) }
+            if spaceIdx != sIdx, let otherActive = spaces[spaceIdx].activeTabID, seen.contains(otherActive) {
+                if case .favorites = target {
+                    // Keep activeTabID pointing to shared grid tile when promoted to Grid
+                } else {
+                    spaces[spaceIdx].activeTabID = nil
+                }
+            }
+        }
+        for id in seen {
+            prewarmingFavoriteTabIDs.remove(id)
+        }
+
+        switch target {
+        case .favorites(let rawIndex):
+            for i in movingTabs.indices {
+                movingTabs[i].isFavorite = true
+                movingTabs[i].isPinned = false
+                movingTabs[i].folderID = nil
+                if movingTabs[i].pinnedURLString == nil {
+                    movingTabs[i].pinnedURLString = movingTabs[i].urlString
+                    movingTabs[i].pinnedTitle = movingTabs[i].title
+                    movingTabs[i].pinnedFaviconURLString = movingTabs[i].faviconURLString
+                }
+            }
+            let clamped = min(max(0, rawIndex), sharedFavorites.count)
+            sharedFavorites.insert(contentsOf: movingTabs, at: clamped)
+
+        case .pinned(let folderID, let rawIndex):
+            for i in movingTabs.indices {
+                movingTabs[i].isPinned = true
+                movingTabs[i].isFavorite = false
+                movingTabs[i].folderID = folderID
+                if movingTabs[i].pinnedURLString == nil {
+                    movingTabs[i].pinnedURLString = movingTabs[i].urlString
+                    movingTabs[i].pinnedTitle = movingTabs[i].title
+                    movingTabs[i].pinnedFaviconURLString = movingTabs[i].faviconURLString
+                }
+            }
+            if let folderID, let fIdx = spaces[sIdx].folders.firstIndex(where: { $0.id == folderID }) {
+                spaces[sIdx].folders[fIdx].isExpanded = true
+            }
+            insertTabs(movingTabs, intoSpaceAt: sIdx, sectionIndex: rawIndex) { tab in
+                tab.isPinned && !tab.isFavorite && tab.folderID == folderID
+            }
+
+        case .today(let rawIndex):
+            for i in movingTabs.indices {
+                movingTabs[i].isPinned = false
+                movingTabs[i].isFavorite = false
+                movingTabs[i].folderID = nil
+                movingTabs[i].pinnedURLString = nil
+                movingTabs[i].pinnedTitle = nil
+                movingTabs[i].pinnedFaviconURLString = nil
+            }
+            insertTabs(movingTabs, intoSpaceAt: sIdx, sectionIndex: rawIndex) { tab in
+                !tab.isPinned && !tab.isFavorite
+            }
+        }
+        scheduleSave()
+    }
+
+    private func insertTabs(
+        _ movingTabs: [BrowserTab],
+        intoSpaceAt sIdx: Int,
+        sectionIndex rawIndex: Int,
+        matching predicate: (BrowserTab) -> Bool
+    ) {
+        let matchingPositions = spaces[sIdx].tabs.indices.filter { predicate(spaces[sIdx].tabs[$0]) }
+        let clamped = min(max(0, rawIndex), matchingPositions.count)
+        let insertAt: Int
+        if matchingPositions.isEmpty {
+            insertAt = spaces[sIdx].tabs.count
+        } else if clamped < matchingPositions.count {
+            insertAt = matchingPositions[clamped]
+        } else {
+            insertAt = matchingPositions[matchingPositions.count - 1] + 1
+        }
+        spaces[sIdx].tabs.insert(contentsOf: movingTabs, at: min(insertAt, spaces[sIdx].tabs.count))
+    }
+
     public func clearTodayTabs() {
         let sIdx = activeSpaceIndex
         let toRemove = spaces[sIdx].todayTabs.map(\.id)
