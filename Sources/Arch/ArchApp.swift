@@ -285,6 +285,13 @@ struct ArchApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 860)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("アップデートを確認…") {
+                    store.checkForUpdates(userInitiated: true)
+                }
+                .disabled(store.isCheckingForUpdates)
+            }
+
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     appDelegate.showSettingsWindow(store: store)

@@ -380,4 +380,34 @@ extension BrowserStore {
     public func clearCompletedDownloads() {
         downloadManager.clearFinishedItems()
     }
+
+    // MARK: - App Update Check (GitHub Releases, #86)
+
+    public func checkForUpdates(userInitiated: Bool = true) {
+        guard !isCheckingForUpdates else { return }
+        isCheckingForUpdates = true
+        Task { @MainActor [weak self] in
+            let result = await UpdateCheckService.checkForUpdates()
+            guard let self else { return }
+            self.isCheckingForUpdates = false
+            self.updateCheckResult = result
+            switch result {
+            case .updateAvailable(let release):
+                self.showToast(
+                    "Arch v\(release.version) が利用可能です",
+                    actionTitle: "リリースを開く"
+                ) { [weak self] in
+                    self?.openTab(url: release.htmlURL, activate: true)
+                }
+            case .upToDate(let current):
+                if userInitiated {
+                    self.showToast("Arch v\(current) は最新バージョンです")
+                }
+            case .failed(let reason):
+                if userInitiated {
+                    self.showToast("更新の確認に失敗しました: \(reason)")
+                }
+            }
+        }
+    }
 }

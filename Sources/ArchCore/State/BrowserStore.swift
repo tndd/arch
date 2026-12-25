@@ -171,6 +171,8 @@ public final class BrowserStore {
     public var downloads: [DownloadItem] = []
     @ObservationIgnored
     public let downloadManager: BrowserDownloadManager = BrowserDownloadManager()
+    public var updateCheckResult: UpdateCheckResult?
+    public var isCheckingForUpdates: Bool = false
     public var dismissedDRMDomains: Set<String> = []
 
     /// Tracks which tab IDs currently have live WKWebViews in memory (for Arc-style pinned tab sleep indicator).
