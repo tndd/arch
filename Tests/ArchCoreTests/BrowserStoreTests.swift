@@ -709,4 +709,66 @@ struct BrowserStoreTests {
         // Clicking/dragging t1 (not in selection) affects only t1
         #expect(store.effectiveActionTabIDs(for: t1.id) == [t1.id])
     }
+
+    @MainActor
+    @Test("Inline tab rename persists customTitle, overrides metadata updates, and resets cleanly (#74)")
+    func inlineTabRenameLifecycleAndPersistence() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-rename-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = store.openTab(url: URL(string: "https://example.com")!, activate: false, isPinned: true)
+
+        // Start rename clears any active folder rename
+        let folder = store.createFolder(name: "Docs")
+        store.inlineRenamingFolderID = folder.id
+        store.presentRenameTab(tabID: tab.id)
+        #expect(store.inlineRenamingTabID == tab.id)
+        #expect(store.inlineRenamingFolderID == nil)
+
+        // Cancel leaves customTitle untouched
+        store.cancelInlineTabRename(tabID: tab.id)
+        #expect(store.inlineRenamingTabID == nil)
+        #expect(store.tab(withID: tab.id)?.customTitle == nil)
+
+        // Commit trims whitespace and overrides live displayTitle
+        store.presentRenameTab(tabID: tab.id)
+        store.commitInlineTabRename(tabID: tab.id, newTitle: "  My Docs  ")
+        #expect(store.inlineRenamingTabID == nil)
+        #expect(store.tab(withID: tab.id)?.customTitle == "My Docs")
+        #expect(store.tab(withID: tab.id)?.displayTitle == "My Docs")
+
+        // Blank commit keeps existing customTitle
+        store.presentRenameTab(tabID: tab.id)
+        store.commitInlineTabRename(tabID: tab.id, newTitle: "   ")
+        #expect(store.inlineRenamingTabID == nil)
+        #expect(store.tab(withID: tab.id)?.displayTitle == "My Docs")
+
+        // Live page title update & resetToPinnedHome preserve customTitle
+        if let tIdx = store.spaces[store.activeSpaceIndex].tabs.firstIndex(where: { $0.id == tab.id }) {
+            store.spaces[store.activeSpaceIndex].tabs[tIdx].title = "Example Domain Updated"
+            store.spaces[store.activeSpaceIndex].tabs[tIdx].urlString = "https://example.com/sub"
+        }
+        #expect(store.tab(withID: tab.id)?.displayTitle == "My Docs")
+        store.resetTabToPinnedURL(tabID: tab.id)
+        #expect(store.tab(withID: tab.id)?.displayTitle == "My Docs")
+
+        // Persists across reload
+        store.saveImmediately()
+        let reloaded = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(reloaded.tab(withID: tab.id)?.customTitle == "My Docs")
+        #expect(reloaded.tab(withID: tab.id)?.displayTitle == "My Docs")
+
+        // Resetting custom name restores live/pinned title
+        reloaded.clearCustomTabTitle(id: tab.id)
+        #expect(reloaded.tab(withID: tab.id)?.customTitle == nil)
+        #expect(reloaded.tab(withID: tab.id)?.displayTitle != "My Docs")
+
+        // Deleting a tab while renaming clears inlineRenamingTabID
+        reloaded.presentRenameTab(tabID: tab.id)
+        reloaded.deleteTab(tab.id)
+        #expect(reloaded.inlineRenamingTabID == nil)
+    }
 }

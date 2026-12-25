@@ -34,6 +34,10 @@ internal struct SidebarTabRowView: View {
         dragSession.hoverTargetTabID == tab.id && !isLifted
     }
 
+    private var isInlineRenaming: Bool {
+        store.inlineRenamingTabID == tab.id
+    }
+
     private var runtime: TabRuntimeState? {
         store.runtimeState(for: tab.id)
     }
@@ -78,6 +82,9 @@ internal struct SidebarTabRowView: View {
         let loaded = isLoaded
         let isAwayFromPinned = tab.isPinned && tab.isAwayFromPinnedURL(currentURLString: rt?.url?.absoluteString ?? tab.urlString)
         let rowTitle: String = {
+            if let custom = tab.customTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+                return custom
+            }
             if isAwayFromPinned {
                 if let liveTitle = rt?.title, !liveTitle.isEmpty {
                     return liveTitle
@@ -115,41 +122,61 @@ internal struct SidebarTabRowView: View {
                     .foregroundStyle(palette.secondaryText.opacity(0.75))
             }
 
-            Text(rowTitle)
-                .font(store.appearanceSettings.uiFont(size: fontSize, role: (selected || multiSelected) ? .emphasis : .body))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .foregroundStyle(
-                    (selected || multiSelected)
-                        ? palette.primaryText
-                        : palette.primaryText.opacity((tab.isPinned && !loaded) ? 0.68 : 0.86)
+            if isInlineRenaming {
+                InlineRenameTextField(
+                    initialText: rowTitle,
+                    fontSize: fontSize,
+                    isDarkTheme: palette.isDarkTheme,
+                    onCommit: { newTitle in
+                        store.commitInlineTabRename(tabID: tab.id, newTitle: newTitle)
+                    },
+                    onCancel: {
+                        store.cancelInlineTabRename(tabID: tab.id)
+                    }
                 )
+                .frame(height: fontSize + 6)
+            } else {
+                Text(rowTitle)
+                    .font(store.appearanceSettings.uiFont(size: fontSize, role: (selected || multiSelected) ? .emphasis : .body))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(
+                        (selected || multiSelected)
+                            ? palette.primaryText
+                            : palette.primaryText.opacity((tab.isPinned && !loaded) ? 0.68 : 0.86)
+                    )
+            }
 
             Spacer(minLength: 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .overlay {
-            // AppKit overlay guarantees first-click activation (#72), reliable drags across sections (#69),
-            // and Shift/Cmd multi-select (#73) with zero SwiftUI Button/onDrag arbitration.
-            SidebarItemInteractionOverlay(
-                onClick: { modifiers in
-                    store.handleTabClick(tab.id, modifiers: modifiers)
-                },
-                onPrepareDrag: {
-                    let ids = store.effectiveActionTabIDs(for: tab.id)
-                    dragSession.beginDraggingTabs(ids)
-                    return .init(
-                        payload: SidebarDragPayload.encodeTabs(ids),
-                        title: rowTitle,
-                        count: ids.count,
-                        isDarkBackground: palette.isDarkTheme
-                    )
-                },
-                onDragEnded: {
-                    dragSession.endDrag()
-                }
-            )
+            if !isInlineRenaming {
+                // AppKit overlay guarantees first-click activation (#72), reliable drags across sections (#69),
+                // Shift/Cmd multi-select (#73), and double-click inline rename (#74).
+                SidebarItemInteractionOverlay(
+                    onClick: { modifiers in
+                        store.handleTabClick(tab.id, modifiers: modifiers)
+                    },
+                    onDoubleClick: {
+                        store.presentRenameTab(tabID: tab.id)
+                    },
+                    onPrepareDrag: {
+                        let ids = store.effectiveActionTabIDs(for: tab.id)
+                        dragSession.beginDraggingTabs(ids)
+                        return .init(
+                            payload: SidebarDragPayload.encodeTabs(ids),
+                            title: rowTitle,
+                            count: ids.count,
+                            isDarkBackground: palette.isDarkTheme
+                        )
+                    },
+                    onDragEnded: {
+                        dragSession.endDrag()
+                    }
+                )
+            }
         }
 
         return HStack(spacing: 4) {
@@ -274,6 +301,17 @@ internal struct SidebarTabContextMenuContent: View {
                 store.deleteTabs(actionIDs)
             }
         } else {
+            Button("Rename Tab") {
+                store.presentRenameTab(tabID: tab.id)
+            }
+            if tab.customTitle != nil {
+                Button("Reset Tab Name") {
+                    store.clearCustomTabTitle(id: tab.id)
+                }
+            }
+
+            Divider()
+
             Button(tab.isPinned ? "Remove from Stock (⌘D)" : "Add to Stock (⌘D)") {
                 store.togglePin(tabID: tab.id)
             }

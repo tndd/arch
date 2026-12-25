@@ -93,6 +93,7 @@ internal final class SidebarDragSession {
 /// - Right-clicks pass straight through to SwiftUI `.contextMenu`.
 internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
     let onClick: @MainActor (NSEvent.ModifierFlags) -> Void
+    var onDoubleClick: (@MainActor () -> Void)? = nil
     let onPrepareDrag: @MainActor () -> SidebarDragDescriptor?
     let onDragEnded: @MainActor () -> Void
 
@@ -106,6 +107,7 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
     func makeNSView(context: Context) -> SidebarItemInteractionNSView {
         let view = SidebarItemInteractionNSView()
         view.onClick = onClick
+        view.onDoubleClick = onDoubleClick
         view.onPrepareDrag = onPrepareDrag
         view.onDragEnded = onDragEnded
         return view
@@ -113,6 +115,7 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
 
     func updateNSView(_ nsView: SidebarItemInteractionNSView, context: Context) {
         nsView.onClick = onClick
+        nsView.onDoubleClick = onDoubleClick
         nsView.onPrepareDrag = onPrepareDrag
         nsView.onDragEnded = onDragEnded
     }
@@ -120,6 +123,7 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
 
 internal final class SidebarItemInteractionNSView: NSView, NSDraggingSource {
     var onClick: (@MainActor (NSEvent.ModifierFlags) -> Void)?
+    var onDoubleClick: (@MainActor () -> Void)?
     var onPrepareDrag: (@MainActor () -> SidebarItemInteractionOverlay.SidebarDragDescriptor?)?
     var onDragEnded: (@MainActor () -> Void)?
 
@@ -178,7 +182,15 @@ internal final class SidebarItemInteractionNSView: NSView, NSDraggingSource {
         didStartDrag = false
 
         if hadDown && !wasDrag {
-            onClick?(modifiers)
+            let flags = modifiers.intersection(.deviceIndependentFlagsMask)
+            if event.clickCount == 2,
+               !flags.contains(.shift),
+               !flags.contains(.command),
+               let onDoubleClick {
+                onDoubleClick()
+            } else {
+                onClick?(modifiers)
+            }
         }
     }
 

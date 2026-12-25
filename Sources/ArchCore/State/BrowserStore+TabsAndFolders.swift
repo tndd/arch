@@ -158,6 +158,54 @@ extension BrowserStore {
         }
     }
 
+    // MARK: - Inline Tab Rename (#74)
+
+    public func presentRenameTab(tabID: UUID) {
+        guard tab(withID: tabID) != nil else { return }
+        inlineRenamingFolderID = nil
+        inlineRenamingTabID = tabID
+    }
+
+    public func renameTab(id: UUID, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let updated = mutateTab(id) { tab, _ -> Bool in
+            guard tab.customTitle != trimmed else { return false }
+            tab.customTitle = trimmed
+            return true
+        } ?? false
+        if updated {
+            scheduleSave()
+        }
+    }
+
+    public func clearCustomTabTitle(id: UUID) {
+        let updated = mutateTab(id) { tab, _ -> Bool in
+            guard tab.customTitle != nil else { return false }
+            tab.customTitle = nil
+            return true
+        } ?? false
+        if updated {
+            scheduleSave()
+        }
+    }
+
+    public func commitInlineTabRename(tabID: UUID, newTitle: String) {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            renameTab(id: tabID, title: trimmed)
+        }
+        if inlineRenamingTabID == tabID {
+            inlineRenamingTabID = nil
+        }
+    }
+
+    public func cancelInlineTabRename(tabID: UUID) {
+        if inlineRenamingTabID == tabID {
+            inlineRenamingTabID = nil
+        }
+    }
+
     public func isTabMultiSelected(_ tabID: UUID) -> Bool {
         selectedTabIDs.count > 1 && selectedTabIDs.contains(tabID)
     }
@@ -250,6 +298,9 @@ extension BrowserStore {
     }
 
     internal func pruneSelectedTabIDs() {
+        if let renaming = inlineRenamingTabID, tab(withID: renaming) == nil {
+            inlineRenamingTabID = nil
+        }
         guard !selectedTabIDs.isEmpty else { return }
         var valid = Set(sharedFavorites.map(\.id))
         valid.formUnion(activeSpace.tabs.map(\.id))
