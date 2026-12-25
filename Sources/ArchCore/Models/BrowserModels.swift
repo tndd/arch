@@ -107,6 +107,24 @@ public struct TabFolder: Identifiable, Codable, Hashable, Sendable {
         self.isExpanded = isExpanded
         self.parentFolderID = parentFolderID
     }
+
+    /// Short animal names used when a folder is created with an empty name (#88).
+    public static let defaultAnimalNames: [String] = [
+        "Fox", "Owl", "Cat", "Bear", "Duck", "Wolf",
+        "Deer", "Seal", "Frog", "Hare", "Lynx", "Puma",
+        "Swan", "Crab", "Mink", "Wren", "Otter", "Panda",
+        "Koala", "Robin", "Finch", "Crane", "Gecko", "Llama"
+    ]
+
+    /// Picks a short animal name that does not collide with `existingNames` when possible (#88).
+    public static func nextDefaultAnimalName(excluding existingNames: Set<String>) -> String {
+        let lowerExisting = Set(existingNames.map { $0.lowercased() })
+        let unused = defaultAnimalNames.filter { !lowerExisting.contains($0.lowercased()) }
+        if let picked = unused.randomElement() {
+            return picked
+        }
+        return defaultAnimalNames.randomElement() ?? "Fox"
+    }
 }
 
 /// Snapshot of a closed tab kept in the LIFO reopen stack (`⌘⇧T`, #81).

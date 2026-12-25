@@ -1025,4 +1025,39 @@ struct BrowserStoreTests {
         #expect(op?.jobTitle == "Sample Article")
         #expect(op?.printInfo.horizontalPagination == .fit)
     }
+
+    @MainActor
+    @Test("Empty folder creation assigns a short animal name placeholder and allows committing blank or custom names (#88)")
+    func emptyFolderCreationUsesShortAnimalNamePlaceholder() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-folder-animal-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.spaces[store.activeSpaceIndex].folders = []
+
+        // Creating with empty name assigns a short animal name
+        let f1 = store.createFolder(name: "")
+        #expect(TabFolder.defaultAnimalNames.contains(f1.name))
+
+        // presentNewFolderSheet sets faint placeholder and commits it when left blank
+        store.presentNewFolderSheet()
+        let renamingID = store.inlineRenamingFolderID
+        let placeholder = store.inlineFolderPlaceholderName
+        #expect(renamingID != nil)
+        #expect(placeholder != nil && TabFolder.defaultAnimalNames.contains(placeholder!))
+        #expect(placeholder != f1.name)
+
+        store.commitInlineFolderRename(folderID: renamingID!, newName: "   ")
+        #expect(store.inlineRenamingFolderID == nil)
+        #expect(store.inlineFolderPlaceholderName == nil)
+        #expect(store.activeSpace.folders.first(where: { $0.id == renamingID })?.name == placeholder)
+
+        // Providing a custom name overrides the animal placeholder
+        store.presentNewFolderSheet()
+        let f3ID = store.inlineRenamingFolderID!
+        store.commitInlineFolderRename(folderID: f3ID, newName: "Design")
+        #expect(store.activeSpace.folders.first(where: { $0.id == f3ID })?.name == "Design")
+    }
 }

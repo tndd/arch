@@ -205,9 +205,10 @@ public struct ArcFolderIconView: View {
 }
 
 /// Native AppKit inline text field that focuses immediately and selects all text
-/// (matching Arc's immediate "Untitled" blue-highlighted inline folder rename).
+/// (matching Arc's immediate inline folder/tab rename, with optional faint placeholder for #88).
 public struct InlineRenameTextField: NSViewRepresentable {
     public let initialText: String
+    public let placeholder: String?
     public let fontSize: CGFloat
     public let isDarkTheme: Bool
     public let onCommit: (String) -> Void
@@ -215,12 +216,14 @@ public struct InlineRenameTextField: NSViewRepresentable {
 
     public init(
         initialText: String,
+        placeholder: String? = nil,
         fontSize: CGFloat,
         isDarkTheme: Bool,
         onCommit: @escaping (String) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.initialText = initialText
+        self.placeholder = placeholder
         self.fontSize = fontSize
         self.isDarkTheme = isDarkTheme
         self.onCommit = onCommit
@@ -239,12 +242,15 @@ public struct InlineRenameTextField: NSViewRepresentable {
         field.font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
         field.textColor = isDarkTheme ? NSColor.white.withAlphaComponent(0.95) : NSColor.black.withAlphaComponent(0.9)
         field.lineBreakMode = .byTruncatingTail
+        applyPlaceholder(to: field)
         field.delegate = context.coordinator
 
         DispatchQueue.main.async { [weak field] in
             guard let field, let window = field.window else { return }
             window.makeFirstResponder(field)
-            field.currentEditor()?.selectAll(nil)
+            if !field.stringValue.isEmpty {
+                field.currentEditor()?.selectAll(nil)
+            }
         }
         return field
     }
@@ -252,6 +258,24 @@ public struct InlineRenameTextField: NSViewRepresentable {
     public func updateNSView(_ nsView: NSTextField, context: Context) {
         nsView.font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
         nsView.textColor = isDarkTheme ? NSColor.white.withAlphaComponent(0.95) : NSColor.black.withAlphaComponent(0.9)
+        applyPlaceholder(to: nsView)
+    }
+
+    private func applyPlaceholder(to field: NSTextField) {
+        guard let placeholder, !placeholder.isEmpty else {
+            field.placeholderAttributedString = nil
+            return
+        }
+        let color = isDarkTheme
+            ? NSColor.white.withAlphaComponent(0.38)
+            : NSColor.black.withAlphaComponent(0.34)
+        field.placeholderAttributedString = NSAttributedString(
+            string: placeholder,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: fontSize, weight: .medium),
+                .foregroundColor: color
+            ]
+        )
     }
 
     public final class Coordinator: NSObject, NSTextFieldDelegate {

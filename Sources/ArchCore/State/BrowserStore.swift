@@ -117,6 +117,8 @@ public final class BrowserStore {
 
     /// When set, the corresponding folder row renders an inline auto-focused text field (Arc-style).
     public var inlineRenamingFolderID: UUID?
+    /// Faint placeholder animal name suggested for a newly created folder while inline renaming (#88).
+    public var inlineFolderPlaceholderName: String?
     /// When set, the corresponding tab row renders an inline auto-focused text field (#74).
     public var inlineRenamingTabID: UUID?
 
