@@ -89,7 +89,7 @@ public struct MainWindowView: View {
         }
         .background(
             WindowChromeConfigurator(
-                isWindowTranslucent: store.appearanceSettings.isSidebarBlurEnabled,
+                isWindowTranslucent: store.activeSpace.isSidebarBlurEnabled,
                 onNavigateBack: { store.goBack() },
                 onNavigateForward: { store.goForward() },
                 onWindowOcclusionChanged: { isVisible in
@@ -127,20 +127,21 @@ private struct SpaceThemeBackdropView: View {
 
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
-        let isBlurEnabled = store.appearanceSettings.isSidebarBlurEnabled
+        let activeSpace = store.activeSpace
+        let isBlurEnabled = activeSpace.isSidebarBlurEnabled
         let themeOpacity = isBlurEnabled
-            ? max(0.0, min(1.0, store.appearanceSettings.sidebarThemeOpacity))
+            ? max(0.0, min(1.0, activeSpace.sidebarThemeOpacity))
             : 1.0
 
         ZStack {
             if isBlurEnabled {
-                SidebarVibrancyBackdropView(material: store.appearanceSettings.sidebarBlurMaterial)
+                SidebarVibrancyBackdropView(material: activeSpace.sidebarBlurMaterial)
             }
 
             LinearGradient(
                 colors: [
-                    store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
-                    store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
+                    activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
+                    activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -161,10 +162,11 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
 
     private var appKitMaterial: NSVisualEffectView.Material {
         switch material {
-        case .sidebar: return .sidebar
-        case .underWindowBackground: return .underWindowBackground
         case .hudWindow: return .hudWindow
         case .popover: return .popover
+        case .menu: return .menu
+        case .underWindowBackground: return .underWindowBackground
+        case .sidebar: return .sidebar
         case .headerView: return .headerView
         case .fullScreenUI: return .fullScreenUI
         }
@@ -173,9 +175,9 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
+        view.state = .active
         view.material = appKitMaterial
-        view.isEmphasized = true
+        view.isEmphasized = false
         return view
     }
 
@@ -185,6 +187,12 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
         }
         if nsView.blendingMode != .behindWindow {
             nsView.blendingMode = .behindWindow
+        }
+        if nsView.state != .active {
+            nsView.state = .active
+        }
+        if nsView.isEmphasized {
+            nsView.isEmphasized = false
         }
     }
 }

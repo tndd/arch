@@ -282,6 +282,12 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
     public var archivedAt: Date?
     /// When true, the Pinned tabs & folders section under the Space header is collapsed.
     public var isPinnedSectionCollapsed: Bool
+    /// Enable macOS behind-window vibrancy blur for this Space's sidebar/backdrop.
+    public var isSidebarBlurEnabled: Bool
+    /// NSVisualEffectView material preset used when blur is enabled for this Space.
+    public var sidebarBlurMaterial: SidebarBlurMaterial
+    /// Opacity of this Space's theme gradient over the vibrancy blur (0.0...1.0).
+    public var sidebarThemeOpacity: Double
 
     public init(
         id: UUID = UUID(),
@@ -295,7 +301,10 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         activeTabID: UUID? = nil,
         isArchived: Bool = false,
         archivedAt: Date? = nil,
-        isPinnedSectionCollapsed: Bool = false
+        isPinnedSectionCollapsed: Bool = false,
+        isSidebarBlurEnabled: Bool = true,
+        sidebarBlurMaterial: SidebarBlurMaterial = .hudWindow,
+        sidebarThemeOpacity: Double = 0.25
     ) {
         self.id = id
         self.name = name
@@ -309,10 +318,14 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         self.isArchived = isArchived
         self.archivedAt = archivedAt
         self.isPinnedSectionCollapsed = isPinnedSectionCollapsed
+        self.isSidebarBlurEnabled = isSidebarBlurEnabled
+        self.sidebarBlurMaterial = sidebarBlurMaterial
+        self.sidebarThemeOpacity = max(0.0, min(1.0, sidebarThemeOpacity))
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, iconName, primaryColor, secondaryColor, profileID, folders, tabs, activeTabID, isArchived, archivedAt, isPinnedSectionCollapsed
+        case isSidebarBlurEnabled, sidebarBlurMaterial, sidebarThemeOpacity
     }
 
     public init(from decoder: Decoder) throws {
@@ -329,6 +342,10 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         isArchived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
         archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
         isPinnedSectionCollapsed = try c.decodeIfPresent(Bool.self, forKey: .isPinnedSectionCollapsed) ?? false
+        isSidebarBlurEnabled = try c.decodeIfPresent(Bool.self, forKey: .isSidebarBlurEnabled) ?? true
+        sidebarBlurMaterial = try c.decodeIfPresent(SidebarBlurMaterial.self, forKey: .sidebarBlurMaterial) ?? .hudWindow
+        let decodedOpacity = try c.decodeIfPresent(Double.self, forKey: .sidebarThemeOpacity) ?? 0.25
+        sidebarThemeOpacity = max(0.0, min(1.0, decodedOpacity))
     }
 
     /// True when both primary and secondary colors of this Space are neutral/black dark tones.

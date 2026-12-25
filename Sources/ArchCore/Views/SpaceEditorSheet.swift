@@ -7,6 +7,9 @@ public struct SpaceEditorSheet: View {
     @State private var name: String = ""
     @State private var iconName: String = "sparkles"
     @State private var selectedPresetIndex: Int = 0
+    @State private var isSidebarBlurEnabled: Bool = true
+    @State private var sidebarBlurMaterial: SidebarBlurMaterial = .hudWindow
+    @State private var sidebarThemeOpacity: Double = 0.25
 
     private let iconOptions = [
         "sparkles", "briefcase.fill", "globe", "hammer.fill",
@@ -93,6 +96,35 @@ public struct SpaceEditorSheet: View {
                 }
             }
 
+            VStack(alignment: .leading, spacing: 10) {
+                Text("サイドバーのぼかし")
+                    .font(.caption.weight(.semibold))
+
+                Toggle("macOS すりガラス（ぼかし）を有効にする", isOn: $isSidebarBlurEnabled)
+                    .font(.callout)
+
+                Picker("マテリアル（質感）", selection: $sidebarBlurMaterial) {
+                    ForEach(SidebarBlurMaterial.allCases) { material in
+                        Text(material.displayName).tag(material)
+                    }
+                }
+                .disabled(!isSidebarBlurEnabled)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("テーマ色の濃さ")
+                            .font(.callout)
+                        Spacer()
+                        Text("\(Int((sidebarThemeOpacity * 100).rounded()))%")
+                            .font(.callout)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $sidebarThemeOpacity, in: 0.0...1.0, step: 0.05)
+                }
+                .disabled(!isSidebarBlurEnabled)
+            }
+
             HStack {
                 Spacer()
                 Button("Cancel") {
@@ -108,14 +140,20 @@ public struct SpaceEditorSheet: View {
                             name: name,
                             iconName: iconName,
                             primaryColor: preset.primary,
-                            secondaryColor: preset.secondary
+                            secondaryColor: preset.secondary,
+                            isSidebarBlurEnabled: isSidebarBlurEnabled,
+                            sidebarBlurMaterial: sidebarBlurMaterial,
+                            sidebarThemeOpacity: sidebarThemeOpacity
                         )
                     } else {
                         store.createSpace(
                             name: name,
                             iconName: iconName,
                             primaryColor: preset.primary,
-                            secondaryColor: preset.secondary
+                            secondaryColor: preset.secondary,
+                            isSidebarBlurEnabled: isSidebarBlurEnabled,
+                            sidebarBlurMaterial: sidebarBlurMaterial,
+                            sidebarThemeOpacity: sidebarThemeOpacity
                         )
                     }
                     dismiss()
@@ -126,7 +164,7 @@ public struct SpaceEditorSheet: View {
             .padding(.top, 4)
         }
         .padding(20)
-        .frame(width: 360)
+        .frame(width: 380)
         .onAppear {
             if let existing = editingSpace {
                 name = existing.name
@@ -134,6 +172,9 @@ public struct SpaceEditorSheet: View {
                 if let matchIdx = RGBAColor.presets.firstIndex(where: { $0.primary == existing.primaryColor }) {
                     selectedPresetIndex = matchIdx
                 }
+                isSidebarBlurEnabled = existing.isSidebarBlurEnabled
+                sidebarBlurMaterial = existing.sidebarBlurMaterial
+                sidebarThemeOpacity = existing.sidebarThemeOpacity
             }
         }
     }
