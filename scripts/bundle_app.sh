@@ -41,6 +41,10 @@ echo "==> Packaging ${APP_BUNDLE}..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/${APP_NAME}"
+RESOURCE_BUNDLE="$(dirname "$BIN_PATH")/Arch_ArchCore.bundle"
+if [[ -d "$RESOURCE_BUNDLE" ]]; then
+    cp -R "$RESOURCE_BUNDLE" "$RESOURCES_DIR/Arch_ArchCore.bundle"
+fi
 if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
     cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
@@ -51,7 +55,12 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
+    <string>ja</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>ja</string>
+        <string>en</string>
+    </array>
     <key>CFBundleExecutable</key>
     <string>Arch</string>
     <key>CFBundleIdentifier</key>

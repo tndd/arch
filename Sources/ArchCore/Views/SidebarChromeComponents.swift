@@ -28,7 +28,7 @@ internal struct SidebarHeaderBarView: View {
             headerIconButton(
                 systemName: "arrow.left",
                 disabled: !(activeRuntime?.canGoBack ?? false),
-                help: "Back (⌘[)"
+                help: L10n.string("sidebar.help.back")
             ) {
                 store.goBack()
             }
@@ -36,14 +36,14 @@ internal struct SidebarHeaderBarView: View {
             headerIconButton(
                 systemName: "arrow.right",
                 disabled: !(activeRuntime?.canGoForward ?? false),
-                help: "Forward (⌘])"
+                help: L10n.string("sidebar.help.forward")
             ) {
                 store.goForward()
             }
 
             headerIconButton(
                 systemName: (activeRuntime?.isLoading ?? false) ? "xmark" : "arrow.clockwise",
-                help: "Reload (⌘R)"
+                help: L10n.string("sidebar.help.reload")
             ) {
                 store.reloadOrStop()
             }
@@ -52,7 +52,7 @@ internal struct SidebarHeaderBarView: View {
 
             headerIconButton(
                 systemName: "sidebar.left",
-                help: store.isSidebarVisible ? "Hide Sidebar (⌘S)" : "Pin Sidebar (⌘S)"
+                help: store.isSidebarVisible ? L10n.string("sidebar.help.hideSidebar") : L10n.string("sidebar.help.showSidebar")
             ) {
                 withAnimation(.easeInOut(duration: 0.16)) {
                     store.toggleSidebar()
@@ -194,7 +194,7 @@ internal struct SidebarURLBarView: View {
         let showZoom = store.shouldShowURLBarZoomIndicator || store.isZoomPopoverPresented
 
         HStack(spacing: 3) {
-            Text(store.activeHost ?? (store.activeURLString.isEmpty ? "Search or enter URL..." : store.activeURLString))
+            Text(store.activeHost ?? (store.activeURLString.isEmpty ? L10n.string("sidebar.urlPlaceholder") : store.activeURLString))
                 .font(store.appearanceSettings.uiFont(size: max(11, fontSize - 0.5), role: .body))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -302,7 +302,7 @@ internal struct SidebarURLBarView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .help("Site Control Center (Ad Blocker, Dark Mode & Passwords)")
+                .help(L10n.string("sidebar.help.siteControl"))
 
                 if showKey {
                     Button {
@@ -330,7 +330,7 @@ internal struct SidebarURLBarView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Bitwarden Passwords & Passkeys")
+                    .help(L10n.string("sidebar.help.bitwarden"))
                     .transition(.scale.combined(with: .opacity))
                 }
             }
@@ -379,7 +379,8 @@ internal struct SidebarURLBarView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(isTranslated ? "Translated — click for options (⌘⌥T)" : "Translate this page (⌘⌥T)")
+                .buttonStyle(.plain)
+                .help(isTranslated ? L10n.string("sidebar.help.translated") : L10n.string("sidebar.help.translate"))
                 .popover(isPresented: $store.isTranslationPopoverPresented, arrowEdge: .bottom) {
                     TranslationPopoverView(store: store)
                 }
@@ -563,20 +564,20 @@ internal struct SidebarSpaceHeaderRowView: View {
             .help(isCollapsed ? "Expand Stock Tabs" : "Collapse Stock Tabs")
 
             Menu {
-                Button("New Folder… (⌘⇧F)") {
+                Button(L10n.string("menu.newFolder")) {
                     store.presentNewFolderSheet(parentFolderID: nil)
                 }
-                Button("Edit Space…") {
+                Button(L10n.string("context.editSpace")) {
                     store.editingSpaceID = store.activeSpaceID
                     store.isSpaceEditorPresented = true
                 }
-                Button("New Space… (⌘⇧N)") {
+                Button(L10n.string("menu.newSpace")) {
                     store.editingSpaceID = nil
                     store.isSpaceEditorPresented = true
                 }
                 if !store.activeSpace.todayTabs.isEmpty {
                     Divider()
-                    Button("Clear Flow Tabs (⌘⇧K)") {
+                    Button(L10n.string("menu.clearFlowTabs")) {
                         store.clearTodayTabs()
                     }
                 }
@@ -585,9 +586,9 @@ internal struct SidebarSpaceHeaderRowView: View {
                     Button {
                         store.archiveSpace(store.activeSpaceID)
                     } label: {
-                        Label("Archive Space", systemImage: "archivebox")
+                        Label(L10n.string("context.archiveSpace"), systemImage: "archivebox")
                     }
-                    Button("Delete Space", role: .destructive) {
+                    Button(L10n.string("context.deleteSpace"), role: .destructive) {
                         store.deleteSpace(store.activeSpaceID)
                     }
                 }

@@ -213,7 +213,7 @@ public struct SidebarView: View {
                     )
                     .frame(height: tileHeight)
                     .overlay {
-                        Text("Drop to add to Grid")
+                        Text(L10n.string("sidebar.dropToAddToGrid"))
                             .font(store.appearanceSettings.uiFont(size: 11, role: .emphasis))
                             .foregroundStyle(palette.secondaryText)
                     }
@@ -419,13 +419,13 @@ public struct SidebarView: View {
                 .frame(height: 1)
 
             if !store.activeSpace.todayTabs.isEmpty {
-                Button("Clear") {
+                Button(L10n.string("sidebar.clearFlow")) {
                     store.clearTodayTabs()
                 }
                 .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .emphasis))
                 .foregroundStyle(palette.secondaryText)
                 .buttonStyle(.plain)
-                .help("Clear Flow tabs (⌘⇧K)")
+                .help("\(L10n.string("menu.clearFlowTabs")) (⌘⇧K)")
             }
         }
         .padding(.vertical, 2)
@@ -440,7 +440,7 @@ public struct SidebarView: View {
                 Image(systemName: "plus")
                     .font(store.appearanceSettings.uiSymbolFont(size: max(11, fontSize * 0.85), role: .label))
                     .frame(width: rowIconSize, height: rowIconSize)
-                Text("New Tab")
+                Text(L10n.string("sidebar.newTab"))
                     .font(store.appearanceSettings.uiFont(size: fontSize, role: .body))
                 Spacer()
             }
@@ -480,24 +480,24 @@ public struct SidebarView: View {
 
     @ViewBuilder
     private var sidebarEmptyAreaContextMenu: some View {
-        Button("New Folder… (⌘⇧F)") {
+        Button(L10n.string("menu.newFolder")) {
             store.presentNewFolderSheet(parentFolderID: nil)
         }
-        Button("New Tab (⌘T)") {
+        Button(L10n.string("menu.newTab")) {
             store.presentCommandBar(mode: .newTab)
         }
         Divider()
         if !store.activeSpace.todayTabs.isEmpty {
-            Button("Clear Flow Tabs (⌘⇧K)") {
+            Button(L10n.string("menu.clearFlowTabs")) {
                 store.clearTodayTabs()
             }
             Divider()
         }
-        Button("Edit Space \"\(store.activeSpace.name)\"…") {
+        Button(L10n.string("context.editSpace")) {
             store.editingSpaceID = store.activeSpaceID
             store.isSpaceEditorPresented = true
         }
-        Button("New Space… (⌘⇧N)") {
+        Button(L10n.string("menu.newSpace")) {
             store.editingSpaceID = nil
             store.isSpaceEditorPresented = true
         }
@@ -530,16 +530,16 @@ public struct SidebarView: View {
                         .buttonStyle(.plain)
                         .help("\(space.name) (Isolated Cookies)")
                         .contextMenu {
-                            Button("Edit Space…") {
+                            Button(L10n.string("context.editSpace")) {
                                 store.editingSpaceID = space.id
                                 store.isSpaceEditorPresented = true
                             }
                             if store.activeSpaces.count > 1 {
                                 Divider()
-                                Button("Archive Space") {
+                                Button(L10n.string("context.archiveSpace")) {
                                     store.archiveSpace(space.id)
                                 }
-                                Button("Delete Space", role: .destructive) {
+                                Button(L10n.string("context.deleteSpace"), role: .destructive) {
                                     store.deleteSpace(space.id)
                                 }
                             }
@@ -567,7 +567,7 @@ public struct SidebarView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Library — Spaces, History & Downloads (⌘Y)")
+                .help(L10n.string("sidebar.help.library"))
 
                 if !store.downloads.isEmpty {
                     Button {
@@ -590,7 +590,7 @@ public struct SidebarView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .help("Downloads (⌘⌥L)")
+                    .help(L10n.string("sidebar.help.downloads"))
                 }
 
                 Spacer()
@@ -606,7 +606,7 @@ public struct SidebarView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("New Space (⌘⇧N)")
+                .help(L10n.string("sidebar.help.newSpace"))
             }
         }
         .frame(height: 24)

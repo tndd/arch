@@ -485,7 +485,7 @@ private struct DRMBannerContainerView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.orange)
 
-                Text("\(match.serviceName) uses DRM video protection. If playback fails in WKWebView, hand off to Safari or Chrome:")
+                Text(L10n.format("drm.bannerMessage", match.serviceName))
                     .font(store.appearanceSettings.uiFont(size: 11.5, role: .body))
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
@@ -493,7 +493,7 @@ private struct DRMBannerContainerView: View {
 
                 Spacer(minLength: 6)
 
-                Button("Open in Safari") {
+                Button(L10n.string("context.openInSafari")) {
                     store.openCurrentInSafari()
                 }
                 .buttonStyle(.borderedProminent)

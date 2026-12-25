@@ -1,0 +1,618 @@
+{
+  "sourceLanguage" : "ja",
+  "strings" : {
+    "menu.checkUpdates" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Check for Updates…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "アップデートを確認…" } }
+      }
+    },
+    "menu.settings" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Settings…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "設定…" } }
+      }
+    },
+    "menu.newTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "新規タブ" } }
+      }
+    },
+    "menu.reopenClosedTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reopen Closed Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "閉じたタブを元に戻す" } }
+      }
+    },
+    "menu.focusURLBar" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Focus URL Bar" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "URL バーにフォーカス" } }
+      }
+    },
+    "menu.toggleStockTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add / Remove Stock Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ストックに追加 / 解除" } }
+      }
+    },
+    "menu.newFolder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New Folder…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "新規フォルダ…" } }
+      }
+    },
+    "menu.closeOrSleepTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Close / Reset Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タブを閉じる / スリープ" } }
+      }
+    },
+    "menu.copyCurrentURL" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy Current URL" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "現在の URL をコピー" } }
+      }
+    },
+    "menu.openInSafari" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Current Page in Safari" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このページを Safari で開く" } }
+      }
+    },
+    "menu.print" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Print…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "プリント…" } }
+      }
+    },
+    "menu.findInPage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Find in Page…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ページ内を検索…" } }
+      }
+    },
+    "menu.findNext" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Find Next" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "次を検索" } }
+      }
+    },
+    "menu.findPrevious" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Find Previous" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "前を検索" } }
+      }
+    },
+    "menu.navigate" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Navigate" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ナビゲート" } }
+      }
+    },
+    "menu.back" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Back" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "戻る" } }
+      }
+    },
+    "menu.forward" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Forward" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "進む" } }
+      }
+    },
+    "menu.reload" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reload Page" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ページを再読み込み" } }
+      }
+    },
+    "menu.hardReload" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reload Page From Origin" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "キャッシュを無視して再読み込み" } }
+      }
+    },
+    "menu.toggleMute" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mute / Unmute Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タブをミュート / 解除" } }
+      }
+    },
+    "menu.zoomIn" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Zoom In" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "拡大" } }
+      }
+    },
+    "menu.zoomInAlt" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Zoom In (=)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "拡大 (=)" } }
+      }
+    },
+    "menu.zoomOut" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Zoom Out" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "縮小" } }
+      }
+    },
+    "menu.actualSize" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Actual Size" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "実際のサイズ" } }
+      }
+    },
+    "menu.previousTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Previous Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "前のタブ" } }
+      }
+    },
+    "menu.nextTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Next Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "次のタブ" } }
+      }
+    },
+    "menu.previousSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Previous Space" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "前のスペース" } }
+      }
+    },
+    "menu.nextSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Next Space" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "次のスペース" } }
+      }
+    },
+    "menu.toggleSidebar" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Toggle Sidebar" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "サイドバーを表示 / 非表示" } }
+      }
+    },
+    "menu.libraryHistory" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Library: History" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ライブラリ: 履歴" } }
+      }
+    },
+    "menu.librarySpaces" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Library: Spaces" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ライブラリ: スペース" } }
+      }
+    },
+    "menu.libraryDownloads" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Library: Downloads" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ライブラリ: ダウンロード" } }
+      }
+    },
+    "menu.toggleDarkMode" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Toggle Forced Dark Mode" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "強制ダークモードを切替" } }
+      }
+    },
+    "menu.toggleAdBlock" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Toggle Ad Blocker on Current Site" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このサイトの広告ブロックを切替" } }
+      }
+    },
+    "menu.translatePage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Translate Page (On-Device)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ページを翻訳（オンデバイス）" } }
+      }
+    },
+    "menu.spaces" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Spaces" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "スペース" } }
+      }
+    },
+    "menu.newSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New Space…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "新規スペース…" } }
+      }
+    },
+    "menu.clearFlowTabs" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear Flow Tabs" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フロータブをすべて閉じる" } }
+      }
+    },
+    "menu.switchToTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Switch to Tab %lld" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タブ %lld へ切替" } }
+      }
+    },
+    "menu.switchToSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Switch to Space %lld" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "スペース %lld へ切替" } }
+      }
+    },
+    "sidebar.newTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "新規タブ" } }
+      }
+    },
+    "sidebar.dropToAddToGrid" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Drop to add to Grid" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ドロップしてグリッドに追加" } }
+      }
+    },
+    "sidebar.clearFlow" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "クリア" } }
+      }
+    },
+    "sidebar.urlPlaceholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search or enter URL…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "検索または URL を入力…" } }
+      }
+    },
+    "sidebar.emptyFolderHint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Empty folder — drag tabs here" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "空のフォルダ — タブをドラッグして追加" } }
+      }
+    },
+    "sidebar.help.back" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Back (⌘[)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "戻る (⌘[)" } }
+      }
+    },
+    "sidebar.help.forward" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Forward (⌘])" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "進む (⌘])" } }
+      }
+    },
+    "sidebar.help.reload" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reload (⌘R)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "再読み込み (⌘R)" } }
+      }
+    },
+    "sidebar.help.hideSidebar" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hide Sidebar (⌘S)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "サイドバーを隠す (⌘S)" } }
+      }
+    },
+    "sidebar.help.showSidebar" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show Sidebar (⌘S)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "サイドバーを固定表示 (⌘S)" } }
+      }
+    },
+    "sidebar.help.returnToStock" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Return to Stock URL (⌘W)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ストックの元の URL へ戻す (⌘W)" } }
+      }
+    },
+    "sidebar.help.removeTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タブを削除" } }
+      }
+    },
+    "sidebar.help.library" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Library — Spaces, History & Downloads (⌘Y)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ライブラリ — スペース・履歴・ダウンロード (⌘Y)" } }
+      }
+    },
+    "sidebar.help.downloads" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Downloads (⌘⌥L)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ダウンロード一覧 (⌘⌥L)" } }
+      }
+    },
+    "sidebar.help.newSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New Space (⌘⇧N)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "新規スペース (⌘⇧N)" } }
+      }
+    },
+    "sidebar.help.siteControl" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Site Control (Ad Blocker, Dark Mode & Passwords)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "サイト設定（広告ブロック・ダークモード・パスワード）" } }
+      }
+    },
+    "sidebar.help.bitwarden" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Bitwarden Passwords & Passkeys" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Bitwarden パスワードとパスキー" } }
+      }
+    },
+    "sidebar.help.translate" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Translate Page (⌘⌥T)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このページを翻訳 (⌘⌥T)" } }
+      }
+    },
+    "sidebar.help.translated" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Translated — click for options (⌘⌥T)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "翻訳済み — クリックでオプション表示 (⌘⌥T)" } }
+      }
+    },
+    "context.renameTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rename Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タブ名を変更" } }
+      }
+    },
+    "context.resetTabName" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reset Tab Name" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タブ名を元に戻す" } }
+      }
+    },
+    "context.addToStock" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add to Stock (⌘D)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ストックに追加 (⌘D)" } }
+      }
+    },
+    "context.removeFromStock" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove from Stock (⌘D)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ストックから解除 (⌘D)" } }
+      }
+    },
+    "context.addToGrid" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add to Grid" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "グリッドに追加" } }
+      }
+    },
+    "context.removeFromGrid" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove from Grid" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "グリッドから解除" } }
+      }
+    },
+    "context.moveToFolder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Move to Folder" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フォルダへ移動" } }
+      }
+    },
+    "context.topLevelStock" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Top Level (Stock)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "最上位（ストック）" } }
+      }
+    },
+    "context.resetToStockURL" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reset to Stock URL" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ストックの元の URL へ戻す" } }
+      }
+    },
+    "context.copyURL" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy URL" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "URL をコピー" } }
+      }
+    },
+    "context.openInSafari" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open in Safari" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Safari で開く" } }
+      }
+    },
+    "context.unloadTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unload Tab (Sleep)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タブをスリープ（メモリ解放）" } }
+      }
+    },
+    "context.deletePermanently" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Delete Permanently" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "完全に削除" } }
+      }
+    },
+    "context.closeTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Close Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タブを閉じる" } }
+      }
+    },
+    "context.newTabInFolder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New Tab in Folder…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フォルダ内に新規タブ…" } }
+      }
+    },
+    "context.newSubfolder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New Subfolder" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "サブフォルダを作成" } }
+      }
+    },
+    "context.renameFolder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rename Folder" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フォルダ名を変更" } }
+      }
+    },
+    "context.moveFolderTopLevel" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Move Folder to Top Level" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フォルダを最上位へ移動" } }
+      }
+    },
+    "context.deleteFolder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Delete Folder" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フォルダを削除" } }
+      }
+    },
+    "context.editSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Edit Space…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "スペースを編集…" } }
+      }
+    },
+    "context.archiveSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Archive Space" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "スペースをアーカイブ" } }
+      }
+    },
+    "context.deleteSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Delete Space" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "スペースを削除" } }
+      }
+    },
+    "commandBar.placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search or Enter URL…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "検索または URL を入力…" } }
+      }
+    },
+    "commandBar.goToURL" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Go to URL" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "URL へ移動" } }
+      }
+    },
+    "commandBar.openURL" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open URL" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "URL を開く" } }
+      }
+    },
+    "commandBar.searchGoogle" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search Google" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Google で検索" } }
+      }
+    },
+    "commandBar.switchTab" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Switch to Tab" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タブへ切替" } }
+      }
+    },
+    "commandBar.switchGridTile" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Switch to Grid Tile" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "グリッドタイルへ切替" } }
+      }
+    },
+    "commandBar.history" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open History" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "履歴を開く" } }
+      }
+    },
+    "siteControl.overview" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Site" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "サイト" } }
+      }
+    },
+    "siteControl.passwords" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Passwords" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "パスワード" } }
+      }
+    },
+    "siteControl.adBlock" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "AdBlock" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "広告" } }
+      }
+    },
+    "siteControl.darkMode" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Dark" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ダーク" } }
+      }
+    },
+    "toast.returnedToStock" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Returned to Stock URL" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ストックの元の URL に戻しました" } }
+      }
+    },
+    "toast.clearedFlowTabs" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cleared Flow tabs" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フロータブをすべて閉じました" } }
+      }
+    },
+    "toast.copiedURL" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copied URL" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "URL をコピーしました" } }
+      }
+    },
+    "toast.openedInSafari" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Opened in Safari" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Safari で開きました" } }
+      }
+    },
+    "toast.movedBackToFlow" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Moved back to Flow" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フローへ戻しました" } }
+      }
+    },
+    "toast.addedToStock" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Added to Stock (%@)" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ストックに追加しました（%@）" } }
+      }
+    },
+    "toast.zoom" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Zoom %lld%%" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ズーム %lld%%" } }
+      }
+    },
+    "toast.noBackgroundTabs" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No background tabs in memory" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "メモリ上のバックグラウンドタブはありません" } }
+      }
+    },
+    "toast.sleptBackgroundTabs" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Put %lld background tab(s) to sleep" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "%lld 件のバックグラウンドタブをスリープしました" } }
+      }
+    },
+    "drm.bannerMessage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ uses DRM video protection. If playback fails in WKWebView, open it in Safari or Chrome:" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "%@ は DRM 保護動画を使用しています。再生できない場合は Safari や Chrome で開いてください:" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}
