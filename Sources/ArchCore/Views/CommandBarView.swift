@@ -164,14 +164,14 @@ public struct CommandBarView: View {
     public var body: some View {
         VStack(spacing: 0) {
             // Arc-style generous single-row search input
-            HStack(spacing: 13) {
+            HStack(spacing: 14) {
                 Image(systemName: "magnifyingglass")
-                    .font(store.appearanceSettings.uiSymbolFont(size: 16.5, role: .emphasis))
+                    .font(store.appearanceSettings.uiSymbolFont(size: 18, role: .emphasis))
                     .foregroundStyle(.secondary)
 
                 TextField(placeholderText, text: $query)
                     .textFieldStyle(.plain)
-                    .font(store.appearanceSettings.uiFont(size: 17.5, role: .body))
+                    .font(store.appearanceSettings.uiFont(size: 19, role: .body))
                     .focused($isInputFocused)
                     .onSubmit {
                         executeSelected()
@@ -186,14 +186,14 @@ public struct CommandBarView: View {
                         query = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14.5))
+                            .font(.system(size: 16))
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 18)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 20)
 
             if !suggestions.isEmpty {
                 Divider()
@@ -202,7 +202,7 @@ public struct CommandBarView: View {
                 VStack(spacing: 4) {
                     ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
                         suggestionRow(suggestion, isSelected: index == selectedIndex)
-                            .contentShape(RoundedRectangle(cornerRadius: 10))
+                            .contentShape(RoundedRectangle(cornerRadius: 11))
                             .onTapGesture {
                                 selectedIndex = index
                                 executeSelected()
@@ -214,11 +214,11 @@ public struct CommandBarView: View {
                             }
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
             }
         }
-        .frame(maxWidth: 700)
+        .frame(maxWidth: 780)
         .background(
             OutsideClickMonitorView {
                 if store.isCommandBarPresented {
@@ -228,10 +228,10 @@ public struct CommandBarView: View {
         )
         .background(
             Color(.sRGB, red: 0.11, green: 0.11, blue: 0.13, opacity: 0.96),
-            in: RoundedRectangle(cornerRadius: 14)
+            in: RoundedRectangle(cornerRadius: 16)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 16)
                 .stroke(.white.opacity(0.14), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.45), radius: 34, y: 16)
@@ -277,16 +277,16 @@ public struct CommandBarView: View {
 
     @ViewBuilder
     private func suggestionRow(_ suggestion: CommandSuggestion, isSelected: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 13) {
             switch suggestion {
             case .openURL(_, let displayURL):
                 Image(systemName: "globe")
-                    .font(.system(size: 15.5))
+                    .font(.system(size: 16.5))
                     .foregroundStyle(isSelected ? .white : .secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 26, height: 26)
 
                 Text(displayURL)
-                    .font(store.appearanceSettings.uiFont(size: 15, role: isSelected ? .emphasis : .body))
+                    .font(store.appearanceSettings.uiFont(size: 16, role: isSelected ? .emphasis : .body))
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -297,12 +297,12 @@ public struct CommandBarView: View {
 
             case .searchWeb(let text):
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15))
+                    .font(.system(size: 16))
                     .foregroundStyle(isSelected ? .white : .secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 26, height: 26)
 
                 Text(text)
-                    .font(store.appearanceSettings.uiFont(size: 15, role: isSelected ? .emphasis : .body))
+                    .font(store.appearanceSettings.uiFont(size: 16, role: isSelected ? .emphasis : .body))
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                     .lineLimit(1)
 
@@ -315,13 +315,13 @@ public struct CommandBarView: View {
                     host: URLResolver.host(for: tab.url),
                     iconURL: tab.faviconURL,
                     fallbackText: tab.displayTitle,
-                    size: 18,
+                    size: 20,
                     isDarkBackground: true
                 )
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
 
                 Text(tab.displayTitle)
-                    .font(store.appearanceSettings.uiFont(size: 15, role: isSelected ? .emphasis : .body))
+                    .font(store.appearanceSettings.uiFont(size: 16, role: isSelected ? .emphasis : .body))
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -332,22 +332,22 @@ public struct CommandBarView: View {
 
             case .action(_, let title, let icon, _):
                 Image(systemName: icon)
-                    .font(.system(size: 15))
+                    .font(.system(size: 16))
                     .foregroundStyle(isSelected ? .white : .secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 26, height: 26)
 
                 Text(title)
-                    .font(store.appearanceSettings.uiFont(size: 15, role: isSelected ? .emphasis : .body))
+                    .font(store.appearanceSettings.uiFont(size: 16, role: isSelected ? .emphasis : .body))
                     .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                     .lineLimit(1)
 
                 Spacer(minLength: 10)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
         .background(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 11)
                 .fill(isSelected ? Self.arcSelectionBlue : .clear)
         )
     }
@@ -355,16 +355,16 @@ public struct CommandBarView: View {
     private func trailingPill(label: String, isSelected: Bool) -> some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(store.appearanceSettings.uiFont(size: 13.5, role: isSelected ? .emphasis : .body))
+                .font(store.appearanceSettings.uiFont(size: 14.5, role: isSelected ? .emphasis : .body))
                 .foregroundStyle(isSelected ? .white.opacity(0.95) : .secondary.opacity(0.75))
 
             Image(systemName: "arrow.right")
-                .font(store.appearanceSettings.uiSymbolFont(size: 12, role: .label))
+                .font(store.appearanceSettings.uiSymbolFont(size: 13, role: .label))
                 .foregroundStyle(isSelected ? Self.arcSelectionBlue : .secondary)
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .background(
                     isSelected ? Color.white : Color.white.opacity(0.08),
-                    in: RoundedRectangle(cornerRadius: 6)
+                    in: RoundedRectangle(cornerRadius: 7)
                 )
         }
     }

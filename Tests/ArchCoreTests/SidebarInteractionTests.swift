@@ -46,8 +46,8 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
-    @Test("CommandBar open at minimum window width never blocks first click on sidebar tab (including row edges)")
-    func commandBarDoesNotBlockSidebarTabClickEvenAtNarrowWidth() async throws {
+    @Test("CommandBar is centered over full window and never blocks first click on sidebar tabs outside the card")
+    func commandBarCenteredOverWindowAndDoesNotBlockSidebarTabClick() async throws {
         let (store, tempDir) = makeTestStore()
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
@@ -56,13 +56,13 @@ struct SidebarInteractionTests {
         store.presentCommandBar(mode: .newTab)
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 640),
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 640),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         let hostingView = NSHostingView(rootView: MainWindowView(store: store))
-        hostingView.frame = NSRect(x: 0, y: 0, width: 860, height: 640)
+        hostingView.frame = NSRect(x: 0, y: 0, width: 1280, height: 640)
         window.contentView = hostingView
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -70,6 +70,21 @@ struct SidebarInteractionTests {
         hostingView.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(100))
         hostingView.layoutSubtreeIfNeeded()
+
+        // Verify CommandBar card is centered across the full window (including sidebar).
+        func findAnchorViews(in root: NSView) -> [NSView] {
+            var result: [NSView] = []
+            if String(describing: type(of: root)).contains("OutsideClickAnchorNSView") {
+                result.append(root)
+            }
+            for sub in root.subviews {
+                result.append(contentsOf: findAnchorViews(in: sub))
+            }
+            return result
+        }
+        let anchorView = try #require(findAnchorViews(in: hostingView).first)
+        let cardFrame = anchorView.convert(anchorView.bounds, to: nil)
+        #expect(abs(cardFrame.midX - hostingView.bounds.midX) < 2.0)
 
         let interactionViews = findViews(of: SidebarItemInteractionNSView.self, in: hostingView)
         #expect(!interactionViews.isEmpty)

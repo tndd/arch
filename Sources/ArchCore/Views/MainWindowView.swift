@@ -63,9 +63,9 @@ public struct MainWindowView: View {
             }
 
             if store.isCommandBarPresented {
-                // Position Command Bar centered over the web canvas so it never overlaps
-                // sidebar tabs even at narrower window widths, and keep its frame strictly
-                // bounded to the card itself so outside clicks hit tabs on the very first click.
+                // Position Command Bar centered over the full window (including sidebar),
+                // keeping its frame strictly bounded to the card itself so outside clicks
+                // pass straight through to underlying views.
                 VStack(spacing: 0) {
                     CommandBarView(store: store)
                         .padding(.horizontal, 24)
@@ -73,7 +73,6 @@ public struct MainWindowView: View {
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.leading, store.isSidebarVisible ? store.sidebarWidth + 6 : 0)
                 .zIndex(20)
             }
 
