@@ -26,17 +26,6 @@ internal struct SidebarHeaderBarView: View {
             }
 
             headerIconButton(
-                systemName: "sidebar.left",
-                help: store.isSidebarVisible ? "Hide Sidebar (⌘S)" : "Pin Sidebar (⌘S)"
-            ) {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    store.toggleSidebar()
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            headerIconButton(
                 systemName: "arrow.left",
                 disabled: !(activeRuntime?.canGoBack ?? false),
                 help: "Back (⌘[)"
@@ -57,6 +46,17 @@ internal struct SidebarHeaderBarView: View {
                 help: "Reload (⌘R)"
             ) {
                 store.reloadOrStop()
+            }
+
+            Spacer(minLength: 4)
+
+            headerIconButton(
+                systemName: "sidebar.left",
+                help: store.isSidebarVisible ? "Hide Sidebar (⌘S)" : "Pin Sidebar (⌘S)"
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    store.toggleSidebar()
+                }
             }
         }
         .frame(height: 24)
