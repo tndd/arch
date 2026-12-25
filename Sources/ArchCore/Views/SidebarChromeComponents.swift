@@ -16,8 +16,9 @@ internal struct SidebarHeaderBarView: View {
 
     var body: some View {
         HStack(spacing: 3) {
+            // Reserve space for native macOS traffic lights (68pt) and the pinned sidebar toggle button (22pt)
             Color.clear
-                .frame(width: 68, height: 22)
+                .frame(width: 68 + 3 + 22, height: 22)
 
             Spacer(minLength: 4)
 
@@ -42,15 +43,6 @@ internal struct SidebarHeaderBarView: View {
                 help: "Reload (⌘R)"
             ) {
                 store.reloadOrStop()
-            }
-
-            headerIconButton(
-                systemName: "sidebar.left",
-                help: "Hide Sidebar (⌘S)"
-            ) {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    store.toggleSidebar()
-                }
             }
         }
         .frame(height: 24)

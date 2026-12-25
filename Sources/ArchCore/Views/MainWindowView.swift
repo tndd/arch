@@ -36,6 +36,12 @@ public struct MainWindowView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
 
+            // Pinned sidebar toggle button: stays at the exact same top-left coordinates
+            // next to the traffic lights whether the sidebar is open or collapsed.
+            PinnedSidebarToggleButtonView(store: store)
+                .ignoresSafeArea(.container, edges: .top)
+                .zIndex(10)
+
             // Arc-style Library slide-out drawer (Spaces + Archived Spaces + History)
             if store.isHistoryDrawerPresented {
                 ZStack(alignment: .leading) {
@@ -199,6 +205,63 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
     }
 }
 
+private struct PinnedSidebarToggleButtonView: View {
+    let store: BrowserStore
+
+    var body: some View {
+        let isDark = store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
+        let uiScale = CGFloat(store.appearanceSettings.uiScale) * 1.2
+        let isVisible = store.isSidebarVisible
+        let palette = SidebarThemePalette(isDarkTheme: isDark)
+
+        Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                store.toggleSidebar()
+            }
+        } label: {
+            Image(systemName: "sidebar.left")
+                .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .emphasis))
+                .foregroundStyle(
+                    isVisible
+                        ? palette.secondaryText
+                        : (isDark ? Color.white.opacity(0.92) : Color.black.opacity(0.84))
+                )
+                .frame(width: 22, height: 22)
+                .background(
+                    Group {
+                        if !isVisible {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(
+                                    isDark
+                                        ? Color(.sRGB, red: 0.13, green: 0.13, blue: 0.16, opacity: 0.94)
+                                        : Color(.sRGB, red: 0.95, green: 0.95, blue: 0.97, opacity: 0.96)
+                                )
+                        }
+                    }
+                )
+                .overlay(
+                    Group {
+                        if !isVisible {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(
+                                    isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.14),
+                                    lineWidth: 0.75
+                                )
+                        }
+                    }
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isVisible ? "Hide Sidebar (⌘S)" : "Show Sidebar (⌘S)")
+        // Matches SidebarView padding(.leading, 8) + traffic lights spacer (68) + HStack spacing (3)
+        // and padding(.top, 6) + vertical centering of 22pt button in 24pt header bar (1).
+        .padding(.leading, 79)
+        .padding(.top, 7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
 private struct WebCanvasSectionView: View {
     let store: BrowserStore
 
@@ -264,39 +327,6 @@ private struct WebCanvasSectionView: View {
                         .padding(.trailing, 14)
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
-            // Floating sidebar reveal button when sidebar is collapsed (opaque pill — zero withinWindow blur over WKWebView)
-            if !store.isSidebarVisible {
-                let isDark = store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
-                HStack {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            store.toggleSidebar()
-                        }
-                    } label: {
-                        Image(systemName: "sidebar.left")
-                            .font(store.appearanceSettings.uiSymbolFont(size: 11.5, role: .label))
-                            .foregroundStyle(isDark ? Color.white.opacity(0.92) : Color.black.opacity(0.84))
-                            .padding(6)
-                            .background(
-                                isDark
-                                    ? Color(.sRGB, red: 0.13, green: 0.13, blue: 0.16, opacity: 0.94)
-                                    : Color(.sRGB, red: 0.95, green: 0.95, blue: 0.97, opacity: 0.96),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .stroke(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.14), lineWidth: 0.75)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 28)
-                    .padding(.leading, 10)
-                    .help("Show Sidebar (⌘S)")
-
-                    Spacer()
-                }
             }
         }
         // Subtle hairline border without .clipShape or .shadow offscreen render pass
