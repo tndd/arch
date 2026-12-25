@@ -5,6 +5,12 @@ import Testing
 
 @Suite("SidebarInteraction", .serialized)
 struct SidebarInteractionTests {
+    private final class UnconstrainedTestWindow: NSWindow {
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+            frameRect
+        }
+    }
+
     @MainActor
     private func makeTestStore() -> (BrowserStore, URL) {
         let tempDir = FileManager.default.temporaryDirectory
@@ -55,7 +61,7 @@ struct SidebarInteractionTests {
         let tab2 = store.openTab(url: URL(string: "https://swift.org")!, activate: false, isPinned: false)
         store.presentCommandBar(mode: .newTab)
 
-        let window = NSWindow(
+        let window = UnconstrainedTestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 640),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
@@ -64,6 +70,7 @@ struct SidebarInteractionTests {
         let hostingView = NSHostingView(rootView: MainWindowView(store: store))
         hostingView.frame = NSRect(x: 0, y: 0, width: 1280, height: 640)
         window.contentView = hostingView
+        window.setContentSize(NSSize(width: 1280, height: 640))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.layoutIfNeeded()
@@ -341,7 +348,7 @@ struct SidebarInteractionTests {
         store.isCommandBarPresented = false
         #expect(store.activeSpace.todayTabs.map(\.id) == [t1.id, t2.id])
 
-        let window = NSWindow(
+        let window = UnconstrainedTestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
@@ -350,6 +357,7 @@ struct SidebarInteractionTests {
         let hostingView = NSHostingView(rootView: MainWindowView(store: store))
         hostingView.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
         window.contentView = hostingView
+        window.setContentSize(NSSize(width: 1000, height: 700))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.layoutIfNeeded()
@@ -432,7 +440,9 @@ struct SidebarInteractionTests {
         #expect(store.activeSpace.todayTabs.map(\.id) == [t2.id, t1.id])
 
         // Next, drag Flow tab t2 up onto the Grid tile area and verify it promotes into sharedFavorites!
-        try? await Task.sleep(for: .milliseconds(60))
+        window.layoutIfNeeded()
+        hostingView.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(150))
         hostingView.layoutSubtreeIfNeeded()
         let updatedViews = findViews(of: SidebarItemInteractionNSView.self, in: hostingView)
         let tileViews = updatedViews.filter {
@@ -495,11 +505,11 @@ struct SidebarInteractionTests {
         let favCountBefore = store.sharedFavorites.count
         flowRowToPromote.mouseDown(with: pDown)
         flowRowToPromote.mouseDragged(with: pDrag1)
-        try? await Task.sleep(for: .milliseconds(30))
+        try? await Task.sleep(for: .milliseconds(50))
         NSApp.sendEvent(pDragGrid)
-        try? await Task.sleep(for: .milliseconds(30))
+        try? await Task.sleep(for: .milliseconds(50))
         NSApp.sendEvent(pUpGrid)
-        try? await Task.sleep(for: .milliseconds(60))
+        try? await Task.sleep(for: .milliseconds(120))
 
         #expect(store.sharedFavorites.count == favCountBefore + 1)
         #expect(store.sharedFavorites.contains(where: { $0.id == t2.id }))

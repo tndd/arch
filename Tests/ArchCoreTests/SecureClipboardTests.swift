@@ -10,7 +10,7 @@ internal enum GeneralPasteboardTestLock {
     private static var isLocked = false
     private static var waiters: [CheckedContinuation<Void, Never>] = []
 
-    static func withLock<T>(_ body: () async throws -> T) async rethrows -> T {
+    static func withLock<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
         while isLocked {
             await withCheckedContinuation { waiters.append($0) }
         }
