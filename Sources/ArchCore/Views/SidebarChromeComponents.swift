@@ -27,9 +27,7 @@ internal struct SidebarHeaderBarView: View {
 
             headerIconButton(
                 systemName: "sidebar.left",
-                help: store.isFullScreen
-                    ? "Hide Sidebar (⌘S)"
-                    : (store.isSidebarVisible ? "Hide Sidebar (⌘S)" : "Pin Sidebar (⌘S)")
+                help: store.isSidebarVisible ? "Hide Sidebar (⌘S)" : "Pin Sidebar (⌘S)"
             ) {
                 withAnimation(.easeInOut(duration: 0.16)) {
                     store.toggleSidebar()
