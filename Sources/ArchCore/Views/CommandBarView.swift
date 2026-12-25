@@ -188,6 +188,9 @@ public struct CommandBarView: View {
             .action(id: "reload-page", title: "Reload Page (⌘R)", icon: "arrow.clockwise") {
                 store.reloadActiveTab()
             },
+            .action(id: "print-page", title: "Print / Export PDF (⌘P)", icon: "printer") {
+                store.printActiveTab()
+            },
             .action(id: "translate-page", title: "Translate Page On-Device (⌘⌥T)", icon: "translate") {
                 store.toggleOrTranslateActiveTab()
             },

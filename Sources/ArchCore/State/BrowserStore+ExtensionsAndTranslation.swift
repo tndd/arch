@@ -430,6 +430,30 @@ extension BrowserStore {
         effectivePageZoom(forHost: activeHost)
     }
 
+    public var activePageZoomPercentage: Int {
+        Int((activePageZoom * 100).rounded())
+    }
+
+    /// True when the sidebar URL bar should display the compact zoom badge (e.g. `125%`, #84).
+    public var shouldShowURLBarZoomIndicator: Bool {
+        activeTab != nil && activePageZoomPercentage != 100
+    }
+
+    public func printActiveTab() {
+        guard let managed = activeManagedTab else { return }
+        dismissTransientPopovers()
+        logBehavior("printPage", tabID: activeTab?.id, spaceID: activeSpaceID, url: activeURLString)
+        managed.printPage()
+    }
+
+    public func resetZoomTo100Percent() {
+        if abs(appearanceSettings.defaultPageZoom - 1.0) < 0.005 {
+            resetZoomActiveTab()
+        } else {
+            setZoomForActiveSite(1.0)
+        }
+    }
+
     public func zoomInActiveTab() {
         let current = activePageZoom
         let next = Self.zoomSteps.first(where: { $0 > current + 0.01 }) ?? Self.zoomSteps.last!

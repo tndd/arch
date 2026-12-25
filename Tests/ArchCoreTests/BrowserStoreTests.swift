@@ -995,4 +995,34 @@ struct BrowserStoreTests {
         }
         #expect(store.closedTabStack.count == BrowserStore.maxClosedTabStackCount)
     }
+
+    @MainActor
+    @Test("URL bar zoom indicator appears only when zoom differs from 100% and ManagedWebTab builds print operation (#84)")
+    func zoomIndicatorAndPrintOperation() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-zoom-print-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = store.openTab(url: URL(string: "https://example.com/article")!, activate: true)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.runtime.title = "Sample Article"
+
+        #expect(store.activePageZoomPercentage == 100)
+        #expect(!store.shouldShowURLBarZoomIndicator)
+
+        store.zoomInActiveTab()
+        #expect(store.activePageZoomPercentage == 110)
+        #expect(store.shouldShowURLBarZoomIndicator)
+
+        store.resetZoomTo100Percent()
+        #expect(store.activePageZoomPercentage == 100)
+        #expect(!store.shouldShowURLBarZoomIndicator)
+
+        let op = managed.makePrintOperation()
+        #expect(op != nil)
+        #expect(op?.jobTitle == "Sample Article")
+        #expect(op?.printInfo.horizontalPagination == .fit)
+    }
 }

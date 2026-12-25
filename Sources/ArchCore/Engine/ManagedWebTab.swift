@@ -629,6 +629,38 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
+    /// Builds a configured `NSPrintOperation` backed by `WKWebView.printOperation(with:)`
+    /// for native macOS printing and Save-as-PDF (`⌘P`, #84).
+    public func makePrintOperation(printInfo: NSPrintInfo = .shared) -> NSPrintOperation? {
+        var operation: NSPrintOperation?
+        WebKitSPI.performSafely("makePrintOperation") {
+            let info = (printInfo.copy() as? NSPrintInfo) ?? NSPrintInfo.shared
+            info.horizontalPagination = .fit
+            info.verticalPagination = .automatic
+            info.isVerticallyCentered = false
+            info.isHorizontallyCentered = false
+            let op = webView.printOperation(with: info)
+            op.showsPrintPanel = true
+            op.showsProgressPanel = true
+            let trimmedTitle = runtime.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            op.jobTitle = trimmedTitle.isEmpty ? (webView.title ?? "Arch") : trimmedTitle
+            operation = op
+        }
+        return operation
+    }
+
+    /// Presents the native macOS print sheet (with PDF export support) for this tab (#84).
+    public func printPage(printInfo: NSPrintInfo = .shared) {
+        WebKitSPI.ensureResumed(webView) { [weak self] in
+            guard let self, let op = self.makePrintOperation(printInfo: printInfo) else { return }
+            if let window = self.webView.window {
+                op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+            } else {
+                op.run()
+            }
+        }
+    }
+
     public func updateContentRules(
         configuration: TabEngineConfiguration,
         scriptTemplates: TabUserScriptTemplateCache? = nil
