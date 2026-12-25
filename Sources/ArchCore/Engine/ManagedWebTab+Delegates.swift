@@ -92,6 +92,28 @@ extension ManagedWebTab: WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
+        if PopupWebViewController.shouldOpenInPopupWindow(
+            for: navigationAction,
+            windowFeatures: windowFeatures
+        ) {
+            let popup = PopupWebViewController(
+                configuration: configuration,
+                parentWindow: webView.window,
+                windowFeatures: windowFeatures,
+                isInspectable: webView.isInspectable,
+                presentWindow: presentPopupsVisibly,
+                onOpenNewTab: { [weak self] url in
+                    guard let self else { return }
+                    self.onOpenNewTab?(url, self.spaceID)
+                },
+                onClose: { [weak self] closing in
+                    self?.openPopups.removeAll { $0 === closing }
+                }
+            )
+            openPopups.append(popup)
+            return popup.webView
+        }
+
         if let url = navigationAction.request.url {
             onOpenNewTab?(url, spaceID)
         }

@@ -683,4 +683,101 @@ struct ManagedWebTabTests {
         managed.setBackgroundPowerState(false, settings: spi)
         _ = await WebKitSPI.resumePage(managed.webView)
     }
+
+    @MainActor
+    @Test("Popup window classification distinguishes OAuth popups from normal target=_blank links (#68)")
+    func popupWindowClassification() {
+        #expect(PopupWebViewController.shouldOpenInPopupWindow(
+            navigationType: .linkActivated,
+            requestURL: URL(string: "https://example.com/docs"),
+            hasExplicitWidth: false,
+            hasExplicitHeight: false
+        ) == false)
+
+        #expect(PopupWebViewController.shouldOpenInPopupWindow(
+            navigationType: .other,
+            requestURL: URL(string: "https://accounts.google.com/o/oauth2/v2/auth?gsiwebsdk=gis_attributes"),
+            hasExplicitWidth: false,
+            hasExplicitHeight: false
+        ) == true)
+
+        #expect(PopupWebViewController.shouldOpenInPopupWindow(
+            navigationType: .linkActivated,
+            requestURL: URL(string: "https://accounts.google.com/o/oauth2/v2/auth"),
+            hasExplicitWidth: true,
+            hasExplicitHeight: true
+        ) == true)
+
+        #expect(PopupWebViewController.shouldOpenInPopupWindow(
+            navigationType: .linkActivated,
+            requestURL: URL(string: "about:blank"),
+            hasExplicitWidth: false,
+            hasExplicitHeight: false
+        ) == true)
+
+        #expect(PopupWebViewController.shouldOpenInPopupWindow(
+            navigationType: .other,
+            requestURL: nil,
+            hasExplicitWidth: false,
+            hasExplicitHeight: false
+        ) == true)
+    }
+
+    @MainActor
+    @Test("Child popup preserves window.opener postMessage and closes via window.close() (#68)")
+    func oauthPopupPreservesOpenerAndCloses() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-popup-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "OAuth Test", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.presentPopupsVisibly = false
+
+        var openedSidebarTabURL: URL?
+        managed.onOpenNewTab = { url, _ in openedSidebarTabURL = url }
+
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        let openerHTML = """
+        <html><body>
+        <script>
+        window.__oauthResult = 'pending';
+        window.addEventListener('message', (e) => { window.__oauthResult = String(e.data); });
+        window.__openPopup = () => {
+            const w = window.open('about:blank', 'oauth_popup', 'width=480,height=600');
+            if (!w) { window.__oauthResult = 'blocked'; return 'blocked'; }
+            w.document.open();
+            w.document.write('<script>window.opener.postMessage("oauth-ok", "*"); window.close();<\\/script>');
+            w.document.close();
+            return 'opened';
+        };
+        </script>
+        </body></html>
+        """
+        managed.webView.loadHTMLString(openerHTML, baseURL: URL(string: "https://claude.ai/login"))
+
+        let loadDeadline = Date().addingTimeInterval(3.0)
+        while !finished && Date() < loadDeadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(finished)
+
+        let openResult = try? await managed.evaluateJSInPageWorld("window.__openPopup()")
+        #expect(openResult == "opened")
+        #expect(openedSidebarTabURL == nil)
+
+        var oauthResult: String?
+        let resultDeadline = Date().addingTimeInterval(3.0)
+        while Date() < resultDeadline {
+            oauthResult = try? await managed.evaluateJSInPageWorld("window.__oauthResult")
+            if oauthResult == "oauth-ok" && managed.openPopups.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(oauthResult == "oauth-ok")
+        #expect(managed.openPopups.isEmpty)
+    }
 }
