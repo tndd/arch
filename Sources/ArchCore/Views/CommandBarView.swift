@@ -5,6 +5,7 @@ private enum CommandSuggestion: Identifiable {
     case openURL(input: String, displayURL: String)
     case searchWeb(query: String)
     case switchTab(space: Space, tab: BrowserTab)
+    case openHistory(entry: HistoryEntry)
     case action(id: String, title: String, icon: String, run: @MainActor () -> Void)
 
     var id: String {
@@ -12,6 +13,7 @@ private enum CommandSuggestion: Identifiable {
         case .openURL(let input, _): return "url:\(input)"
         case .searchWeb(let query): return "search:\(query)"
         case .switchTab(_, let tab): return "tab:\(tab.id.uuidString)"
+        case .openHistory(let entry): return "history:\(entry.id.uuidString)"
         case .action(let id, _, _, _): return "action:\(id)"
         }
     }
@@ -81,15 +83,95 @@ public struct CommandBarView: View {
             return items
 
         case .url(let input, let displayURL):
-            return [.openURL(input: input, displayURL: displayURL)]
+            var items: [CommandSuggestion] = [.openURL(input: input, displayURL: displayURL)]
+            if targetFolderID == nil {
+                let local = matchedLocalSuggestions(for: query, maxTabs: 2, maxHistory: 2)
+                items.append(contentsOf: local)
+            }
+            return items
 
         case .search(let primaryQuery, let extraSuggestions):
-            var items: [CommandSuggestion] = [.searchWeb(query: primaryQuery)]
-            for suggestion in extraSuggestions {
+            var items: [CommandSuggestion] = []
+            if targetFolderID == nil {
+                items.append(contentsOf: matchedLocalSuggestions(for: primaryQuery, maxTabs: 3, maxHistory: 2))
+            }
+            items.append(.searchWeb(query: primaryQuery))
+            let remainingSlots = max(0, 7 - items.count)
+            for suggestion in extraSuggestions.prefix(remainingSlots) {
                 items.append(.searchWeb(query: suggestion))
             }
             return items
         }
+    }
+
+    private func matchedLocalSuggestions(for rawQuery: String, maxTabs: Int, maxHistory: Int) -> [CommandSuggestion] {
+        let activeSpace = store.activeSpace
+        var openTabCandidates: [CommandBarTabCandidate] = []
+        var tabLookup: [UUID: (Space, BrowserTab)] = [:]
+
+        for fav in store.sharedFavorites {
+            let rt = store.runtimeState(for: fav.id)
+            openTabCandidates.append(CommandBarTabCandidate(
+                tabID: fav.id,
+                spaceID: activeSpace.id,
+                spaceName: activeSpace.name,
+                title: rt?.title ?? fav.title,
+                customTitle: fav.customTitle,
+                urlString: rt?.url?.absoluteString ?? fav.urlString,
+                isFavorite: true,
+                lastAccessedAt: fav.lastAccessedAt
+            ))
+            tabLookup[fav.id] = (activeSpace, fav)
+        }
+        for space in store.activeSpaces {
+            for tab in space.tabs {
+                let rt = store.runtimeState(for: tab.id)
+                openTabCandidates.append(CommandBarTabCandidate(
+                    tabID: tab.id,
+                    spaceID: space.id,
+                    spaceName: space.name,
+                    title: rt?.title ?? tab.title,
+                    customTitle: tab.customTitle,
+                    urlString: rt?.url?.absoluteString ?? tab.urlString,
+                    isFavorite: false,
+                    lastAccessedAt: tab.lastAccessedAt
+                ))
+                tabLookup[tab.id] = (space, tab)
+            }
+        }
+
+        var historyLookup: [UUID: HistoryEntry] = [:]
+        let historyCandidates: [CommandBarHistoryCandidate] = store.history.prefix(300).map { entry in
+            historyLookup[entry.id] = entry
+            return CommandBarHistoryCandidate(
+                id: entry.id,
+                title: entry.title,
+                customTitle: entry.customTitle,
+                urlString: entry.urlString,
+                visitedAt: entry.visitedAt
+            )
+        }
+
+        let matches = CommandBarSuggestionPlanner.matchLocalCandidates(
+            rawQuery: rawQuery,
+            openTabs: openTabCandidates,
+            history: historyCandidates,
+            maxTabs: maxTabs,
+            maxHistory: maxHistory
+        )
+
+        var result: [CommandSuggestion] = []
+        for tabMatch in matches.tabs {
+            if let pair = tabLookup[tabMatch.tabID] {
+                result.append(.switchTab(space: pair.0, tab: pair.1))
+            }
+        }
+        for histMatch in matches.history {
+            if let entry = historyLookup[histMatch.id] {
+                result.append(.openHistory(entry: entry))
+            }
+        }
+        return result
     }
 
     private func builtInActions() -> [CommandSuggestion] {
@@ -316,7 +398,7 @@ public struct CommandBarView: View {
 
                 trailingPill(label: "Search Google", isSelected: isSelected)
 
-            case .switchTab(_, let tab):
+            case .switchTab(let space, let tab):
                 FaviconView(
                     host: URLResolver.host(for: tab.url),
                     iconURL: tab.faviconURL,
@@ -326,15 +408,48 @@ public struct CommandBarView: View {
                 )
                 .frame(width: 26, height: 26)
 
-                Text(tab.displayTitle)
-                    .font(store.appearanceSettings.uiFont(size: 16, role: isSelected ? .emphasis : .body))
-                    .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tab.displayTitle)
+                        .font(store.appearanceSettings.uiFont(size: 15.5, role: isSelected ? .emphasis : .body))
+                        .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(tab.displayHost)
+                        .font(store.appearanceSettings.uiFont(size: 11.5, role: .body))
+                        .foregroundStyle(isSelected ? .white.opacity(0.76) : .secondary.opacity(0.75))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
 
                 Spacer(minLength: 10)
 
-                trailingPill(label: "Switch to Tab", isSelected: isSelected)
+                let badge = tab.isFavorite
+                    ? "Switch to Tab (Grid)"
+                    : (space.id != store.activeSpaceID ? "Switch (\(space.name))" : "Switch to Tab")
+                trailingPill(label: badge, isSelected: isSelected)
+
+            case .openHistory(let entry):
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 15.5))
+                    .foregroundStyle(isSelected ? .white : .secondary)
+                    .frame(width: 26, height: 26)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.displayTitle)
+                        .font(store.appearanceSettings.uiFont(size: 15.5, role: isSelected ? .emphasis : .body))
+                        .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(entry.displayHost)
+                        .font(store.appearanceSettings.uiFont(size: 11.5, role: .body))
+                        .foregroundStyle(isSelected ? .white.opacity(0.76) : .secondary.opacity(0.75))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 10)
+
+                trailingPill(label: "History", isSelected: isSelected)
 
             case .action(_, let title, let icon, _):
                 Image(systemName: icon)
@@ -395,6 +510,8 @@ public struct CommandBarView: View {
             openByCurrentMode(text)
         case .switchTab(let space, let tab):
             store.selectTab(tab.id, inSpaceID: space.id)
+        case .openHistory(let entry):
+            openByCurrentMode(entry.urlString)
         case .action(_, _, _, let run):
             run()
         }
