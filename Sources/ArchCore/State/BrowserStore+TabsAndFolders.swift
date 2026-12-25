@@ -343,7 +343,7 @@ extension BrowserStore {
             if activeSpaceChanged {
                 resumeActiveTabIfNeeded()
             }
-            showToast("Returned to pinned URL")
+            showToast("Returned to Stock URL")
             scheduleSave()
 
         case .space(let sIdx, let tIdx):
@@ -364,7 +364,7 @@ extension BrowserStore {
                 selectFallbackActiveTab(inSpaceAt: sIdx, excluding: tabID)
                 resumeActiveTabIfNeeded()
             }
-            showToast("Returned to pinned URL")
+            showToast("Returned to Stock URL")
             scheduleSave()
         }
     }
@@ -464,7 +464,7 @@ extension BrowserStore {
         guard let tab = activeTab else { return }
         togglePin(tabID: tab.id)
         if let updated = activeSpace.tabs.first(where: { $0.id == tab.id }) {
-            showToast(updated.isPinned ? "Pinned to \(activeSpace.name)" : "Moved back to Today")
+            showToast(updated.isPinned ? "Added to Stock (\(activeSpace.name))" : "Moved back to Flow")
         }
     }
 
@@ -516,7 +516,7 @@ extension BrowserStore {
         }
         managedTabs[tabID]?.load(url: homeURL)
         scheduleSave()
-        showToast("Returned to pinned URL")
+        showToast("Returned to Stock URL")
     }
 
     public func moveTab(_ tabID: UUID, toFolderID folderID: UUID?) {
@@ -841,7 +841,7 @@ extension BrowserStore {
         }
         pruneSelectedTabIDs()
         scheduleSave()
-        showToast("Cleared Today tabs")
+        showToast("Cleared Flow tabs")
     }
 
     // MARK: - Folder Management
