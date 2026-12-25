@@ -6,9 +6,6 @@ public struct SidebarView: View {
     @Bindable public var store: BrowserStore
     @Namespace private var tabFlightNamespace
     @State private var dragSession = SidebarDragSession()
-    @State private var isFavoritesDropTargeted: Bool = false
-    @State private var isPinnedDropTargeted: Bool = false
-    @State private var isTodayDropTargeted: Bool = false
 
     public init(store: BrowserStore) {
         self.store = store
@@ -71,7 +68,7 @@ public struct SidebarView: View {
                             delegate: PinnedSectionDropDelegate(
                                 store: store,
                                 dragSession: dragSession,
-                                isTargeted: $isPinnedDropTargeted
+                                preferTop: true
                             )
                         )
 
@@ -102,6 +99,10 @@ public struct SidebarView: View {
         .padding(.bottom, 8)
         .frame(width: store.sidebarWidth)
         .foregroundStyle(p.primaryText)
+        .background(
+            SidebarDragHostRepresentable(dragSession: dragSession)
+                .frame(width: 0, height: 0)
+        )
     }
 
     // MARK: - Favorites Grid (Live Spring Reordering — Lifts Original Tile)
@@ -113,11 +114,17 @@ public struct SidebarView: View {
         let tileHeight = (colCount >= 4 ? 42.0 : (colCount == 3 ? 46.0 : 52.0)) * rawScale
         let iconSize = (colCount >= 4 ? 17.5 : (colCount == 3 ? 19.0 : 20.5)) * rawScale
 
+        let projectedFavs = dragSession.projectedFavorites(base: store.sharedFavorites, store: store)
+
         return Group {
-            if store.sharedFavorites.isEmpty {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
-                    .foregroundStyle(isFavoritesDropTargeted ? Color.accentColor : palette.secondaryText.opacity(0.4))
+            if projectedFavs.isEmpty {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(palette.surfaceFill.opacity(0.42))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            .foregroundStyle(palette.primaryText.opacity(0.22))
+                    )
                     .frame(height: tileHeight)
                     .overlay {
                         Text("Drop to add to Grid")
@@ -126,11 +133,10 @@ public struct SidebarView: View {
                     }
             } else {
                 LazyVGrid(columns: columns, spacing: 7) {
-                    ForEach(store.sharedFavorites) { tab in
+                    ForEach(projectedFavs) { tab in
                         let isSelected = store.activeTab?.id == tab.id
                         let isMultiSelected = store.isTabMultiSelected(tab.id)
                         let isLifted = dragSession.isDraggingTab(tab.id)
-                        let isDropTarget = dragSession.hoverTargetTabID == tab.id && !isLifted
 
                         favoriteTileContent(
                             tab: tab,
@@ -139,15 +145,28 @@ public struct SidebarView: View {
                             iconSize: iconSize,
                             palette: palette
                         )
-                        .opacity(isLifted ? 0.38 : 1.0)
+                        .opacity(isLifted ? 0.55 : 1.0)
                         .overlay {
-                            if isMultiSelected {
+                            if isLifted {
+                                ZStack(alignment: .topTrailing) {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                        .foregroundStyle(palette.primaryText.opacity(0.26))
+                                    if dragSession.draggingTabIDs.count > 1 {
+                                        Text("\(dragSession.draggingTabIDs.count)")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(palette.isDarkTheme ? .black.opacity(0.88) : .white)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1.5)
+                                            .background(palette.primaryText.opacity(0.86), in: Capsule())
+                                            .padding(4)
+                                    }
+                                }
+                                .allowsHitTesting(false)
+                            } else if isMultiSelected {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(Color.accentColor.opacity(0.85), lineWidth: 1.5)
-                            }
-                            if isDropTarget {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(Color.accentColor, lineWidth: 2.0)
+                                    .strokeBorder(palette.primaryText.opacity(0.32), lineWidth: 1.2)
+                                    .allowsHitTesting(false)
                             }
                         }
                         .overlay {
@@ -166,8 +185,9 @@ public struct SidebarView: View {
                                 .padding(.horizontal, 6)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(palette.activeSurfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            } else {
+                            } else if !isLifted {
                                 SidebarItemInteractionOverlay(
+                                    dragSession: dragSession,
                                     onClick: { modifiers in
                                         store.handleTabClick(tab.id, modifiers: modifiers)
                                     },
@@ -176,12 +196,13 @@ public struct SidebarView: View {
                                     },
                                     onPrepareDrag: {
                                         let ids = store.effectiveActionTabIDs(for: tab.id)
-                                        dragSession.beginDraggingTabs(ids)
+                                        dragSession.beginDraggingTabs(ids, store: store)
                                         return .init(
                                             payload: SidebarDragPayload.encodeTabs(ids),
                                             title: tab.displayTitle,
                                             count: ids.count,
-                                            isDarkBackground: palette.isDarkTheme
+                                            isDarkBackground: palette.isDarkTheme,
+                                            isTile: true
                                         )
                                     },
                                     onDragEnded: {
@@ -196,6 +217,7 @@ public struct SidebarView: View {
                             of: [UTType.text],
                             delegate: TabDropDelegate(
                                 targetTabID: tab.id,
+                                section: .favorites,
                                 store: store,
                                 dragSession: dragSession
                             )
@@ -208,19 +230,11 @@ public struct SidebarView: View {
             }
         }
         .clipped()
-        .overlay {
-            if isFavoritesDropTargeted && dragSession.isDragging && dragSession.hoverTargetTabID == nil {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
-        }
         .onDrop(
             of: [UTType.text],
             delegate: FavoritesAreaDropDelegate(
                 store: store,
-                dragSession: dragSession,
-                isTargeted: $isFavoritesDropTargeted
+                dragSession: dragSession
             )
         )
     }
@@ -240,7 +254,11 @@ public struct SidebarView: View {
     // MARK: - Pinned Section & Folders (Zero AnyView Type Erasure)
 
     private func pinnedSection(palette: SidebarThemePalette) -> some View {
-        let topPinned = store.activeSpace.topLevelPinnedTabs
+        let topPinned = dragSession.projectedPinnedTabs(
+            base: store.activeSpace.topLevelPinnedTabs,
+            folderID: nil,
+            store: store
+        )
         let rootFolders = store.activeSpace.childFolders(of: nil)
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -249,6 +267,7 @@ public struct SidebarView: View {
                     store: store,
                     dragSession: dragSession,
                     tab: tab,
+                    section: .pinned(folderID: nil),
                     indentLevel: 0,
                     fontSize: fontSize,
                     rowIconSize: rowIconSize,
@@ -275,16 +294,11 @@ public struct SidebarView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: dragSession.isDragging ? 24 : 0, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(isPinnedDropTargeted && dragSession.isDragging ? Color.accentColor.opacity(0.45) : .clear, lineWidth: 1)
-        )
         .onDrop(
             of: [UTType.text],
             delegate: PinnedSectionDropDelegate(
                 store: store,
-                dragSession: dragSession,
-                isTargeted: $isPinnedDropTargeted
+                dragSession: dragSession
             )
         )
     }
@@ -332,12 +346,15 @@ public struct SidebarView: View {
     }
 
     private func todaySection(palette: SidebarThemePalette) -> some View {
-        VStack(spacing: 4) {
-            ForEach(store.activeSpace.todayTabs) { tab in
+        let todayTabs = dragSession.projectedTodayTabs(base: store.activeSpace.todayTabs, store: store)
+
+        return VStack(spacing: 4) {
+            ForEach(todayTabs) { tab in
                 SidebarTabRowView(
                     store: store,
                     dragSession: dragSession,
                     tab: tab,
+                    section: .today,
                     indentLevel: 0,
                     fontSize: fontSize,
                     rowIconSize: rowIconSize,
@@ -349,16 +366,11 @@ public struct SidebarView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(isTodayDropTargeted && dragSession.isDragging ? Color.accentColor.opacity(0.45) : .clear, lineWidth: 1)
-        )
         .onDrop(
             of: [UTType.text],
             delegate: TodaySectionDropDelegate(
                 store: store,
-                dragSession: dragSession,
-                isTargeted: $isTodayDropTargeted
+                dragSession: dragSession
             )
         )
     }
