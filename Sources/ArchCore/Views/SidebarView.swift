@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 public struct SidebarView: View {
     @Bindable public var store: BrowserStore
@@ -34,85 +33,157 @@ public struct SidebarView: View {
         )
     }
 
+    private var gridMetrics: (columns: Int, tileWidth: CGFloat, tileHeight: CGFloat, iconSize: CGFloat, spacing: CGFloat) {
+        let colCount = max(2, min(4, appearance.favoriteColumns))
+        let spacing: CGFloat = 7
+        let rawScale = CGFloat(appearance.uiScale)
+        let tileHeight = (colCount >= 4 ? 42.0 : (colCount == 3 ? 46.0 : 52.0)) * rawScale
+        let iconSize = (colCount >= 4 ? 17.5 : (colCount == 3 ? 19.0 : 20.5)) * rawScale
+        let contentWidth = max(120, store.sidebarWidth - 16)
+        let tileWidth = (contentWidth - spacing * CGFloat(colCount - 1)) / CGFloat(colCount)
+        return (colCount, tileWidth, tileHeight, iconSize, spacing)
+    }
+
+    private func syncDragMetrics() {
+        let gm = gridMetrics
+        dragSession.gridColumns = gm.columns
+        dragSession.gridSpacing = gm.spacing
+        dragSession.gridTileSize = CGSize(width: gm.tileWidth, height: gm.tileHeight)
+        dragSession.gridIconSize = gm.iconSize
+        dragSession.rowWidth = max(120, store.sidebarWidth - 16)
+        dragSession.rowIconSize = rowIconSize
+        dragSession.sidebarFontSize = fontSize
+        dragSession.rowSpacing = 4
+    }
+
     public var body: some View {
         let p = palette
+        let _ = syncDragMetrics()
 
-        VStack(spacing: 8 * uiScale) {
-            // Isolated header observer (canGoBack/canGoForward/isLoading ticks stay local)
-            SidebarHeaderBarView(store: store, uiScale: uiScale, secondaryText: p.secondaryText)
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 8 * uiScale) {
+                // Isolated header observer (canGoBack/canGoForward/isLoading ticks stay local)
+                SidebarHeaderBarView(store: store, uiScale: uiScale, secondaryText: p.secondaryText)
 
-            // Isolated URL bar observer (blockedCount/translation/site control stays local)
-            SidebarURLBarView(
-                store: store,
-                fontSize: fontSize,
-                uiScale: uiScale,
-                palette: p
-            )
+                // Isolated URL bar observer (blockedCount/translation/site control stays local)
+                SidebarURLBarView(
+                    store: store,
+                    fontSize: fontSize,
+                    uiScale: uiScale,
+                    palette: p
+                )
 
-            GeometryReader { scrollGeo in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if !store.sharedFavorites.isEmpty || dragSession.isDragging {
-                            favoritesGrid(palette: p)
-                        }
+                GeometryReader { scrollGeo in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !store.sharedFavorites.isEmpty || dragSession.isDraggingTabs {
+                                favoritesGrid(palette: p)
+                                    .onGeometryChange(for: CGRect.self) { proxy in
+                                        proxy.frame(in: .named(SidebarDragSpace.name))
+                                    } action: { frame in
+                                        dragSession.gridSectionFrame = frame
+                                    }
+                                    .onDisappear {
+                                        dragSession.gridSectionFrame = .zero
+                                    }
+                            }
 
-                        // Isolated space header (local hover state, click to collapse/expand pinned section)
-                        SidebarSpaceHeaderRowView(
-                            store: store,
-                            fontSize: fontSize,
-                            uiScale: uiScale,
-                            palette: p
-                        )
-                        .onDrop(
-                            of: [UTType.text],
-                            delegate: PinnedSectionDropDelegate(
+                            // Isolated space header (local hover state, click to collapse/expand pinned section)
+                            SidebarSpaceHeaderRowView(
                                 store: store,
-                                dragSession: dragSession,
-                                preferTop: true
+                                fontSize: fontSize,
+                                uiScale: uiScale,
+                                palette: p
                             )
-                        )
+                            .onGeometryChange(for: CGRect.self) { proxy in
+                                proxy.frame(in: .named(SidebarDragSpace.name))
+                            } action: { frame in
+                                dragSession.pinnedHeaderFrame = frame
+                            }
 
-                        let hasPinnedContent = !store.activeSpace.topLevelPinnedTabs.isEmpty
-                            || !store.activeSpace.childFolders(of: nil).isEmpty
-                        if (!store.activeSpace.isPinnedSectionCollapsed && hasPinnedContent) || dragSession.isDragging {
-                            pinnedSection(palette: p)
+                            let hasPinnedContent = !store.activeSpace.topLevelPinnedTabs.isEmpty
+                                || !store.activeSpace.childFolders(of: nil).isEmpty
+                            if (!store.activeSpace.isPinnedSectionCollapsed && hasPinnedContent) || dragSession.isDragging {
+                                pinnedSection(palette: p)
+                                    .onGeometryChange(for: CGRect.self) { proxy in
+                                        proxy.frame(in: .named(SidebarDragSpace.name))
+                                    } action: { frame in
+                                        dragSession.pinnedSectionFrame = frame
+                                    }
+                                    .onDisappear {
+                                        dragSession.pinnedSectionFrame = .zero
+                                        dragSession.pinnedTopTabsFrame = .zero
+                                    }
+                            }
+
+                            todayDivider(palette: p)
+                                .onGeometryChange(for: CGRect.self) { proxy in
+                                    proxy.frame(in: .named(SidebarDragSpace.name))
+                                } action: { frame in
+                                    dragSession.todayDividerFrame = frame
+                                }
+
+                            newTabButton(palette: p)
+
+                            todaySection(palette: p)
+                                .onGeometryChange(for: CGRect.self) { proxy in
+                                    proxy.frame(in: .named(SidebarDragSpace.name))
+                                } action: { frame in
+                                    dragSession.todaySectionFrame = frame
+                                }
+
+                            Spacer(minLength: 24)
                         }
-
-                        todayDivider(palette: p)
-                        newTabButton(palette: p)
-                        todaySection(palette: p)
-
-                        Spacer(minLength: 24)
+                        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
+                        .frame(minHeight: scrollGeo.size.height, alignment: .top)
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            sidebarEmptyAreaContextMenu
+                        }
                     }
-                    .frame(minHeight: scrollGeo.size.height, alignment: .top)
-                    .contentShape(Rectangle())
-                    .contextMenu {
-                        sidebarEmptyAreaContextMenu
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named(SidebarDragSpace.name))
+                    } action: { frame in
+                        dragSession.scrollAreaFrame = frame
                     }
                 }
-            }
 
-            bottomArcBar(palette: p)
+                bottomArcBar(palette: p)
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
+            .frame(width: store.sidebarWidth)
+            .foregroundStyle(p.primaryText)
+
+            if dragSession.isDragging {
+                SidebarFloatingDragOverlay(
+                    store: store,
+                    dragSession: dragSession,
+                    palette: p
+                )
+                .zIndex(50)
+            }
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
         .frame(width: store.sidebarWidth)
-        .foregroundStyle(p.primaryText)
+        .coordinateSpace(name: SidebarDragSpace.name)
         .background(
             SidebarDragHostRepresentable(dragSession: dragSession)
-                .frame(width: 0, height: 0)
         )
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { size in
+            dragSession.sidebarSize = size
+        }
     }
 
     // MARK: - Favorites Grid (Live Spring Reordering — Lifts Original Tile)
 
     private func favoritesGrid(palette: SidebarThemePalette) -> some View {
-        let colCount = max(2, min(4, appearance.favoriteColumns))
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 7), count: colCount)
-        let rawScale = CGFloat(appearance.uiScale)
-        let tileHeight = (colCount >= 4 ? 42.0 : (colCount == 3 ? 46.0 : 52.0)) * rawScale
-        let iconSize = (colCount >= 4 ? 17.5 : (colCount == 3 ? 19.0 : 20.5)) * rawScale
+        let gm = gridMetrics
+        let columns = Array(repeating: GridItem(.flexible(), spacing: gm.spacing), count: gm.columns)
+        let tileHeight = gm.tileHeight
+        let iconSize = gm.iconSize
 
         let projectedFavs = dragSession.projectedFavorites(base: store.sharedFavorites, store: store)
 
@@ -132,7 +203,7 @@ public struct SidebarView: View {
                             .foregroundStyle(palette.secondaryText)
                     }
             } else {
-                LazyVGrid(columns: columns, spacing: 7) {
+                LazyVGrid(columns: columns, spacing: gm.spacing) {
                     ForEach(projectedFavs) { tab in
                         let isSelected = store.activeTab?.id == tab.id
                         let isMultiSelected = store.isTabMultiSelected(tab.id)
@@ -145,24 +216,17 @@ public struct SidebarView: View {
                             iconSize: iconSize,
                             palette: palette
                         )
-                        .opacity(isLifted ? 0.55 : 1.0)
+                        .opacity(isLifted ? 0.24 : 1.0)
                         .overlay {
                             if isLifted {
-                                ZStack(alignment: .topTrailing) {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                        .foregroundStyle(palette.primaryText.opacity(0.26))
-                                    if dragSession.draggingTabIDs.count > 1 {
-                                        Text("\(dragSession.draggingTabIDs.count)")
-                                            .font(.system(size: 10, weight: .bold))
-                                            .foregroundStyle(palette.isDarkTheme ? .black.opacity(0.88) : .white)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1.5)
-                                            .background(palette.primaryText.opacity(0.86), in: Capsule())
-                                            .padding(4)
-                                    }
-                                }
-                                .allowsHitTesting(false)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(palette.surfaceFill.opacity(0.32))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                            .foregroundStyle(palette.primaryText.opacity(0.28))
+                                    )
+                                    .allowsHitTesting(false)
                             } else if isMultiSelected {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .strokeBorder(palette.primaryText.opacity(0.32), lineWidth: 1.2)
@@ -194,53 +258,44 @@ public struct SidebarView: View {
                                     onDoubleClick: {
                                         store.presentRenameTab(tabID: tab.id)
                                     },
-                                    onPrepareDrag: {
+                                    onStartDrag: { itemFrame, cursor in
                                         let ids = store.effectiveActionTabIDs(for: tab.id)
-                                        dragSession.beginDraggingTabs(ids, store: store)
-                                        return .init(
-                                            payload: SidebarDragPayload.encodeTabs(ids),
+                                        let visual = DraggedTabVisual(
+                                            tabID: tab.id,
                                             title: tab.displayTitle,
+                                            host: URLResolver.host(for: tab.homeURL ?? tab.url),
+                                            iconURL: tab.pinnedFaviconURL ?? tab.faviconURL,
                                             count: ids.count,
                                             isDarkBackground: palette.isDarkTheme,
-                                            isTile: true
+                                            startedAsTile: true
                                         )
-                                    },
-                                    onDragEnded: {
-                                        dragSession.endDrag()
+                                        dragSession.beginTabDrag(
+                                            ids: ids,
+                                            visual: visual,
+                                            store: store,
+                                            itemFrameInSidebar: itemFrame,
+                                            cursorInSidebar: cursor
+                                        )
+                                        return true
                                     }
                                 )
                             }
                         }
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                         .help(tab.displayTitle)
-                        .onDrop(
-                            of: [UTType.text],
-                            delegate: TabDropDelegate(
-                                targetTabID: tab.id,
-                                section: .favorites,
-                                store: store,
-                                dragSession: dragSession
-                            )
-                        )
                         .contextMenu {
                             SidebarTabContextMenuContent(store: store, tab: tab)
                         }
                     }
                 }
+                .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
             }
         }
         .clipped()
-        .onDrop(
-            of: [UTType.text],
-            delegate: FavoritesAreaDropDelegate(
-                store: store,
-                dragSession: dragSession
-            )
-        )
     }
 
     private func favoriteTileContent(tab: BrowserTab, isSelected: Bool, tileHeight: CGFloat, iconSize: CGFloat, palette: SidebarThemePalette) -> some View {
-        return FavoriteTileCardView(
+        FavoriteTileCardView(
             host: URLResolver.host(for: tab.homeURL ?? tab.url),
             iconURL: tab.pinnedFaviconURL ?? tab.faviconURL,
             fallbackText: tab.displayTitle,
@@ -262,20 +317,28 @@ public struct SidebarView: View {
         let rootFolders = store.activeSpace.childFolders(of: nil)
 
         return VStack(alignment: .leading, spacing: 4) {
-            ForEach(topPinned) { tab in
-                SidebarTabRowView(
-                    store: store,
-                    dragSession: dragSession,
-                    tab: tab,
-                    section: .pinned(folderID: nil),
-                    indentLevel: 0,
-                    fontSize: fontSize,
-                    rowIconSize: rowIconSize,
-                    uiScale: uiScale,
-                    sidebarWidth: store.sidebarWidth,
-                    palette: palette,
-                    tabFlightNamespace: tabFlightNamespace
-                )
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(topPinned) { tab in
+                    SidebarTabRowView(
+                        store: store,
+                        dragSession: dragSession,
+                        tab: tab,
+                        section: .pinned(folderID: nil),
+                        indentLevel: 0,
+                        fontSize: fontSize,
+                        rowIconSize: rowIconSize,
+                        uiScale: uiScale,
+                        sidebarWidth: store.sidebarWidth,
+                        palette: palette,
+                        tabFlightNamespace: tabFlightNamespace
+                    )
+                }
+            }
+            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(SidebarDragSpace.name))
+            } action: { frame in
+                dragSession.pinnedTopTabsFrame = frame
             }
 
             ForEach(rootFolders) { folder in
@@ -294,13 +357,7 @@ public struct SidebarView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: dragSession.isDragging ? 24 : 0, alignment: .topLeading)
-        .onDrop(
-            of: [UTType.text],
-            delegate: PinnedSectionDropDelegate(
-                store: store,
-                dragSession: dragSession
-            )
-        )
+        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
     }
 
     // MARK: - Divider, New Tab, and Today Tabs
@@ -365,14 +422,8 @@ public struct SidebarView: View {
                 )
             }
         }
+        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
-        .onDrop(
-            of: [UTType.text],
-            delegate: TodaySectionDropDelegate(
-                store: store,
-                dragSession: dragSession
-            )
-        )
     }
 
     // MARK: - Empty Sidebar Area Context Menu

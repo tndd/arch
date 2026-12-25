@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Isolated Tab Row View (Local Hover State — Hovering 1 Row Never Diffs Siblings)
 
@@ -45,12 +44,16 @@ internal struct SidebarTabRowView: View {
 
     var body: some View {
         tabRowBody(indent: indentLevel, selected: isSelected, multiSelected: isMultiSelected, hovered: isHovered)
-            .opacity(isLifted ? 0.42 : 1.0)
+            .opacity(isLifted ? 0.16 : 1.0)
             .overlay {
                 if isLifted {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                        .foregroundStyle(palette.primaryText.opacity(0.22))
+                        .fill(palette.surfaceFill.opacity(0.35))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                .foregroundStyle(palette.primaryText.opacity(0.28))
+                        )
                         .padding(.leading, CGFloat(indentLevel * 14))
                         .allowsHitTesting(false)
                 }
@@ -59,15 +62,13 @@ internal struct SidebarTabRowView: View {
             .onHover { hovering in
                 isHovered = hovering
             }
-            .onDrop(
-                of: [UTType.text],
-                delegate: TabDropDelegate(
-                    targetTabID: tab.id,
-                    section: section,
-                    store: store,
-                    dragSession: dragSession
-                )
-            )
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                if height > 18 {
+                    dragSession.rowHeight = height
+                }
+            }
             .contextMenu {
                 SidebarTabContextMenuContent(store: store, tab: tab)
             }
@@ -96,6 +97,9 @@ internal struct SidebarTabRowView: View {
             return tab.displayTitle
         }()
 
+        let iconHost = URLResolver.host(for: tab.isPinned ? (tab.homeURL ?? tab.url) : (rt?.url ?? tab.url))
+        let iconURL = tab.isPinned ? (tab.pinnedFaviconURL ?? tab.faviconURL) : tab.faviconURL
+
         let labelContent = HStack(spacing: isAwayFromPinned ? 6 : 8) {
             if rt?.isLoading == true {
                 ProgressView()
@@ -103,8 +107,8 @@ internal struct SidebarTabRowView: View {
                     .frame(width: rowIconSize, height: rowIconSize)
             } else {
                 FaviconView(
-                    host: URLResolver.host(for: tab.isPinned ? (tab.homeURL ?? tab.url) : (rt?.url ?? tab.url)),
-                    iconURL: tab.isPinned ? (tab.pinnedFaviconURL ?? tab.faviconURL) : tab.faviconURL,
+                    host: iconHost,
+                    iconURL: iconURL,
                     fallbackText: rowTitle,
                     size: rowIconSize,
                     isDarkBackground: palette.isDarkTheme
@@ -189,18 +193,25 @@ internal struct SidebarTabRowView: View {
                         onDoubleClick: {
                             store.presentRenameTab(tabID: tab.id)
                         },
-                        onPrepareDrag: {
+                        onStartDrag: { itemFrame, cursor in
                             let ids = store.effectiveActionTabIDs(for: tab.id)
-                            dragSession.beginDraggingTabs(ids, store: store)
-                            return .init(
-                                payload: SidebarDragPayload.encodeTabs(ids),
+                            let visual = DraggedTabVisual(
+                                tabID: tab.id,
                                 title: rowTitle,
+                                host: iconHost,
+                                iconURL: iconURL,
                                 count: ids.count,
-                                isDarkBackground: palette.isDarkTheme
+                                isDarkBackground: palette.isDarkTheme,
+                                startedAsTile: false
                             )
-                        },
-                        onDragEnded: {
-                            dragSession.endDrag()
+                            dragSession.beginTabDrag(
+                                ids: ids,
+                                visual: visual,
+                                store: store,
+                                itemFrameInSidebar: itemFrame,
+                                cursorInSidebar: cursor
+                            )
+                            return true
                         }
                     )
                 }
@@ -420,39 +431,36 @@ internal struct FolderTreeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             folderRowBody(indent: depth)
-                .opacity(isLifted ? 0.36 : 1.0)
+                .opacity(isLifted ? 0.30 : 1.0)
                 .contentShape(RoundedRectangle(cornerRadius: 8))
                 .onHover { hovering in
                     isHovered = hovering
                 }
-                .onDrop(
-                    of: [UTType.text],
-                    delegate: FolderDropDelegate(
-                        targetFolderID: folder.id,
-                        store: store,
-                        dragSession: dragSession
-                    )
-                )
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(SidebarDragSpace.name))
+                } action: { frame in
+                    dragSession.registerFolderRowFrame(frame, for: folder.id)
+                }
                 .contextMenu {
-                Button("New Tab in Folder…") {
-                    store.presentCommandBar(mode: .newTabInFolder(folder.id))
-                }
-                Button("New Subfolder") {
-                    store.presentNewFolderSheet(parentFolderID: folder.id)
-                }
-                Button("Rename Folder") {
-                    store.presentRenameFolderSheet(folderID: folder.id)
-                }
-                if folder.parentFolderID != nil {
-                    Button("Move Folder to Top Level") {
-                        store.moveFolder(folder.id, intoParent: nil)
+                    Button("New Tab in Folder…") {
+                        store.presentCommandBar(mode: .newTabInFolder(folder.id))
+                    }
+                    Button("New Subfolder") {
+                        store.presentNewFolderSheet(parentFolderID: folder.id)
+                    }
+                    Button("Rename Folder") {
+                        store.presentRenameFolderSheet(folderID: folder.id)
+                    }
+                    if folder.parentFolderID != nil {
+                        Button("Move Folder to Top Level") {
+                            store.moveFolder(folder.id, intoParent: nil)
+                        }
+                    }
+                    Divider()
+                    Button("Delete Folder", role: .destructive) {
+                        store.deleteFolder(id: folder.id)
                     }
                 }
-                Divider()
-                Button("Delete Folder", role: .destructive) {
-                    store.deleteFolder(id: folder.id)
-                }
-            }
 
             if folder.isExpanded && !isLifted {
                 let childTabs = dragSession.projectedPinnedTabs(
@@ -468,22 +476,36 @@ internal struct FolderTreeView: View {
                         .foregroundStyle(palette.secondaryText.opacity(0.55))
                         .padding(.leading, CGFloat(28 + depth * 14))
                         .padding(.vertical, 3)
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .named(SidebarDragSpace.name))
+                        } action: { frame in
+                            dragSession.registerFolderTabsFrame(frame, for: folder.id)
+                        }
                 } else {
-                    ForEach(childTabs) { tab in
-                        SidebarTabRowView(
-                            store: store,
-                            dragSession: dragSession,
-                            tab: tab,
-                            section: .pinned(folderID: folder.id),
-                            indentLevel: depth + 1,
-                            fontSize: fontSize,
-                            rowIconSize: iconSize,
-                            uiScale: uiScale,
-                            sidebarWidth: sidebarWidth,
-                            palette: palette,
-                            tabFlightNamespace: tabFlightNamespace
-                        )
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(childTabs) { tab in
+                            SidebarTabRowView(
+                                store: store,
+                                dragSession: dragSession,
+                                tab: tab,
+                                section: .pinned(folderID: folder.id),
+                                indentLevel: depth + 1,
+                                fontSize: fontSize,
+                                rowIconSize: iconSize,
+                                uiScale: uiScale,
+                                sidebarWidth: sidebarWidth,
+                                palette: palette,
+                                tabFlightNamespace: tabFlightNamespace
+                            )
+                        }
                     }
+                    .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named(SidebarDragSpace.name))
+                    } action: { frame in
+                        dragSession.registerFolderTabsFrame(frame, for: folder.id)
+                    }
+
                     ForEach(childFolders) { sub in
                         FolderTreeView(
                             store: store,
@@ -500,6 +522,9 @@ internal struct FolderTreeView: View {
                     }
                 }
             }
+        }
+        .onDisappear {
+            dragSession.unregisterFolderFrames(for: folder.id)
         }
     }
 
@@ -542,7 +567,7 @@ internal struct FolderTreeView: View {
                     .fill(isDropTargeted ? palette.activeSurfaceFill.opacity(0.92) : (isHovered ? palette.surfaceFill.opacity(0.7) : .clear))
             )
             .overlay {
-                if !isInlineRenaming {
+                if !isInlineRenaming && !isLifted {
                     SidebarItemInteractionOverlay(
                         dragSession: dragSession,
                         onClick: { _ in
@@ -550,17 +575,21 @@ internal struct FolderTreeView: View {
                                 store.toggleFolderExpanded(id: folder.id)
                             }
                         },
-                        onPrepareDrag: {
-                            dragSession.beginDraggingFolder(folder.id)
-                            return .init(
-                                payload: SidebarDragPayload.encodeFolder(folder.id),
-                                title: folder.name,
-                                count: 1,
+                        onStartDrag: { itemFrame, cursor in
+                            let visual = DraggedFolderVisual(
+                                folderID: folder.id,
+                                name: folder.name,
+                                isExpanded: folder.isExpanded,
                                 isDarkBackground: palette.isDarkTheme
                             )
-                        },
-                        onDragEnded: {
-                            dragSession.endDrag()
+                            dragSession.beginFolderDrag(
+                                folderID: folder.id,
+                                visual: visual,
+                                store: store,
+                                itemFrameInSidebar: itemFrame,
+                                cursorInSidebar: cursor
+                            )
+                            return true
                         }
                     )
                 }

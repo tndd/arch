@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
+
+internal enum SidebarDragSpace {
+    static let name = "archSidebarDragSpace"
+}
 
 internal enum SidebarDragPayload {
     static let tabsPrefix = "arch-tabs:"
@@ -27,10 +30,28 @@ internal enum SidebarDragPayload {
     }
 }
 
-/// Persistent sidebar-level drag host & virtual live-preview state machine.
-/// Keeps `BrowserStore` arrays completely untouched during drag so SwiftUI never destroys
-/// an active drag source mid-flight (#69), while projecting live spring positions — including
-/// morphing a dragged tab into a live Grid tile the instant it hovers over the Grid!
+internal struct DraggedTabVisual: Equatable {
+    let tabID: UUID
+    let title: String
+    let host: String?
+    let iconURL: URL?
+    let count: Int
+    let isDarkBackground: Bool
+    let startedAsTile: Bool
+}
+
+internal struct DraggedFolderVisual: Equatable {
+    let folderID: UUID
+    let name: String
+    let isExpanded: Bool
+    let isDarkBackground: Bool
+}
+
+/// Pointer-driven live drag-and-drop engine for the sidebar.
+/// Keeps `BrowserStore` untouched until drop so SwiftUI never tears down state mid-drag,
+/// computes deterministic slot indices from live section geometry (zero ping-pong jitter),
+/// and drives smooth spring displacement across Grid, Stock, Folders, and Flow as well as
+/// live tab <-> tile morphing on the floating drag preview.
 @MainActor
 @Observable
 internal final class SidebarDragSession {
@@ -38,10 +59,82 @@ internal final class SidebarDragSession {
     var draggingFolderID: UUID?
     var previewTarget: BrowserStore.SidebarTabDropTarget?
     var hoverTargetFolderID: UUID?
-    var lastPreviewUpdateTime: Date = .distantPast
+    var folderDropTargetParentNil: Bool = false
+
+    /// Current pointer position in `SidebarDragSpace` (top-left origin).
+    var dragLocation: CGPoint = .zero
+    /// Offset from cursor to the grabbed item's center when drag started.
+    var dragGrabOffset: CGPoint = .zero
+    /// Visual descriptor for the floating dragged tab(s).
+    var draggedTabVisual: DraggedTabVisual?
+    /// Visual descriptor for the floating dragged folder.
+    var draggedFolderVisual: DraggedFolderVisual?
+
+    // MARK: - Live Sidebar Geometry (Non-Observed to Avoid Extra Layout Passes)
 
     @ObservationIgnored
     weak var dragHostView: SidebarDragHostNSView?
+
+    @ObservationIgnored
+    var sidebarSize: CGSize = CGSize(width: 224, height: 600)
+    @ObservationIgnored
+    var scrollAreaFrame: CGRect = .zero
+
+    @ObservationIgnored
+    var gridSectionFrame: CGRect = .zero
+    @ObservationIgnored
+    var gridTileSize: CGSize = CGSize(width: 98, height: 46)
+    @ObservationIgnored
+    var gridColumns: Int = 2
+    @ObservationIgnored
+    var gridSpacing: CGFloat = 7
+    @ObservationIgnored
+    var gridIconSize: CGFloat = 19
+
+    @ObservationIgnored
+    var pinnedHeaderFrame: CGRect = .zero
+    @ObservationIgnored
+    var pinnedSectionFrame: CGRect = .zero
+    @ObservationIgnored
+    var pinnedTopTabsFrame: CGRect = .zero
+    @ObservationIgnored
+    var todayDividerFrame: CGRect = .zero
+    @ObservationIgnored
+    var todaySectionFrame: CGRect = .zero
+
+    @ObservationIgnored
+    var folderRowFrames: [UUID: CGRect] = [:]
+    @ObservationIgnored
+    var folderTabsFrames: [UUID: CGRect] = [:]
+
+    @ObservationIgnored
+    var rowWidth: CGFloat = 208
+    @ObservationIgnored
+    var rowHeight: CGFloat = 32
+    @ObservationIgnored
+    var rowSpacing: CGFloat = 4
+    @ObservationIgnored
+    var rowIconSize: CGFloat = 15
+    @ObservationIgnored
+    var sidebarFontSize: CGFloat = 13.5
+
+    @ObservationIgnored
+    nonisolated(unsafe) private var eventMonitor: Any?
+    @ObservationIgnored
+    nonisolated(unsafe) private var resignActiveObserver: NSObjectProtocol?
+    @ObservationIgnored
+    private var autoScrollTimer: Timer?
+    @ObservationIgnored
+    private weak var activeStore: BrowserStore?
+
+    deinit {
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+        }
+        if let resignActiveObserver {
+            NotificationCenter.default.removeObserver(resignActiveObserver)
+        }
+    }
 
     var draggingTabID: UUID? {
         draggingTabIDs.first
@@ -55,43 +148,176 @@ internal final class SidebarDragSession {
         !draggingTabIDs.isEmpty
     }
 
+    var isHoveringGrid: Bool {
+        if case .favorites = previewTarget { return true }
+        return false
+    }
+
     func isDraggingTab(_ id: UUID) -> Bool {
         draggingTabIDs.contains(id)
     }
 
-    func beginDraggingTabs(_ ids: [UUID], store: BrowserStore) {
+    // MARK: - Geometry Registration
+
+    func registerFolderRowFrame(_ frame: CGRect, for folderID: UUID) {
+        if frame.height > 0 {
+            folderRowFrames[folderID] = frame
+        }
+    }
+
+    func registerFolderTabsFrame(_ frame: CGRect, for folderID: UUID) {
+        folderTabsFrames[folderID] = frame
+    }
+
+    func unregisterFolderFrames(for folderID: UUID) {
+        folderRowFrames.removeValue(forKey: folderID)
+        folderTabsFrames.removeValue(forKey: folderID)
+    }
+
+    // MARK: - Drag Lifecycle
+
+    func beginTabDrag(
+        ids: [UUID],
+        visual: DraggedTabVisual,
+        store: BrowserStore,
+        itemFrameInSidebar: CGRect,
+        cursorInSidebar: CGPoint,
+        installMonitors: Bool = true
+    ) {
+        guard !ids.isEmpty else { return }
+        stopMonitors()
+        activeStore = store
+
+        if !visual.startedAsTile, itemFrameInSidebar.height > 16 {
+            rowHeight = itemFrameInSidebar.height
+            rowWidth = itemFrameInSidebar.width
+        } else if visual.startedAsTile, itemFrameInSidebar.width > 16, itemFrameInSidebar.height > 16 {
+            gridTileSize = itemFrameInSidebar.size
+        }
+
+        let initial = ids.first.flatMap { initialTarget(for: $0, in: store) }
         draggingTabIDs = ids
         draggingFolderID = nil
+        draggedTabVisual = visual
+        draggedFolderVisual = nil
         hoverTargetFolderID = nil
-        lastPreviewUpdateTime = .distantPast
-        previewTarget = ids.first.flatMap { initialTarget(for: $0, in: store) }
+        folderDropTargetParentNil = false
+        previewTarget = initial
+        dragLocation = cursorInSidebar
+        dragGrabOffset = CGPoint(
+            x: itemFrameInSidebar.midX - cursorInSidebar.x,
+            y: itemFrameInSidebar.midY - cursorInSidebar.y
+        )
+
+        if installMonitors {
+            installDragMonitors(store: store)
+        }
     }
 
-    func beginDraggingFolder(_ id: UUID) {
-        draggingFolderID = id
+    func beginFolderDrag(
+        folderID: UUID,
+        visual: DraggedFolderVisual,
+        store: BrowserStore,
+        itemFrameInSidebar: CGRect,
+        cursorInSidebar: CGPoint,
+        installMonitors: Bool = true
+    ) {
+        stopMonitors()
+        activeStore = store
+
+        if itemFrameInSidebar.height > 16 {
+            rowHeight = itemFrameInSidebar.height
+            rowWidth = itemFrameInSidebar.width
+        }
+
+        draggingFolderID = folderID
         draggingTabIDs = []
+        draggedTabVisual = nil
+        draggedFolderVisual = visual
         previewTarget = nil
         hoverTargetFolderID = nil
-        lastPreviewUpdateTime = .distantPast
+        folderDropTargetParentNil = false
+        dragLocation = cursorInSidebar
+        dragGrabOffset = CGPoint(
+            x: itemFrameInSidebar.midX - cursorInSidebar.x,
+            y: itemFrameInSidebar.midY - cursorInSidebar.y
+        )
+
+        if installMonitors {
+            installDragMonitors(store: store)
+        }
     }
 
-    func startSystemDrag(descriptor: SidebarItemInteractionOverlay.SidebarDragDescriptor, event: NSEvent) -> Bool {
-        guard let host = dragHostView, host.window != nil else {
+    func updateDrag(at cursorInSidebar: CGPoint, store: BrowserStore) {
+        guard isDragging else { return }
+        dragLocation = cursorInSidebar
+
+        if isDraggingTabs {
+            let resolution = resolveTabDropTarget(at: cursorInSidebar, store: store)
+            if resolution.hoverFolderID != hoverTargetFolderID {
+                hoverTargetFolderID = resolution.hoverFolderID
+            }
+            if let nextTarget = resolution.target, nextTarget != previewTarget {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    previewTarget = nextTarget
+                }
+            }
+        } else if let draggedFolderID = draggingFolderID {
+            let targetFolder = resolveFolderDropTarget(at: cursorInSidebar, excluding: draggedFolderID, store: store)
+            if targetFolder != hoverTargetFolderID {
+                hoverTargetFolderID = targetFolder
+            }
+            folderDropTargetParentNil = (targetFolder == nil) &&
+                (cursorInSidebar.y >= pinnedHeaderFrame.minY && cursorInSidebar.y <= max(pinnedSectionFrame.maxY, todayDividerFrame.minY))
+        }
+    }
+
+    @discardableResult
+    func finishDrag(store: BrowserStore) -> Bool {
+        stopMonitors()
+        if isDraggingTabs {
+            return commitTabDrop(into: store)
+        }
+        if let draggedFolderID = draggingFolderID {
+            let targetFolder = hoverTargetFolderID
+            let moveToTopLevel = folderDropTargetParentNil
+            endDrag(animated: false)
+            if let targetFolder, targetFolder != draggedFolderID {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    store.reorderFolder(draggedFolderID, onto: targetFolder)
+                }
+                return true
+            } else if moveToTopLevel {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    store.moveFolder(draggedFolderID, intoParent: nil)
+                }
+                return true
+            }
             return false
         }
-        host.beginDrag(descriptor: descriptor, event: event) { [weak self] in
-            self?.endDrag()
-        }
-        return true
+        endDrag(animated: true)
+        return false
+    }
+
+    func cancelDrag() {
+        stopMonitors()
+        endDrag(animated: true)
     }
 
     func endDrag(animated: Bool = true) {
-        guard isDragging || previewTarget != nil || hoverTargetFolderID != nil else { return }
+        stopMonitors()
+        guard isDragging || previewTarget != nil || hoverTargetFolderID != nil || draggedTabVisual != nil || draggedFolderVisual != nil else {
+            return
+        }
         let reset = {
             self.draggingTabIDs = []
             self.draggingFolderID = nil
             self.previewTarget = nil
             self.hoverTargetFolderID = nil
+            self.folderDropTargetParentNil = false
+            self.draggedTabVisual = nil
+            self.draggedFolderVisual = nil
+            self.dragGrabOffset = .zero
         }
         if animated {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.86), reset)
@@ -140,95 +366,221 @@ internal final class SidebarDragSession {
         return filtered
     }
 
-    // MARK: - Live Spring Reorder Helpers
+    // MARK: - Deterministic Slot Resolution (Zero Ping-Pong Jitter)
 
-    private func canUpdatePreviewNow(minInterval: TimeInterval = 0.05) -> Bool {
-        let now = Date()
-        if now.timeIntervalSince(lastPreviewUpdateTime) < minInterval {
-            return false
-        }
-        lastPreviewUpdateTime = now
-        return true
+    internal struct TabDropResolution: Equatable {
+        let target: BrowserStore.SidebarTabDropTarget?
+        let hoverFolderID: UUID?
     }
 
-    func updatePreviewOntoTab(_ targetTabID: UUID, section: DropSectionKind, store: BrowserStore) {
-        guard isDraggingTabs,
-              !isDraggingTab(targetTabID),
-              canUpdatePreviewNow() else {
-            return
-        }
-
+    internal func resolveTabDropTarget(at point: CGPoint, store: BrowserStore) -> TabDropResolution {
         let dragSet = Set(draggingTabIDs)
-        let baseList: [BrowserTab]
-        let projectedList: [BrowserTab]
-        let makeTarget: (Int) -> BrowserStore.SidebarTabDropTarget
-        let currentIndexInSameSection: Int?
+        let effectiveRowPitch = max(24.0, rowHeight + rowSpacing)
 
-        switch section {
-        case .favorites:
-            baseList = store.sharedFavorites.filter { !dragSet.contains($0.id) }
-            projectedList = projectedFavorites(base: store.sharedFavorites, store: store)
-            makeTarget = { .favorites(index: $0) }
-            if case .favorites(let idx) = previewTarget { currentIndexInSameSection = idx } else { currentIndexInSameSection = nil }
-
-        case .pinned(let folderID):
-            let raw = (folderID == nil) ? store.activeSpace.topLevelPinnedTabs : store.activeSpace.tabs(inFolder: folderID!)
-            baseList = raw.filter { !dragSet.contains($0.id) }
-            projectedList = projectedPinnedTabs(base: raw, folderID: folderID, store: store)
-            makeTarget = { .pinned(folderID: folderID, index: $0) }
-            if case .pinned(let fid, let idx) = previewTarget, fid == folderID { currentIndexInSameSection = idx } else { currentIndexInSameSection = nil }
-
-        case .today:
-            baseList = store.activeSpace.todayTabs.filter { !dragSet.contains($0.id) }
-            projectedList = projectedTodayTabs(base: store.activeSpace.todayTabs, store: store)
-            makeTarget = { .today(index: $0) }
-            if case .today(let idx) = previewTarget { currentIndexInSameSection = idx } else { currentIndexInSameSection = nil }
+        // 1. Grid (Favorites) zone — check top region up to grid bottom (with slight hysteresis).
+        if gridSectionFrame.height > 0 {
+            let exitMargin: CGFloat = isHoveringGrid ? 8.0 : 2.0
+            let gridBottom = gridSectionFrame.maxY + exitMargin
+            if point.y <= gridBottom {
+                let nonDraggedFavCount = store.sharedFavorites.filter { !dragSet.contains($0.id) }.count
+                let currentFavIndex: Int?
+                if case .favorites(let idx) = previewTarget { currentFavIndex = idx } else { currentFavIndex = nil }
+                let idx = Self.computeGridInsertionIndex(
+                    cursor: point,
+                    gridFrame: gridSectionFrame,
+                    tileSize: gridTileSize,
+                    columns: gridColumns,
+                    spacing: gridSpacing,
+                    itemCount: nonDraggedFavCount,
+                    currentIndex: currentFavIndex
+                )
+                return TabDropResolution(target: .favorites(index: idx), hoverFolderID: nil)
+            }
         }
 
-        guard let baseIdx = baseList.firstIndex(where: { $0.id == targetTabID }) else { return }
+        // 2. Flow (Today) zone — below the divider separating Stock and Flow.
+        let flowTopBoundary: CGFloat = {
+            if todayDividerFrame.height > 0 {
+                return todayDividerFrame.midY
+            }
+            if todaySectionFrame.height > 0 {
+                return todaySectionFrame.minY - 12
+            }
+            return .greatestFiniteMagnitude
+        }()
 
-        let nextIdx: Int
-        if let cur = currentIndexInSameSection,
-           let targetProjectedIdx = projectedList.firstIndex(where: { $0.id == targetTabID }) {
-            nextIdx = (cur < targetProjectedIdx) ? (baseIdx + 1) : baseIdx
+        if point.y >= flowTopBoundary {
+            let nonDraggedTodayCount = store.activeSpace.todayTabs.filter { !dragSet.contains($0.id) }.count
+            let currentTodayIdx: Int?
+            if case .today(let idx) = previewTarget { currentTodayIdx = idx } else { currentTodayIdx = nil }
+            let sectionMinY = todaySectionFrame.height > 0 ? todaySectionFrame.minY : flowTopBoundary
+            let idx = Self.computeListInsertionIndex(
+                cursorY: point.y,
+                sectionMinY: sectionMinY,
+                rowPitch: effectiveRowPitch,
+                itemCount: nonDraggedTodayCount,
+                currentIndex: currentTodayIdx
+            )
+            return TabDropResolution(target: .today(index: idx), hoverFolderID: nil)
+        }
+
+        // 3. Stock (Pinned) & Folders zone.
+        let validFolders = store.activeSpace.folders
+        let validFolderMap = Dictionary(uniqueKeysWithValues: validFolders.map { ($0.id, $0) })
+
+        // 3a. Expanded folder child-tab lists (check deepest / smallest frames first).
+        let candidateFolderTabAreas: [(UUID, CGRect)] = folderTabsFrames
+            .compactMap { folderID, rect -> (UUID, CGRect)? in
+                guard let folder = validFolderMap[folderID], folder.isExpanded, rect.height > 0 else { return nil }
+                return (folderID, rect)
+            }
+            .sorted { $0.1.height < $1.1.height }
+
+        for (folderID, rect) in candidateFolderTabAreas {
+            if point.y >= rect.minY - 2 && point.y <= rect.maxY + 2 {
+                let raw = store.activeSpace.tabs(inFolder: folderID)
+                let nonDraggedCount = raw.filter { !dragSet.contains($0.id) }.count
+                let currentIdx: Int?
+                if case .pinned(let fid, let idx) = previewTarget, fid == folderID {
+                    currentIdx = idx
+                } else {
+                    currentIdx = nil
+                }
+                let idx = Self.computeListInsertionIndex(
+                    cursorY: point.y,
+                    sectionMinY: rect.minY,
+                    rowPitch: effectiveRowPitch,
+                    itemCount: nonDraggedCount,
+                    currentIndex: currentIdx
+                )
+                return TabDropResolution(target: .pinned(folderID: folderID, index: idx), hoverFolderID: nil)
+            }
+        }
+
+        // 3b. Folder header rows (highlight folder & preview dropping into it).
+        for (folderID, rect) in folderRowFrames where validFolderMap[folderID] != nil {
+            if rect.height > 0 && point.y >= rect.minY && point.y <= rect.maxY {
+                let folder = validFolderMap[folderID]!
+                let raw = store.activeSpace.tabs(inFolder: folderID)
+                let nonDraggedCount = raw.filter { !dragSet.contains($0.id) }.count
+                let idx = folder.isExpanded ? 0 : nonDraggedCount
+                return TabDropResolution(
+                    target: .pinned(folderID: folderID, index: idx),
+                    hoverFolderID: folderID
+                )
+            }
+        }
+
+        // 3c. Top-level Stock tabs (including hovering on the Space header row to drop at index 0).
+        let nonDraggedPinnedCount = store.activeSpace.topLevelPinnedTabs.filter { !dragSet.contains($0.id) }.count
+        if pinnedHeaderFrame.height > 0 && point.y <= pinnedHeaderFrame.maxY {
+            return TabDropResolution(target: .pinned(folderID: nil, index: 0), hoverFolderID: nil)
+        }
+        let currentPinnedIdx: Int?
+        if case .pinned(let fid, let idx) = previewTarget, fid == nil {
+            currentPinnedIdx = idx
         } else {
-            nextIdx = baseIdx
+            currentPinnedIdx = nil
         }
-
-        let nextTarget = makeTarget(min(max(0, nextIdx), baseList.count))
-        guard nextTarget != previewTarget else { return }
-        hoverTargetFolderID = nil
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-            previewTarget = nextTarget
-        }
+        let pinnedMinY: CGFloat = {
+            if pinnedTopTabsFrame.height > 0 { return pinnedTopTabsFrame.minY }
+            if pinnedSectionFrame.height > 0 { return pinnedSectionFrame.minY }
+            return pinnedHeaderFrame.maxY
+        }()
+        let idx = Self.computeListInsertionIndex(
+            cursorY: point.y,
+            sectionMinY: pinnedMinY,
+            rowPitch: effectiveRowPitch,
+            itemCount: nonDraggedPinnedCount,
+            currentIndex: currentPinnedIdx
+        )
+        return TabDropResolution(target: .pinned(folderID: nil, index: idx), hoverFolderID: nil)
     }
 
-    func updatePreviewToSectionEnd(_ section: DropSectionKind, store: BrowserStore, preferTop: Bool = false) {
-        guard isDraggingTabs else { return }
-        let dragSet = Set(draggingTabIDs)
-        let nextTarget: BrowserStore.SidebarTabDropTarget
+    internal func resolveFolderDropTarget(at point: CGPoint, excluding draggedFolderID: UUID, store: BrowserStore) -> UUID? {
+        let validIDs = Set(store.activeSpace.folders.map(\.id))
+        for (folderID, rect) in folderRowFrames where folderID != draggedFolderID && validIDs.contains(folderID) {
+            if rect.height > 0 && point.y >= rect.minY && point.y <= rect.maxY {
+                return folderID
+            }
+        }
+        return nil
+    }
 
-        switch section {
-        case .favorites:
-            if case .favorites = previewTarget { return }
-            let count = store.sharedFavorites.filter { !dragSet.contains($0.id) }.count
-            nextTarget = .favorites(index: preferTop ? 0 : count)
-        case .pinned(let folderID):
-            if !preferTop, case .pinned(let fid, _) = previewTarget, fid == folderID { return }
-            let raw = (folderID == nil) ? store.activeSpace.topLevelPinnedTabs : store.activeSpace.tabs(inFolder: folderID!)
-            let count = raw.filter { !dragSet.contains($0.id) }.count
-            nextTarget = .pinned(folderID: folderID, index: preferTop ? 0 : count)
-        case .today:
-            if case .today = previewTarget { return }
-            let count = store.activeSpace.todayTabs.filter { !dragSet.contains($0.id) }.count
-            nextTarget = .today(index: preferTop ? 0 : count)
+    internal static func computeListInsertionIndex(
+        cursorY: CGFloat,
+        sectionMinY: CGFloat,
+        rowPitch: CGFloat,
+        itemCount: Int,
+        currentIndex: Int?,
+        hysteresis: CGFloat = 4.0
+    ) -> Int {
+        guard itemCount > 0, rowPitch > 0 else { return 0 }
+        let relY = cursorY - sectionMinY
+        let rawIdx = min(max(0, Int(floor(relY / rowPitch))), itemCount)
+        guard let cur = currentIndex, rawIdx != cur else {
+            return rawIdx
+        }
+        if rawIdx > cur {
+            let boundary = CGFloat(cur + 1) * rowPitch + hysteresis
+            if relY < boundary {
+                return cur
+            }
+        } else {
+            let boundary = CGFloat(cur) * rowPitch - hysteresis
+            if relY > boundary {
+                return cur
+            }
+        }
+        return rawIdx
+    }
+
+    internal static func computeGridInsertionIndex(
+        cursor: CGPoint,
+        gridFrame: CGRect,
+        tileSize: CGSize,
+        columns: Int,
+        spacing: CGFloat,
+        itemCount: Int,
+        currentIndex: Int?,
+        hysteresis: CGFloat = 5.0
+    ) -> Int {
+        guard itemCount > 0 else { return 0 }
+        let cols = max(2, columns)
+        let colPitch = max(24.0, tileSize.width + spacing)
+        let rowPitch = max(24.0, tileSize.height + spacing)
+
+        let relX = cursor.x - gridFrame.minX
+        let relY = cursor.y - gridFrame.minY
+
+        let rawCol = min(max(0, Int(floor(relX / colPitch))), cols - 1)
+        let rawRow = max(0, Int(floor(relY / rowPitch)))
+        let rawIdx = min(max(0, rawRow * cols + rawCol), itemCount)
+
+        guard let cur = currentIndex, rawIdx != cur else {
+            return rawIdx
+        }
+        let curRow = cur / cols
+        let curCol = cur % cols
+
+        // Hysteresis on grid cell transitions prevents flicker right on tile edges.
+        if rawRow == curRow {
+            if rawCol > curCol {
+                let bx = CGFloat(curCol + 1) * colPitch + hysteresis
+                if relX < bx { return cur }
+            } else if rawCol < curCol {
+                let bx = CGFloat(curCol) * colPitch - hysteresis
+                if relX > bx { return cur }
+            }
+        } else if rawRow > curRow {
+            let by = CGFloat(curRow + 1) * rowPitch + hysteresis
+            if relY < by { return cur }
+        } else {
+            let by = CGFloat(curRow) * rowPitch - hysteresis
+            if relY > by { return cur }
         }
 
-        guard nextTarget != previewTarget, canUpdatePreviewNow(minInterval: 0.04) else { return }
-        hoverTargetFolderID = nil
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-            previewTarget = nextTarget
-        }
+        return rawIdx
     }
 
     func commitTabDrop(into store: BrowserStore, fallback: BrowserStore.SidebarTabDropTarget? = nil) -> Bool {
@@ -258,6 +610,117 @@ internal final class SidebarDragSession {
         }
         return nil
     }
+
+    // MARK: - Window-Level Pointer Tracking Monitors
+
+    private func installDragMonitors(store: BrowserStore) {
+        stopMonitors()
+        activeStore = store
+
+        eventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDragged, .leftMouseUp, .keyDown]
+        ) { [weak self] event in
+            guard let self, self.isDragging else { return event }
+            switch event.type {
+            case .leftMouseDragged:
+                guard let host = self.dragHostView, let window = host.window else { return event }
+                let windowPt: NSPoint
+                if event.window === window {
+                    windowPt = event.locationInWindow
+                } else {
+                    windowPt = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+                }
+                let localPt = host.convert(windowPt, from: nil)
+                self.updateDrag(at: localPt, store: store)
+                return nil
+
+            case .leftMouseUp:
+                if let host = self.dragHostView, let window = host.window {
+                    let windowPt = (event.window === window)
+                        ? event.locationInWindow
+                        : window.convertPoint(fromScreen: NSEvent.mouseLocation)
+                    let localPt = host.convert(windowPt, from: nil)
+                    self.updateDrag(at: localPt, store: store)
+                }
+                _ = self.finishDrag(store: store)
+                return nil
+
+            case .keyDown:
+                if event.keyCode == 53 { // Escape cancels active drag cleanly
+                    self.cancelDrag()
+                    return nil
+                }
+                return event
+
+            default:
+                return event
+            }
+        }
+
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.cancelDrag()
+            }
+        }
+
+        startAutoScrollTimer()
+    }
+
+    private func startAutoScrollTimer() {
+        autoScrollTimer?.invalidate()
+        autoScrollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.stepAutoScrollIfNeeded()
+            }
+        }
+    }
+
+    private func stepAutoScrollIfNeeded() {
+        guard isDragging,
+              scrollAreaFrame.height > 80,
+              let host = dragHostView,
+              let store = activeStore else {
+            return
+        }
+        let edgeBand: CGFloat = 28.0
+        var deltaY: CGFloat = 0
+        if dragLocation.y < scrollAreaFrame.minY + edgeBand && dragLocation.y >= scrollAreaFrame.minY - 24 {
+            let ratio = max(0, min(1, (scrollAreaFrame.minY + edgeBand - dragLocation.y) / edgeBand))
+            deltaY = -6.0 * (0.35 + ratio * 0.65)
+        } else if dragLocation.y > scrollAreaFrame.maxY - edgeBand && dragLocation.y <= scrollAreaFrame.maxY + 24 {
+            let ratio = max(0, min(1, (dragLocation.y - (scrollAreaFrame.maxY - edgeBand)) / edgeBand))
+            deltaY = 6.0 * (0.35 + ratio * 0.65)
+        }
+        guard abs(deltaY) > 0.1, let scrollView = host.findSidebarScrollView() else { return }
+        let clipView = scrollView.contentView
+        guard let docView = scrollView.documentView else { return }
+        let maxY = max(0, docView.bounds.height - clipView.bounds.height)
+        let currentOrigin = clipView.bounds.origin
+        let nextY = min(max(0, currentOrigin.y + deltaY), maxY)
+        if abs(nextY - currentOrigin.y) > 0.1 {
+            clipView.scroll(to: NSPoint(x: currentOrigin.x, y: nextY))
+            scrollView.reflectScrolledClipView(clipView)
+            updateDrag(at: dragLocation, store: store)
+        }
+    }
+
+    private func stopMonitors() {
+        autoScrollTimer?.invalidate()
+        autoScrollTimer = nil
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
+        }
+        if let resignActiveObserver {
+            NotificationCenter.default.removeObserver(resignActiveObserver)
+            self.resignActiveObserver = nil
+        }
+        activeStore = nil
+    }
 }
 
 internal enum DropSectionKind {
@@ -266,7 +729,7 @@ internal enum DropSectionKind {
     case today
 }
 
-// MARK: - Persistent Sidebar-Level NSDraggingSource Host
+// MARK: - Sidebar Coordinate Host NSView (Top-Left Flipped Coordinates Matching SwiftUI)
 
 internal struct SidebarDragHostRepresentable: NSViewRepresentable {
     let dragSession: SidebarDragSession
@@ -282,86 +745,45 @@ internal struct SidebarDragHostRepresentable: NSViewRepresentable {
     }
 }
 
-internal final class SidebarDragHostNSView: NSView, NSDraggingSource {
-    private var onEnded: (@MainActor () -> Void)?
+internal final class SidebarDragHostNSView: NSView {
+    override var isFlipped: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
     }
 
-    func beginDrag(
-        descriptor: SidebarItemInteractionOverlay.SidebarDragDescriptor,
-        event: NSEvent,
-        onEnded: @escaping @MainActor () -> Void
-    ) {
-        self.onEnded = onEnded
+    func findSidebarScrollView() -> NSScrollView? {
+        guard let root = superview else { return nil }
+        return Self.findScrollView(in: root)
+    }
 
-        let pbItem = NSPasteboardItem()
-        pbItem.setString(descriptor.payload, forType: .string)
-
-        let dragItem = NSDraggingItem(pasteboardWriter: pbItem)
-        let preview = descriptor.dragImage ?? SidebarItemInteractionNSView.makeFallbackTabPreviewImage(
-            title: descriptor.title,
-            count: descriptor.count,
-            isDark: descriptor.isDarkBackground,
-            isTile: descriptor.isTile,
-            size: descriptor.dragFrameInHost?.size ?? NSSize(width: 200, height: 32)
-        )
-        let frame: NSRect
-        if let exactFrame = descriptor.dragFrameInHost {
-            frame = exactFrame
-        } else {
-            let localPoint = convert(event.locationInWindow, from: nil)
-            frame = NSRect(
-                x: localPoint.x - preview.size.width * 0.25,
-                y: localPoint.y - preview.size.height * 0.5,
-                width: preview.size.width,
-                height: preview.size.height
-            )
+    private static func findScrollView(in view: NSView) -> NSScrollView? {
+        if let sv = view as? NSScrollView {
+            return sv
         }
-        dragItem.setDraggingFrame(frame, contents: preview)
-        beginDraggingSession(with: [dragItem], event: event, source: self)
-    }
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? .move : .copy
-    }
-
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        let callback = onEnded
-        onEnded = nil
-        callback?()
+        for sub in view.subviews {
+            if let found = findScrollView(in: sub) {
+                return found
+            }
+        }
+        return nil
     }
 }
 
-// MARK: - AppKit Click + Double-Click + Shift/Cmd-Click + Drag Trigger Overlay (#69, #72, #73, #74)
+// MARK: - AppKit Click + Double-Click + Shift/Cmd-Click + Live Drag Trigger Overlay
 
 internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
     let dragSession: SidebarDragSession
     let onClick: @MainActor (NSEvent.ModifierFlags) -> Void
     var onDoubleClick: (@MainActor () -> Void)? = nil
-    let onPrepareDrag: @MainActor () -> SidebarDragDescriptor?
-    let onDragEnded: @MainActor () -> Void
-
-    struct SidebarDragDescriptor {
-        let payload: String
-        let title: String
-        let count: Int
-        let isDarkBackground: Bool
-        var isTile: Bool = false
-        var iconHost: String? = nil
-        var iconURL: URL? = nil
-        var dragImage: NSImage? = nil
-        var dragFrameInHost: NSRect? = nil
-    }
+    let onStartDrag: @MainActor (_ itemFrameInSidebar: CGRect, _ cursorInSidebar: CGPoint) -> Bool
 
     func makeNSView(context: Context) -> SidebarItemInteractionNSView {
         let view = SidebarItemInteractionNSView()
         view.dragSession = dragSession
         view.onClick = onClick
         view.onDoubleClick = onDoubleClick
-        view.onPrepareDrag = onPrepareDrag
-        view.onDragEnded = onDragEnded
+        view.onStartDrag = onStartDrag
         return view
     }
 
@@ -369,17 +791,15 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
         nsView.dragSession = dragSession
         nsView.onClick = onClick
         nsView.onDoubleClick = onDoubleClick
-        nsView.onPrepareDrag = onPrepareDrag
-        nsView.onDragEnded = onDragEnded
+        nsView.onStartDrag = onStartDrag
     }
 }
 
-internal final class SidebarItemInteractionNSView: NSView, NSDraggingSource {
+internal final class SidebarItemInteractionNSView: NSView {
     weak var dragSession: SidebarDragSession?
     var onClick: (@MainActor (NSEvent.ModifierFlags) -> Void)?
     var onDoubleClick: (@MainActor () -> Void)?
-    var onPrepareDrag: (@MainActor () -> SidebarItemInteractionOverlay.SidebarDragDescriptor?)?
-    var onDragEnded: (@MainActor () -> Void)?
+    var onStartDrag: (@MainActor (_ itemFrameInSidebar: CGRect, _ cursorInSidebar: CGPoint) -> Bool)?
 
     private var mouseDownPoint: NSPoint?
     private var mouseDownModifiers: NSEvent.ModifierFlags = []
@@ -406,56 +826,15 @@ internal final class SidebarItemInteractionNSView: NSView, NSDraggingSource {
         let current = convert(event.locationInWindow, from: nil)
         guard hypot(current.x - start.x, current.y - start.y) >= 4.0 else { return }
 
-        guard var descriptor = onPrepareDrag?() else { return }
-        didStartDrag = true
+        guard let host = dragSession?.dragHostView, host.window != nil else { return }
+        let itemRectInWindow = convert(bounds, to: nil)
+        let itemRectInSidebar = host.convert(itemRectInWindow, from: nil)
+        let cursorInSidebar = host.convert(event.locationInWindow, from: nil)
 
-        // Snapshot the REAL tab row / tile pixels right where the user grabbed it so the user
-        // physically lifts and moves the actual tab/tile itself instead of a generic pill.
-        let captureRectInWindow = Self.computeCaptureRectInWindow(
-            from: self,
-            isTile: descriptor.isTile
-        )
-        if let captureRectInWindow, let hostView = dragSession?.dragHostView, let window = self.window {
-            let hostFrame = hostView.convert(captureRectInWindow, from: nil)
-            if let snapshot = Self.captureSnapshot(
-                in: window,
-                windowRect: captureRectInWindow,
-                cornerRadius: descriptor.isTile ? 10 : 8,
-                isDark: descriptor.isDarkBackground,
-                count: descriptor.count
-            ) {
-                descriptor.dragImage = snapshot
-                descriptor.dragFrameInHost = hostFrame.insetBy(dx: -10, dy: -10)
-            } else {
-                descriptor.dragFrameInHost = hostFrame
-            }
+        if onStartDrag?(itemRectInSidebar, cursorInSidebar) == true {
+            didStartDrag = true
+            mouseDownPoint = nil
         }
-
-        // Launch drag on the persistent sidebar-level NSView so moving/morphing this row
-        // across sections (e.g. Stock -> Grid tile) never invalidates the active NSDraggingSource.
-        if dragSession?.startSystemDrag(descriptor: descriptor, event: event) == true {
-            return
-        }
-
-        // Fallback if host isn't mounted yet.
-        let pbItem = NSPasteboardItem()
-        pbItem.setString(descriptor.payload, forType: .string)
-        let dragItem = NSDraggingItem(pasteboardWriter: pbItem)
-        let preview = descriptor.dragImage ?? Self.makeFallbackTabPreviewImage(
-            title: descriptor.title,
-            count: descriptor.count,
-            isDark: descriptor.isDarkBackground,
-            isTile: descriptor.isTile,
-            size: NSSize(width: max(120, bounds.width), height: max(28, bounds.height))
-        )
-        let frame = NSRect(
-            x: current.x - preview.size.width * 0.25,
-            y: current.y - preview.size.height * 0.5,
-            width: preview.size.width,
-            height: preview.size.height
-        )
-        dragItem.setDraggingFrame(frame, contents: preview)
-        beginDraggingSession(with: [dragItem], event: event, source: self)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -483,303 +862,172 @@ internal final class SidebarItemInteractionNSView: NSView, NSDraggingSource {
         didStartDrag = false
         super.rightMouseDown(with: event)
     }
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? .move : .copy
-    }
-
-    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        didStartDrag = false
-        mouseDownPoint = nil
-        onDragEnded?()
-    }
-
-    private static func computeCaptureRectInWindow(from view: NSView, isTile: Bool) -> NSRect? {
-        guard view.window != nil else { return nil }
-        let labelRect = view.convert(view.bounds, to: nil)
-        guard labelRect.width >= 16, labelRect.height >= 16 else { return nil }
-        if isTile {
-            return labelRect
-        }
-        // Expand horizontally/vertically slightly to capture the full padded row background & trailing edge.
-        let expanded = NSRect(
-            x: max(0, labelRect.minX - 8),
-            y: max(0, labelRect.minY - 6),
-            width: labelRect.width + 16,
-            height: labelRect.height + 12
-        )
-        return expanded
-    }
-
-    /// Captures the actual rendered tab row or tile from the window's contentView,
-    /// clips it to matching rounded corners, and adds a subtle lift shadow (plus a refined
-    /// count badge when dragging multiple tabs).
-    private static func captureSnapshot(
-        in window: NSWindow,
-        windowRect: NSRect,
-        cornerRadius: CGFloat,
-        isDark: Bool,
-        count: Int
-    ) -> NSImage? {
-        guard let contentView = window.contentView else { return nil }
-        let viewRect = contentView.convert(windowRect, from: nil).intersection(contentView.bounds)
-        guard viewRect.width >= 16, viewRect.height >= 16 else { return nil }
-
-        guard let rep = contentView.bitmapImageRepForCachingDisplay(in: viewRect) else {
-            return nil
-        }
-        rep.size = viewRect.size
-        contentView.cacheDisplay(in: viewRect, to: rep)
-
-        let raw = NSImage(size: viewRect.size)
-        raw.addRepresentation(rep)
-
-        let shadowPad: CGFloat = 10
-        let outSize = NSSize(
-            width: viewRect.width + shadowPad * 2,
-            height: viewRect.height + shadowPad * 2
-        )
-        let lifted = NSImage(size: outSize)
-        lifted.lockFocus()
-
-        let cardRect = NSRect(x: shadowPad, y: shadowPad, width: viewRect.width, height: viewRect.height)
-        let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: cornerRadius, yRadius: cornerRadius)
-
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(isDark ? 0.48 : 0.28)
-        shadow.shadowBlurRadius = 8
-        shadow.shadowOffset = NSSize(width: 0, height: -2)
-        shadow.set()
-
-        let backing = isDark
-            ? NSColor(srgbRed: 0.16, green: 0.17, blue: 0.21, alpha: 0.92)
-            : NSColor(srgbRed: 0.97, green: 0.97, blue: 0.99, alpha: 0.94)
-        backing.setFill()
-        cardPath.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        NSGraphicsContext.saveGraphicsState()
-        cardPath.addClip()
-        raw.draw(in: cardRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-        NSGraphicsContext.restoreGraphicsState()
-
-        let subtleEdge = isDark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.12)
-        subtleEdge.setStroke()
-        cardPath.lineWidth = 0.75
-        cardPath.stroke()
-
-        if count > 1 {
-            let badgeText = "\(count)"
-            let badgeFont = NSFont.systemFont(ofSize: 10.5, weight: .bold)
-            let badgeAttrs: [NSAttributedString.Key: Any] = [
-                .font: badgeFont,
-                .foregroundColor: isDark ? NSColor.black.withAlphaComponent(0.88) : NSColor.white
-            ]
-            let bSize = (badgeText as NSString).size(withAttributes: badgeAttrs)
-            let badgeW = max(19, bSize.width + 9)
-            let badgeRect = NSRect(x: cardRect.maxX - badgeW - 5, y: cardRect.midY - 9.5, width: badgeW, height: 19)
-            let badgePath = NSBezierPath(roundedRect: badgeRect, xRadius: 9.5, yRadius: 9.5)
-            let badgeFill = isDark ? NSColor.white.withAlphaComponent(0.90) : NSColor.black.withAlphaComponent(0.80)
-            badgeFill.setFill()
-            badgePath.fill()
-            (badgeText as NSString).draw(
-                at: NSPoint(x: badgeRect.midX - bSize.width / 2, y: badgeRect.midY - bSize.height / 2),
-                withAttributes: badgeAttrs
-            )
-        }
-
-        lifted.unlockFocus()
-        return lifted
-    }
-
-    static func makeFallbackTabPreviewImage(
-        title: String,
-        count: Int,
-        isDark: Bool,
-        isTile: Bool,
-        size: NSSize
-    ) -> NSImage {
-        let width = max(isTile ? 56 : 140, min(240, size.width))
-        let height = max(isTile ? 42 : 30, min(64, size.height))
-        let imgSize = NSSize(width: width, height: height)
-        let image = NSImage(size: imgSize)
-        image.lockFocus()
-
-        let rect = NSRect(x: 1, y: 1, width: width - 2, height: height - 2)
-        let path = NSBezierPath(roundedRect: rect, xRadius: isTile ? 10 : 8, yRadius: isTile ? 10 : 8)
-        let bg = isDark
-            ? NSColor(srgbRed: 0.16, green: 0.17, blue: 0.21, alpha: 0.94)
-            : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.98, alpha: 0.96)
-        bg.setFill()
-        path.fill()
-
-        if !isTile {
-            let displayTitle = title.count > 24 ? String(title.prefix(23)) + "…" : title
-            let font = NSFont.systemFont(ofSize: 13, weight: .medium)
-            let textColor = isDark ? NSColor.white.withAlphaComponent(0.95) : NSColor.black.withAlphaComponent(0.9)
-            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
-            let textSize = (displayTitle as NSString).size(withAttributes: attrs)
-            (displayTitle as NSString).draw(
-                at: NSPoint(x: 12, y: (height - textSize.height) / 2),
-                withAttributes: attrs
-            )
-        }
-
-        if count > 1 {
-            let badgeText = "\(count)"
-            let badgeFont = NSFont.systemFont(ofSize: 10.5, weight: .bold)
-            let badgeAttrs: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: NSColor.white]
-            let bSize = (badgeText as NSString).size(withAttributes: badgeAttrs)
-            let badgeW = max(18, bSize.width + 8)
-            let badgeRect = NSRect(x: width - badgeW - 5, y: (height - 18) / 2, width: badgeW, height: 18)
-            NSColor.black.withAlphaComponent(0.75).setFill()
-            NSBezierPath(roundedRect: badgeRect, xRadius: 9, yRadius: 9).fill()
-            (badgeText as NSString).draw(
-                at: NSPoint(x: badgeRect.midX - bSize.width / 2, y: badgeRect.midY - bSize.height / 2),
-                withAttributes: badgeAttrs
-            )
-        }
-
-        image.unlockFocus()
-        return image
-    }
 }
 
-// MARK: - Live Spring Preview Drop Delegates (Zero Store Mutation Mid-Drag, Zero Blue Borders)
+// MARK: - Floating Drag Preview Overlay
 
-internal struct TabDropDelegate: DropDelegate {
-    let targetTabID: UUID
-    let section: DropSectionKind
+internal struct SidebarFloatingDragOverlay: View {
     let store: BrowserStore
     let dragSession: SidebarDragSession
+    let palette: SidebarThemePalette
 
-    func dropEntered(info: DropInfo) {
-        dragSession.updatePreviewOntoTab(targetTabID, section: section, store: store)
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        dragSession.commitTabDrop(into: store)
-    }
-}
-
-internal struct FavoritesAreaDropDelegate: DropDelegate {
-    let store: BrowserStore
-    let dragSession: SidebarDragSession
-
-    func dropEntered(info: DropInfo) {
-        dragSession.updatePreviewToSectionEnd(.favorites, store: store)
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        dragSession.isDraggingTabs ? DropProposal(operation: .move) : DropProposal(operation: .forbidden)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        let dragSet = Set(dragSession.draggingTabIDs)
-        let fallbackCount = store.sharedFavorites.filter { !dragSet.contains($0.id) }.count
-        return dragSession.commitTabDrop(into: store, fallback: .favorites(index: fallbackCount))
-    }
-}
-
-internal struct PinnedSectionDropDelegate: DropDelegate {
-    let store: BrowserStore
-    let dragSession: SidebarDragSession
-    var preferTop: Bool = false
-
-    func dropEntered(info: DropInfo) {
-        if dragSession.isDraggingTabs {
-            dragSession.updatePreviewToSectionEnd(.pinned(folderID: nil), store: store, preferTop: preferTop)
-        }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        if dragSession.isDraggingTabs {
-            let dragSet = Set(dragSession.draggingTabIDs)
-            let count = store.activeSpace.topLevelPinnedTabs.filter { !dragSet.contains($0.id) }.count
-            return dragSession.commitTabDrop(
-                into: store,
-                fallback: .pinned(folderID: nil, index: preferTop ? 0 : count)
-            )
-        }
-        if let draggedFolderID = dragSession.draggingFolderID {
-            dragSession.endDrag(animated: false)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                store.moveFolder(draggedFolderID, intoParent: nil)
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let tabVisual = dragSession.draggedTabVisual {
+                FloatingDraggedTabCard(
+                    store: store,
+                    visual: tabVisual,
+                    asTile: dragSession.isHoveringGrid,
+                    dragLocation: dragSession.dragLocation,
+                    grabOffset: dragSession.dragGrabOffset,
+                    rowWidth: max(140, dragSession.rowWidth),
+                    rowHeight: max(28, dragSession.rowHeight),
+                    rowIconSize: dragSession.rowIconSize,
+                    tileSize: dragSession.gridTileSize,
+                    tileIconSize: dragSession.gridIconSize,
+                    fontSize: dragSession.sidebarFontSize,
+                    palette: palette
+                )
+            } else if let folderVisual = dragSession.draggedFolderVisual {
+                FloatingDraggedFolderCard(
+                    store: store,
+                    visual: folderVisual,
+                    dragLocation: dragSession.dragLocation,
+                    grabOffset: dragSession.dragGrabOffset,
+                    rowWidth: max(140, dragSession.rowWidth),
+                    rowHeight: max(28, dragSession.rowHeight),
+                    iconSize: dragSession.rowIconSize,
+                    fontSize: dragSession.sidebarFontSize,
+                    palette: palette
+                )
             }
-            return true
         }
-        return false
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
     }
 }
 
-internal struct TodaySectionDropDelegate: DropDelegate {
+private struct FloatingDraggedTabCard: View {
     let store: BrowserStore
-    let dragSession: SidebarDragSession
+    let visual: DraggedTabVisual
+    let asTile: Bool
+    let dragLocation: CGPoint
+    let grabOffset: CGPoint
+    let rowWidth: CGFloat
+    let rowHeight: CGFloat
+    let rowIconSize: CGFloat
+    let tileSize: CGSize
+    let tileIconSize: CGFloat
+    let fontSize: CGFloat
+    let palette: SidebarThemePalette
 
-    func dropEntered(info: DropInfo) {
-        dragSession.updatePreviewToSectionEnd(.today, store: store)
-    }
+    var body: some View {
+        let cardWidth = asTile ? max(48, tileSize.width) : rowWidth
+        let cardHeight = asTile ? max(38, tileSize.height) : rowHeight
+        let cornerRadius: CGFloat = asTile ? 10 : 8
+        let cardCenter = CGPoint(
+            x: dragLocation.x + (asTile ? 0 : grabOffset.x),
+            y: dragLocation.y + (asTile ? 0 : grabOffset.y)
+        )
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        let dragSet = Set(dragSession.draggingTabIDs)
-        let fallbackCount = store.activeSpace.todayTabs.filter { !dragSet.contains($0.id) }.count
-        return dragSession.commitTabDrop(into: store, fallback: .today(index: fallbackCount))
-    }
-}
-
-internal struct FolderDropDelegate: DropDelegate {
-    let targetFolderID: UUID
-    let store: BrowserStore
-    let dragSession: SidebarDragSession
-
-    func dropEntered(info: DropInfo) {
-        guard dragSession.isDragging else { return }
-        if dragSession.isDraggingTabs {
-            dragSession.updatePreviewToSectionEnd(.pinned(folderID: targetFolderID), store: store)
-        }
-        dragSession.hoverTargetFolderID = targetFolderID
-    }
-
-    func dropExited(info: DropInfo) {
-        if dragSession.hoverTargetFolderID == targetFolderID {
-            dragSession.hoverTargetFolderID = nil
-        }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        if let draggedFolderID = dragSession.draggingFolderID, draggedFolderID != targetFolderID {
-            dragSession.endDrag(animated: false)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                store.reorderFolder(draggedFolderID, onto: targetFolderID)
+        ZStack(alignment: .leading) {
+            if asTile {
+                FaviconView(
+                    host: visual.host,
+                    iconURL: visual.iconURL,
+                    fallbackText: visual.title,
+                    size: tileIconSize,
+                    isDarkBackground: palette.isDarkTheme
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HStack(spacing: 8) {
+                    FaviconView(
+                        host: visual.host,
+                        iconURL: visual.iconURL,
+                        fallbackText: visual.title,
+                        size: rowIconSize,
+                        isDarkBackground: palette.isDarkTheme
+                    )
+                    Text(visual.title)
+                        .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .foregroundStyle(palette.primaryText)
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 10)
             }
-            return true
         }
-        if dragSession.isDraggingTabs {
-            let dragSet = Set(dragSession.draggingTabIDs)
-            let fallbackCount = store.activeSpace.tabs(inFolder: targetFolderID).filter { !dragSet.contains($0.id) }.count
-            return dragSession.commitTabDrop(
-                into: store,
-                fallback: .pinned(folderID: targetFolderID, index: fallbackCount)
+        .frame(width: cardWidth, height: cardHeight)
+        .background {
+            shape.fill(
+                palette.isDarkTheme
+                    ? Color(.sRGB, red: 0.17, green: 0.18, blue: 0.22, opacity: 0.94)
+                    : Color(.sRGB, red: 0.97, green: 0.97, blue: 0.99, opacity: 0.96)
             )
         }
-        return false
+        .overlay {
+            shape.strokeBorder(
+                palette.isDarkTheme ? Color.white.opacity(0.22) : Color.black.opacity(0.14),
+                lineWidth: 0.9
+            )
+        }
+        .overlay(alignment: asTile ? .topTrailing : .trailing) {
+            if visual.count > 1 {
+                Text("\(visual.count)")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(palette.isDarkTheme ? .black.opacity(0.88) : .white)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1.5)
+                    .background(palette.primaryText.opacity(0.9), in: Capsule())
+                    .padding(asTile ? 4 : 6)
+            }
+        }
+        .shadow(color: .black.opacity(palette.isDarkTheme ? 0.45 : 0.22), radius: 12, y: 5)
+        .position(cardCenter)
+    }
+}
+
+private struct FloatingDraggedFolderCard: View {
+    let store: BrowserStore
+    let visual: DraggedFolderVisual
+    let dragLocation: CGPoint
+    let grabOffset: CGPoint
+    let rowWidth: CGFloat
+    let rowHeight: CGFloat
+    let iconSize: CGFloat
+    let fontSize: CGFloat
+    let palette: SidebarThemePalette
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        HStack(spacing: 8) {
+            ArcFolderIconView(isOpen: visual.isExpanded, size: max(18, iconSize + 4))
+            Text(visual.name)
+                .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
+                .lineLimit(1)
+                .foregroundStyle(palette.primaryText)
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 10)
+        .frame(width: rowWidth, height: rowHeight)
+        .background {
+            shape.fill(
+                palette.isDarkTheme
+                    ? Color(.sRGB, red: 0.17, green: 0.18, blue: 0.22, opacity: 0.94)
+                    : Color(.sRGB, red: 0.97, green: 0.97, blue: 0.99, opacity: 0.96)
+            )
+        }
+        .overlay {
+            shape.strokeBorder(
+                palette.isDarkTheme ? Color.white.opacity(0.22) : Color.black.opacity(0.14),
+                lineWidth: 0.9
+            )
+        }
+        .shadow(color: .black.opacity(palette.isDarkTheme ? 0.45 : 0.22), radius: 12, y: 5)
+        .position(x: dragLocation.x + grabOffset.x, y: dragLocation.y + grabOffset.y)
     }
 }
 
