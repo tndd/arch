@@ -505,7 +505,7 @@ public struct SidebarView: View {
                 .padding(.horizontal, 28)
             }
 
-            HStack {
+            HStack(spacing: 4) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         store.toggleLibraryDrawer()
@@ -522,7 +522,31 @@ public struct SidebarView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Library — Spaces & History (⌘Y)")
+                .help("Library — Spaces, History & Downloads (⌘Y)")
+
+                if !store.downloads.isEmpty {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            store.openDownloadsLibrary()
+                        }
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: store.activeDownloadCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
+                                .font(store.appearanceSettings.uiSymbolFont(size: 12 * uiScale, role: .emphasis))
+                                .foregroundStyle(store.activeDownloadCount > 0 ? Color.accentColor : palette.secondaryText)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                            if store.activeDownloadCount > 0 {
+                                Circle()
+                                    .fill(Color.accentColor)
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: -1, y: 1)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Downloads (⌘⌥L)")
+                }
 
                 Spacer()
 

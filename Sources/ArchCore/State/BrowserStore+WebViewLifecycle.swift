@@ -65,6 +65,9 @@ extension BrowserStore {
             guard let self else { return }
             self.logBehavior("webProcessTerminated", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString)
         }
+        managed.onDownloadCreated = { [weak self] download, url in
+            self?.handleDownloadCreated(download, suggestedURL: url)
+        }
         managed.onFaviconChanged = { [weak self] tabID, iconURLString in
             self?.updateTabFavicon(tabID: tabID, iconURLString: iconURLString)
         }
