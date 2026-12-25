@@ -328,6 +328,9 @@ private struct WebCanvasSectionView: View {
                             }
                         }
                     }
+
+                    // Native error overlay when the active tab's main-frame load fails (#79).
+                    PageLoadErrorOverlayView(store: store, cornerRadius: hasDRMBanner ? 0 : 8)
                 }
             }
 
@@ -363,6 +366,88 @@ private struct WebCanvasSectionView: View {
         }
         .onChange(of: store.activeSpaceID) { _, _ in
             store.ensureActiveTabLoaded()
+        }
+    }
+}
+
+private struct PageLoadErrorOverlayView: View {
+    let store: BrowserStore
+    let cornerRadius: CGFloat
+    @State private var isShowingDetails: Bool = false
+
+    private var activeRuntime: TabRuntimeState? {
+        guard let tab = store.activeTab else { return nil }
+        return store.runtimeState(for: tab.id)
+    }
+
+    var body: some View {
+        if let runtime = activeRuntime, let loadError = runtime.loadError {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor))
+
+                VStack(spacing: 16) {
+                    Image(systemName: loadError.iconName)
+                        .font(.system(size: 38, weight: .light))
+                        .foregroundStyle(.secondary)
+
+                    VStack(spacing: 6) {
+                        Text(loadError.title)
+                            .font(store.appearanceSettings.uiFont(size: 18, role: .emphasis))
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.center)
+
+                        Text(loadError.message)
+                            .font(store.appearanceSettings.uiFont(size: 13, role: .body))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 440)
+
+                        if let urlString = loadError.url?.absoluteString, !urlString.isEmpty {
+                            Text(urlString)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: 460)
+                                .padding(.top, 2)
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        if runtime.canGoBack {
+                            Button("戻る") {
+                                store.goBack()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+
+                        Button("再読み込み") {
+                            store.reloadOrStop()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                    }
+
+                    DisclosureGroup("詳細情報", isExpanded: $isShowingDetails) {
+                        Text(loadError.technicalDetail)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                            .padding(.top, 4)
+                    }
+                    .font(store.appearanceSettings.uiFont(size: 12, role: .body))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 440)
+                }
+                .padding(32)
+            }
+            .onChange(of: loadError) { _, _ in
+                isShowingDetails = false
+            }
         }
     }
 }
