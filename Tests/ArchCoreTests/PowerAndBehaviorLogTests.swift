@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import Testing
-import ArchCore
+@testable import ArchCore
 
 // 旧 ArchCheck §11 / §11d / §11e / §11f からの移行。
 // 対応表:
@@ -385,5 +385,44 @@ struct PowerAndBehaviorLogTests {
             defer: false
         )
         #expect(BrowserStore.hasLiveVisibleBrowserWindow(in: [hidden, settings, panel]) == false)
+    }
+
+    @MainActor
+    @Test("WindowChromeConfigurator preserves SwiftUI toolbar and suppresses occlusion suspension during fullscreen transition")
+    func fullscreenTransitionGuardsOcclusionAndPreservesToolbar() async {
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 900, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let toolbar = NSToolbar(identifier: "SwiftUIManagedToolbar")
+        window.toolbar = toolbar
+
+        var occlusionEvents: [Bool] = []
+        let configurator = WindowChromeConfigurator(
+            onNavigateBack: nil,
+            onNavigateForward: nil,
+            onWindowOcclusionChanged: { isVisible in
+                occlusionEvents.append(isVisible)
+            }
+        )
+        let coordinator = configurator.makeCoordinator()
+        coordinator.configureIfNeeded(window: window)
+
+        // Must preserve SwiftUI-managed toolbar and enable native primary fullscreen
+        #expect(window.toolbar === toolbar)
+        #expect(window.collectionBehavior.contains(.fullScreenPrimary))
+        #expect(!window.collectionBehavior.contains(.fullScreenAuxiliary))
+
+        // During a fullscreen transition, occlusion notifications must NOT suspend the active tab
+        NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: window)
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        try? await Task.sleep(for: .milliseconds(320))
+        #expect(!occlusionEvents.contains(false))
+
+        // After fullscreen transition ends, normal occlusion tracking resumes cleanly
+        NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window)
+        try? await Task.sleep(for: .milliseconds(40))
     }
 }
