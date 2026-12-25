@@ -90,6 +90,10 @@ public final class BrowserStore {
     public var favoritesProfileID: UUID
     public var isSidebarVisible: Bool = true
     public var sidebarWidth: CGFloat = 224
+    /// True while the main window is in native macOS fullscreen (transient, not persisted).
+    public var isFullScreen: Bool = false
+    /// True while the floating hover sidebar is shown on the left edge in fullscreen (transient).
+    public var isFullScreenSidebarPeekVisible: Bool = false
 
     public var isCommandBarPresented: Bool = false
     public var commandBarMode: CommandBarMode = .newTab

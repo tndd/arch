@@ -185,7 +185,6 @@ struct ArchApp: App {
             MainWindowView(store: store)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .toolbar(removing: .title)
-                .windowToolbarFullScreenVisibility(.onHover)
                 .onAppear {
                     appDelegate.onWillTerminate = { [store] in
                         store.logAppTerminating()

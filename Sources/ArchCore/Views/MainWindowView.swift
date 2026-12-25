@@ -15,7 +15,7 @@ public struct MainWindowView: View {
             SpaceThemeBackdropView(store: store)
 
             HStack(spacing: 0) {
-                if store.isSidebarVisible {
+                if !store.isFullScreen && store.isSidebarVisible {
                     SidebarView(store: store)
                         .transition(.move(edge: .leading).combined(with: .opacity))
 
@@ -36,11 +36,21 @@ public struct MainWindowView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
 
-            // Pinned sidebar toggle button: stays at the exact same top-left coordinates
-            // next to the traffic lights whether the sidebar is open or collapsed.
-            PinnedSidebarToggleButtonView(store: store)
-                .ignoresSafeArea(.container, edges: .top)
-                .zIndex(10)
+            // Pinned sidebar toggle button: only shown outside fullscreen, staying at the exact
+            // same top-left coordinates next to the traffic lights whether open or collapsed.
+            if !store.isFullScreen {
+                PinnedSidebarToggleButtonView(store: store)
+                    .ignoresSafeArea(.container, edges: .top)
+                    .zIndex(10)
+            }
+
+            // Fullscreen left-edge hover floating sidebar with integrated traffic light buttons.
+            if store.isFullScreen && store.isFullScreenSidebarPeekVisible {
+                FullScreenFloatingSidebarOverlayView(store: store)
+                    .ignoresSafeArea(.container, edges: .top)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .zIndex(12)
+            }
 
             // Arc-style Library slide-out drawer (Spaces + Archived Spaces + History)
             if store.isHistoryDrawerPresented {
@@ -95,11 +105,24 @@ public struct MainWindowView: View {
         }
         .background(
             WindowChromeConfigurator(
-                isWindowTranslucent: store.isSidebarVisible && store.activeSpace.isSidebarBlurEnabled,
+                isWindowTranslucent: !store.isFullScreen && store.isSidebarVisible && store.activeSpace.isSidebarBlurEnabled,
+                sidebarWidth: store.sidebarWidth,
+                isFullScreenSidebarPeekVisible: store.isFullScreenSidebarPeekVisible,
                 onNavigateBack: { store.goBack() },
                 onNavigateForward: { store.goForward() },
                 onWindowOcclusionChanged: { isVisible in
                     store.handleMainWindowOcclusionChanged(isVisible: isVisible)
+                },
+                onFullScreenChanged: { isFS in
+                    store.isFullScreen = isFS
+                    if !isFS {
+                        store.isFullScreenSidebarPeekVisible = false
+                    }
+                },
+                onFullScreenSidebarPeekChanged: { isPeekVisible in
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        store.isFullScreenSidebarPeekVisible = isPeekVisible
+                    }
                 }
             )
         )
@@ -134,7 +157,7 @@ private struct SpaceThemeBackdropView: View {
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
         let activeSpace = store.activeSpace
-        let isBlurActive = store.isSidebarVisible && activeSpace.isSidebarBlurEnabled
+        let isBlurActive = !store.isFullScreen && store.isSidebarVisible && activeSpace.isSidebarBlurEnabled
         let themeOpacity = max(0.0, min(1.0, activeSpace.sidebarThemeOpacity))
         let themeGradient = LinearGradient(
             colors: [
@@ -262,6 +285,48 @@ private struct PinnedSidebarToggleButtonView: View {
     }
 }
 
+private struct FullScreenFloatingSidebarOverlayView: View {
+    let store: BrowserStore
+
+    var body: some View {
+        let isSystemDark = store.isSystemDarkMode
+        let activeSpace = store.activeSpace
+        let isDark = activeSpace.effectiveIsDark(isSystemDarkMode: isSystemDark)
+
+        HStack(spacing: 0) {
+            SidebarView(store: store)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
+                                    activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.14),
+                            lineWidth: 0.75
+                        )
+                        .allowsHitTesting(false)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.32), radius: 18, x: 4, y: 6)
+                .padding(.leading, 8)
+                .padding(.vertical, 8)
+
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
 private struct WebCanvasSectionView: View {
     let store: BrowserStore
 
@@ -338,7 +403,7 @@ private struct WebCanvasSectionView: View {
         .padding(.top, bezel)
         .padding(.bottom, bezel)
         .padding(.trailing, bezel)
-        .padding(.leading, store.isSidebarVisible ? 0 : bezel)
+        .padding(.leading, (!store.isFullScreen && store.isSidebarVisible) ? 0 : bezel)
         .onAppear {
             store.ensureActiveTabLoaded()
         }
