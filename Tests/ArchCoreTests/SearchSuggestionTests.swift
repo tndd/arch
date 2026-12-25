@@ -43,4 +43,94 @@ struct SearchSuggestionTests {
         #expect(CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(for: ">pin") == false)
         #expect(CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(for: "") == false)
     }
+
+    @Test("CommandBarSuggestionPlanner matches open tabs and history across title, URL, and customTitle with ranking and deduplication (#83)")
+    func incrementalTabAndHistorySearchRankingAndDedup() {
+        let now = Date()
+        let spaceA = UUID()
+        let spaceB = UUID()
+
+        let tabCustom = CommandBarTabCandidate(
+            tabID: UUID(),
+            spaceID: spaceA,
+            spaceName: "Work",
+            title: "Dashboard",
+            customTitle: "Billing Portal",
+            urlString: "https://console.cloud.example/projects/123",
+            isFavorite: false,
+            lastAccessedAt: now.addingTimeInterval(-300)
+        )
+        let tabTitle = CommandBarTabCandidate(
+            tabID: UUID(),
+            spaceID: spaceB,
+            spaceName: "Personal",
+            title: "GitHub — tndd/arch",
+            customTitle: nil,
+            urlString: "https://github.com/tndd/arch",
+            isFavorite: true,
+            lastAccessedAt: now.addingTimeInterval(-10)
+        )
+        let tabURLOnly = CommandBarTabCandidate(
+            tabID: UUID(),
+            spaceID: spaceA,
+            spaceName: "Work",
+            title: "Issues",
+            customTitle: nil,
+            urlString: "https://github.com/tndd/other-repo/issues",
+            isFavorite: false,
+            lastAccessedAt: now.addingTimeInterval(-50)
+        )
+
+        let histDuplicateOfOpenTab = CommandBarHistoryCandidate(
+            title: "GitHub — tndd/arch",
+            urlString: "https://github.com/tndd/arch/",
+            visitedAt: now
+        )
+        let histUnique = CommandBarHistoryCandidate(
+            title: "GitHub Actions Docs",
+            urlString: "https://docs.github.com/actions",
+            visitedAt: now.addingTimeInterval(-60)
+        )
+        let histDuplicateOfUnique = CommandBarHistoryCandidate(
+            title: "GitHub Actions Docs Old",
+            urlString: "https://docs.github.com/actions/",
+            visitedAt: now.addingTimeInterval(-600)
+        )
+
+        // 1. customTitle match ranks first
+        let customHits = CommandBarSuggestionPlanner.matchLocalCandidates(
+            rawQuery: "billing",
+            openTabs: [tabCustom, tabTitle, tabURLOnly],
+            history: [histDuplicateOfOpenTab, histUnique]
+        )
+        #expect(customHits.tabs.map(\.tabID) == [tabCustom.tabID])
+        #expect(customHits.history.isEmpty)
+
+        // 2. Prefix title match outranks URL-only match, and history deduplicates open-tab URLs + trailing slashes
+        let githubHits = CommandBarSuggestionPlanner.matchLocalCandidates(
+            rawQuery: "github",
+            openTabs: [tabCustom, tabTitle, tabURLOnly],
+            history: [histDuplicateOfOpenTab, histUnique, histDuplicateOfUnique]
+        )
+        #expect(githubHits.tabs.map(\.tabID) == [tabTitle.tabID, tabURLOnly.tabID])
+        #expect(githubHits.history.map(\.id) == [histUnique.id])
+
+        // 3. Multi-token query matches across title + URL
+        let multiToken = CommandBarSuggestionPlanner.matchLocalCandidates(
+            rawQuery: "github arch",
+            openTabs: [tabCustom, tabTitle, tabURLOnly],
+            history: [histUnique]
+        )
+        #expect(multiToken.tabs.map(\.tabID) == [tabTitle.tabID])
+        #expect(multiToken.history.isEmpty)
+
+        // 4. Action mode (`>`) returns no local tab/history hits
+        let actionHits = CommandBarSuggestionPlanner.matchLocalCandidates(
+            rawQuery: ">github",
+            openTabs: [tabTitle],
+            history: [histUnique]
+        )
+        #expect(actionHits.tabs.isEmpty)
+        #expect(actionHits.history.isEmpty)
+    }
 }
