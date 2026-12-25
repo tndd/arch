@@ -124,6 +124,11 @@ extension BrowserStore {
         touchLastAccessed(tabID: id, at: Date())
         managedTabs[id]?.setBackgroundPowerState(false, settings: effectiveExperimentalSettings)
         managedTabs[id]?.setMediaPlaybackSuspended(false)
+        let hasActiveChromeTextInput = isCommandBarPresented
+            || isFindBarPresented
+            || inlineRenamingTabID != nil
+            || inlineRenamingFolderID != nil
+        managedTabs[id]?.restoreCaretAndInputReadinessIfNeeded(allowFirstResponderRestore: !hasActiveChromeTextInput)
     }
 
     internal func updateTabMetadata(tabID: UUID, title: String?, urlString: String?) {

@@ -109,6 +109,10 @@ public final class OpaqueWebHostNSView: NSView {
                     targetWebView.topAnchor.constraint(equalTo: topAnchor),
                     targetWebView.bottomAnchor.constraint(equalTo: bottomAnchor)
                 ])
+                Self.restoreWebViewFirstResponderIfAppropriate(for: targetWebView, in: window)
+                if let archWV = targetWebView as? ArchWebView {
+                    archWV.onBecameVisibleInWindow?()
+                }
             } else {
                 let wasHidden = targetWebView.isHidden
                 let promotedToFront = (subviews.last !== targetWebView)
@@ -117,8 +121,11 @@ public final class OpaqueWebHostNSView: NSView {
                 if promotedToFront {
                     addSubview(targetWebView, positioned: .above, relativeTo: nil)
                 }
-                if (wasHidden || promotedToFront), let archWV = targetWebView as? ArchWebView {
-                    archWV.onBecameVisibleInWindow?()
+                if wasHidden || promotedToFront {
+                    Self.restoreWebViewFirstResponderIfAppropriate(for: targetWebView, in: window)
+                    if let archWV = targetWebView as? ArchWebView {
+                        archWV.onBecameVisibleInWindow?()
+                    }
                 }
             }
 
@@ -142,6 +149,35 @@ public final class OpaqueWebHostNSView: NSView {
                 victim.removeFromSuperview()
             }
         }
+    }
+
+    /// Restores AppKit `firstResponder` to `webView` when returning to a tab or after closing a
+    /// menu/popover/sheet so WebKit redraws the blinking text caret in `<input>`/`contenteditable`
+    /// fields (e.g. Muse chat composer, #91) without stealing focus from active native text inputs
+    /// such as Command Bar, Find-in-Page, or inline rename fields.
+    @discardableResult
+    public static func restoreWebViewFirstResponderIfAppropriate(
+        for webView: WKWebView,
+        in window: NSWindow?
+    ) -> Bool {
+        guard let window, window.attachedSheet == nil, !webView.isHidden, webView.window === window else {
+            return false
+        }
+        if let current = window.firstResponder {
+            if current === webView {
+                return false
+            }
+            if let currentView = current as? NSView {
+                if currentView.isDescendant(of: webView) {
+                    return false
+                }
+                // Never steal focus from a visible native text editor (Command Bar, Find Bar, Inline Rename).
+                if (currentView is NSTextView || currentView is NSTextField) && !currentView.isHiddenOrHasHiddenAncestor {
+                    return false
+                }
+            }
+        }
+        return window.makeFirstResponder(webView)
     }
 }
 
@@ -665,6 +701,25 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                !window.isMiniaturized {
                 window.makeKey()
             }
+            // After menus/popovers/sheets or Space switches, if firstResponder fell back to the
+            // bare NSWindow or a hidden WKWebView, restore it to the visible frontmost WKWebView (#91).
+            if let frontWebView = Self.findVisibleFrontmostWebView(in: window.contentView) {
+                OpaqueWebHostNSView.restoreWebViewFirstResponderIfAppropriate(for: frontWebView, in: window)
+                WebKitSPI.ensureAnimationsPlaying(for: frontWebView)
+            }
+        }
+
+        private static func findVisibleFrontmostWebView(in root: NSView?) -> WKWebView? {
+            guard let root, !root.isHidden else { return nil }
+            if let host = root as? OpaqueWebHostNSView {
+                return host.subviews.reversed().compactMap { $0 as? WKWebView }.first(where: { !$0.isHidden })
+            }
+            for sub in root.subviews.reversed() {
+                if let found = findVisibleFrontmostWebView(in: sub) {
+                    return found
+                }
+            }
+            return nil
         }
 
         func configureIfNeeded(
