@@ -65,6 +65,8 @@ struct ScriptEngineTests {
         #expect(!scrollbarJS.contains("will-change: transform, height;"))
         #expect(scrollbarJS.contains("layoutDirty"))
         #expect(scrollbarJS.contains("document.hidden"))
+        #expect(scrollbarJS.contains("cachedViewportWidth"))
+        #expect(scrollbarJS.contains("removeEventListener('mousemove', onDragMove)"))
 
         let vaultJS = WebAuthnBridge.clientWorldVaultScriptSource(
             passkeyEnabled: true,
@@ -73,8 +75,18 @@ struct ScriptEngineTests {
         )
         #expect(!vaultJS.contains("attributeFilter: ['type', 'style', 'class'"))
         #expect(vaultJS.contains("nodeMayContainInput"))
+        #expect(vaultJS.contains("NON_FORM_LEAF_TAGS"))
+        #expect(vaultJS.contains("if (loginDetectTimer !== null) return;"))
         #expect(vaultJS.contains("focusin"))
         #expect(vaultJS.contains("document.hidden"))
+
+        let ytJS = AdBlockEngine.youtubePageUserScriptSource(
+            settings: AdBlockSettings(),
+            compiled: nil,
+            eventChannel: "test-ch"
+        )
+        #expect(ytJS.contains("safeThenFns"))
+        #expect(ytJS.contains("origArrPush.call(this, item)"))
 
         let faviconJS = PageSupportScripts.faviconExtractorJS
         #expect(faviconJS.contains("isIconLinkNode"))

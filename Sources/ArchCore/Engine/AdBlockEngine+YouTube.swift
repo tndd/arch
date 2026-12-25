@@ -80,17 +80,17 @@ extension AdBlockEngine {
             // =================================================================
             try {
                 const origThen = Promise.prototype.then;
-                const proxiedThen = new Proxy(origThen, {
-                    apply(target, thisArg, args) {
-                        const fn = args[0];
-                        if (typeof fn === 'function' && origFnToString.call(fn).includes('onAbnormalityDetected')) {
-                            args[0] = function() {};
+                const safeThenFns = new WeakSet();
+                const noopFn = function() {};
+                Promise.prototype.then = maskNative(function then(onFulfilled, onRejected) {
+                    if (typeof onFulfilled === 'function' && !safeThenFns.has(onFulfilled)) {
+                        if (origFnToString.call(onFulfilled).includes('onAbnormalityDetected')) {
+                            return origThen.call(this, noopFn, onRejected);
                         }
-                        return Reflect.apply(target, thisArg, args);
+                        safeThenFns.add(onFulfilled);
                     }
-                });
-                maskNative(proxiedThen, 'then');
-                Promise.prototype.then = proxiedThen;
+                    return origThen.call(this, onFulfilled, onRejected);
+                }, 'then');
             } catch (_) {}
 
             try {
@@ -232,7 +232,7 @@ extension AdBlockEngine {
                             || result.endpoint?.watchEndpoint?.unserializedPrefetchData?.playerResponse) {
                             if (pruneYouTubePlayerObject(result)) reportBlocked(1);
                         }
-                        if (typeof text === 'string' && FEED_AD_TEXT_RE.test(text)) {
+                        if (typeof text === 'string' && text.length > 200 && FEED_AD_TEXT_RE.test(text)) {
                             const removed = pruneYouTubeFeedData(result);
                             if (removed > 0) reportBlocked(removed);
                         }
@@ -363,11 +363,16 @@ extension AdBlockEngine {
             try {
                 const origArrPush = Array.prototype.push;
                 Array.prototype.push = maskNative(function push(item) {
-                    if (arguments.length === 1
-                        && item instanceof Uint8Array
-                        && (item.length === 104 || item.length === 105)
-                        && item.buffer.byteLength === item.length) {
-                        markStallIfNeeded();
+                    if (arguments.length === 1) {
+                        if (!stallTriggered
+                            && item !== null
+                            && typeof item === 'object'
+                            && (item.byteLength === 104 || item.byteLength === 105)
+                            && item instanceof Uint8Array
+                            && item.buffer.byteLength === item.length) {
+                            markStallIfNeeded();
+                        }
+                        return origArrPush.call(this, item);
                     }
                     return origArrPush.apply(this, arguments);
                 }, 'push');
