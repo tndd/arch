@@ -381,15 +381,17 @@ extension BrowserStore {
         switch location {
         case .favorite(let fIdx):
             let tab = sharedFavorites[fIdx]
-            if activeTab?.id == tabID {
+            let wasActive = (activeTab?.id == tabID)
+            if wasActive {
                 dismissTransientPopovers()
             }
             logBehavior("tabSlept", tabID: tabID, spaceID: activeSpaceID, url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
-            unloadWebView(for: tabID, reason: "closeOrSleepPinned")
             tabTranslationStates.removeValue(forKey: tabID)
             tabDetectedLanguages.removeValue(forKey: tabID)
             sharedFavorites[fIdx].resetToPinnedHome()
 
+            // Switch active focus BEFORE tearing down the old WKWebView so native fullscreen
+            // windows transition responder/compositor ownership cleanly without stalling (#93).
             var activeSpaceChanged = false
             for sIdx in spaces.indices where spaces[sIdx].activeTabID == tabID {
                 selectFallbackActiveTab(inSpaceAt: sIdx, excluding: tabID)
@@ -397,8 +399,16 @@ extension BrowserStore {
                     activeSpaceChanged = true
                 }
             }
+            unloadWebView(for: tabID, reason: "closeOrSleepPinned")
             if activeSpaceChanged {
-                resumeActiveTabIfNeeded()
+                if let nextID = activeTab?.id {
+                    if contentReadyTabIDs.contains(nextID) {
+                        heldDisplayTabID = nextID
+                    }
+                    let nextTab = tabForLog(nextID)
+                    logBehavior("tabShown", tabID: nextID, spaceID: activeSpaceID, url: nextTab?.urlString, title: nextTab?.title)
+                    resumeActiveTabIfNeeded()
+                }
             }
             showToast("Returned to Stock URL")
             scheduleSave()
@@ -409,17 +419,28 @@ extension BrowserStore {
                 deleteTab(tabID)
                 return
             }
-            if spaces[sIdx].activeTabID == tabID {
+            let wasSpaceActive = (spaces[sIdx].activeTabID == tabID)
+            let isCurrentSpace = (spaces[sIdx].id == activeSpaceID)
+            if wasSpaceActive {
                 dismissTransientPopovers()
             }
             logBehavior("tabSlept", tabID: tabID, spaceID: spaces[sIdx].id, url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
-            unloadWebView(for: tabID, reason: "closeOrSleepPinned")
             tabTranslationStates.removeValue(forKey: tabID)
             tabDetectedLanguages.removeValue(forKey: tabID)
             spaces[sIdx].tabs[tIdx].resetToPinnedHome()
-            if spaces[sIdx].activeTabID == tabID {
+            if wasSpaceActive {
                 selectFallbackActiveTab(inSpaceAt: sIdx, excluding: tabID)
-                resumeActiveTabIfNeeded()
+            }
+            unloadWebView(for: tabID, reason: "closeOrSleepPinned")
+            if wasSpaceActive && isCurrentSpace {
+                if let nextID = activeTab?.id {
+                    if contentReadyTabIDs.contains(nextID) {
+                        heldDisplayTabID = nextID
+                    }
+                    let nextTab = tabForLog(nextID)
+                    logBehavior("tabShown", tabID: nextID, spaceID: activeSpaceID, url: nextTab?.urlString, title: nextTab?.title)
+                    resumeActiveTabIfNeeded()
+                }
             }
             showToast("Returned to Stock URL")
             scheduleSave()

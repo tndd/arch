@@ -293,45 +293,41 @@ private struct WebCanvasSectionView: View {
             VStack(spacing: 0) {
                 DRMBannerContainerView(store: store)
 
-                if store.activeTab != nil || !store.warmingManagedTabs.isEmpty {
-                    let displayed = store.displayedManagedTab
-                    let warming = store.warmingManagedTabs
-                    ZStack {
-                        // Hardware CALayer cornerRadius on OpaqueWebHostNSView + .equatable() guard.
-                        // Stays mounted even while `displayed == nil` so loading/prewarming WebViews
-                        // attach to the NSWindow at full viewport size instead of stalling off-window.
-                        WebViewContainer(
-                            managedTab: displayed,
-                            warmingTabs: warming,
-                            cornerRadius: hasDRMBanner ? 0 : 8,
-                            maxRetainedHiddenWebViews: store.effectiveMaxRetainedHiddenWebViews
-                        )
-                        .equatable()
+                // Keep WebViewContainer permanently mounted so sleeping/closing the last tab
+                // (including in native fullscreen, #93) never tears down and recreates the AppKit
+                // OpaqueWebHostNSView hierarchy mid-transaction.
+                let displayed = store.displayedManagedTab
+                let warming = store.warmingManagedTabs
+                ZStack {
+                    WebViewContainer(
+                        managedTab: displayed,
+                        warmingTabs: warming,
+                        cornerRadius: hasDRMBanner ? 0 : 8,
+                        maxRetainedHiddenWebViews: store.effectiveMaxRetainedHiddenWebViews
+                    )
+                    .equatable()
 
-                        if displayed == nil {
-                            // Opaque space-theme layer guarantees prewarming/loading WebViews behind
-                            // the canvas never bleed through, even on the translucent empty canvas.
-                            let isSystemDark = store.isSystemDarkMode
-                            ZStack {
-                                RoundedRectangle(cornerRadius: hasDRMBanner ? 0 : 8, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [
-                                                store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
-                                                store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
-                                            ],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
+                    if displayed == nil {
+                        // Opaque space-theme layer guarantees prewarming/loading WebViews behind
+                        // the canvas never bleed through, even on the translucent empty canvas.
+                        let isSystemDark = store.isSystemDarkMode
+                        ZStack {
+                            RoundedRectangle(cornerRadius: hasDRMBanner ? 0 : 8, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
+                                            store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
                                     )
-                                if store.activeTab == nil {
-                                    EmptyCanvasView(store: store)
-                                }
+                                )
+                            if store.activeTab == nil {
+                                EmptyCanvasView(store: store)
                             }
                         }
                     }
-                } else {
-                    EmptyCanvasView(store: store)
                 }
             }
 
