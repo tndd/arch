@@ -472,7 +472,9 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             }
             if enteringFullScreen {
                 configuredWindow?.acceptsMouseMovedEvents = true
-                updateStandardWindowButtonsVisibility(hidden: true)
+                // Keep native traffic lights unhidden so macOS displays them in the fullscreen
+                // titlebar overlay when the cursor moves to the top edge of the screen.
+                updateStandardWindowButtonsVisibility(hidden: false)
                 updateReportedFullScreen(true)
             } else {
                 updateStandardWindowButtonsVisibility(hidden: shouldHideStandardWindowButtons)
@@ -494,7 +496,9 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             updateReportedFullScreen(isFS)
             if isFS {
                 configuredWindow?.acceptsMouseMovedEvents = true
-                updateStandardWindowButtonsVisibility(hidden: true)
+                // Keep native traffic lights unhidden so macOS displays them in the fullscreen
+                // titlebar overlay when the cursor moves to the top edge of the screen.
+                updateStandardWindowButtonsVisibility(hidden: false)
             } else {
                 if isSidebarPeekVisible {
                     isSidebarPeekVisible = false
@@ -559,7 +563,9 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                        !self.isSidebarAutoHideSuspended,
                        window.attachedSheet == nil {
                         self.isSidebarPeekVisible = false
-                        self.updateStandardWindowButtonsVisibility(hidden: true, window: window)
+                        if !isFS {
+                            self.updateStandardWindowButtonsVisibility(hidden: true, window: window)
+                        }
                         Task { @MainActor [weak self] in
                             self?.onSidebarPeekChanged?(false)
                         }
@@ -586,7 +592,9 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                        window.attachedSheet == nil,
                        !self.hasActivePopupWindow(excluding: window) {
                         self.isSidebarPeekVisible = false
-                        self.updateStandardWindowButtonsVisibility(hidden: true, window: window)
+                        if !isFS {
+                            self.updateStandardWindowButtonsVisibility(hidden: true, window: window)
+                        }
                         Task { @MainActor [weak self] in
                             self?.onSidebarPeekChanged?(false)
                         }
@@ -675,7 +683,8 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             if !window.acceptsMouseMovedEvents {
                 window.acceptsMouseMovedEvents = true
             }
-            updateStandardWindowButtonsVisibility(hidden: shouldHideStandardWindowButtons, window: window)
+            let isFS = window.styleMask.contains(.fullScreen)
+            updateStandardWindowButtonsVisibility(hidden: isFS ? false : shouldHideStandardWindowButtons, window: window)
             installInteractionRecoveryObserversIfNeeded()
             if mouseMonitor == nil {
                 mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
@@ -705,7 +714,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             installWindowVisibilityObservers(for: window)
             installSidebarEdgeHoverMonitorIfNeeded()
             let initialFullScreen = window.styleMask.contains(.fullScreen)
-            updateStandardWindowButtonsVisibility(hidden: initialFullScreen || shouldHideStandardWindowButtons, window: window)
+            updateStandardWindowButtonsVisibility(hidden: initialFullScreen ? false : shouldHideStandardWindowButtons, window: window)
             updateReportedFullScreen(initialFullScreen)
 
             window.titleVisibility = .hidden

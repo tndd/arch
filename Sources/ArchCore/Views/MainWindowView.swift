@@ -15,7 +15,7 @@ public struct MainWindowView: View {
             SpaceThemeBackdropView(store: store)
 
             HStack(spacing: 0) {
-                if !store.isFullScreen && store.isSidebarVisible {
+                if store.isSidebarVisible {
                     SidebarView(store: store)
                         .transition(.move(edge: .leading).combined(with: .opacity))
 
@@ -107,8 +107,9 @@ public struct MainWindowView: View {
                     || store.isSpaceEditorPresented
                     || store.inlineRenamingFolderID != nil
                     || store.inlineRenamingTabID != nil,
-                shouldHideStandardWindowButtons: store.isFullScreen
-                    || (!store.isSidebarVisible && !store.isSidebarPeekVisible),
+                shouldHideStandardWindowButtons: !store.isFullScreen
+                    && !store.isSidebarVisible
+                    && !store.isSidebarPeekVisible,
                 onNavigateBack: { store.goBack() },
                 onNavigateForward: { store.goForward() },
                 onWindowOcclusionChanged: { isVisible in
@@ -357,7 +358,7 @@ private struct WebCanvasSectionView: View {
         .padding(.top, bezel)
         .padding(.bottom, bezel)
         .padding(.trailing, bezel)
-        .padding(.leading, (!store.isFullScreen && store.isSidebarVisible) ? 0 : bezel)
+        .padding(.leading, store.isSidebarVisible ? 0 : bezel)
         .onAppear {
             store.ensureActiveTabLoaded()
         }

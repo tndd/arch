@@ -459,4 +459,55 @@ struct PowerAndBehaviorLogTests {
         #expect(window.standardWindowButton(.miniaturizeButton)?.isHidden == false)
         #expect(window.standardWindowButton(.zoomButton)?.isHidden == false)
     }
+
+    @MainActor
+    @Test("Entering fullscreen keeps native traffic lights unhidden for the top dropdown titlebar")
+    func fullscreenKeepsStandardTrafficLightsUnhidden() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 900, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let configurator = WindowChromeConfigurator()
+        let coordinator = configurator.makeCoordinator()
+
+        coordinator.configureIfNeeded(
+            window: window,
+            isWindowTranslucent: true,
+            shouldHideStandardWindowButtons: true
+        )
+        #expect(window.standardWindowButton(.closeButton)?.isHidden == true)
+
+        coordinator.handleFullScreenTransitionWillBegin(enteringFullScreen: true)
+        #expect(window.standardWindowButton(.closeButton)?.isHidden == false)
+        #expect(window.standardWindowButton(.miniaturizeButton)?.isHidden == false)
+        #expect(window.standardWindowButton(.zoomButton)?.isHidden == false)
+    }
+
+    @MainActor
+    @Test("toggleSidebar pins and collapses the docked sidebar even while in fullscreen")
+    func toggleSidebarPinsInFullscreen() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-fullscreen-sidebar-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.isFullScreen = true
+        store.isSidebarVisible = false
+        store.isSidebarPeekVisible = true
+        #expect(store.isCompactSidebarMode == true)
+
+        store.toggleSidebar()
+        #expect(store.isSidebarVisible == true)
+        #expect(store.isSidebarPeekVisible == false)
+        #expect(store.isCompactSidebarMode == false)
+
+        store.toggleSidebar()
+        #expect(store.isSidebarVisible == false)
+        #expect(store.isSidebarPeekVisible == false)
+        #expect(store.isCompactSidebarMode == true)
+    }
 }

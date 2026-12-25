@@ -95,10 +95,10 @@ public final class BrowserStore {
     /// True while the floating hover sidebar is shown on the left edge in compact or fullscreen mode (transient).
     public var isSidebarPeekVisible: Bool = false
 
-    /// True when the sidebar is collapsed (compact mode) or the window is in fullscreen,
+    /// True when the sidebar is collapsed (compact mode),
     /// where the WebView expands edge-to-edge and hovering the left edge reveals the floating sidebar.
     public var isCompactSidebarMode: Bool {
-        isFullScreen || !isSidebarVisible
+        !isSidebarVisible
     }
 
     public var isCommandBarPresented: Bool = false
