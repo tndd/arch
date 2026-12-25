@@ -151,24 +151,44 @@ public struct SidebarView: View {
                             }
                         }
                         .overlay {
-                            SidebarItemInteractionOverlay(
-                                onClick: { modifiers in
-                                    store.handleTabClick(tab.id, modifiers: modifiers)
-                                },
-                                onPrepareDrag: {
-                                    let ids = store.effectiveActionTabIDs(for: tab.id)
-                                    dragSession.beginDraggingTabs(ids)
-                                    return .init(
-                                        payload: SidebarDragPayload.encodeTabs(ids),
-                                        title: tab.displayTitle,
-                                        count: ids.count,
-                                        isDarkBackground: palette.isDarkTheme
-                                    )
-                                },
-                                onDragEnded: {
-                                    dragSession.endDrag()
-                                }
-                            )
+                            if store.inlineRenamingTabID == tab.id {
+                                InlineRenameTextField(
+                                    initialText: tab.displayTitle,
+                                    fontSize: max(11, fontSize - 2),
+                                    isDarkTheme: palette.isDarkTheme,
+                                    onCommit: { newTitle in
+                                        store.commitInlineTabRename(tabID: tab.id, newTitle: newTitle)
+                                    },
+                                    onCancel: {
+                                        store.cancelInlineTabRename(tabID: tab.id)
+                                    }
+                                )
+                                .padding(.horizontal, 6)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(palette.activeSurfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            } else {
+                                SidebarItemInteractionOverlay(
+                                    onClick: { modifiers in
+                                        store.handleTabClick(tab.id, modifiers: modifiers)
+                                    },
+                                    onDoubleClick: {
+                                        store.presentRenameTab(tabID: tab.id)
+                                    },
+                                    onPrepareDrag: {
+                                        let ids = store.effectiveActionTabIDs(for: tab.id)
+                                        dragSession.beginDraggingTabs(ids)
+                                        return .init(
+                                            payload: SidebarDragPayload.encodeTabs(ids),
+                                            title: tab.displayTitle,
+                                            count: ids.count,
+                                            isDarkBackground: palette.isDarkTheme
+                                        )
+                                    },
+                                    onDragEnded: {
+                                        dragSession.endDrag()
+                                    }
+                                )
+                            }
                         }
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                         .help(tab.displayTitle)

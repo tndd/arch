@@ -106,6 +106,8 @@ public final class BrowserStore {
 
     /// When set, the corresponding folder row renders an inline auto-focused text field (Arc-style).
     public var inlineRenamingFolderID: UUID?
+    /// When set, the corresponding tab row renders an inline auto-focused text field (#74).
+    public var inlineRenamingTabID: UUID?
 
     /// Multi-selected sidebar tab IDs for Shift-range / Cmd-toggle bulk drag & folder moves (#73).
     public var selectedTabIDs: Set<UUID> = []

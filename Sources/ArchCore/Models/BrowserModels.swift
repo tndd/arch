@@ -53,6 +53,8 @@ public struct RGBAColor: Codable, Hashable, Sendable {
 public struct HistoryEntry: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var title: String
+    /// User-assigned display name set via inline tab rename (#74). When non-empty, overrides live page titles.
+    public var customTitle: String?
     public var urlString: String
     public var visitedAt: Date
     public var spaceID: UUID?
@@ -110,6 +112,8 @@ public struct TabFolder: Identifiable, Codable, Hashable, Sendable {
 public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var title: String
+    /// User-assigned display name set via inline tab rename (#74). When non-empty, overrides live page titles.
+    public var customTitle: String?
     public var urlString: String
     /// Original URL remembered when pinned/favorited so Arc-style reset works.
     public var pinnedURLString: String?
@@ -129,6 +133,7 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     public init(
         id: UUID = UUID(),
         title: String = "New Tab",
+        customTitle: String? = nil,
         urlString: String = "https://www.google.com",
         pinnedURLString: String? = nil,
         pinnedTitle: String? = nil,
@@ -144,6 +149,7 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         let isPersistent = resolvedPinned || isFavorite
         self.id = id
         self.title = title
+        self.customTitle = customTitle
         self.urlString = urlString
         self.pinnedURLString = pinnedURLString ?? (isPersistent ? urlString : nil)
         self.pinnedTitle = pinnedTitle ?? (isPersistent ? title : nil)
@@ -157,13 +163,14 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, urlString, pinnedURLString, pinnedTitle, pinnedFaviconURLString, faviconURLString, isPinned, isFavorite, folderID, createdAt, lastAccessedAt
+        case id, title, customTitle, urlString, pinnedURLString, pinnedTitle, pinnedFaviconURLString, faviconURLString, isPinned, isFavorite, folderID, createdAt, lastAccessedAt
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         title = try c.decode(String.self, forKey: .title)
+        customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle)
         urlString = try c.decode(String.self, forKey: .urlString)
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
@@ -203,6 +210,9 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var displayTitle: String {
+        if let custom = customTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return custom
+        }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             return trimmed
