@@ -77,30 +77,15 @@ internal struct SidebarTabRowView: View {
     private func tabRowBody(indent: Int, selected: Bool, multiSelected: Bool, hovered: Bool) -> some View {
         let rt = runtime
         let loaded = isLoaded
-        let isAwayFromPinned = tab.isPinned && tab.isAwayFromPinnedURL(currentURLString: rt?.url?.absoluteString ?? tab.urlString)
-        let rowTitle: String = {
-            if let custom = tab.customTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
-                return custom
-            }
-            if isAwayFromPinned {
-                if let liveTitle = rt?.title, !liveTitle.isEmpty {
-                    return liveTitle
-                }
-                return tab.displayTitle
-            }
-            if tab.isPinned, let pinnedTitle = tab.pinnedTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !pinnedTitle.isEmpty {
-                return pinnedTitle
-            }
-            if let liveTitle = rt?.title, !liveTitle.isEmpty {
-                return liveTitle
-            }
-            return tab.displayTitle
-        }()
+        let currentURLString = rt?.url?.absoluteString ?? tab.urlString
+        let isAwayFromPinned = tab.showsStockResetMinusButton(currentURLString: currentURLString)
+        let titleParts = tab.sidebarTitleDisplay(liveTitle: rt?.title, currentURLString: currentURLString)
+        let rowTitle = tab.sidebarRowTitle(liveTitle: rt?.title, currentURLString: currentURLString)
 
         let iconHost = URLResolver.host(for: tab.isPinned ? (tab.homeURL ?? tab.url) : (rt?.url ?? tab.url))
         let iconURL = tab.isPinned ? (tab.pinnedFaviconURL ?? tab.faviconURL) : tab.faviconURL
 
-        let labelContent = HStack(spacing: isAwayFromPinned ? 6 : 8) {
+        let labelContent = HStack(spacing: 8) {
             if rt?.isLoading == true {
                 ProgressView()
                     .controlSize(.mini)
@@ -116,15 +101,9 @@ internal struct SidebarTabRowView: View {
                 .opacity((tab.isPinned && !loaded && !selected) ? 0.72 : 1.0)
             }
 
-            if isAwayFromPinned {
-                Text("/")
-                    .font(.system(size: max(12, fontSize * 1.04), weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.secondaryText.opacity(0.75))
-            }
-
             if isInlineRenaming {
                 InlineRenameTextField(
-                    initialText: rowTitle,
+                    initialText: titleParts.origin,
                     fontSize: fontSize,
                     isDarkTheme: palette.isDarkTheme,
                     onCommit: { newTitle in
@@ -135,8 +114,23 @@ internal struct SidebarTabRowView: View {
                     }
                 )
                 .frame(height: fontSize + 6)
+            } else if let navigatedCurrent = titleParts.navigatedCurrent {
+                let primaryColor: Color = (selected || multiSelected)
+                    ? palette.primaryText
+                    : palette.primaryText.opacity(0.88)
+                (
+                    Text(titleParts.origin)
+                        .foregroundStyle(palette.secondaryText)
+                    + Text("/")
+                        .foregroundStyle(palette.secondaryText.opacity(0.72))
+                    + Text(navigatedCurrent)
+                        .foregroundStyle(primaryColor)
+                )
+                .font(store.appearanceSettings.uiFont(size: fontSize, role: (selected || multiSelected) ? .emphasis : .body))
+                .lineLimit(1)
+                .truncationMode(.tail)
             } else {
-                Text(rowTitle)
+                Text(titleParts.origin)
                     .font(store.appearanceSettings.uiFont(size: fontSize, role: (selected || multiSelected) ? .emphasis : .body))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -159,7 +153,7 @@ internal struct SidebarTabRowView: View {
                 labelContent
                 if showsTrailingAction {
                     Color.clear
-                        .frame(width: tab.isPinned && (loaded || isAwayFromPinned) ? 20 : 18, height: 18)
+                        .frame(width: isAwayFromPinned ? 20 : 18, height: 18)
                 }
             }
             .padding(.leading, CGFloat(8 + indent * 14))
@@ -219,7 +213,7 @@ internal struct SidebarTabRowView: View {
 
             if tab.isPinned {
                 if hovered {
-                    if loaded || isAwayFromPinned {
+                    if isAwayFromPinned {
                         Button {
                             store.closeOrSleepTab(tab.id)
                         } label: {
