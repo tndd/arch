@@ -132,6 +132,19 @@ extension BrowserStore {
         selectSpace(visible[nextIdx].id)
     }
 
+    /// Switches to an adjacent Space without wrapping at the ends (used by sidebar two-finger swipe, #89).
+    /// Returns true if the active Space actually changed.
+    @discardableResult
+    public func selectAdjacentSpace(offset: Int) -> Bool {
+        let visible = activeSpaces
+        guard visible.count > 1,
+              let cur = visible.firstIndex(where: { $0.id == activeSpaceID }) else { return false }
+        let targetIdx = cur + offset
+        guard visible.indices.contains(targetIdx) else { return false }
+        selectSpace(visible[targetIdx].id)
+        return true
+    }
+
     public func archiveSpace(_ spaceID: UUID) {
         guard activeSpaces.count > 1,
               let idx = spaces.firstIndex(where: { $0.id == spaceID }),
