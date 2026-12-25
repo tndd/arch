@@ -55,7 +55,12 @@ struct SidebarInteractionTests {
         let tab2 = store.openTab(url: URL(string: "https://swift.org")!, activate: false, isPinned: false)
         store.presentCommandBar(mode: .newTab)
 
-        let window = NSWindow(
+        final class UnconstrainedTestWindow: NSWindow {
+            override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+                frameRect
+            }
+        }
+        let window = UnconstrainedTestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 640),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
@@ -64,6 +69,7 @@ struct SidebarInteractionTests {
         let hostingView = NSHostingView(rootView: MainWindowView(store: store))
         hostingView.frame = NSRect(x: 0, y: 0, width: 1280, height: 640)
         window.contentView = hostingView
+        window.setContentSize(NSSize(width: 1280, height: 640))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.layoutIfNeeded()
