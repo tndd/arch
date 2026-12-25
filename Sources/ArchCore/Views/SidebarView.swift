@@ -3,11 +3,13 @@ import SwiftUI
 
 public struct SidebarView: View {
     @Bindable public var store: BrowserStore
+    public var isFloatingOverlay: Bool
     @Namespace private var tabFlightNamespace
     @State private var dragSession = SidebarDragSession()
 
-    public init(store: BrowserStore) {
+    public init(store: BrowserStore, isFloatingOverlay: Bool = false) {
         self.store = store
+        self.isFloatingOverlay = isFloatingOverlay
     }
 
     private var appearance: AppearanceSettings {
@@ -150,8 +152,11 @@ public struct SidebarView: View {
 
                 bottomArcBar(palette: p)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
+            // In floating windowed mode, compensate for the floating card's 4pt outer inset so
+            // SidebarHeaderBarView aligns identically with native macOS traffic lights (x: 8, y: 6).
+            .padding(.leading, (isFloatingOverlay && !store.isFullScreen) ? 4 : 8)
+            .padding(.trailing, 8)
+            .padding(.top, (isFloatingOverlay && !store.isFullScreen) ? 2 : 6)
             .padding(.bottom, 8)
             .frame(width: store.sidebarWidth)
             .foregroundStyle(p.primaryText)

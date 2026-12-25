@@ -281,10 +281,11 @@ extension BrowserStore {
     public func toggleSidebar() {
         dismissTransientPopovers()
         if isFullScreen {
-            isFullScreenSidebarPeekVisible.toggle()
+            isSidebarPeekVisible.toggle()
             return
         }
         isSidebarVisible.toggle()
+        isSidebarPeekVisible = false
         scheduleSave()
     }
 
