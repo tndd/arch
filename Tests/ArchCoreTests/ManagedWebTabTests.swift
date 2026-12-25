@@ -866,4 +866,18 @@ struct ManagedWebTabTests {
         host.displayWebView(wvA)
         #expect(window.firstResponder === nativeEditor)
     }
+
+    @MainActor
+    @Test("Cold-start transient timeout classification identifies retryable timeouts without retrying non-transient errors (#90)")
+    func coldStartTransientTimeoutClassification() {
+        let timedOut = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
+        let connLost = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)
+        let notFoundHost = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost)
+        let cancelled = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+
+        #expect(ManagedWebTab.isTransientColdStartLoadError(timedOut))
+        #expect(ManagedWebTab.isTransientColdStartLoadError(connLost))
+        #expect(!ManagedWebTab.isTransientColdStartLoadError(notFoundHost))
+        #expect(!ManagedWebTab.isTransientColdStartLoadError(cancelled))
+    }
 }
