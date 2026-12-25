@@ -16,9 +16,14 @@ internal struct SidebarHeaderBarView: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            // Reserve space for native macOS traffic lights (68pt) and the pinned sidebar toggle button (22pt)
-            Color.clear
-                .frame(width: 68 + 3 + 22, height: 22)
+            if store.isFullScreen {
+                FullScreenTrafficLightButtonsView()
+                    .frame(width: 68, height: 22, alignment: .leading)
+            } else {
+                // Reserve space for native macOS traffic lights (68pt) and the pinned sidebar toggle button (22pt)
+                Color.clear
+                    .frame(width: 68 + 3 + 22, height: 22)
+            }
 
             Spacer(minLength: 4)
 
@@ -64,6 +69,80 @@ internal struct SidebarHeaderBarView: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .help(help)
+    }
+}
+
+private struct FullScreenTrafficLightButtonsView: View {
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            trafficLight(
+                color: Color(.sRGB, red: 1.0, green: 0.373, blue: 0.341, opacity: 1.0),
+                stroke: Color.black.opacity(0.18),
+                symbol: "xmark",
+                symbolColor: Color.black.opacity(0.68),
+                enabled: true,
+                help: "閉じる"
+            ) {
+                NSApp.keyWindow?.performClose(nil)
+            }
+
+            // macOS disables miniaturize while in native fullscreen
+            trafficLight(
+                color: Color(.sRGB, red: 0.55, green: 0.55, blue: 0.58, opacity: 0.45),
+                stroke: Color.black.opacity(0.12),
+                symbol: "minus",
+                symbolColor: Color.clear,
+                enabled: false,
+                help: "最小化（全画面中は無効）"
+            ) {}
+
+            trafficLight(
+                color: Color(.sRGB, red: 0.157, green: 0.784, blue: 0.251, opacity: 1.0),
+                stroke: Color.black.opacity(0.18),
+                symbol: "arrow.down.right.and.arrow.up.left",
+                symbolColor: Color.black.opacity(0.68),
+                enabled: true,
+                help: "全画面を終了"
+            ) {
+                NSApp.keyWindow?.toggleFullScreen(nil)
+            }
+        }
+        .padding(.leading, 4)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+    }
+
+    private func trafficLight(
+        color: Color,
+        stroke: Color,
+        symbol: String,
+        symbolColor: Color,
+        enabled: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(color)
+                    .frame(width: 12, height: 12)
+                Circle()
+                    .strokeBorder(stroke, lineWidth: 0.5)
+                    .frame(width: 12, height: 12)
+                if isHovering && enabled {
+                    Image(systemName: symbol)
+                        .font(.system(size: 6.5, weight: .bold))
+                        .foregroundStyle(symbolColor)
+                }
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
         .help(help)
     }
 }
