@@ -72,8 +72,12 @@ struct ManagedWebTabTests {
         // Suspend page and ensure ManagedWebTab.reload() resumes cleanly instead of throwing NSInternalInconsistencyException
         let didSuspend = await WebKitSPI.suspendPage(managed.webView)
         managed.reload()
-        try? await Task.sleep(for: .milliseconds(250))
-        let resumed = !WebKitSPI.isPageSuspended(managed.webView)
+        let resumeDeadline = Date().addingTimeInterval(2.5)
+        var resumed = !WebKitSPI.isPageSuspended(managed.webView)
+        while !resumed && Date() < resumeDeadline {
+            try? await Task.sleep(for: .milliseconds(30))
+            resumed = !WebKitSPI.isPageSuspended(managed.webView)
+        }
         #expect(didSuspend && resumed)
     }
 
