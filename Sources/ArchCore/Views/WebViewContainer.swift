@@ -232,8 +232,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         context.coordinator.onNavigateBack = onNavigateBack
         context.coordinator.onNavigateForward = onNavigateForward
         context.coordinator.onWindowOcclusionChanged = onWindowOcclusionChanged
-        if let window = nsView.window {
-            context.coordinator.configureIfNeeded(window: window)
+        let coordinator = context.coordinator
+        DispatchQueue.main.async { [weak nsView] in
+            guard let window = nsView?.window else { return }
+            coordinator.configureIfNeeded(window: window)
         }
     }
 
@@ -246,9 +248,14 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         nonisolated(unsafe) private var mouseMonitor: Any?
         nonisolated(unsafe) private var interactionRecoveryObservers: [NSObjectProtocol] = []
         nonisolated(unsafe) private var windowVisibilityObservers: [NSObjectProtocol] = []
+        nonisolated(unsafe) private var fullScreenObservers: [NSObjectProtocol] = []
         nonisolated(unsafe) private var workspaceSpaceObserver: NSObjectProtocol?
         nonisolated(unsafe) private var occlusionDebounceTask: Task<Void, Never>?
         nonisolated(unsafe) private var spaceSettleCheckTask: Task<Void, Never>?
+        nonisolated(unsafe) private var fullScreenTransitionGuardTask: Task<Void, Never>?
+        /// True while AppKit is animating native fullscreen entry or exit so occlusion
+        /// changes mid-transition never freeze/suspend the active WKWebView.
+        private var isInFullScreenTransition = false
         /// Debounce window occlusion->hidden transitions so fullscreen Space switch animations
         /// never freeze/suspend the active tab mid-transition (#62).
         private static let occlusionHideDebounce: Duration = .milliseconds(250)
@@ -266,6 +273,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         deinit {
             occlusionDebounceTask?.cancel()
             spaceSettleCheckTask?.cancel()
+            fullScreenTransitionGuardTask?.cancel()
             if let mouseMonitor {
                 NSEvent.removeMonitor(mouseMonitor)
             }
@@ -273,6 +281,9 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(observer)
             }
             for observer in windowVisibilityObservers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            for observer in fullScreenObservers {
                 NotificationCenter.default.removeObserver(observer)
             }
             if let workspaceSpaceObserver {
@@ -303,6 +314,45 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 windowVisibilityObservers.append(token)
             }
 
+            for observer in fullScreenObservers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            fullScreenObservers.removeAll()
+
+            let beginFullScreenNames: [Notification.Name] = [
+                NSWindow.willEnterFullScreenNotification,
+                NSWindow.willExitFullScreenNotification
+            ]
+            for name in beginFullScreenNames {
+                let token = NotificationCenter.default.addObserver(
+                    forName: name,
+                    object: window,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.handleFullScreenTransitionWillBegin()
+                    }
+                }
+                fullScreenObservers.append(token)
+            }
+
+            let endFullScreenNames: [Notification.Name] = [
+                NSWindow.didEnterFullScreenNotification,
+                NSWindow.didExitFullScreenNotification
+            ]
+            for name in endFullScreenNames {
+                let token = NotificationCenter.default.addObserver(
+                    forName: name,
+                    object: window,
+                    queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.handleFullScreenTransitionDidEnd()
+                    }
+                }
+                fullScreenObservers.append(token)
+            }
+
             if workspaceSpaceObserver == nil {
                 workspaceSpaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
                     forName: NSWorkspace.activeSpaceDidChangeNotification,
@@ -330,7 +380,41 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             }
         }
 
+        internal func handleFullScreenTransitionWillBegin() {
+            isInFullScreenTransition = true
+            occlusionDebounceTask?.cancel()
+            occlusionDebounceTask = nil
+            // Safety cap in case AppKit aborts fullscreen without firing a didEnter/didExit notification.
+            fullScreenTransitionGuardTask?.cancel()
+            fullScreenTransitionGuardTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(2500))
+                guard !Task.isCancelled, let self, self.isInFullScreenTransition else { return }
+                self.handleFullScreenTransitionDidEnd()
+            }
+        }
+
+        internal func handleFullScreenTransitionDidEnd() {
+            fullScreenTransitionGuardTask?.cancel()
+            fullScreenTransitionGuardTask = nil
+            isInFullScreenTransition = false
+            restoreWindowInteractivityIfNeeded()
+            notifyWindowVisibility()
+            spaceSettleCheckTask?.cancel()
+            spaceSettleCheckTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self else { return }
+                self.restoreWindowInteractivityIfNeeded()
+                self.notifyWindowVisibility()
+            }
+        }
+
         private func notifyWindowVisibility() {
+            if isInFullScreenTransition {
+                occlusionDebounceTask?.cancel()
+                occlusionDebounceTask = nil
+                return
+            }
+
             let anyBrowserWindowVisible = BrowserStore.hasLiveVisibleBrowserWindow(in: NSApp.windows)
             if anyBrowserWindowVisible {
                 occlusionDebounceTask?.cancel()
@@ -342,7 +426,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             occlusionDebounceTask?.cancel()
             occlusionDebounceTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: Self.occlusionHideDebounce)
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, !self.isInFullScreenTransition else { return }
                 self.occlusionDebounceTask = nil
                 let stillHidden = !BrowserStore.hasLiveVisibleBrowserWindow(in: NSApp.windows)
                 if stillHidden {
@@ -418,15 +502,21 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
 
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
-            window.styleMask.insert(.fullSizeContentView)
+            if !window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.insert(.fullSizeContentView)
+            }
+            window.collectionBehavior.insert(.fullScreenPrimary)
+            window.collectionBehavior.remove(.fullScreenAuxiliary)
             // Keep the window opaque when no behind-window vibrancy is active so WindowServer
             // skips desktop background blending under the browser window.
             window.isOpaque = true
             window.backgroundColor = .windowBackgroundColor
-            // Must be false so SwiftUI `.draggable` items in the sidebar (Favorites, tabs, folders)
-            // start drag-and-drop cleanly instead of moving the entire window.
+            // Must be false so sidebar items (Favorites, tabs, folders) start drag-and-drop cleanly
+            // instead of moving the entire window.
             window.isMovableByWindowBackground = false
-            window.toolbar = nil
+            // Never set `window.toolbar = nil` on a SwiftUI `.windowStyle(.hiddenTitleBar)` window:
+            // on macOS 15 Sequoia, tearing out SwiftUI's managed toolbar breaks native fullscreen
+            // transition (`NSToolbarFullScreenWindow`) and can freeze the app when clicking the green button.
             window.titlebarSeparatorStyle = .none
         }
     }
@@ -446,11 +536,11 @@ public struct WindowDragRegionView: NSViewRepresentable {
 
 public final class WindowDragNSView: NSView {
     public override var mouseDownCanMoveWindow: Bool {
-        true
+        !(window?.styleMask.contains(.fullScreen) ?? false)
     }
 
     public override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
         if event.clickCount == 2 {
             window.performZoom(nil)
             return
