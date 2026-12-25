@@ -90,6 +90,7 @@ public struct MainWindowView: View {
         }
         .background(
             WindowChromeConfigurator(
+                isWindowTranslucent: store.appearanceSettings.isSidebarBlurEnabled,
                 onNavigateBack: { store.goBack() },
                 onNavigateForward: { store.goForward() },
                 onWindowOcclusionChanged: { isVisible in
@@ -127,19 +128,64 @@ private struct SpaceThemeBackdropView: View {
 
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
-        LinearGradient(
-            colors: [
-                store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
-                store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        let isBlurEnabled = store.appearanceSettings.isSidebarBlurEnabled
+        let themeOpacity = isBlurEnabled
+            ? max(0.0, min(1.0, store.appearanceSettings.sidebarThemeOpacity))
+            : 1.0
+
+        ZStack {
+            if isBlurEnabled {
+                SidebarVibrancyBackdropView(material: store.appearanceSettings.sidebarBlurMaterial)
+            }
+
+            LinearGradient(
+                colors: [
+                    store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
+                    store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .opacity(themeOpacity)
+        }
         .ignoresSafeArea()
         .overlay(alignment: .top) {
             WindowDragRegionView()
                 .frame(height: max(10, CGFloat(store.appearanceSettings.bezelThickness)))
                 .ignoresSafeArea(.container, edges: .top)
+        }
+    }
+}
+
+private struct SidebarVibrancyBackdropView: NSViewRepresentable {
+    let material: SidebarBlurMaterial
+
+    private var appKitMaterial: NSVisualEffectView.Material {
+        switch material {
+        case .sidebar: return .sidebar
+        case .underWindowBackground: return .underWindowBackground
+        case .hudWindow: return .hudWindow
+        case .popover: return .popover
+        case .headerView: return .headerView
+        case .fullScreenUI: return .fullScreenUI
+        }
+    }
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        view.material = appKitMaterial
+        view.isEmphasized = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        if nsView.material != appKitMaterial {
+            nsView.material = appKitMaterial
+        }
+        if nsView.blendingMode != .behindWindow {
+            nsView.blendingMode = .behindWindow
         }
     }
 }

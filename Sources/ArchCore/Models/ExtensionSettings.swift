@@ -438,6 +438,28 @@ public struct WebFontConfig: Equatable, Sendable {
     }
 }
 
+public enum SidebarBlurMaterial: String, Codable, CaseIterable, Identifiable, Sendable {
+    case sidebar
+    case underWindowBackground
+    case hudWindow
+    case popover
+    case headerView
+    case fullScreenUI
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .sidebar: return "サイドバー"
+        case .underWindowBackground: return "ウィンドウ背景"
+        case .hudWindow: return "HUD ウィンドウ"
+        case .popover: return "ポップオーバー"
+        case .headerView: return "ヘッダー"
+        case .fullScreenUI: return "フルスクリーン UI"
+        }
+    }
+}
+
 public struct AppearanceSettings: Codable, Equatable, Sendable {
     public static let currentCalibrationVersion = 2
     public static let systemFontIdentifier = ""
@@ -456,6 +478,12 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
     public var defaultPageZoom: Double
     /// Use floating overlay scrollbars instead of dedicated scrollbar lanes on web pages.
     public var useOverlayScrollbars: Bool
+    /// Enable macOS behind-window vibrancy blur for the sidebar/window backdrop.
+    public var isSidebarBlurEnabled: Bool
+    /// NSVisualEffectView material preset used when sidebar blur is enabled.
+    public var sidebarBlurMaterial: SidebarBlurMaterial
+    /// Opacity of the Space theme gradient overlay when sidebar blur is enabled (0.0...1.0).
+    public var sidebarThemeOpacity: Double
     /// Browser UI font family name (`""` = macOS System SF Pro, `"__system_rounded__"` = SF Pro Rounded, or any installed font family).
     public var uiFontFamily: String
     /// Browser UI font weight preset (`.light` or `.medium`, default `.medium`).
@@ -480,6 +508,9 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         bezelThickness: Double = 6.0,
         defaultPageZoom: Double = 1.0,
         useOverlayScrollbars: Bool = true,
+        isSidebarBlurEnabled: Bool = true,
+        sidebarBlurMaterial: SidebarBlurMaterial = .sidebar,
+        sidebarThemeOpacity: Double = 0.55,
         uiFontFamily: String = AppearanceSettings.systemFontIdentifier,
         uiFontWeight: UIFontWeightPreference = .medium,
         webFontRendering: WebFontRenderingMode = .system,
@@ -492,6 +523,9 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         self.bezelThickness = bezelThickness
         self.defaultPageZoom = defaultPageZoom
         self.useOverlayScrollbars = useOverlayScrollbars
+        self.isSidebarBlurEnabled = isSidebarBlurEnabled
+        self.sidebarBlurMaterial = sidebarBlurMaterial
+        self.sidebarThemeOpacity = max(0.0, min(1.0, sidebarThemeOpacity))
         self.uiFontFamily = uiFontFamily
         self.uiFontWeight = uiFontWeight
         self.webFontRendering = webFontRendering
@@ -502,6 +536,7 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case sidebarFontSize, uiScale, favoriteColumns, bezelThickness, defaultPageZoom, useOverlayScrollbars
+        case isSidebarBlurEnabled, sidebarBlurMaterial, sidebarThemeOpacity
         case uiFontFamily, uiFontWeight, webFontRendering, webFontFamily
         case translationTargetLanguage, calibrationVersion
     }
@@ -527,6 +562,10 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         self.bezelThickness = try c.decodeIfPresent(Double.self, forKey: .bezelThickness) ?? 6.0
         self.defaultPageZoom = try c.decodeIfPresent(Double.self, forKey: .defaultPageZoom) ?? 1.0
         self.useOverlayScrollbars = try c.decodeIfPresent(Bool.self, forKey: .useOverlayScrollbars) ?? true
+        self.isSidebarBlurEnabled = try c.decodeIfPresent(Bool.self, forKey: .isSidebarBlurEnabled) ?? true
+        self.sidebarBlurMaterial = try c.decodeIfPresent(SidebarBlurMaterial.self, forKey: .sidebarBlurMaterial) ?? .sidebar
+        let decodedOpacity = try c.decodeIfPresent(Double.self, forKey: .sidebarThemeOpacity) ?? 0.55
+        self.sidebarThemeOpacity = max(0.0, min(1.0, decodedOpacity))
         self.uiFontFamily = try c.decodeIfPresent(String.self, forKey: .uiFontFamily) ?? Self.systemFontIdentifier
         self.uiFontWeight = try c.decodeIfPresent(UIFontWeightPreference.self, forKey: .uiFontWeight) ?? .medium
         self.webFontRendering = .system
@@ -543,6 +582,9 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         try c.encode(bezelThickness, forKey: .bezelThickness)
         try c.encode(defaultPageZoom, forKey: .defaultPageZoom)
         try c.encode(useOverlayScrollbars, forKey: .useOverlayScrollbars)
+        try c.encode(isSidebarBlurEnabled, forKey: .isSidebarBlurEnabled)
+        try c.encode(sidebarBlurMaterial, forKey: .sidebarBlurMaterial)
+        try c.encode(sidebarThemeOpacity, forKey: .sidebarThemeOpacity)
         try c.encode(uiFontFamily, forKey: .uiFontFamily)
         try c.encode(uiFontWeight, forKey: .uiFontWeight)
         try c.encode(webFontRendering, forKey: .webFontRendering)
