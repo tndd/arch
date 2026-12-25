@@ -168,7 +168,7 @@ internal struct SidebarTabRowView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Return to pinned URL (⌘W)")
+                        .help("Return to Stock URL (⌘W)")
                     } else {
                         Button {
                             store.deleteTab(tab.id)
@@ -241,15 +241,15 @@ internal struct SidebarTabContextMenuContent: View {
             let allPinned = tabs.allSatisfy(\.isPinned)
             let allFavorite = tabs.allSatisfy(\.isFavorite)
 
-            Button(allPinned ? "Unpin \(bulkCount) Tabs" : "Pin \(bulkCount) Tabs") {
+            Button(allPinned ? "Remove \(bulkCount) Tabs from Stock" : "Add \(bulkCount) Tabs to Stock") {
                 store.togglePinTabs(actionIDs, pin: !allPinned)
             }
-            Button(allFavorite ? "Remove \(bulkCount) Tabs from Favorites" : "Add \(bulkCount) Tabs to Favorites") {
+            Button(allFavorite ? "Remove \(bulkCount) Tabs from Grid" : "Add \(bulkCount) Tabs to Grid") {
                 store.toggleFavoriteTabs(actionIDs, favorite: !allFavorite)
             }
 
             Menu("Move \(bulkCount) Tabs to Folder") {
-                Button("Top Level (Pinned)") {
+                Button("Top Level (Stock)") {
                     store.moveTabsToPinned(actionIDs, folderID: nil, before: nil)
                 }
                 if !store.activeSpace.folders.isEmpty {
@@ -274,16 +274,16 @@ internal struct SidebarTabContextMenuContent: View {
                 store.deleteTabs(actionIDs)
             }
         } else {
-            Button(tab.isPinned ? "Unpin Tab (⌘D)" : "Pin Tab (⌘D)") {
+            Button(tab.isPinned ? "Remove from Stock (⌘D)" : "Add to Stock (⌘D)") {
                 store.togglePin(tabID: tab.id)
             }
-            Button(tab.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
+            Button(tab.isFavorite ? "Remove from Grid" : "Add to Grid") {
                 store.toggleFavorite(tabID: tab.id)
             }
 
             Menu("Move to Folder") {
                 if tab.folderID != nil {
-                    Button("Top Level (Pinned)") {
+                    Button("Top Level (Stock)") {
                         store.moveTab(tab.id, toFolderID: nil)
                     }
                     Divider()
@@ -304,7 +304,7 @@ internal struct SidebarTabContextMenuContent: View {
             }
 
             if tab.canResetToPinnedURL {
-                Button("Reset to Pinned URL") {
+                Button("Reset to Stock URL") {
                     store.resetTabToPinnedURL(tabID: tab.id)
                 }
             }

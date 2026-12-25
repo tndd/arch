@@ -399,7 +399,7 @@ public struct SettingsView: View {
             }
 
             Section("レイアウト") {
-                Picker("お気に入りの列数", selection: Binding(
+                Picker("グリッドの列数", selection: Binding(
                     get: { store.appearanceSettings.favoriteColumns },
                     set: { cols in store.updateAppearance { $0.favoriteColumns = cols } }
                 )) {
@@ -539,12 +539,12 @@ public struct SettingsView: View {
                     }
                 }
 
-                Toggle("お気に入りグリッドをバックグラウンドで事前読み込み", isOn: Binding(
+                Toggle("グリッドのタイルをバックグラウンドで事前読み込み", isOn: Binding(
                     get: { store.powerSettings.prewarmFavoriteTabs },
                     set: { enabled in store.updatePowerSettings { $0.prewarmFavoriteTabs = enabled } }
                 ))
 
-                Toggle("お気に入りグリッドのタブを自動休止の対象外にする", isOn: Binding(
+                Toggle("グリッドのタイルを自動休止の対象外にする", isOn: Binding(
                     get: { store.powerSettings.excludeFavoritesFromIdleSleep },
                     set: { enabled in store.updatePowerSettings { $0.excludeFavoritesFromIdleSleep = enabled } }
                 ))

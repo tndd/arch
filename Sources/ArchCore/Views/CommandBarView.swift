@@ -94,7 +94,7 @@ public struct CommandBarView: View {
 
     private func builtInActions() -> [CommandSuggestion] {
         [
-            .action(id: "pin-tab", title: "Pin / Unpin Active Tab (⌘D)", icon: "pin.fill") {
+            .action(id: "pin-tab", title: "Add / Remove Active Tab from Stock (⌘D)", icon: "pin.fill") {
                 store.togglePinActiveTab()
             },
             .action(id: "new-folder", title: "New Folder (⌘⇧F)", icon: "folder.badge.plus") {
@@ -121,7 +121,7 @@ public struct CommandBarView: View {
             .action(id: "copy-url", title: "Copy Current URL (⌘⇧C)", icon: "link") {
                 store.copyCurrentURL()
             },
-            .action(id: "clear-today", title: "Clear Today Tabs (⌘⇧K)", icon: "sparkles") {
+            .action(id: "clear-today", title: "Clear Flow Tabs (⌘⇧K)", icon: "sparkles") {
                 store.clearTodayTabs()
             },
             .action(id: "sleep-background", title: "Sleep Background Tabs (Free Memory)", icon: "leaf.fill") {

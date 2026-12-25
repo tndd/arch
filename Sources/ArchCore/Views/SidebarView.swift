@@ -120,7 +120,7 @@ public struct SidebarView: View {
                     .foregroundStyle(isFavoritesDropTargeted ? Color.accentColor : palette.secondaryText.opacity(0.4))
                     .frame(height: tileHeight)
                     .overlay {
-                        Text("Drop to add to Favorites")
+                        Text("Drop to add to Grid")
                             .font(store.appearanceSettings.uiFont(size: 11, role: .emphasis))
                             .foregroundStyle(palette.secondaryText)
                     }
@@ -284,7 +284,7 @@ public struct SidebarView: View {
                 .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .emphasis))
                 .foregroundStyle(palette.secondaryText)
                 .buttonStyle(.plain)
-                .help("Clear unpinned Today tabs (⌘⇧K)")
+                .help("Clear Flow tabs (⌘⇧K)")
             }
         }
         .padding(.vertical, 2)
@@ -355,7 +355,7 @@ public struct SidebarView: View {
         }
         Divider()
         if !store.activeSpace.todayTabs.isEmpty {
-            Button("Clear Today Tabs (⌘⇧K)") {
+            Button("Clear Flow Tabs (⌘⇧K)") {
                 store.clearTodayTabs()
             }
             Divider()

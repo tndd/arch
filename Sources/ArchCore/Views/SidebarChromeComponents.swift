@@ -380,7 +380,7 @@ internal struct SidebarSpaceHeaderRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(isCollapsed ? "Expand Pinned Tabs" : "Collapse Pinned Tabs")
+            .help(isCollapsed ? "Expand Stock Tabs" : "Collapse Stock Tabs")
 
             Menu {
                 Button("New Folder… (⌘⇧F)") {
@@ -396,7 +396,7 @@ internal struct SidebarSpaceHeaderRowView: View {
                 }
                 if !store.activeSpace.todayTabs.isEmpty {
                     Divider()
-                    Button("Clear Today Tabs (⌘⇧K)") {
+                    Button("Clear Flow Tabs (⌘⇧K)") {
                         store.clearTodayTabs()
                     }
                 }

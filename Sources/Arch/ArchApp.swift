@@ -232,7 +232,7 @@ struct ArchApp: App {
                 }
                 .keyboardShortcut("l", modifiers: .command)
 
-                Button("Pin / Unpin Tab") {
+                Button("Add / Remove Stock Tab") {
                     store.togglePinActiveTab()
                 }
                 .keyboardShortcut("d", modifiers: .command)
@@ -385,7 +385,7 @@ struct ArchApp: App {
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
 
-                Button("Clear Today Tabs") {
+                Button("Clear Flow Tabs") {
                     store.clearTodayTabs()
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
