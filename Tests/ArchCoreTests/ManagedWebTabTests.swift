@@ -880,4 +880,69 @@ struct ManagedWebTabTests {
         #expect(!ManagedWebTab.isTransientColdStartLoadError(notFoundHost))
         #expect(!ManagedWebTab.isTransientColdStartLoadError(cancelled))
     }
+
+    @MainActor
+    @Test("TabLoadError classifies offline, DNS, SSL errors, ignores cancellations, and clears on reload success (#79)")
+    func loadErrorStateRecordsAndClearsOnReload() async {
+        let sampleURL = URL(string: "https://offline.invalid/page")!
+
+        // Cancelled & WebKit policy-interrupt errors must not surface an error page
+        #expect(TabLoadError.from(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled), failingURL: sampleURL) == nil)
+        #expect(TabLoadError.from(NSError(domain: "WebKitErrorDomain", code: 102), failingURL: sampleURL) == nil)
+
+        // Offline, DNS, SSL classification
+        let offline = TabLoadError.from(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet), failingURL: sampleURL)
+        #expect(offline?.code == NSURLErrorNotConnectedToInternet)
+        #expect(offline?.iconName == "wifi.slash")
+
+        let dns = TabLoadError.from(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost), failingURL: sampleURL)
+        #expect(dns?.code == NSURLErrorCannotFindHost)
+        #expect(dns?.url == sampleURL)
+
+        let ssl = TabLoadError.from(NSError(domain: NSURLErrorDomain, code: NSURLErrorServerCertificateUntrusted), failingURL: sampleURL)
+        #expect(ssl?.code == NSURLErrorServerCertificateUntrusted)
+        #expect(ssl?.iconName == "lock.trianglebadge.exclamationmark")
+
+        // Full lifecycle on ManagedWebTab: failure sets runtime.loadError -> subsequent load clears it
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-loaderr-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Err", urlString: "https://example.com/")
+        let managed = ManagedWebTab(
+            tab: tab,
+            space: store.activeSpace,
+            configuration: TabEngineConfiguration(),
+            autoStartLoad: false
+        )
+
+        var failedFired = false
+        managed.onDidFailLoad = { _ in failedFired = true }
+        let dnsErr = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorCannotFindHost,
+            userInfo: [
+                NSLocalizedDescriptionKey: "A server with the specified hostname could not be found.",
+                NSURLErrorFailingURLErrorKey: sampleURL
+            ]
+        )
+        managed.webView(managed.webView, didFailProvisionalNavigation: nil, withError: dnsErr)
+        #expect(failedFired)
+        #expect(managed.runtime.loadError?.code == NSURLErrorCannotFindHost)
+        #expect(managed.runtime.loadError?.url == sampleURL)
+
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        managed.webView.loadHTMLString("<html><body>Recovered</body></html>", baseURL: URL(string: "https://example.com/"))
+        let deadline = Date().addingTimeInterval(3.0)
+        while !finished && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(finished)
+        #expect(managed.runtime.loadError == nil)
+
+        managed.teardown()
+    }
 }

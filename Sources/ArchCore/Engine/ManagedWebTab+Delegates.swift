@@ -17,10 +17,12 @@ extension ManagedWebTab: WKNavigationDelegate {
         cancelledLoadRecoveryTask = nil
         initialLoadRetryTask?.cancel()
         initialLoadRetryTask = nil
+        runtime.loadError = nil
         onDidCommitNavigation?(tabID, webView.url)
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        runtime.loadError = nil
         markInitialLoadSettled()
         onDidFinishLoad?(tabID, webView.url)
         resumeMutedAutoplayVideosIfNeeded()
@@ -89,7 +91,14 @@ extension ManagedWebTab: WKNavigationDelegate {
         }
 
         let nsError = error as NSError
-        onDidFailLoadWithError?(tabID, webView.url, "\(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
+        let failingURL = (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+            ?? webView.url
+            ?? runtime.url
+            ?? initialRequestURL
+        if let loadError = TabLoadError.from(error, failingURL: failingURL) {
+            runtime.loadError = loadError
+        }
+        onDidFailLoadWithError?(tabID, failingURL, "\(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
         markInitialLoadSettled()
         onDidFailLoad?(tabID)
     }
