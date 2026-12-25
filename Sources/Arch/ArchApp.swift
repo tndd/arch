@@ -377,6 +377,11 @@ struct ArchApp: App {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
 
+                Button("タブをミュート / 解除") {
+                    store.toggleMuteActiveTab()
+                }
+                .keyboardShortcut("m", modifiers: [.command, .option])
+
                 Divider()
 
                 Button("Zoom In") {

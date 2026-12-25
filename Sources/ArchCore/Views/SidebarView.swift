@@ -286,6 +286,28 @@ public struct SidebarView: View {
                                 )
                             }
                         }
+                        .overlay(alignment: .topTrailing) {
+                            let tileMuted = store.isTabMuted(tab.id)
+                            let tileAudible = store.isTabPlayingAudio(tab.id)
+                            if (tileAudible || tileMuted) && !isLifted && store.inlineRenamingTabID != tab.id {
+                                Button {
+                                    store.toggleMuteTab(tab.id)
+                                } label: {
+                                    Image(systemName: tileMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(tileMuted ? palette.secondaryText : palette.primaryText)
+                                        .frame(width: 18, height: 18)
+                                        .background(
+                                            palette.isDarkTheme ? Color.black.opacity(0.55) : Color.white.opacity(0.86),
+                                            in: Circle()
+                                        )
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(3)
+                                .help(tileMuted ? "ミュートを解除" : "タブをミュート")
+                            }
+                        }
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                         .help(tab.displayTitle)
                         .contextMenu {

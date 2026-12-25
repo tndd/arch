@@ -510,4 +510,38 @@ struct PowerAndBehaviorLogTests {
         #expect(store.isSidebarPeekVisible == false)
         #expect(store.isCompactSidebarMode == true)
     }
+
+    @MainActor
+    @Test("Per-tab mute updates WebKit mute state and drops audible power-saving exemption (#82)")
+    func perTabMuteAlignsWithAudiblePowerExemption() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-mute-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = store.openTab(url: URL(string: "https://example.com/music")!, activate: true)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+
+        // Simulate playing audio observed
+        managed.runtime.isPlayingAudio = true
+        store.handleTabAudioStateChanged(tabID: tab.id, isPlaying: true)
+        #expect(store.isTabPlayingAudio(tab.id))
+        #expect(!store.isTabMuted(tab.id))
+        #expect(store.isAudibleTab(tab.id))
+
+        // Muting sets WebKit page audio muted and drops audible exemption so background tab can sleep
+        store.toggleMuteTab(tab.id)
+        #expect(store.isTabMuted(tab.id))
+        #expect(managed.runtime.isMuted)
+        #expect(WebKitSPI.isPageAudioMuted(managed.webView))
+        #expect(!store.isAudibleTab(tab.id))
+
+        // Unmuting restores WebKit audio state
+        store.toggleMuteTab(tab.id)
+        #expect(!store.isTabMuted(tab.id))
+        #expect(!managed.runtime.isMuted)
+        #expect(!WebKitSPI.isPageAudioMuted(managed.webView))
+    }
 }

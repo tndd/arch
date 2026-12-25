@@ -71,6 +71,9 @@ extension BrowserStore {
         managed.onFaviconChanged = { [weak self] tabID, iconURLString in
             self?.updateTabFavicon(tabID: tabID, iconURLString: iconURLString)
         }
+        managed.onAudioPlaybackStateChanged = { [weak self] tabID, isPlaying in
+            self?.handleTabAudioStateChanged(tabID: tabID, isPlaying: isPlaying)
+        }
         managed.onWebAuthnCreate = { [weak self] req in
             self?.handleWebAuthnCreate(req)
         }
@@ -89,6 +92,9 @@ extension BrowserStore {
         }
         logBehavior("tabWebViewAttached", tabID: tab.id, spaceID: space.id, url: tab.urlString, title: tab.title)
         managed.setPageZoom(effectivePageZoom(forHost: URLResolver.host(for: tab.url)))
+        if mutedTabIDs.contains(tab.id) {
+            managed.setAudioMuted(true)
+        }
         managed.startInitialLoadIfNeeded()
         return managed
     }
@@ -110,6 +116,7 @@ extension BrowserStore {
         }
         prewarmingFavoriteTabIDs.remove(tabID)
         loadedTabIDs.remove(tabID)
+        mutedTabIDs.remove(tabID)
         contentReadyTabIDs.remove(tabID)
         lastAudibleAtByTabID.removeValue(forKey: tabID)
         silentBackgroundedTabIDs.remove(tabID)
