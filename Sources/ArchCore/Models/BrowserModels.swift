@@ -224,6 +224,75 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         isAwayFromPinnedURL(currentURLString: urlString)
     }
 
+    /// Base ("original") title for a Stock/Grid tab: user-assigned `customTitle` if set,
+    /// otherwise `pinnedTitle`, otherwise `title` / host.
+    public var stockOriginTitle: String {
+        if let custom = customTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return custom
+        }
+        if isPinned || isFavorite,
+           let pinned = pinnedTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !pinned.isEmpty {
+            return pinned
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        if let host = URLResolver.host(for: homeURL ?? url), !host.isEmpty {
+            return host
+        }
+        return "New Tab"
+    }
+
+    /// Current page title (ignoring `customTitle`), used as the right-hand part of
+    /// `{origin}/{current}` when a Stock tab has navigated away from its original URL (#96).
+    public func currentPageTitle(liveTitle: String? = nil) -> String {
+        if let live = liveTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !live.isEmpty {
+            return live
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        return displayHost.isEmpty ? "New Tab" : displayHost
+    }
+
+    /// Returns `(origin, navigatedCurrent)` for rendering a sidebar tab row (#96).
+    /// When a Stock tab is navigated away from its original Stock URL, `navigatedCurrent` is non-nil
+    /// so the row displays `{origin}/{navigatedCurrent}` even when `customTitle` is set.
+    public func sidebarTitleDisplay(
+        liveTitle: String? = nil,
+        currentURLString: String? = nil
+    ) -> (origin: String, navigatedCurrent: String?) {
+        let effectiveURL = currentURLString ?? urlString
+        if isPinned && isAwayFromPinnedURL(currentURLString: effectiveURL) {
+            return (origin: stockOriginTitle, navigatedCurrent: currentPageTitle(liveTitle: liveTitle))
+        }
+        if let custom = customTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return (origin: custom, navigatedCurrent: nil)
+        }
+        if isPinned, let pinned = pinnedTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !pinned.isEmpty {
+            return (origin: pinned, navigatedCurrent: nil)
+        }
+        return (origin: currentPageTitle(liveTitle: liveTitle), navigatedCurrent: nil)
+    }
+
+    /// Flattened sidebar row title string (`{origin}/{current}` when a Stock tab navigated away).
+    public func sidebarRowTitle(liveTitle: String? = nil, currentURLString: String? = nil) -> String {
+        let parts = sidebarTitleDisplay(liveTitle: liveTitle, currentURLString: currentURLString)
+        if let current = parts.navigatedCurrent {
+            return "\(parts.origin)/\(current)"
+        }
+        return parts.origin
+    }
+
+    /// True when a Stock tab should show the `-` reset button instead of the `×` delete button (#96).
+    /// Matches Arc: `-` appears ONLY when navigated away from the original Stock URL;
+    /// at the original URL, `×` is shown so clicking it deletes the tab in one click.
+    public func showsStockResetMinusButton(currentURLString: String? = nil) -> Bool {
+        isPinned && isAwayFromPinnedURL(currentURLString: currentURLString ?? urlString)
+    }
+
     /// Returns true when this pinned/favorite tab has navigated away from its fixed home URL,
     /// ignoring trivial trailing-slash or host-casing differences.
     public func isAwayFromPinnedURL(currentURLString: String?) -> Bool {

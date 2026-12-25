@@ -815,4 +815,34 @@ struct BrowserStoreTests {
         #expect(store.sharedFavorites.map(\.id) == [f2.id, g1.id])
         #expect(store.activeSpace.tabs(inFolder: folder.id).map(\.id) == [f3.id])
     }
+
+    @MainActor
+    @Test("Stock tab formats navigated title as origin/current (including renamed tabs) and shows minus only when away (#96)")
+    func stockTabTitleFormatAndMinusButtonCondition() {
+        var tab = BrowserTab(
+            title: "GitHub",
+            urlString: "https://github.com/tndd/arch",
+            pinnedURLString: "https://github.com/tndd/arch",
+            pinnedTitle: "GitHub",
+            isPinned: true
+        )
+
+        // At original Stock URL: plain title, no minus button (shows x instead)
+        #expect(tab.sidebarRowTitle(liveTitle: "GitHub", currentURLString: "https://github.com/tndd/arch") == "GitHub")
+        #expect(!tab.showsStockResetMinusButton(currentURLString: "https://github.com/tndd/arch"))
+        #expect(!tab.showsStockResetMinusButton(currentURLString: "https://github.com/tndd/arch/"))
+
+        // Navigated away from Stock URL: {origin}/{current} and minus button enabled
+        tab.urlString = "https://github.com/tndd/arch/issues/96"
+        tab.title = "Issue #96"
+        #expect(tab.sidebarRowTitle(liveTitle: "Issue #96", currentURLString: tab.urlString) == "GitHub/Issue #96")
+        #expect(tab.showsStockResetMinusButton(currentURLString: tab.urlString))
+
+        // Renamed via customTitle: at original URL shows customTitle; when navigated away shows {customTitle}/{current}
+        tab.customTitle = "Arch Repo"
+        #expect(tab.sidebarRowTitle(liveTitle: "GitHub", currentURLString: "https://github.com/tndd/arch") == "Arch Repo")
+        #expect(!tab.showsStockResetMinusButton(currentURLString: "https://github.com/tndd/arch"))
+        #expect(tab.sidebarRowTitle(liveTitle: "Issue #96", currentURLString: "https://github.com/tndd/arch/issues/96") == "Arch Repo/Issue #96")
+        #expect(tab.showsStockResetMinusButton(currentURLString: "https://github.com/tndd/arch/issues/96"))
+    }
 }
