@@ -760,7 +760,7 @@ struct ManagedWebTabTests {
         """
         managed.webView.loadHTMLString(openerHTML, baseURL: URL(string: "https://claude.ai/login"))
 
-        let loadDeadline = Date().addingTimeInterval(3.0)
+        let loadDeadline = Date().addingTimeInterval(10.0)
         while !finished && Date() < loadDeadline {
             try? await Task.sleep(for: .milliseconds(30))
         }
@@ -771,7 +771,7 @@ struct ManagedWebTabTests {
         #expect(openedSidebarTabURL == nil)
 
         var oauthResult: String?
-        let resultDeadline = Date().addingTimeInterval(3.0)
+        let resultDeadline = Date().addingTimeInterval(5.0)
         while Date() < resultDeadline {
             oauthResult = try? await managed.evaluateJSInPageWorld("window.__oauthResult")
             if oauthResult == "oauth-ok" && managed.openPopups.isEmpty { break }

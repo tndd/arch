@@ -180,6 +180,7 @@ struct RenderingPipelineTests {
 
         let tab = store.openTab(url: URL(string: "https://example.com")!)
         let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.hydrationGraceDelay = .milliseconds(120)
         let relaxedWhileLoading = !managed.hasSettledInitialLoad
             && managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle
 
@@ -187,18 +188,28 @@ struct RenderingPipelineTests {
         managed.setBackgroundPowerState(true, settings: store.experimentalSettings)
         let notSuspendedDuringBoot = !WebKitSPI.isSuspendedOrSuspending(managed.webView)
 
-        // Once first navigation settles, the user's .suspend policy is restored
+        // Once first navigation settles, stay .throttle through the SPA hydration grace (#70),
+        // then promote to the user's configured .suspend policy afterwards.
         managed.webView.loadHTMLString("<html><body>Ready</body></html>", baseURL: URL(string: "https://example.com"))
         let deadline = Date().addingTimeInterval(5.0)
         while !managed.hasSettledInitialLoad && Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(30))
+            try? await Task.sleep(for: .milliseconds(25))
         }
-        let restoredAfterSettle = managed.hasSettledInitialLoad
+        let throttledDuringHydration = managed.hasSettledInitialLoad
+            && !managed.hasCompletedHydrationGrace
+            && managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle
+
+        let promoteDeadline = Date().addingTimeInterval(3.0)
+        while !managed.hasCompletedHydrationGrace && Date() < promoteDeadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        let restoredAfterGrace = managed.hasCompletedHydrationGrace
             && managed.webView.configuration.preferences.inactiveSchedulingPolicy == .suspend
 
         #expect(relaxedWhileLoading)
         #expect(notSuspendedDuringBoot)
-        #expect(restoredAfterSettle)
+        #expect(throttledDuringHydration)
+        #expect(restoredAfterGrace)
     }
 
     @MainActor
