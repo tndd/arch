@@ -337,6 +337,14 @@ struct ArchApp: App {
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             }
 
+            CommandGroup(replacing: .printItem) {
+                Button("Print…") {
+                    store.printActiveTab()
+                }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(store.activeTab == nil)
+            }
+
             CommandGroup(after: .textEditing) {
                 Divider()
 
