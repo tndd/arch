@@ -230,6 +230,10 @@ public final class ManagedWebTab: NSObject {
     /// observe and answer requests without UI. The handler must eventually call
     /// the completion with the chosen URLs, or nil to cancel.
     public var openPanelPresenter: (@MainActor (WKOpenPanelParameters, @escaping @MainActor @Sendable ([URL]?) -> Void) -> Void)?
+    /// Injectable hook for `window.prompt()` dialogs (used by tests; production presents an NSAlert sheet, #80).
+    public var jsPromptPresenter: (@MainActor (_ prompt: String, _ defaultText: String?, _ host: String?) async -> String?)?
+    /// Injectable hook for HTTP Basic/Digest auth challenges (used by tests; production presents an NSAlert sheet, #80).
+    public var httpAuthPresenter: (@MainActor (_ host: String, _ realm: String?, _ previousFailureCount: Int) async -> HTTPAuthCredentials?)?
     public var onFaviconChanged: ((UUID, String) -> Void)?
     public var onWebAuthnCreate: ((WebAuthnCreateRequest) -> Void)?
     public var onWebAuthnGet: ((WebAuthnGetRequest) -> Void)?

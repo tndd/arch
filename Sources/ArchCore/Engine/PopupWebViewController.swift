@@ -10,6 +10,8 @@ import Foundation
 public final class PopupWebViewController: NSObject, NSWindowDelegate {
     public let webView: WKWebView
     public let window: NSWindow
+    public var jsPromptPresenter: (@MainActor (_ prompt: String, _ defaultText: String?, _ host: String?) async -> String?)?
+    public var httpAuthPresenter: (@MainActor (_ host: String, _ realm: String?, _ previousFailureCount: Int) async -> HTTPAuthCredentials?)?
     private var titleObservation: NSKeyValueObservation?
     private var isClosed: Bool = false
     private let onOpenNewTab: ((URL) -> Void)?
@@ -170,6 +172,17 @@ extension PopupWebViewController: WKNavigationDelegate {
             webView?.reload()
         }
     }
+
+    public func webView(
+        _ webView: WKWebView,
+        respondTo challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await WebDialogPresenter.resolveAuthChallenge(
+            challenge,
+            in: window,
+            customPresenter: httpAuthPresenter
+        )
+    }
 }
 
 extension PopupWebViewController: WKUIDelegate {
@@ -224,5 +237,23 @@ extension PopupWebViewController: WKUIDelegate {
         alert.addButton(withTitle: "Cancel")
         let response = await alert.beginSheetModal(for: window)
         return response == .alertFirstButtonReturn
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo
+    ) async -> String? {
+        let host = frame.request.url?.host
+        if let jsPromptPresenter {
+            return await jsPromptPresenter(prompt, defaultText, host)
+        }
+        return await WebDialogPresenter.presentJavaScriptPrompt(
+            prompt: prompt,
+            defaultText: defaultText,
+            host: host,
+            in: window
+        )
     }
 }
