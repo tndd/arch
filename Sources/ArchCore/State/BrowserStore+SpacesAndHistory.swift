@@ -75,6 +75,7 @@ extension BrowserStore {
 
         if previousSpaceID != spaceID {
             dismissTransientPopovers()
+            clearTabSelection()
         }
 
         if let previousActiveTabID {

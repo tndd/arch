@@ -96,6 +96,11 @@ extension BrowserStore {
         let previousSpaceID = activeSpaceID
         let now = Date()
 
+        if previousSpaceID != targetID {
+            clearTabSelection()
+        }
+        selectionAnchorTabID = tabID
+
         if previousActiveTabID != tabID || activeSpaceID != targetID {
             dismissTransientPopovers()
             if isFindBarPresented {
@@ -143,6 +148,115 @@ extension BrowserStore {
         managedTabs[tabID]?.setBackgroundPowerState(false, settings: effectiveExperimentalSettings)
         managedTabs[tabID]?.setMediaPlaybackSuspended(false)
         scheduleSave()
+    }
+
+    // MARK: - Multi-Selection (Shift Range / Cmd Toggle, #73)
+
+    public func clearTabSelection() {
+        if !selectedTabIDs.isEmpty {
+            selectedTabIDs.removeAll()
+        }
+    }
+
+    public func isTabMultiSelected(_ tabID: UUID) -> Bool {
+        selectedTabIDs.count > 1 && selectedTabIDs.contains(tabID)
+    }
+
+    /// Handles a sidebar tab or tile click with macOS selection modifiers:
+    /// - Shift: contiguous range selection from `selectionAnchorTabID` (or `activeTab`)
+    /// - Command: toggle membership in `selectedTabIDs`
+    /// - Plain click: clear multi-selection and open the clicked tab immediately
+    public func handleTabClick(_ tabID: UUID, modifiers: NSEvent.ModifierFlags = [], inSpaceID: UUID? = nil) {
+        let flags = modifiers.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.shift) {
+            selectTabRange(to: tabID)
+            return
+        }
+        if flags.contains(.command) {
+            toggleTabSelection(tabID)
+            return
+        }
+        clearTabSelection()
+        selectionAnchorTabID = tabID
+        selectTab(tabID, inSpaceID: inSpaceID)
+    }
+
+    public func selectTabRange(to targetTabID: UUID) {
+        let ordered = orderedVisibleTabs(in: activeSpace)
+        let orderedIDs = ordered.map(\.id)
+        guard let targetIdx = orderedIDs.firstIndex(of: targetTabID) else { return }
+
+        let anchorID: UUID = {
+            if let anchor = selectionAnchorTabID, orderedIDs.contains(anchor) {
+                return anchor
+            }
+            if let active = activeTab?.id, orderedIDs.contains(active) {
+                return active
+            }
+            return targetTabID
+        }()
+        guard let anchorIdx = orderedIDs.firstIndex(of: anchorID) else { return }
+
+        let low = min(anchorIdx, targetIdx)
+        let high = max(anchorIdx, targetIdx)
+        selectedTabIDs = Set(orderedIDs[low...high])
+        selectionAnchorTabID = anchorID
+    }
+
+    public func toggleTabSelection(_ tabID: UUID) {
+        guard tab(withID: tabID) != nil else { return }
+        if selectedTabIDs.isEmpty, let currentActive = activeTab?.id, currentActive != tabID {
+            selectedTabIDs.insert(currentActive)
+        }
+        if selectedTabIDs.contains(tabID) {
+            selectedTabIDs.remove(tabID)
+        } else {
+            selectedTabIDs.insert(tabID)
+        }
+        selectionAnchorTabID = tabID
+    }
+
+    /// Returns the tab IDs targeted by dragging or context-menu actions on `clickedTabID`,
+    /// ordered to match the sidebar's visible order.
+    public func effectiveActionTabIDs(for clickedTabID: UUID) -> [UUID] {
+        guard selectedTabIDs.count > 1, selectedTabIDs.contains(clickedTabID) else {
+            return [clickedTabID]
+        }
+        return orderedTabIDs(from: selectedTabIDs)
+    }
+
+    internal func orderedTabIDs(from idSet: Set<UUID>) -> [UUID] {
+        guard !idSet.isEmpty else { return [] }
+        var result: [UUID] = []
+        var seen: Set<UUID> = []
+
+        for tab in orderedVisibleTabs(in: activeSpace) where idSet.contains(tab.id) {
+            if seen.insert(tab.id).inserted {
+                result.append(tab.id)
+            }
+        }
+        // Preserve any selected IDs that are currently hidden inside collapsed folders.
+        for tab in sharedFavorites where idSet.contains(tab.id) {
+            if seen.insert(tab.id).inserted {
+                result.append(tab.id)
+            }
+        }
+        for tab in activeSpace.tabs where idSet.contains(tab.id) {
+            if seen.insert(tab.id).inserted {
+                result.append(tab.id)
+            }
+        }
+        return result
+    }
+
+    internal func pruneSelectedTabIDs() {
+        guard !selectedTabIDs.isEmpty else { return }
+        var valid = Set(sharedFavorites.map(\.id))
+        valid.formUnion(activeSpace.tabs.map(\.id))
+        selectedTabIDs.formIntersection(valid)
+        if let anchor = selectionAnchorTabID, !valid.contains(anchor) {
+            selectionAnchorTabID = activeTab?.id
+        }
     }
 
     internal func suspendBackgroundedTab(_ tabID: UUID, at date: Date) {
@@ -278,6 +392,7 @@ extension BrowserStore {
             if wasActive {
                 resumeActiveTabIfNeeded()
             }
+            pruneSelectedTabIDs()
             scheduleSave()
 
         case .space(let sIdx, let tIdx):
@@ -301,7 +416,36 @@ extension BrowserStore {
                 }
                 resumeActiveTabIfNeeded()
             }
+            pruneSelectedTabIDs()
             scheduleSave()
+        }
+    }
+
+    public func deleteTabs(_ tabIDs: [UUID]) {
+        let unique = orderedTabIDs(from: Set(tabIDs))
+        for id in unique {
+            deleteTab(id)
+        }
+        clearTabSelection()
+    }
+
+    public func togglePinTabs(_ tabIDs: [UUID], pin: Bool) {
+        let unique = orderedTabIDs(from: Set(tabIDs))
+        guard !unique.isEmpty else { return }
+        if pin {
+            moveTabsToPinned(unique, folderID: nil, before: nil)
+        } else {
+            moveTabsToToday(unique, before: nil)
+        }
+    }
+
+    public func toggleFavoriteTabs(_ tabIDs: [UUID], favorite: Bool) {
+        let unique = orderedTabIDs(from: Set(tabIDs))
+        guard !unique.isEmpty else { return }
+        if favorite {
+            moveTabsToFavorites(unique, before: nil)
+        } else {
+            moveTabsToToday(unique, before: nil)
         }
     }
 
@@ -508,6 +652,174 @@ extension BrowserStore {
         }
     }
 
+    // MARK: - Bulk Tab Relocation (#73)
+
+    private func relocateTabsInActiveSpace(
+        _ tabIDs: [UUID],
+        before targetTabID: UUID?,
+        mutate: (inout BrowserTab, inout Space) -> Void
+    ) {
+        let sIdx = activeSpaceIndex
+        var uniqueIDs: [UUID] = []
+        var seen: Set<UUID> = []
+        for id in tabIDs where seen.insert(id).inserted {
+            uniqueIDs.append(id)
+        }
+        guard !uniqueIDs.isEmpty else { return }
+
+        if uniqueIDs.count == 1 {
+            relocateTabInActiveSpace(uniqueIDs[0], before: targetTabID, mutate: mutate)
+            return
+        }
+
+        let targetWasInBatch = targetTabID.map { seen.contains($0) } ?? false
+        let effectiveTargetID = targetWasInBatch ? nil : targetTabID
+        let originalTargetIdx = effectiveTargetID.flatMap { tid in
+            spaces[sIdx].tabs.firstIndex(where: { $0.id == tid })
+        }
+
+        var movingBeforeTargetCount = 0
+        var movingTabs: [BrowserTab] = []
+
+        for id in uniqueIDs {
+            if let fIdx = sharedFavorites.firstIndex(where: { $0.id == id }) {
+                var tab = sharedFavorites.remove(at: fIdx)
+                prewarmingFavoriteTabIDs.remove(id)
+                for otherIdx in spaces.indices where otherIdx != sIdx && spaces[otherIdx].activeTabID == id {
+                    spaces[otherIdx].activeTabID = nil
+                }
+                mutate(&tab, &spaces[sIdx])
+                movingTabs.append(tab)
+            } else if let srcIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == id }) {
+                if let origTarget = originalTargetIdx, srcIdx < origTarget {
+                    movingBeforeTargetCount += 1
+                }
+                var tab = spaces[sIdx].tabs[srcIdx]
+                mutate(&tab, &spaces[sIdx])
+                movingTabs.append(tab)
+            }
+        }
+        guard !movingTabs.isEmpty else { return }
+
+        spaces[sIdx].tabs.removeAll { seen.contains($0.id) }
+
+        if let effectiveTargetID,
+           let targetIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == effectiveTargetID }) {
+            let insertIdx = (movingBeforeTargetCount == uniqueIDs.count) ? targetIdx + 1 : targetIdx
+            let clamped = min(insertIdx, spaces[sIdx].tabs.count)
+            spaces[sIdx].tabs.insert(contentsOf: movingTabs, at: clamped)
+        } else {
+            spaces[sIdx].tabs.append(contentsOf: movingTabs)
+        }
+        scheduleSave()
+    }
+
+    public func moveTabsToFavorites(_ tabIDs: [UUID], before targetTabID: UUID? = nil) {
+        var uniqueIDs: [UUID] = []
+        var seen: Set<UUID> = []
+        for id in tabIDs where seen.insert(id).inserted {
+            uniqueIDs.append(id)
+        }
+        guard !uniqueIDs.isEmpty else { return }
+
+        if uniqueIDs.count == 1 {
+            moveTabToFavorites(uniqueIDs[0], before: targetTabID)
+            return
+        }
+
+        let effectiveTargetID = targetTabID.flatMap { seen.contains($0) ? nil : $0 }
+        let originalTargetIdx = effectiveTargetID.flatMap { tid in
+            sharedFavorites.firstIndex(where: { $0.id == tid })
+        }
+
+        var movingBeforeTargetCount = 0
+        var movingTabs: [BrowserTab] = []
+
+        for id in uniqueIDs {
+            var extracted: BrowserTab?
+            if let fIdx = sharedFavorites.firstIndex(where: { $0.id == id }) {
+                if let origTarget = originalTargetIdx, fIdx < origTarget {
+                    movingBeforeTargetCount += 1
+                }
+                extracted = sharedFavorites[fIdx]
+            } else {
+                for sIdx in spaces.indices {
+                    if let srcIdx = spaces[sIdx].tabs.firstIndex(where: { $0.id == id }) {
+                        extracted = spaces[sIdx].tabs.remove(at: srcIdx)
+                        break
+                    }
+                }
+            }
+            guard var tab = extracted else { continue }
+            tab.isFavorite = true
+            tab.isPinned = false
+            tab.folderID = nil
+            if tab.pinnedURLString == nil {
+                tab.pinnedURLString = tab.urlString
+                tab.pinnedTitle = tab.title
+                tab.pinnedFaviconURLString = tab.faviconURLString
+            }
+            movingTabs.append(tab)
+        }
+        guard !movingTabs.isEmpty else { return }
+
+        sharedFavorites.removeAll { seen.contains($0.id) }
+
+        if let effectiveTargetID,
+           let targetIdx = sharedFavorites.firstIndex(where: { $0.id == effectiveTargetID }) {
+            let insertIdx = (movingBeforeTargetCount == uniqueIDs.count) ? targetIdx + 1 : targetIdx
+            let clamped = min(insertIdx, sharedFavorites.count)
+            sharedFavorites.insert(contentsOf: movingTabs, at: clamped)
+        } else {
+            sharedFavorites.append(contentsOf: movingTabs)
+        }
+        scheduleSave()
+    }
+
+    public func moveTabsToPinned(_ tabIDs: [UUID], folderID: UUID?, before targetTabID: UUID? = nil) {
+        relocateTabsInActiveSpace(tabIDs, before: targetTabID) { tab, space in
+            tab.isPinned = true
+            tab.isFavorite = false
+            tab.folderID = folderID
+            if tab.pinnedURLString == nil {
+                tab.pinnedURLString = tab.urlString
+                tab.pinnedTitle = tab.title
+                tab.pinnedFaviconURLString = tab.faviconURLString
+            }
+            if let folderID, let fIdx = space.folders.firstIndex(where: { $0.id == folderID }) {
+                space.folders[fIdx].isExpanded = true
+            }
+        }
+    }
+
+    public func moveTabsToToday(_ tabIDs: [UUID], before targetTabID: UUID? = nil) {
+        relocateTabsInActiveSpace(tabIDs, before: targetTabID) { tab, _ in
+            tab.isPinned = false
+            tab.isFavorite = false
+            tab.folderID = nil
+            tab.pinnedURLString = nil
+            tab.pinnedTitle = nil
+            tab.pinnedFaviconURLString = nil
+        }
+    }
+
+    public func reorderOrMoveTabs(_ sourceTabIDs: [UUID], onto targetTabID: UUID) {
+        guard !sourceTabIDs.isEmpty else { return }
+        if sourceTabIDs.count == 1 && sourceTabIDs[0] == targetTabID { return }
+        if sharedFavorites.contains(where: { $0.id == targetTabID }) {
+            moveTabsToFavorites(sourceTabIDs, before: targetTabID)
+            return
+        }
+        let sIdx = activeSpaceIndex
+        guard let target = spaces[sIdx].tabs.first(where: { $0.id == targetTabID }) else { return }
+
+        if target.isPinned {
+            moveTabsToPinned(sourceTabIDs, folderID: target.folderID, before: targetTabID)
+        } else {
+            moveTabsToToday(sourceTabIDs, before: targetTabID)
+        }
+    }
+
     public func clearTodayTabs() {
         let sIdx = activeSpaceIndex
         let toRemove = spaces[sIdx].todayTabs.map(\.id)
@@ -527,6 +839,7 @@ extension BrowserStore {
             spaces[sIdx].activeTabID = spaces[sIdx].tabs.first?.id
             resumeActiveTabIfNeeded()
         }
+        pruneSelectedTabIDs()
         scheduleSave()
         showToast("Cleared Today tabs")
     }
