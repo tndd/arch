@@ -173,7 +173,17 @@ public struct SidebarView: View {
         .frame(width: store.sidebarWidth)
         .coordinateSpace(name: SidebarDragSpace.name)
         .background(
-            SidebarDragHostRepresentable(dragSession: dragSession)
+            SidebarDragHostRepresentable(
+                dragSession: dragSession,
+                canSwipeSpaces: store.activeSpaces.count > 1,
+                onSwipeSpace: { offset in
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        if store.selectAdjacentSpace(offset: offset) {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                        }
+                    }
+                }
+            )
         )
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size

@@ -514,4 +514,55 @@ struct SidebarInteractionTests {
         #expect(store.sharedFavorites.count == favCountBefore + 1)
         #expect(store.sharedFavorites.contains(where: { $0.id == t2.id }))
     }
+
+    @MainActor
+    @Test("Sidebar two-finger horizontal swipe switches adjacent Spaces once per gesture and ignores vertical/momentum scroll (#89)")
+    func sidebarTwoFingerSwipeSpaceSwitching() {
+        var tracker = SidebarSpaceSwipeTracker(horizontalThreshold: 40, dominanceRatio: 1.35)
+
+        // Vertical scroll never triggers Space switch
+        #expect(tracker.consume(deltaX: -5, deltaY: 60, phase: .began, momentumPhase: [], hasPreciseDeltas: true) == nil)
+        #expect(tracker.consume(deltaX: -10, deltaY: 50, phase: .changed, momentumPhase: [], hasPreciseDeltas: true) == nil)
+        #expect(tracker.consume(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true) == nil)
+
+        // Non-trackpad (mouse wheel without precise deltas) is ignored
+        #expect(tracker.consume(deltaX: -100, deltaY: 0, phase: [], momentumPhase: [], hasPreciseDeltas: false) == nil)
+
+        // Horizontal swipe left (scrollingDeltaX < 0) triggers +1 exactly once per gesture
+        #expect(tracker.consume(deltaX: -15, deltaY: 2, phase: .began, momentumPhase: [], hasPreciseDeltas: true) == nil)
+        #expect(tracker.consume(deltaX: -30, deltaY: 3, phase: .changed, momentumPhase: [], hasPreciseDeltas: true) == 1)
+        // Further changed & momentum samples in same gesture must not re-trigger
+        #expect(tracker.consume(deltaX: -50, deltaY: 0, phase: .changed, momentumPhase: [], hasPreciseDeltas: true) == nil)
+        #expect(tracker.consume(deltaX: -80, deltaY: 0, phase: [], momentumPhase: .changed, hasPreciseDeltas: true) == nil)
+        #expect(tracker.consume(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true) == nil)
+
+        // Next gesture swiping right (scrollingDeltaX > 0) triggers -1
+        #expect(tracker.consume(deltaX: 25, deltaY: 1, phase: .began, momentumPhase: [], hasPreciseDeltas: true) == nil)
+        #expect(tracker.consume(deltaX: 25, deltaY: 1, phase: .changed, momentumPhase: [], hasPreciseDeltas: true) == -1)
+
+        // Verify BrowserStore.selectAdjacentSpace clamps cleanly at first/last Space
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-swipe-space-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let visible = store.activeSpaces
+        #expect(visible.count >= 2)
+        let firstID = visible.first!.id
+        let secondID = visible[1].id
+        let lastID = visible.last!.id
+
+        store.selectSpace(firstID)
+        #expect(!store.selectAdjacentSpace(offset: -1))
+        #expect(store.activeSpaceID == firstID)
+        #expect(store.selectAdjacentSpace(offset: 1))
+        #expect(store.activeSpaceID == secondID)
+        #expect(store.selectAdjacentSpace(offset: -1))
+        #expect(store.activeSpaceID == firstID)
+
+        store.selectSpace(lastID)
+        #expect(!store.selectAdjacentSpace(offset: 1))
+        #expect(store.activeSpaceID == lastID)
+    }
 }
