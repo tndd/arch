@@ -27,6 +27,15 @@ public enum SiteControlTab: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    public var localizedTitle: String {
+        switch self {
+        case .overview: return L10n.string("siteControl.overview")
+        case .passwords: return L10n.string("siteControl.passwords")
+        case .adBlock: return L10n.string("siteControl.adBlock")
+        case .darkMode: return L10n.string("siteControl.darkMode")
+        }
+    }
+
     public var iconName: String {
         switch self {
         case .overview: return "globe"

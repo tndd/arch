@@ -44,6 +44,7 @@ if useSwiftTestingPackage {
 
 let package = Package(
     name: "Arch",
+    defaultLocalization: "ja",
     platforms: [
         .macOS(.v15)
     ],

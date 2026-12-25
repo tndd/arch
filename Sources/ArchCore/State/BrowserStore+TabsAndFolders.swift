@@ -458,7 +458,7 @@ extension BrowserStore {
                     resumeActiveTabIfNeeded()
                 }
             }
-            showToast("Returned to Stock URL")
+            showToast(L10n.string("toast.returnedToStock"))
             scheduleSave()
 
         case .space(let sIdx, let tIdx):
@@ -490,7 +490,7 @@ extension BrowserStore {
                     resumeActiveTabIfNeeded()
                 }
             }
-            showToast("Returned to Stock URL")
+            showToast(L10n.string("toast.returnedToStock"))
             scheduleSave()
         }
     }
@@ -748,7 +748,9 @@ extension BrowserStore {
         guard let tab = activeTab else { return }
         togglePin(tabID: tab.id)
         if let updated = activeSpace.tabs.first(where: { $0.id == tab.id }) {
-            showToast(updated.isPinned ? "Added to Stock (\(activeSpace.name))" : "Moved back to Flow")
+            showToast(updated.isPinned
+                ? L10n.format("toast.addedToStock", activeSpace.name)
+                : L10n.string("toast.movedBackToFlow"))
         }
     }
 
@@ -800,7 +802,7 @@ extension BrowserStore {
         }
         managedTabs[tabID]?.load(url: homeURL)
         scheduleSave()
-        showToast("Returned to Stock URL")
+        showToast(L10n.string("toast.returnedToStock"))
     }
 
     public func clearTodayTabs() {
@@ -830,7 +832,7 @@ extension BrowserStore {
         }
         pruneSelectedTabIDs()
         scheduleSave()
-        showToast("Cleared Flow tabs")
+        showToast(L10n.string("toast.clearedFlowTabs"))
     }
 
     // MARK: - Navigation & DRM Handoff
@@ -872,13 +874,13 @@ extension BrowserStore {
         guard !urlStr.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(urlStr, forType: .string)
-        showToast("Copied URL")
+        showToast(L10n.string("toast.copiedURL"))
     }
 
     public func openCurrentInSafari() {
         guard let url = activeURL else { return }
         if MediaCompatibility.openInSafari(url) {
-            showToast("Opened in Safari")
+            showToast(L10n.string("toast.openedInSafari"))
         }
     }
 

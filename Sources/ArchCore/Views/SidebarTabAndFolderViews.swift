@@ -265,7 +265,7 @@ internal struct SidebarTabRowView: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .help("Return to Stock URL (⌘W)")
+                            .help(L10n.string("sidebar.help.returnToStock"))
                         } else {
                             Button {
                                 store.deleteTab(tab.id)
@@ -277,7 +277,7 @@ internal struct SidebarTabRowView: View {
                                     .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                             }
                             .buttonStyle(.plain)
-                            .help("Remove Tab")
+                            .help(L10n.string("sidebar.help.removeTab"))
                         }
                     }
                 } else if hovered || selected {
@@ -291,7 +291,7 @@ internal struct SidebarTabRowView: View {
                             .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                     }
                     .buttonStyle(.plain)
-                    .help("Remove Tab")
+                    .help(L10n.string("sidebar.help.removeTab"))
                 }
             }
             .padding(.trailing, 7)
@@ -355,27 +355,27 @@ internal struct SidebarTabContextMenuContent: View {
                 store.deleteTabs(actionIDs)
             }
         } else {
-            Button("Rename Tab") {
+            Button(L10n.string("context.renameTab")) {
                 store.presentRenameTab(tabID: tab.id)
             }
             if tab.customTitle != nil {
-                Button("Reset Tab Name") {
+                Button(L10n.string("context.resetTabName")) {
                     store.clearCustomTabTitle(id: tab.id)
                 }
             }
 
             Divider()
 
-            Button(tab.isPinned ? "Remove from Stock (⌘D)" : "Add to Stock (⌘D)") {
+            Button(tab.isPinned ? L10n.string("context.removeFromStock") : L10n.string("context.addToStock")) {
                 store.togglePin(tabID: tab.id)
             }
-            Button(tab.isFavorite ? "Remove from Grid" : "Add to Grid") {
+            Button(tab.isFavorite ? L10n.string("context.removeFromGrid") : L10n.string("context.addToGrid")) {
                 store.toggleFavorite(tabID: tab.id)
             }
 
-            Menu("Move to Folder") {
+            Menu(L10n.string("context.moveToFolder")) {
                 if tab.folderID != nil {
-                    Button("Top Level (Stock)") {
+                    Button(L10n.string("context.topLevelStock")) {
                         store.moveTab(tab.id, toFolderID: nil)
                     }
                     Divider()
@@ -388,7 +388,7 @@ internal struct SidebarTabContextMenuContent: View {
                 if !store.activeSpace.folders.isEmpty {
                     Divider()
                 }
-                Button("New Folder…") {
+                Button(L10n.string("menu.newFolder")) {
                     let folder = store.createFolder(name: "", parentFolderID: nil)
                     store.moveTab(tab.id, toFolderID: folder.id)
                     store.inlineFolderPlaceholderName = folder.name
@@ -397,7 +397,7 @@ internal struct SidebarTabContextMenuContent: View {
             }
 
             if tab.canResetToPinnedURL {
-                Button("Reset to Stock URL") {
+                Button(L10n.string("context.resetToStockURL")) {
                     store.resetTabToPinnedURL(tabID: tab.id)
                 }
             }
@@ -446,13 +446,13 @@ internal struct SidebarTabContextMenuContent: View {
 
             Divider()
 
-            Button("Copy URL") {
+            Button(L10n.string("context.copyURL")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(tab.urlString, forType: .string)
-                store.showToast("Copied URL")
+                store.showToast(L10n.string("toast.copiedURL"))
             }
 
-            Button("Open in Safari") {
+            Button(L10n.string("context.openInSafari")) {
                 if let url = tab.url {
                     _ = MediaCompatibility.openInSafari(url)
                 }
@@ -462,15 +462,15 @@ internal struct SidebarTabContextMenuContent: View {
 
             if tab.isPinned || tab.isFavorite {
                 if store.isTabLoaded(tab.id) {
-                    Button("Unload Tab (Sleep)") {
+                    Button(L10n.string("context.unloadTab")) {
                         store.closeOrSleepTab(tab.id)
                     }
                 }
-                Button("Delete Permanently", role: .destructive) {
+                Button(L10n.string("context.deletePermanently"), role: .destructive) {
                     store.deleteTab(tab.id)
                 }
             } else {
-                Button("Close Tab", role: .destructive) {
+                Button(L10n.string("context.closeTab"), role: .destructive) {
                     store.deleteTab(tab.id)
                 }
             }
@@ -535,22 +535,22 @@ internal struct FolderTreeView: View {
                     dragSession.registerFolderRowFrame(frame, for: folder.id)
                 }
                 .contextMenu {
-                    Button("New Tab in Folder…") {
+                    Button(L10n.string("context.newTabInFolder")) {
                         store.presentCommandBar(mode: .newTabInFolder(folder.id))
                     }
-                    Button("New Subfolder") {
+                    Button(L10n.string("context.newSubfolder")) {
                         store.presentNewFolderSheet(parentFolderID: folder.id)
                     }
-                    Button("Rename Folder") {
+                    Button(L10n.string("context.renameFolder")) {
                         store.presentRenameFolderSheet(folderID: folder.id)
                     }
                     if folder.parentFolderID != nil {
-                        Button("Move Folder to Top Level") {
+                        Button(L10n.string("context.moveFolderTopLevel")) {
                             store.moveFolder(folder.id, intoParent: nil)
                         }
                     }
                     Divider()
-                    Button("Delete Folder", role: .destructive) {
+                    Button(L10n.string("context.deleteFolder"), role: .destructive) {
                         store.deleteFolder(id: folder.id)
                     }
                 }
@@ -572,7 +572,7 @@ internal struct FolderTreeView: View {
 
                     VStack(alignment: .leading, spacing: 4) {
                         if childTabs.isEmpty && childFolders.isEmpty {
-                            Text("Empty folder — drag tabs here")
+                            Text(L10n.string("sidebar.emptyFolderHint"))
                                 .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .body))
                                 .foregroundStyle(palette.secondaryText.opacity(0.55))
                                 .padding(.leading, 6)

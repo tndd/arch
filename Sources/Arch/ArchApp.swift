@@ -286,66 +286,66 @@ struct ArchApp: App {
         .defaultSize(width: 1320, height: 860)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("アップデートを確認…") {
+                Button(L10n.string("menu.checkUpdates")) {
                     store.checkForUpdates(userInitiated: true)
                 }
                 .disabled(store.isCheckingForUpdates)
             }
 
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
+                Button(L10n.string("menu.settings")) {
                     appDelegate.showSettingsWindow(store: store)
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
 
             CommandGroup(replacing: .newItem) {
-                Button("New Tab") {
+                Button(L10n.string("menu.newTab")) {
                     store.presentCommandBar(mode: .newTab)
                 }
                 .keyboardShortcut("t", modifiers: .command)
 
-                Button("Reopen Closed Tab") {
+                Button(L10n.string("menu.reopenClosedTab")) {
                     _ = store.reopenLastClosedTab()
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(!store.canReopenClosedTab)
 
-                Button("Focus URL Bar") {
+                Button(L10n.string("menu.focusURLBar")) {
                     store.presentCommandBar(mode: .editCurrentURL)
                 }
                 .keyboardShortcut("l", modifiers: .command)
 
-                Button("Add / Remove Stock Tab") {
+                Button(L10n.string("menu.toggleStockTab")) {
                     store.togglePinActiveTab()
                 }
                 .keyboardShortcut("d", modifiers: .command)
 
-                Button("New Folder…") {
+                Button(L10n.string("menu.newFolder")) {
                     store.presentNewFolderSheet(parentFolderID: nil)
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
 
                 Divider()
 
-                Button("Close / Sleep Tab") {
+                Button(L10n.string("menu.closeOrSleepTab")) {
                     store.closeActiveTab()
                 }
                 .keyboardShortcut("w", modifiers: .command)
 
-                Button("Copy Current URL") {
+                Button(L10n.string("menu.copyCurrentURL")) {
                     store.copyCurrentURL()
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
 
-                Button("Open Current Page in Safari") {
+                Button(L10n.string("menu.openInSafari")) {
                     store.openCurrentInSafari()
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             }
 
             CommandGroup(replacing: .printItem) {
-                Button("Print…") {
+                Button(L10n.string("menu.print")) {
                     store.printActiveTab()
                 }
                 .keyboardShortcut("p", modifiers: .command)
@@ -355,146 +355,146 @@ struct ArchApp: App {
             CommandGroup(after: .textEditing) {
                 Divider()
 
-                Button("ページ内を検索…") {
+                Button(L10n.string("menu.findInPage")) {
                     store.presentFindBar()
                 }
                 .keyboardShortcut("f", modifiers: .command)
 
-                Button("次を検索") {
+                Button(L10n.string("menu.findNext")) {
                     store.findNextInPage()
                 }
                 .keyboardShortcut("g", modifiers: .command)
 
-                Button("前を検索") {
+                Button(L10n.string("menu.findPrevious")) {
                     store.findPreviousInPage()
                 }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
             }
 
-            CommandMenu("Navigate") {
-                Button("Back") {
+            CommandMenu(L10n.string("menu.navigate")) {
+                Button(L10n.string("menu.back")) {
                     store.goBack()
                 }
                 .keyboardShortcut("[", modifiers: .command)
 
-                Button("Forward") {
+                Button(L10n.string("menu.forward")) {
                     store.goForward()
                 }
                 .keyboardShortcut("]", modifiers: .command)
 
-                Button("Reload Page") {
+                Button(L10n.string("menu.reload")) {
                     store.reloadActiveTab()
                 }
                 .keyboardShortcut("r", modifiers: .command)
 
-                Button("Hard Reload Page") {
+                Button(L10n.string("menu.hardReload")) {
                     store.reloadActiveTab(ignoringCache: true)
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
 
-                Button("タブをミュート / 解除") {
+                Button(L10n.string("menu.toggleMute")) {
                     store.toggleMuteActiveTab()
                 }
                 .keyboardShortcut("m", modifiers: [.command, .option])
 
                 Divider()
 
-                Button("Zoom In") {
+                Button(L10n.string("menu.zoomIn")) {
                     store.zoomInActiveTab()
                 }
                 .keyboardShortcut("+", modifiers: .command)
 
-                Button("Zoom In (=)") {
+                Button(L10n.string("menu.zoomInAlt")) {
                     store.zoomInActiveTab()
                 }
                 .keyboardShortcut("=", modifiers: .command)
 
-                Button("Zoom Out") {
+                Button(L10n.string("menu.zoomOut")) {
                     store.zoomOutActiveTab()
                 }
                 .keyboardShortcut("-", modifiers: .command)
 
-                Button("Actual Size") {
+                Button(L10n.string("menu.actualSize")) {
                     store.resetZoomActiveTab()
                 }
                 .keyboardShortcut("0", modifiers: .command)
 
                 Divider()
 
-                Button("Previous Tab") {
+                Button(L10n.string("menu.previousTab")) {
                     store.selectRelativeTab(offset: -1)
                 }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option])
 
-                Button("Next Tab") {
+                Button(L10n.string("menu.nextTab")) {
                     store.selectRelativeTab(offset: 1)
                 }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option])
 
-                Button("Previous Space") {
+                Button(L10n.string("menu.previousSpace")) {
                     store.selectRelativeSpace(offset: -1)
                 }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
 
-                Button("Next Space") {
+                Button(L10n.string("menu.nextSpace")) {
                     store.selectRelativeSpace(offset: 1)
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
 
                 Divider()
 
-                Button("Toggle Sidebar") {
+                Button(L10n.string("menu.toggleSidebar")) {
                     withAnimation(.easeInOut(duration: 0.16)) {
                         store.toggleSidebar()
                     }
                 }
                 .keyboardShortcut("s", modifiers: .command)
 
-                Button("Library: History") {
+                Button(L10n.string("menu.libraryHistory")) {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         store.toggleLibraryDrawer(section: .history)
                     }
                 }
                 .keyboardShortcut("y", modifiers: .command)
 
-                Button("Library: Spaces") {
+                Button(L10n.string("menu.librarySpaces")) {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         store.toggleLibraryDrawer(section: .spaces)
                     }
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
 
-                Button("Library: Downloads") {
+                Button(L10n.string("menu.libraryDownloads")) {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         store.toggleLibraryDrawer(section: .downloads)
                     }
                 }
                 .keyboardShortcut("l", modifiers: [.command, .option])
 
-                Button("Toggle Forced Dark Mode") {
+                Button(L10n.string("menu.toggleDarkMode")) {
                     store.toggleDarkModeQuick()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
 
-                Button("Toggle Ad Blocker on Current Site") {
+                Button(L10n.string("menu.toggleAdBlock")) {
                     store.toggleAdBlockForCurrentSite()
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
 
-                Button("Translate Page (On-Device)") {
+                Button(L10n.string("menu.translatePage")) {
                     store.toggleOrTranslateActiveTab()
                 }
                 .keyboardShortcut("t", modifiers: [.command, .option])
             }
 
-            CommandMenu("Spaces") {
-                Button("New Space…") {
+            CommandMenu(L10n.string("menu.spaces")) {
+                Button(L10n.string("menu.newSpace")) {
                     store.editingSpaceID = nil
                     store.isSpaceEditorPresented = true
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
 
-                Button("Clear Flow Tabs") {
+                Button(L10n.string("menu.clearFlowTabs")) {
                     store.clearTodayTabs()
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
@@ -502,7 +502,7 @@ struct ArchApp: App {
                 Divider()
 
                 ForEach(1...9, id: \.self) { index in
-                    Button("Switch to Tab \(index)") {
+                    Button(L10n.format("menu.switchToTab", index)) {
                         store.selectTabAtIndex(index)
                     }
                     .keyboardShortcut(KeyEquivalent(Character("\(index)")), modifiers: .command)
@@ -511,7 +511,7 @@ struct ArchApp: App {
                 Divider()
 
                 ForEach(1...9, id: \.self) { index in
-                    Button("Switch to Space \(index)") {
+                    Button(L10n.format("menu.switchToSpace", index)) {
                         store.selectSpaceAtIndex(index)
                     }
                     .keyboardShortcut(KeyEquivalent(Character("\(index)")), modifiers: .control)

@@ -482,7 +482,7 @@ extension BrowserStore {
         let target = appearanceSettings.defaultPageZoom
         applyZoomToMatchingTabs(host: activeHost, zoom: target)
         scheduleSave()
-        showToast("Zoom \(Int((target * 100).rounded()))%")
+        showToast(L10n.format("toast.zoom", Int((target * 100).rounded())))
     }
 
     public func setZoomForActiveSite(_ zoom: Double) {
@@ -499,7 +499,7 @@ extension BrowserStore {
             applyZoomEverywhere()
         }
         scheduleSave()
-        showToast("Zoom \(Int((clamped * 100).rounded()))%")
+        showToast(L10n.format("toast.zoom", Int((clamped * 100).rounded())))
     }
 
     private func applyZoomToMatchingTabs(host: String?, zoom: Double) {

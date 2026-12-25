@@ -243,12 +243,12 @@ public struct CommandBarView: View {
     private var placeholderText: String {
         switch store.commandBarMode {
         case .newTab:
-            return "Search or Enter URL..."
+            return L10n.string("commandBar.placeholder")
         case .editCurrentURL:
-            return "Search or Enter URL..."
+            return L10n.string("commandBar.placeholder")
         case .newTabInFolder(let folderID):
-            let name = store.activeSpace.folders.first(where: { $0.id == folderID })?.name ?? "Folder"
-            return "New tab in \(name)..."
+            let name = store.activeSpace.folders.first(where: { $0.id == folderID })?.name ?? "フォルダ"
+            return "\(name) に新規タブ…"
         }
     }
 
@@ -384,7 +384,7 @@ public struct CommandBarView: View {
 
                 Spacer(minLength: 10)
 
-                trailingPill(label: store.commandBarMode == .editCurrentURL ? "Go to URL" : "Open URL", isSelected: isSelected)
+                trailingPill(label: store.commandBarMode == .editCurrentURL ? L10n.string("commandBar.goToURL") : L10n.string("commandBar.openURL"), isSelected: isSelected)
 
             case .searchWeb(let text):
                 Image(systemName: "magnifyingglass")
@@ -399,7 +399,7 @@ public struct CommandBarView: View {
 
                 Spacer(minLength: 10)
 
-                trailingPill(label: "Search Google", isSelected: isSelected)
+                trailingPill(label: L10n.string("commandBar.searchGoogle"), isSelected: isSelected)
 
             case .switchTab(let space, let tab):
                 FaviconView(
@@ -427,8 +427,8 @@ public struct CommandBarView: View {
                 Spacer(minLength: 10)
 
                 let badge = tab.isFavorite
-                    ? "Switch to Tab (Grid)"
-                    : (space.id != store.activeSpaceID ? "Switch (\(space.name))" : "Switch to Tab")
+                    ? L10n.string("commandBar.switchGridTile")
+                    : (space.id != store.activeSpaceID ? "\(L10n.string("commandBar.switchTab")) (\(space.name))" : L10n.string("commandBar.switchTab"))
                 trailingPill(label: badge, isSelected: isSelected)
 
             case .openHistory(let entry):
@@ -452,7 +452,7 @@ public struct CommandBarView: View {
 
                 Spacer(minLength: 10)
 
-                trailingPill(label: "History", isSelected: isSelected)
+                trailingPill(label: L10n.string("commandBar.history"), isSelected: isSelected)
 
             case .action(_, let title, let icon, _):
                 Image(systemName: icon)

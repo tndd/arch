@@ -54,7 +54,7 @@ public struct SiteControlPopoverView: View {
                         HStack(spacing: 4) {
                             Image(systemName: tab.iconName)
                                 .font(.system(size: 10.5, weight: .semibold))
-                            Text(tab.rawValue)
+                            Text(tab.localizedTitle)
                                 .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
                                 .lineLimit(1)
                         }

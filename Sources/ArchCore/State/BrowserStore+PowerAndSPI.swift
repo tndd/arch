@@ -304,9 +304,9 @@ extension BrowserStore {
             unloadWebView(for: tabID, reason: "manualSleepAll")
         }
         if targets.isEmpty {
-            showToast("No background tabs in memory")
+            showToast(L10n.string("toast.noBackgroundTabs"))
         } else {
-            showToast("Put \(targets.count) background tab\(targets.count == 1 ? "" : "s") to sleep")
+            showToast(L10n.format("toast.sleptBackgroundTabs", targets.count))
         }
         return targets.count
     }
