@@ -81,6 +81,10 @@ public final class ManagedWebTab: NSObject {
     public var onCredentialsSubmitted: ((String, String, String, String, String) -> Void)?
 
     internal var observations: [NSKeyValueObservation] = []
+    /// Active child popup windows opened via `window.open(...)` (e.g. Google Sign-In / OAuth popups, #68).
+    public internal(set) var openPopups: [PopupWebViewController] = []
+    /// Controls whether child popups order their `NSWindow` to the front; tests set `false` to avoid stealing focus.
+    public var presentPopupsVisibly: Bool = true
     nonisolated(unsafe) private var powerStateObserver: NSObjectProtocol?
     /// Per-tab random token for `.page` <-> `.defaultClient` CustomEvent channels
     /// so zero `window.webkit.messageHandlers` or `window.__arch*` globals are ever exposed to websites.
@@ -228,6 +232,11 @@ public final class ManagedWebTab: NSObject {
         lastSnapshotCapture = nil
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
+        let popups = openPopups
+        openPopups.removeAll()
+        for popup in popups {
+            popup.close()
+        }
         snapshotCache.clear()
         if let archWV = webView as? ArchWebView {
             archWV.swipeSnapshotProvider = nil
