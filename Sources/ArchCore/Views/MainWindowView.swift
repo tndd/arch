@@ -36,17 +36,9 @@ public struct MainWindowView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
 
-            // Pinned sidebar toggle button: only shown outside fullscreen, staying at the exact
-            // same top-left coordinates next to the traffic lights whether open or collapsed.
-            if !store.isFullScreen {
-                PinnedSidebarToggleButtonView(store: store)
-                    .ignoresSafeArea(.container, edges: .top)
-                    .zIndex(10)
-            }
-
-            // Fullscreen left-edge hover floating sidebar with integrated traffic light buttons.
-            if store.isFullScreen && store.isFullScreenSidebarPeekVisible {
-                FullScreenFloatingSidebarOverlayView(store: store)
+            // Left-edge hover floating sidebar shown in compact (collapsed) mode and fullscreen.
+            if store.isCompactSidebarMode && store.isSidebarPeekVisible {
+                FloatingSidebarOverlayView(store: store)
                     .ignoresSafeArea(.container, edges: .top)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                     .zIndex(12)
@@ -105,9 +97,18 @@ public struct MainWindowView: View {
         }
         .background(
             WindowChromeConfigurator(
-                isWindowTranslucent: !store.isFullScreen && store.isSidebarVisible && store.activeSpace.isSidebarBlurEnabled,
+                isWindowTranslucent: !store.isFullScreen && store.activeSpace.isSidebarBlurEnabled,
                 sidebarWidth: store.sidebarWidth,
-                isFullScreenSidebarPeekVisible: store.isFullScreenSidebarPeekVisible,
+                isCompactSidebarMode: store.isCompactSidebarMode,
+                isSidebarPeekVisible: store.isSidebarPeekVisible,
+                isSidebarAutoHideSuspended: store.isSiteControlPresented
+                    || store.isHistoryDrawerPresented
+                    || store.isCommandBarPresented
+                    || store.isSpaceEditorPresented
+                    || store.inlineRenamingFolderID != nil
+                    || store.inlineRenamingTabID != nil,
+                shouldHideStandardWindowButtons: store.isFullScreen
+                    || (!store.isSidebarVisible && !store.isSidebarPeekVisible),
                 onNavigateBack: { store.goBack() },
                 onNavigateForward: { store.goForward() },
                 onWindowOcclusionChanged: { isVisible in
@@ -116,12 +117,12 @@ public struct MainWindowView: View {
                 onFullScreenChanged: { isFS in
                     store.isFullScreen = isFS
                     if !isFS {
-                        store.isFullScreenSidebarPeekVisible = false
+                        store.isSidebarPeekVisible = false
                     }
                 },
-                onFullScreenSidebarPeekChanged: { isPeekVisible in
+                onSidebarPeekChanged: { isPeekVisible in
                     withAnimation(.easeOut(duration: 0.18)) {
-                        store.isFullScreenSidebarPeekVisible = isPeekVisible
+                        store.isSidebarPeekVisible = isPeekVisible
                     }
                 }
             )
@@ -157,7 +158,7 @@ private struct SpaceThemeBackdropView: View {
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
         let activeSpace = store.activeSpace
-        let isBlurActive = !store.isFullScreen && store.isSidebarVisible && activeSpace.isSidebarBlurEnabled
+        let isBlurActive = !store.isFullScreen && activeSpace.isSidebarBlurEnabled
         let themeOpacity = max(0.0, min(1.0, activeSpace.sidebarThemeOpacity))
         let themeGradient = LinearGradient(
             colors: [
@@ -190,6 +191,7 @@ private struct SpaceThemeBackdropView: View {
 
 private struct SidebarVibrancyBackdropView: NSViewRepresentable {
     let material: SidebarBlurMaterial
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
 
     private var appKitMaterial: NSVisualEffectView.Material {
         switch material {
@@ -205,7 +207,7 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.blendingMode = .behindWindow
+        view.blendingMode = blendingMode
         view.state = .active
         view.material = appKitMaterial
         view.isEmphasized = false
@@ -216,8 +218,8 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
         if nsView.material != appKitMaterial {
             nsView.material = appKitMaterial
         }
-        if nsView.blendingMode != .behindWindow {
-            nsView.blendingMode = .behindWindow
+        if nsView.blendingMode != blendingMode {
+            nsView.blendingMode = blendingMode
         }
         if nsView.state != .active {
             nsView.state = .active
@@ -228,85 +230,37 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
     }
 }
 
-private struct PinnedSidebarToggleButtonView: View {
-    let store: BrowserStore
-
-    var body: some View {
-        let isDark = store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
-        let uiScale = CGFloat(store.appearanceSettings.uiScale) * 1.2
-        let isVisible = store.isSidebarVisible
-        let palette = SidebarThemePalette(isDarkTheme: isDark)
-
-        Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
-                store.toggleSidebar()
-            }
-        } label: {
-            Image(systemName: "sidebar.left")
-                .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .emphasis))
-                .foregroundStyle(
-                    isVisible
-                        ? palette.secondaryText
-                        : (isDark ? Color.white.opacity(0.92) : Color.black.opacity(0.84))
-                )
-                .frame(width: 22, height: 22)
-                .background(
-                    Group {
-                        if !isVisible {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(
-                                    isDark
-                                        ? Color(.sRGB, red: 0.13, green: 0.13, blue: 0.16, opacity: 0.94)
-                                        : Color(.sRGB, red: 0.95, green: 0.95, blue: 0.97, opacity: 0.96)
-                                )
-                        }
-                    }
-                )
-                .overlay(
-                    Group {
-                        if !isVisible {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(
-                                    isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.14),
-                                    lineWidth: 0.75
-                                )
-                        }
-                    }
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(isVisible ? "Hide Sidebar (⌘S)" : "Show Sidebar (⌘S)")
-        // Matches SidebarView padding(.leading, 8) + traffic lights spacer (68) + HStack spacing (3)
-        // and padding(.top, 6) + vertical centering of 22pt button in 24pt header bar (1).
-        .padding(.leading, 79)
-        .padding(.top, 7)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
-private struct FullScreenFloatingSidebarOverlayView: View {
+private struct FloatingSidebarOverlayView: View {
     let store: BrowserStore
 
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
         let activeSpace = store.activeSpace
         let isDark = activeSpace.effectiveIsDark(isSystemDarkMode: isSystemDark)
+        let themeGradient = LinearGradient(
+            colors: [
+                activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
+                activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        let floatingOpacity = max(0.76, min(1.0, activeSpace.sidebarThemeOpacity))
 
         HStack(spacing: 0) {
-            SidebarView(store: store)
+            SidebarView(store: store, isFloatingOverlay: true)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
-                                    activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                    ZStack {
+                        if activeSpace.isSidebarBlurEnabled {
+                            SidebarVibrancyBackdropView(
+                                material: activeSpace.sidebarBlurMaterial,
+                                blendingMode: .withinWindow
                             )
-                        )
+                            themeGradient.opacity(floatingOpacity)
+                        } else {
+                            themeGradient
+                        }
+                    }
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -317,9 +271,9 @@ private struct FullScreenFloatingSidebarOverlayView: View {
                         .allowsHitTesting(false)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: .black.opacity(0.32), radius: 18, x: 4, y: 6)
-                .padding(.leading, 8)
-                .padding(.vertical, 8)
+                .shadow(color: .black.opacity(0.28), radius: 18, x: 4, y: 6)
+                .padding(.leading, 4)
+                .padding(.vertical, 4)
 
             Spacer(minLength: 0)
         }

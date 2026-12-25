@@ -20,9 +20,20 @@ internal struct SidebarHeaderBarView: View {
                 FullScreenTrafficLightButtonsView()
                     .frame(width: 68, height: 22, alignment: .leading)
             } else {
-                // Reserve space for native macOS traffic lights (68pt) and the pinned sidebar toggle button (22pt)
+                // Reserve space for native macOS traffic lights (68pt)
                 Color.clear
-                    .frame(width: 68 + 3 + 22, height: 22)
+                    .frame(width: 68, height: 22)
+            }
+
+            headerIconButton(
+                systemName: "sidebar.left",
+                help: store.isFullScreen
+                    ? "Hide Sidebar (⌘S)"
+                    : (store.isSidebarVisible ? "Hide Sidebar (⌘S)" : "Pin Sidebar (⌘S)")
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    store.toggleSidebar()
+                }
             }
 
             Spacer(minLength: 4)

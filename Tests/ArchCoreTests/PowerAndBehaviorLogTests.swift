@@ -425,4 +425,38 @@ struct PowerAndBehaviorLogTests {
         NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window)
         try? await Task.sleep(for: .milliseconds(40))
     }
+
+    @MainActor
+    @Test("WindowChromeConfigurator hides and restores standard traffic light buttons in compact sidebar mode")
+    func compactSidebarModeTogglesTrafficLights() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 900, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let configurator = WindowChromeConfigurator()
+        let coordinator = configurator.makeCoordinator()
+
+        // Compact mode (sidebar collapsed, not hovering): traffic lights hidden
+        coordinator.configureIfNeeded(
+            window: window,
+            isWindowTranslucent: true,
+            shouldHideStandardWindowButtons: true
+        )
+        #expect(window.acceptsMouseMovedEvents == true)
+        #expect(window.standardWindowButton(.closeButton)?.isHidden == true)
+        #expect(window.standardWindowButton(.miniaturizeButton)?.isHidden == true)
+        #expect(window.standardWindowButton(.zoomButton)?.isHidden == true)
+
+        // Hovering left edge (floating sidebar visible) or docked sidebar: traffic lights visible
+        coordinator.configureIfNeeded(
+            window: window,
+            isWindowTranslucent: true,
+            shouldHideStandardWindowButtons: false
+        )
+        #expect(window.standardWindowButton(.closeButton)?.isHidden == false)
+        #expect(window.standardWindowButton(.miniaturizeButton)?.isHidden == false)
+        #expect(window.standardWindowButton(.zoomButton)?.isHidden == false)
+    }
 }

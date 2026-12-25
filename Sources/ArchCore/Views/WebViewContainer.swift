@@ -198,42 +198,54 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
 public struct WindowChromeConfigurator: NSViewRepresentable {
     public var isWindowTranslucent: Bool
     public var sidebarWidth: CGFloat
-    public var isFullScreenSidebarPeekVisible: Bool
+    public var isCompactSidebarMode: Bool
+    public var isSidebarPeekVisible: Bool
+    public var isSidebarAutoHideSuspended: Bool
+    public var shouldHideStandardWindowButtons: Bool
     public var onNavigateBack: (() -> Void)?
     public var onNavigateForward: (() -> Void)?
     public var onWindowOcclusionChanged: ((Bool) -> Void)?
     public var onFullScreenChanged: ((Bool) -> Void)?
-    public var onFullScreenSidebarPeekChanged: ((Bool) -> Void)?
+    public var onSidebarPeekChanged: ((Bool) -> Void)?
 
     public init(
         isWindowTranslucent: Bool = false,
         sidebarWidth: CGFloat = 224,
-        isFullScreenSidebarPeekVisible: Bool = false,
+        isCompactSidebarMode: Bool = false,
+        isSidebarPeekVisible: Bool = false,
+        isSidebarAutoHideSuspended: Bool = false,
+        shouldHideStandardWindowButtons: Bool = false,
         onNavigateBack: (() -> Void)? = nil,
         onNavigateForward: (() -> Void)? = nil,
         onWindowOcclusionChanged: ((Bool) -> Void)? = nil,
         onFullScreenChanged: ((Bool) -> Void)? = nil,
-        onFullScreenSidebarPeekChanged: ((Bool) -> Void)? = nil
+        onSidebarPeekChanged: ((Bool) -> Void)? = nil
     ) {
         self.isWindowTranslucent = isWindowTranslucent
         self.sidebarWidth = sidebarWidth
-        self.isFullScreenSidebarPeekVisible = isFullScreenSidebarPeekVisible
+        self.isCompactSidebarMode = isCompactSidebarMode
+        self.isSidebarPeekVisible = isSidebarPeekVisible
+        self.isSidebarAutoHideSuspended = isSidebarAutoHideSuspended
+        self.shouldHideStandardWindowButtons = shouldHideStandardWindowButtons
         self.onNavigateBack = onNavigateBack
         self.onNavigateForward = onNavigateForward
         self.onWindowOcclusionChanged = onWindowOcclusionChanged
         self.onFullScreenChanged = onFullScreenChanged
-        self.onFullScreenSidebarPeekChanged = onFullScreenSidebarPeekChanged
+        self.onSidebarPeekChanged = onSidebarPeekChanged
     }
 
     public func makeCoordinator() -> Coordinator {
         Coordinator(
             sidebarWidth: sidebarWidth,
-            isFullScreenSidebarPeekVisible: isFullScreenSidebarPeekVisible,
+            isCompactSidebarMode: isCompactSidebarMode,
+            isSidebarPeekVisible: isSidebarPeekVisible,
+            isSidebarAutoHideSuspended: isSidebarAutoHideSuspended,
+            shouldHideStandardWindowButtons: shouldHideStandardWindowButtons,
             onNavigateBack: onNavigateBack,
             onNavigateForward: onNavigateForward,
             onWindowOcclusionChanged: onWindowOcclusionChanged,
             onFullScreenChanged: onFullScreenChanged,
-            onFullScreenSidebarPeekChanged: onFullScreenSidebarPeekChanged
+            onSidebarPeekChanged: onSidebarPeekChanged
         )
     }
 
@@ -241,9 +253,14 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         let view = NSView(frame: .zero)
         let coordinator = context.coordinator
         let translucent = isWindowTranslucent
+        let hideButtons = shouldHideStandardWindowButtons
         DispatchQueue.main.async { [weak view] in
             guard let window = view?.window else { return }
-            coordinator.configureIfNeeded(window: window, isWindowTranslucent: translucent)
+            coordinator.configureIfNeeded(
+                window: window,
+                isWindowTranslucent: translucent,
+                shouldHideStandardWindowButtons: hideButtons
+            )
         }
         return view
     }
@@ -251,16 +268,24 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
     public func updateNSView(_ nsView: NSView, context: Context) {
         let coordinator = context.coordinator
         coordinator.sidebarWidth = sidebarWidth
-        coordinator.isFullScreenSidebarPeekVisible = isFullScreenSidebarPeekVisible
+        coordinator.isCompactSidebarMode = isCompactSidebarMode
+        coordinator.isSidebarPeekVisible = isSidebarPeekVisible
+        coordinator.isSidebarAutoHideSuspended = isSidebarAutoHideSuspended
+        coordinator.shouldHideStandardWindowButtons = shouldHideStandardWindowButtons
         coordinator.onNavigateBack = onNavigateBack
         coordinator.onNavigateForward = onNavigateForward
         coordinator.onWindowOcclusionChanged = onWindowOcclusionChanged
         coordinator.onFullScreenChanged = onFullScreenChanged
-        coordinator.onFullScreenSidebarPeekChanged = onFullScreenSidebarPeekChanged
+        coordinator.onSidebarPeekChanged = onSidebarPeekChanged
         let translucent = isWindowTranslucent
+        let hideButtons = shouldHideStandardWindowButtons
         DispatchQueue.main.async { [weak nsView] in
             guard let window = nsView?.window else { return }
-            coordinator.configureIfNeeded(window: window, isWindowTranslucent: translucent)
+            coordinator.configureIfNeeded(
+                window: window,
+                isWindowTranslucent: translucent,
+                shouldHideStandardWindowButtons: hideButtons
+            )
         }
     }
 
@@ -268,14 +293,17 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
     public final class Coordinator {
         private weak var configuredWindow: NSWindow?
         var sidebarWidth: CGFloat
-        var isFullScreenSidebarPeekVisible: Bool
+        var isCompactSidebarMode: Bool
+        var isSidebarPeekVisible: Bool
+        var isSidebarAutoHideSuspended: Bool
+        var shouldHideStandardWindowButtons: Bool
         var onNavigateBack: (() -> Void)?
         var onNavigateForward: (() -> Void)?
         var onWindowOcclusionChanged: ((Bool) -> Void)?
         var onFullScreenChanged: ((Bool) -> Void)?
-        var onFullScreenSidebarPeekChanged: ((Bool) -> Void)?
+        var onSidebarPeekChanged: ((Bool) -> Void)?
         nonisolated(unsafe) private var mouseMonitor: Any?
-        nonisolated(unsafe) private var fullScreenEdgeMonitor: Any?
+        nonisolated(unsafe) private var sidebarEdgeHoverMonitor: Any?
         nonisolated(unsafe) private var interactionRecoveryObservers: [NSObjectProtocol] = []
         nonisolated(unsafe) private var windowVisibilityObservers: [NSObjectProtocol] = []
         nonisolated(unsafe) private var fullScreenObservers: [NSObjectProtocol] = []
@@ -294,20 +322,26 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
 
         init(
             sidebarWidth: CGFloat = 224,
-            isFullScreenSidebarPeekVisible: Bool = false,
+            isCompactSidebarMode: Bool = false,
+            isSidebarPeekVisible: Bool = false,
+            isSidebarAutoHideSuspended: Bool = false,
+            shouldHideStandardWindowButtons: Bool = false,
             onNavigateBack: (() -> Void)?,
             onNavigateForward: (() -> Void)?,
             onWindowOcclusionChanged: ((Bool) -> Void)?,
             onFullScreenChanged: ((Bool) -> Void)? = nil,
-            onFullScreenSidebarPeekChanged: ((Bool) -> Void)? = nil
+            onSidebarPeekChanged: ((Bool) -> Void)? = nil
         ) {
             self.sidebarWidth = sidebarWidth
-            self.isFullScreenSidebarPeekVisible = isFullScreenSidebarPeekVisible
+            self.isCompactSidebarMode = isCompactSidebarMode
+            self.isSidebarPeekVisible = isSidebarPeekVisible
+            self.isSidebarAutoHideSuspended = isSidebarAutoHideSuspended
+            self.shouldHideStandardWindowButtons = shouldHideStandardWindowButtons
             self.onNavigateBack = onNavigateBack
             self.onNavigateForward = onNavigateForward
             self.onWindowOcclusionChanged = onWindowOcclusionChanged
             self.onFullScreenChanged = onFullScreenChanged
-            self.onFullScreenSidebarPeekChanged = onFullScreenSidebarPeekChanged
+            self.onSidebarPeekChanged = onSidebarPeekChanged
         }
 
         deinit {
@@ -317,8 +351,8 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             if let mouseMonitor {
                 NSEvent.removeMonitor(mouseMonitor)
             }
-            if let fullScreenEdgeMonitor {
-                NSEvent.removeMonitor(fullScreenEdgeMonitor)
+            if let sidebarEdgeHoverMonitor {
+                NSEvent.removeMonitor(sidebarEdgeHoverMonitor)
             }
             for observer in interactionRecoveryObservers {
                 NotificationCenter.default.removeObserver(observer)
@@ -432,16 +466,16 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             isInFullScreenTransition = true
             occlusionDebounceTask?.cancel()
             occlusionDebounceTask = nil
-            if isFullScreenSidebarPeekVisible {
-                isFullScreenSidebarPeekVisible = false
-                onFullScreenSidebarPeekChanged?(false)
+            if isSidebarPeekVisible {
+                isSidebarPeekVisible = false
+                onSidebarPeekChanged?(false)
             }
             if enteringFullScreen {
                 configuredWindow?.acceptsMouseMovedEvents = true
                 updateStandardWindowButtonsVisibility(hidden: true)
                 updateReportedFullScreen(true)
             } else {
-                updateStandardWindowButtonsVisibility(hidden: false)
+                updateStandardWindowButtonsVisibility(hidden: shouldHideStandardWindowButtons)
             }
             // Safety cap in case AppKit aborts fullscreen without firing a didEnter/didExit notification.
             fullScreenTransitionGuardTask?.cancel()
@@ -457,13 +491,16 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             fullScreenTransitionGuardTask = nil
             isInFullScreenTransition = false
             let isFS = configuredWindow?.styleMask.contains(.fullScreen) ?? false
-            updateStandardWindowButtonsVisibility(hidden: isFS)
             updateReportedFullScreen(isFS)
             if isFS {
                 configuredWindow?.acceptsMouseMovedEvents = true
-            } else if isFullScreenSidebarPeekVisible {
-                isFullScreenSidebarPeekVisible = false
-                onFullScreenSidebarPeekChanged?(false)
+                updateStandardWindowButtonsVisibility(hidden: true)
+            } else {
+                if isSidebarPeekVisible {
+                    isSidebarPeekVisible = false
+                    onSidebarPeekChanged?(false)
+                }
+                updateStandardWindowButtonsVisibility(hidden: shouldHideStandardWindowButtons)
             }
             restoreWindowInteractivityIfNeeded()
             notifyWindowVisibility()
@@ -476,11 +513,24 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             }
         }
 
-        private func updateStandardWindowButtonsVisibility(hidden: Bool) {
-            guard let window = configuredWindow else { return }
+        private func updateStandardWindowButtonsVisibility(hidden: Bool, window overrideWindow: NSWindow? = nil) {
+            guard let window = overrideWindow ?? configuredWindow else { return }
             let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
             for type in types {
-                window.standardWindowButton(type)?.isHidden = hidden
+                if let button = window.standardWindowButton(type), button.isHidden != hidden {
+                    button.isHidden = hidden
+                }
+            }
+        }
+
+        private func hasActivePopupWindow(excluding mainWindow: NSWindow) -> Bool {
+            NSApp.windows.contains { candidate in
+                guard candidate !== mainWindow, candidate.isVisible else { return false }
+                if candidate.level.rawValue >= NSWindow.Level.popUpMenu.rawValue {
+                    return true
+                }
+                let name = candidate.className
+                return name.contains("Popover") || name.contains("Menu")
             }
         }
 
@@ -490,29 +540,55 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             onFullScreenChanged?(isFS)
         }
 
-        private func installFullScreenEdgeHoverMonitorIfNeeded() {
-            guard fullScreenEdgeMonitor == nil else { return }
-            fullScreenEdgeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
+        private func installSidebarEdgeHoverMonitorIfNeeded() {
+            guard sidebarEdgeHoverMonitor == nil else { return }
+            sidebarEdgeHoverMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] event in
                 guard let self,
                       let window = self.configuredWindow,
-                      window.styleMask.contains(.fullScreen),
+                      self.isCompactSidebarMode,
                       event.window === window else {
                     return event
                 }
                 let loc = event.locationInWindow
                 guard loc.y >= 0 && loc.y <= window.frame.height else { return event }
-                if !self.isFullScreenSidebarPeekVisible {
-                    if loc.x >= 0 && loc.x <= 6 {
-                        self.isFullScreenSidebarPeekVisible = true
+                let isFS = window.styleMask.contains(.fullScreen)
+
+                if event.type == .leftMouseDown {
+                    if self.isSidebarPeekVisible,
+                       loc.x > self.sidebarWidth + 12,
+                       !self.isSidebarAutoHideSuspended,
+                       window.attachedSheet == nil {
+                        self.isSidebarPeekVisible = false
+                        self.updateStandardWindowButtonsVisibility(hidden: true, window: window)
                         Task { @MainActor [weak self] in
-                            self?.onFullScreenSidebarPeekChanged?(true)
+                            self?.onSidebarPeekChanged?(false)
+                        }
+                    }
+                    return event
+                }
+
+                // .mouseMoved: do not toggle while dragging
+                guard NSEvent.pressedMouseButtons == 0 else { return event }
+
+                if !self.isSidebarPeekVisible {
+                    if loc.x >= 0 && loc.x <= 10 {
+                        self.isSidebarPeekVisible = true
+                        if !isFS {
+                            self.updateStandardWindowButtonsVisibility(hidden: false, window: window)
+                        }
+                        Task { @MainActor [weak self] in
+                            self?.onSidebarPeekChanged?(true)
                         }
                     }
                 } else {
-                    if loc.x > self.sidebarWidth + 28, window.attachedSheet == nil {
-                        self.isFullScreenSidebarPeekVisible = false
+                    if loc.x > self.sidebarWidth + 24,
+                       !self.isSidebarAutoHideSuspended,
+                       window.attachedSheet == nil,
+                       !self.hasActivePopupWindow(excluding: window) {
+                        self.isSidebarPeekVisible = false
+                        self.updateStandardWindowButtonsVisibility(hidden: true, window: window)
                         Task { @MainActor [weak self] in
-                            self?.onFullScreenSidebarPeekChanged?(false)
+                            self?.onSidebarPeekChanged?(false)
                         }
                     }
                 }
@@ -583,7 +659,11 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             }
         }
 
-        func configureIfNeeded(window: NSWindow, isWindowTranslucent: Bool = false) {
+        func configureIfNeeded(
+            window: NSWindow,
+            isWindowTranslucent: Bool = false,
+            shouldHideStandardWindowButtons: Bool = false
+        ) {
             let desiredOpaque = !isWindowTranslucent
             let desiredBackgroundColor: NSColor = isWindowTranslucent ? .clear : .windowBackgroundColor
             if window.isOpaque != desiredOpaque {
@@ -592,6 +672,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             if window.backgroundColor != desiredBackgroundColor {
                 window.backgroundColor = desiredBackgroundColor
             }
+            if !window.acceptsMouseMovedEvents {
+                window.acceptsMouseMovedEvents = true
+            }
+            updateStandardWindowButtonsVisibility(hidden: shouldHideStandardWindowButtons, window: window)
             installInteractionRecoveryObserversIfNeeded()
             if mouseMonitor == nil {
                 mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
@@ -619,9 +703,9 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             guard configuredWindow !== window else { return }
             configuredWindow = window
             installWindowVisibilityObservers(for: window)
-            installFullScreenEdgeHoverMonitorIfNeeded()
+            installSidebarEdgeHoverMonitorIfNeeded()
             let initialFullScreen = window.styleMask.contains(.fullScreen)
-            updateStandardWindowButtonsVisibility(hidden: initialFullScreen)
+            updateStandardWindowButtonsVisibility(hidden: initialFullScreen || shouldHideStandardWindowButtons, window: window)
             updateReportedFullScreen(initialFullScreen)
 
             window.titleVisibility = .hidden

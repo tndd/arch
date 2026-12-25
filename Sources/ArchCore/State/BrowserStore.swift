@@ -92,8 +92,14 @@ public final class BrowserStore {
     public var sidebarWidth: CGFloat = 224
     /// True while the main window is in native macOS fullscreen (transient, not persisted).
     public var isFullScreen: Bool = false
-    /// True while the floating hover sidebar is shown on the left edge in fullscreen (transient).
-    public var isFullScreenSidebarPeekVisible: Bool = false
+    /// True while the floating hover sidebar is shown on the left edge in compact or fullscreen mode (transient).
+    public var isSidebarPeekVisible: Bool = false
+
+    /// True when the sidebar is collapsed (compact mode) or the window is in fullscreen,
+    /// where the WebView expands edge-to-edge and hovering the left edge reveals the floating sidebar.
+    public var isCompactSidebarMode: Bool {
+        isFullScreen || !isSidebarVisible
+    }
 
     public var isCommandBarPresented: Bool = false
     public var commandBarMode: CommandBarMode = .newTab
