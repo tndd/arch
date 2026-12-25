@@ -196,7 +196,10 @@ extension BrowserStore {
         name: String,
         iconName: String,
         primaryColor: RGBAColor,
-        secondaryColor: RGBAColor
+        secondaryColor: RGBAColor,
+        isSidebarBlurEnabled: Bool = true,
+        sidebarBlurMaterial: SidebarBlurMaterial = .hudWindow,
+        sidebarThemeOpacity: Double = 0.25
     ) -> Space {
         dismissTransientPopovers()
         let space = Space(
@@ -205,7 +208,10 @@ extension BrowserStore {
             primaryColor: primaryColor,
             secondaryColor: secondaryColor,
             folders: [],
-            tabs: []
+            tabs: [],
+            isSidebarBlurEnabled: isSidebarBlurEnabled,
+            sidebarBlurMaterial: sidebarBlurMaterial,
+            sidebarThemeOpacity: sidebarThemeOpacity
         )
         spaces.append(space)
         activeSpaceID = space.id
@@ -219,13 +225,25 @@ extension BrowserStore {
         name: String,
         iconName: String,
         primaryColor: RGBAColor,
-        secondaryColor: RGBAColor
+        secondaryColor: RGBAColor,
+        isSidebarBlurEnabled: Bool? = nil,
+        sidebarBlurMaterial: SidebarBlurMaterial? = nil,
+        sidebarThemeOpacity: Double? = nil
     ) {
         guard let idx = spaces.firstIndex(where: { $0.id == id }) else { return }
         spaces[idx].name = name.isEmpty ? spaces[idx].name : name
         spaces[idx].iconName = iconName
         spaces[idx].primaryColor = primaryColor
         spaces[idx].secondaryColor = secondaryColor
+        if let isSidebarBlurEnabled {
+            spaces[idx].isSidebarBlurEnabled = isSidebarBlurEnabled
+        }
+        if let sidebarBlurMaterial {
+            spaces[idx].sidebarBlurMaterial = sidebarBlurMaterial
+        }
+        if let sidebarThemeOpacity {
+            spaces[idx].sidebarThemeOpacity = max(0.0, min(1.0, sidebarThemeOpacity))
+        }
         scheduleSave()
     }
 
