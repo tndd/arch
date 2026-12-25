@@ -375,11 +375,17 @@ extension WebAuthnBridge {
                 }, 260);
             }
 
+            const NON_FORM_LEAF_TAGS = new Set([
+                'SPAN', 'P', 'A', 'IMG', 'SVG', 'PATH', 'G', 'BR', 'HR',
+                'CODE', 'PRE', 'SCRIPT', 'STYLE', 'LINK', 'META', 'VIDEO', 'AUDIO', 'CANVAS'
+            ]);
+
             function nodeMayContainInput(node) {
                 if (!node || node.nodeType !== 1) return false;
                 const tag = node.tagName;
                 if (tag === 'INPUT' || tag === 'FORM') return true;
-                return Boolean(node.firstElementChild && node.querySelector('input'));
+                if (!node.firstElementChild || NON_FORM_LEAF_TAGS.has(tag)) return false;
+                return node.getElementsByTagName('input').length > 0;
             }
 
             if (document.readyState === 'loading') {
@@ -402,13 +408,16 @@ extension WebAuthnBridge {
             }, { passive: true });
 
             // Avoid observing noisy `class` / `style` attributes across the whole DOM tree;
-            // only react when `<input>` / `<form>` nodes are added/removed or input attributes change.
+            // short-circuit immediately when a debounced check is already pending and cap per-batch scans.
             const loginObserver = new MutationObserver((records) => {
                 if (document.hidden) {
                     pendingWhileHidden = true;
                     return;
                 }
-                for (let i = 0; i < records.length; i++) {
+                if (loginDetectTimer !== null) return;
+                const maxRecords = Math.min(records.length, 24);
+                let inspectedNodes = 0;
+                for (let i = 0; i < maxRecords; i++) {
                     const r = records[i];
                     if (r.type === 'attributes') {
                         if (r.target && r.target.tagName === 'INPUT') {
@@ -417,14 +426,24 @@ extension WebAuthnBridge {
                         }
                         continue;
                     }
-                    for (let j = 0; j < r.addedNodes.length; j++) {
-                        if (nodeMayContainInput(r.addedNodes[j])) {
+                    const added = r.addedNodes;
+                    for (let j = 0; j < added.length; j++) {
+                        if (++inspectedNodes > 64) {
+                            scheduleLoginDetect();
+                            return;
+                        }
+                        if (nodeMayContainInput(added[j])) {
                             scheduleLoginDetect();
                             return;
                         }
                     }
-                    for (let j = 0; j < r.removedNodes.length; j++) {
-                        if (nodeMayContainInput(r.removedNodes[j])) {
+                    const removed = r.removedNodes;
+                    for (let j = 0; j < removed.length; j++) {
+                        if (++inspectedNodes > 64) {
+                            scheduleLoginDetect();
+                            return;
+                        }
+                        if (nodeMayContainInput(removed[j])) {
                             scheduleLoginDetect();
                             return;
                         }

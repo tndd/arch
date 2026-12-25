@@ -109,6 +109,8 @@ public enum OverlayScrollbarEngine {
                 let dragStartY = 0;
                 let dragStartScrollTop = 0;
                 let rafScheduled = false;
+                let cachedViewportWidth = window.innerWidth || 0;
+                let lastHoverCheckTs = 0;
 
                 function scrollMetrics() {
                     const el = document.scrollingElement || document.documentElement;
@@ -177,6 +179,7 @@ public enum OverlayScrollbarEngine {
                 }, { passive: true });
 
                 window.addEventListener('resize', () => {
+                    cachedViewportWidth = window.innerWidth || 0;
                     if (isVisible || isEdgeHovered || isDragging) {
                         scheduleUpdate();
                     } else {
@@ -184,22 +187,37 @@ public enum OverlayScrollbarEngine {
                     }
                 }, { passive: true });
 
-                // Single pointer handler: handles thumb drag OR right-edge hover reveal.
+                // Full-rate drag handler is attached ONLY while actively dragging the thumb.
+                function onDragMove(e) {
+                    if (!isDragging || document.hidden) return;
+                    const { scrollHeight, clientHeight } = scrollMetrics();
+                    const maxScroll = scrollHeight - clientHeight;
+                    if (maxScroll <= 0) return;
+                    const trackHeight = Math.max(40, clientHeight - 8);
+                    const thumbHeight = parseFloat(thumb.style.height) || 36;
+                    const maxThumbY = Math.max(1, trackHeight - thumbHeight);
+                    const deltaY = e.clientY - dragStartY;
+                    const nextScroll = dragStartScrollTop + (deltaY / maxThumbY) * maxScroll;
+                    window.scrollTo(window.scrollX, Math.max(0, Math.min(maxScroll, nextScroll)));
+                }
+
+                function endThumbDrag() {
+                    if (!isDragging) return;
+                    isDragging = false;
+                    window.removeEventListener('mousemove', onDragMove);
+                    window.removeEventListener('mouseup', endThumbDrag);
+                    window.removeEventListener('blur', endThumbDrag);
+                    thumb.classList.remove('dragging');
+                    showTemporarily();
+                }
+
+                // Throttled right-edge hover probe using cached viewport width (zero forced layout reads).
                 window.addEventListener('mousemove', (e) => {
-                    if (document.hidden) return;
-                    if (isDragging) {
-                        const { scrollHeight, clientHeight } = scrollMetrics();
-                        const maxScroll = scrollHeight - clientHeight;
-                        if (maxScroll <= 0) return;
-                        const trackHeight = Math.max(40, clientHeight - 8);
-                        const thumbHeight = parseFloat(thumb.style.height) || 36;
-                        const maxThumbY = Math.max(1, trackHeight - thumbHeight);
-                        const deltaY = e.clientY - dragStartY;
-                        const nextScroll = dragStartScrollTop + (deltaY / maxThumbY) * maxScroll;
-                        window.scrollTo(window.scrollX, Math.max(0, Math.min(maxScroll, nextScroll)));
-                        return;
-                    }
-                    const nearRight = (window.innerWidth - e.clientX) <= 18;
+                    if (isDragging || document.hidden) return;
+                    const now = e.timeStamp || 0;
+                    if (!isEdgeHovered && now - lastHoverCheckTs < 100) return;
+                    lastHoverCheckTs = now;
+                    const nearRight = (cachedViewportWidth - e.clientX) <= 18;
                     if (nearRight !== isEdgeHovered) {
                         isEdgeHovered = nearRight;
                         if (nearRight) {
@@ -223,14 +241,10 @@ public enum OverlayScrollbarEngine {
                     track.classList.add('visible', 'hovered');
                     dragStartY = e.clientY;
                     dragStartScrollTop = scrollMetrics().scrollTop;
+                    window.addEventListener('mousemove', onDragMove, { passive: true });
+                    window.addEventListener('mouseup', endThumbDrag, { passive: true });
+                    window.addEventListener('blur', endThumbDrag, { passive: true });
                 });
-
-                window.addEventListener('mouseup', () => {
-                    if (!isDragging) return;
-                    isDragging = false;
-                    thumb.classList.remove('dragging');
-                    showTemporarily();
-                }, { passive: true });
 
                 // Defer height-change recalculations while the scrollbar is hidden so dynamic SPAs
                 // never trigger wasted rAF + layout reads on every content mutation.

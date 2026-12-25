@@ -38,6 +38,39 @@ internal struct DraggedTabVisual: Equatable {
     let count: Int
     let isDarkBackground: Bool
     let startedAsTile: Bool
+    /// Pre-resolved once at drag start so 60-120Hz pointer moves never re-query FaviconCache.
+    let cachedTileAccent: Color?
+
+    @MainActor
+    init(
+        tabID: UUID,
+        title: String,
+        host: String?,
+        iconURL: URL?,
+        count: Int,
+        isDarkBackground: Bool,
+        startedAsTile: Bool,
+        cachedTileAccent: Color? = nil
+    ) {
+        self.tabID = tabID
+        self.title = title
+        self.host = host
+        self.iconURL = iconURL
+        self.count = count
+        self.isDarkBackground = isDarkBackground
+        self.startedAsTile = startedAsTile
+        if let cachedTileAccent {
+            self.cachedTileAccent = cachedTileAccent
+        } else if let host, !host.isEmpty {
+            self.cachedTileAccent = FaviconCache.shared.accentColor(
+                forHost: host,
+                iconURL: iconURL,
+                isDarkBackground: isDarkBackground
+            )
+        } else {
+            self.cachedTileAccent = nil
+        }
+    }
 }
 
 internal struct DraggedFolderVisual: Equatable {
@@ -251,6 +284,7 @@ internal final class SidebarDragSession {
     func updateDrag(at cursorInSidebar: CGPoint, store: BrowserStore) {
         guard isDragging else { return }
         dragLocation = cursorInSidebar
+        syncAutoScrollTimer()
 
         if isDraggingTabs {
             let resolution = resolveTabDropTarget(at: cursorInSidebar, store: store)
@@ -667,15 +701,31 @@ internal final class SidebarDragSession {
             }
         }
 
-        startAutoScrollTimer()
+        syncAutoScrollTimer()
     }
 
-    private func startAutoScrollTimer() {
-        autoScrollTimer?.invalidate()
-        autoScrollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.stepAutoScrollIfNeeded()
+    private func isCursorInAutoScrollEdgeBand() -> Bool {
+        guard isDragging, eventMonitor != nil, scrollAreaFrame.height > 80 else { return false }
+        let edgeBand: CGFloat = 28.0
+        let inTopBand = dragLocation.y < scrollAreaFrame.minY + edgeBand && dragLocation.y >= scrollAreaFrame.minY - 24
+        let inBottomBand = dragLocation.y > scrollAreaFrame.maxY - edgeBand && dragLocation.y <= scrollAreaFrame.maxY + 24
+        return inTopBand || inBottomBand
+    }
+
+    /// Runs the 60Hz auto-scroll timer ONLY while the pointer is actually inside a scroll edge band
+    /// (zero idle timer wakeups during normal dragging).
+    private func syncAutoScrollTimer() {
+        if isCursorInAutoScrollEdgeBand() {
+            if autoScrollTimer == nil {
+                autoScrollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.stepAutoScrollIfNeeded()
+                    }
+                }
             }
+        } else if let timer = autoScrollTimer {
+            timer.invalidate()
+            autoScrollTimer = nil
         }
     }
 
@@ -924,15 +974,7 @@ private struct FloatingDraggedTabCard: View {
     @State private var hasLifted: Bool = false
 
     private var tileAccent: Color {
-        if let host = visual.host, !host.isEmpty,
-           let cached = FaviconCache.shared.accentColor(
-               forHost: host,
-               iconURL: visual.iconURL,
-               isDarkBackground: palette.isDarkTheme
-           ) {
-            return cached
-        }
-        return palette.primaryText.opacity(palette.isDarkTheme ? 0.52 : 0.36)
+        visual.cachedTileAccent ?? palette.primaryText.opacity(palette.isDarkTheme ? 0.52 : 0.36)
     }
 
     var body: some View {
