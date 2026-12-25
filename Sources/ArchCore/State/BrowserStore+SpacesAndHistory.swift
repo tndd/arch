@@ -199,7 +199,7 @@ extension BrowserStore {
         secondaryColor: RGBAColor,
         isSidebarBlurEnabled: Bool = true,
         sidebarBlurMaterial: SidebarBlurMaterial = .hudWindow,
-        sidebarThemeOpacity: Double = 0.25
+        sidebarThemeOpacity: Double = 0.60
     ) -> Space {
         dismissTransientPopovers()
         let space = Space(

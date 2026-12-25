@@ -89,7 +89,7 @@ public struct MainWindowView: View {
         }
         .background(
             WindowChromeConfigurator(
-                isWindowTranslucent: store.activeSpace.isSidebarBlurEnabled,
+                isWindowTranslucent: store.isSidebarVisible && store.activeSpace.isSidebarBlurEnabled,
                 onNavigateBack: { store.goBack() },
                 onNavigateForward: { store.goForward() },
                 onWindowOcclusionChanged: { isVisible in
@@ -128,25 +128,31 @@ private struct SpaceThemeBackdropView: View {
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
         let activeSpace = store.activeSpace
-        let isBlurEnabled = activeSpace.isSidebarBlurEnabled
-        let themeOpacity = isBlurEnabled
-            ? max(0.0, min(1.0, activeSpace.sidebarThemeOpacity))
-            : 1.0
+        let isBlurActive = store.isSidebarVisible && activeSpace.isSidebarBlurEnabled
+        let themeOpacity = max(0.0, min(1.0, activeSpace.sidebarThemeOpacity))
+        let themeGradient = LinearGradient(
+            colors: [
+                activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
+                activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
 
-        ZStack {
-            if isBlurEnabled {
-                SidebarVibrancyBackdropView(material: activeSpace.sidebarBlurMaterial)
+        HStack(spacing: 0) {
+            // Apply macOS behind-window vibrancy strictly to the sidebar region;
+            // keep the web canvas side and its bezels completely opaque.
+            if isBlurActive {
+                ZStack {
+                    SidebarVibrancyBackdropView(material: activeSpace.sidebarBlurMaterial)
+                    themeGradient.opacity(themeOpacity)
+                }
+                .frame(width: store.sidebarWidth + 6)
+                .frame(maxHeight: .infinity)
             }
 
-            LinearGradient(
-                colors: [
-                    activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
-                    activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .opacity(themeOpacity)
+            themeGradient
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea()
         .overlay(alignment: .top) {
