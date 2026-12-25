@@ -945,4 +945,135 @@ struct ManagedWebTabTests {
 
         managed.teardown()
     }
+
+    @MainActor
+    @Test("window.prompt() returns user input or null on cancel and HTTP Basic/Digest challenges route cleanly (#80)")
+    func jsPromptAndHTTPAuthChallengeRouting() async {
+        // 1. Auth challenge routing classification
+        let basic = WebDialogPresenter.classifyAuthChallenge(
+            authenticationMethod: NSURLAuthenticationMethodHTTPBasic,
+            host: "staging.example.com",
+            realm: "Admin"
+        )
+        #expect(basic == .presentHTTPAuthDialog(host: "staging.example.com", realm: "Admin", method: NSURLAuthenticationMethodHTTPBasic))
+
+        let digest = WebDialogPresenter.classifyAuthChallenge(
+            authenticationMethod: NSURLAuthenticationMethodHTTPDigest,
+            host: "intranet.example.com",
+            realm: "Staff"
+        )
+        #expect(digest == .presentHTTPAuthDialog(host: "intranet.example.com", realm: "Staff", method: NSURLAuthenticationMethodHTTPDigest))
+
+        let serverTrust = WebDialogPresenter.classifyAuthChallenge(
+            authenticationMethod: NSURLAuthenticationMethodServerTrust,
+            host: "example.com",
+            realm: nil
+        )
+        #expect(serverTrust == .performDefaultHandling)
+
+        // 2. Live URLAuthenticationChallenge resolution (submit credentials, cancel, and default handling)
+        let basicSpace = URLProtectionSpace(
+            host: "staging.example.com",
+            port: 443,
+            protocol: "https",
+            realm: "Admin",
+            authenticationMethod: NSURLAuthenticationMethodHTTPBasic
+        )
+        let basicChallenge = URLAuthenticationChallenge(
+            protectionSpace: basicSpace,
+            proposedCredential: nil,
+            previousFailureCount: 0,
+            failureResponse: nil,
+            error: nil,
+            sender: DummyAuthChallengeSender()
+        )
+        let (acceptDisp, acceptCred) = await WebDialogPresenter.resolveAuthChallenge(
+            basicChallenge,
+            in: nil,
+            customPresenter: { host, realm, failures in
+                #expect(host == "staging.example.com")
+                #expect(realm == "Admin")
+                #expect(failures == 0)
+                return HTTPAuthCredentials(username: "alice", password: "secret")
+            }
+        )
+        #expect(acceptDisp == .useCredential)
+        #expect(acceptCred?.user == "alice")
+        #expect(acceptCred?.password == "secret")
+
+        let (cancelDisp, cancelCred) = await WebDialogPresenter.resolveAuthChallenge(
+            basicChallenge,
+            in: nil,
+            customPresenter: { _, _, _ in nil }
+        )
+        #expect(cancelDisp == .cancelAuthenticationChallenge)
+        #expect(cancelCred == nil)
+
+        let trustSpace = URLProtectionSpace(
+            host: "example.com",
+            port: 443,
+            protocol: "https",
+            realm: nil,
+            authenticationMethod: NSURLAuthenticationMethodServerTrust
+        )
+        let trustChallenge = URLAuthenticationChallenge(
+            protectionSpace: trustSpace,
+            proposedCredential: nil,
+            previousFailureCount: 0,
+            failureResponse: nil,
+            error: nil,
+            sender: DummyAuthChallengeSender()
+        )
+        let (trustDisp, trustCred) = await WebDialogPresenter.resolveAuthChallenge(trustChallenge, in: nil)
+        #expect(trustDisp == .performDefaultHandling)
+        #expect(trustCred == nil)
+
+        // 3. Real WKWebView window.prompt() submit & cancel
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-prompt-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Prompt", urlString: "")
+        let managed = ManagedWebTab(
+            tab: tab,
+            space: store.activeSpace,
+            configuration: TabEngineConfiguration(),
+            autoStartLoad: false
+        )
+
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        managed.webView.loadHTMLString("<html><body>Prompt test</body></html>", baseURL: URL(string: "https://example.com/"))
+        let deadline = Date().addingTimeInterval(3.0)
+        while !finished && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(finished)
+
+        var capturedPrompt: String?
+        var capturedDefault: String?
+        managed.jsPromptPresenter = { prompt, defaultText, _ in
+            capturedPrompt = prompt
+            capturedDefault = defaultText
+            return "typed-value"
+        }
+        let okResult = try? await managed.evaluateJSInPageWorld("window.prompt('Enter name', 'default-name') || ''")
+        #expect(capturedPrompt == "Enter name")
+        #expect(capturedDefault == "default-name")
+        #expect(okResult == "typed-value")
+
+        managed.jsPromptPresenter = { _, _, _ in nil }
+        let cancelResult = try? await managed.evaluateJSInPageWorld("window.prompt('Cancel me', 'x') === null ? 'cancelled' : 'not-null'")
+        #expect(cancelResult == "cancelled")
+
+        managed.teardown()
+    }
+}
+
+private final class DummyAuthChallengeSender: NSObject, URLAuthenticationChallengeSender {
+    func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+    func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+    func cancel(_ challenge: URLAuthenticationChallenge) {}
 }

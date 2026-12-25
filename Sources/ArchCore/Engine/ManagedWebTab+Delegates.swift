@@ -154,6 +154,17 @@ extension ManagedWebTab: WKNavigationDelegate {
     public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         onDownloadCreated?(download, navigationResponse.response.url)
     }
+
+    public func webView(
+        _ webView: WKWebView,
+        respondTo challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await WebDialogPresenter.resolveAuthChallenge(
+            challenge,
+            in: webView.window,
+            customPresenter: httpAuthPresenter
+        )
+    }
 }
 
 // MARK: - WKUIDelegate
@@ -259,6 +270,24 @@ extension ManagedWebTab: WKUIDelegate {
             return response == .alertFirstButtonReturn
         }
         return false
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo
+    ) async -> String? {
+        let host = frame.request.url?.host
+        if let jsPromptPresenter {
+            return await jsPromptPresenter(prompt, defaultText, host)
+        }
+        return await WebDialogPresenter.presentJavaScriptPrompt(
+            prompt: prompt,
+            defaultText: defaultText,
+            host: host,
+            in: webView.window
+        )
     }
 }
 
