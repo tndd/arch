@@ -9,6 +9,8 @@ public struct PersistedBrowserState: Codable, Sendable {
     /// Website data store identifier shared by all tabs in `sharedFavorites` so logins
     /// (Gmail, Gemini, Muse, YouTube, etc.) stay consistent across every Space.
     public var favoritesProfileID: UUID?
+    /// Optional per-tab isolated session containers (#92).
+    public var sessionProfiles: [TabSessionProfile]
     public var isSidebarVisible: Bool
     public var sidebarWidth: Double
     public var adBlockSettings: AdBlockSettings
@@ -25,6 +27,7 @@ public struct PersistedBrowserState: Codable, Sendable {
         activeSpaceID: UUID?,
         sharedFavorites: [BrowserTab]? = nil,
         favoritesProfileID: UUID? = nil,
+        sessionProfiles: [TabSessionProfile] = [],
         isSidebarVisible: Bool,
         sidebarWidth: Double = 224,
         adBlockSettings: AdBlockSettings,
@@ -40,6 +43,7 @@ public struct PersistedBrowserState: Codable, Sendable {
         self.activeSpaceID = activeSpaceID
         self.sharedFavorites = sharedFavorites
         self.favoritesProfileID = favoritesProfileID
+        self.sessionProfiles = sessionProfiles
         self.isSidebarVisible = isSidebarVisible
         self.sidebarWidth = sidebarWidth
         self.adBlockSettings = adBlockSettings
@@ -53,7 +57,7 @@ public struct PersistedBrowserState: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case spaces, activeSpaceID, sharedFavorites, favoritesProfileID, isSidebarVisible, sidebarWidth, adBlockSettings, darkModeSettings, appearanceSettings, translationSettings, powerSettings, experimentalSettings, bitwardenSettings, siteZoomLevels
+        case spaces, activeSpaceID, sharedFavorites, favoritesProfileID, sessionProfiles, isSidebarVisible, sidebarWidth, adBlockSettings, darkModeSettings, appearanceSettings, translationSettings, powerSettings, experimentalSettings, bitwardenSettings, siteZoomLevels
     }
 
     public init(from decoder: Decoder) throws {
@@ -62,6 +66,7 @@ public struct PersistedBrowserState: Codable, Sendable {
         activeSpaceID = try c.decodeIfPresent(UUID.self, forKey: .activeSpaceID)
         sharedFavorites = try c.decodeIfPresent([BrowserTab].self, forKey: .sharedFavorites)
         favoritesProfileID = try c.decodeIfPresent(UUID.self, forKey: .favoritesProfileID)
+        sessionProfiles = try c.decodeIfPresent([TabSessionProfile].self, forKey: .sessionProfiles) ?? []
         isSidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .isSidebarVisible) ?? true
         sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 224
         adBlockSettings = try c.decodeIfPresent(AdBlockSettings.self, forKey: .adBlockSettings) ?? AdBlockSettings()
@@ -91,6 +96,7 @@ extension BrowserStore {
             activeSpaceID: activeSpaceID,
             sharedFavorites: sharedFavorites,
             favoritesProfileID: favoritesProfileID,
+            sessionProfiles: sessionProfiles,
             isSidebarVisible: isSidebarVisible,
             sidebarWidth: Double(sidebarWidth),
             adBlockSettings: adBlockSettings,

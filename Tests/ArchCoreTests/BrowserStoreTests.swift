@@ -1060,4 +1060,48 @@ struct BrowserStoreTests {
         store.commitInlineFolderRename(folderID: f3ID, newName: "Design")
         #expect(store.activeSpace.folders.first(where: { $0.id == f3ID })?.name == "Design")
     }
+
+    @MainActor
+    @Test("Per-tab session profiles isolate WKWebsiteDataStore per tab, persist, duplicate, and reset safely on deletion (#92)")
+    func perTabSessionIsolationLifecycle() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-tab-session-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tabA = store.openTab(url: URL(string: "https://example.com/account")!, activate: true)
+        let defaultStoreID = store.resolvedWebsiteDataStoreID(for: tabA, in: store.activeSpace)
+        #expect(defaultStoreID == store.activeSpace.profileID)
+
+        // Create and assign isolated session profile to tabA
+        let profile1 = store.createSessionProfile(name: "サブアカウント")
+        store.setTabSessionProfile(tabA.id, profileID: profile1.id)
+        let updatedA = store.tab(withID: tabA.id)!
+        #expect(updatedA.sessionProfileID == profile1.id)
+        #expect(store.resolvedWebsiteDataStoreID(for: updatedA, in: store.activeSpace) == profile1.id)
+
+        let managedA = store.ensureManagedTab(for: updatedA, in: store.activeSpace)
+        #expect(managedA.webView.configuration.websiteDataStore.identifier == profile1.id)
+
+        // Duplicate tab into a brand-new isolated session for multi-account side-by-side browsing
+        let tabB = store.duplicateTabInNewSession(tabA.id)!
+        #expect(tabB.urlString == updatedA.urlString)
+        #expect(tabB.sessionProfileID != nil)
+        #expect(tabB.sessionProfileID != profile1.id)
+        let managedB = store.ensureManagedTab(for: tabB, in: store.activeSpace)
+        #expect(managedB.webView.configuration.websiteDataStore.identifier == tabB.sessionProfileID)
+        #expect(managedA.webView.configuration.websiteDataStore.identifier != managedB.webView.configuration.websiteDataStore.identifier)
+
+        // Persists across reload
+        store.saveImmediately()
+        let reloaded = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(reloaded.sessionProfiles.contains(where: { $0.id == profile1.id && $0.name == "サブアカウント" }))
+        #expect(reloaded.tab(withID: tabA.id)?.sessionProfileID == profile1.id)
+
+        // Deleting a session profile resets affected tabs cleanly to Space default
+        reloaded.deleteSessionProfile(id: profile1.id)
+        #expect(!reloaded.sessionProfiles.contains(where: { $0.id == profile1.id }))
+        #expect(reloaded.tab(withID: tabA.id)?.sessionProfileID == nil)
+    }
 }

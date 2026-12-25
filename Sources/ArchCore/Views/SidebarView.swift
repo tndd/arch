@@ -318,6 +318,19 @@ public struct SidebarView: View {
                                 .help(tileMuted ? "ミュートを解除" : "タブをミュート")
                             }
                         }
+                        .overlay(alignment: .bottomLeading) {
+                            if let profile = store.sessionProfile(for: tab), !isLifted {
+                                Circle()
+                                    .fill(profile.color.color)
+                                    .frame(width: 7, height: 7)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(palette.isDarkTheme ? Color.black.opacity(0.6) : Color.white.opacity(0.9), lineWidth: 1)
+                                    )
+                                    .padding(5)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                         .help(tab.displayTitle)
                         .contextMenu {

@@ -89,6 +89,8 @@ public final class BrowserStore {
     /// Persistent WKWebsiteDataStore identifier shared by all tabs in `sharedFavorites`
     /// so logins remain consistent regardless of which Space is currently active.
     public var favoritesProfileID: UUID
+    /// Named per-tab isolated session containers (`WKWebsiteDataStore(forIdentifier:)`, #92).
+    public var sessionProfiles: [TabSessionProfile] = []
     public var isSidebarVisible: Bool = true
     public var sidebarWidth: CGFloat = 224
     /// True while the main window is in native macOS fullscreen (transient, not persisted).
@@ -371,6 +373,7 @@ public final class BrowserStore {
             self.activeSpaceID = loaded.activeSpaceID ?? migratedSpaces[0].id
             self.sharedFavorites = collectedFavorites
             self.favoritesProfileID = loaded.favoritesProfileID ?? legacyFavoriteProfileID ?? migratedSpaces[0].profileID
+            self.sessionProfiles = loaded.sessionProfiles
             self.isSidebarVisible = loaded.isSidebarVisible
             self.sidebarWidth = CGFloat(min(380, max(180, loaded.sidebarWidth)))
             initialAdBlock = loaded.adBlockSettings
@@ -388,6 +391,7 @@ public final class BrowserStore {
             self.activeSpaceID = defaults[0].id
             self.sharedFavorites = Self.makeDefaultSharedFavorites()
             self.favoritesProfileID = defaults[0].profileID
+            self.sessionProfiles = []
             self.isSidebarVisible = true
             self.sidebarWidth = 224
             initialAdBlock = AdBlockSettings()
