@@ -38,7 +38,8 @@ extension BrowserStore {
             space: space,
             profileID: resolvedProfileID,
             configuration: makeTabEngineConfiguration(),
-            scriptTemplates: tabScriptTemplates
+            scriptTemplates: tabScriptTemplates,
+            autoStartLoad: false
         )
 
         managed.onMetadataChanged = { [weak self] tabID, title, urlString in
@@ -55,6 +56,14 @@ extension BrowserStore {
         }
         managed.onDidFailLoad = { [weak self] tabID in
             self?.handleTabDidFailLoad(tabID: tabID)
+        }
+        managed.onDidFailLoadWithError = { [weak self] tabID, url, detail in
+            guard let self else { return }
+            self.logBehavior("tabLoadFailed", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString, detail: detail)
+        }
+        managed.onWebProcessTerminated = { [weak self] tabID, url in
+            guard let self else { return }
+            self.logBehavior("webProcessTerminated", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString)
         }
         managed.onFaviconChanged = { [weak self] tabID, iconURLString in
             self?.updateTabFavicon(tabID: tabID, iconURLString: iconURLString)
@@ -77,6 +86,7 @@ extension BrowserStore {
         }
         logBehavior("tabWebViewAttached", tabID: tab.id, spaceID: space.id, url: tab.urlString, title: tab.title)
         managed.setPageZoom(effectivePageZoom(forHost: URLResolver.host(for: tab.url)))
+        managed.startInitialLoadIfNeeded()
         return managed
     }
 

@@ -780,4 +780,56 @@ struct ManagedWebTabTests {
         #expect(oauthResult == "oauth-ok")
         #expect(managed.openPopups.isEmpty)
     }
+
+    @MainActor
+    @Test("inactiveSchedulingPolicy=.suspend stays .throttle through hydration grace period (#70)")
+    func inactiveSchedulingPolicyHydrationGrace() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-hydration-grace-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        var spi = ExperimentalEngineSettings()
+        spi.masterSPIEnabled = true
+        spi.inactiveSchedulingPolicy = .suspend
+        store.experimentalSettings = spi
+
+        let tab = BrowserTab(title: "Muse", urlString: "https://example.com/")
+        let config = TabEngineConfiguration(experimentalSettings: spi)
+        let managed = ManagedWebTab(
+            tab: tab,
+            space: store.activeSpace,
+            configuration: config,
+            autoStartLoad: false
+        )
+        managed.hydrationGraceDelay = .milliseconds(250)
+        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
+        #expect(!managed.hasCompletedHydrationGrace)
+
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        managed.webView.loadHTMLString("<html><body>SPA Shell</body></html>", baseURL: URL(string: "https://muse.ai/"))
+        let loadDeadline = Date().addingTimeInterval(3.0)
+        while !finished && Date() < loadDeadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(managed.hasSettledInitialLoad)
+        #expect(!managed.hasCompletedHydrationGrace)
+        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
+
+        // Calling applyExperimentalSettings while inside grace must not prematurely promote to .suspend.
+        managed.applyExperimentalSettings(spi)
+        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
+
+        // Wait past hydrationGraceDelay and confirm promotion to .suspend.
+        let promoteDeadline = Date().addingTimeInterval(2.0)
+        while !managed.hasCompletedHydrationGrace && Date() < promoteDeadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(managed.hasCompletedHydrationGrace)
+        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .suspend)
+
+        managed.teardown()
+    }
 }
