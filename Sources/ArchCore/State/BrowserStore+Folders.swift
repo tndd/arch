@@ -55,11 +55,16 @@ extension BrowserStore {
     }
 
     @discardableResult
-    public func createFolder(name: String, parentFolderID: UUID? = nil, iconName: String = "folder") -> TabFolder {
+    public func createFolder(name: String = "", parentFolderID: UUID? = nil, iconName: String = "folder") -> TabFolder {
         let sIdx = activeSpaceIndex
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName: String = {
+            if !trimmed.isEmpty { return trimmed }
+            let existing = Set(spaces[sIdx].folders.map(\.name))
+            return TabFolder.nextDefaultAnimalName(excluding: existing)
+        }()
         let folder = TabFolder(
-            name: trimmed.isEmpty ? "New Folder" : trimmed,
+            name: resolvedName,
             iconName: iconName,
             isExpanded: true,
             parentFolderID: parentFolderID
@@ -105,12 +110,16 @@ extension BrowserStore {
 
     public func presentNewFolderSheet(parentFolderID: UUID? = nil) {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            let folder = createFolder(name: "Untitled", parentFolderID: parentFolderID)
+            let folder = createFolder(name: "", parentFolderID: parentFolderID)
+            inlineRenamingTabID = nil
+            inlineFolderPlaceholderName = folder.name
             inlineRenamingFolderID = folder.id
         }
     }
 
     public func presentRenameFolderSheet(folderID: UUID) {
+        inlineRenamingTabID = nil
+        inlineFolderPlaceholderName = nil
         inlineRenamingFolderID = folderID
     }
 
@@ -118,15 +127,19 @@ extension BrowserStore {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             renameFolder(id: folderID, name: trimmed)
+        } else if let placeholder = inlineFolderPlaceholderName, !placeholder.isEmpty {
+            renameFolder(id: folderID, name: placeholder)
         }
         if inlineRenamingFolderID == folderID {
             inlineRenamingFolderID = nil
+            inlineFolderPlaceholderName = nil
         }
     }
 
     public func cancelInlineFolderRename(folderID: UUID) {
         if inlineRenamingFolderID == folderID {
             inlineRenamingFolderID = nil
+            inlineFolderPlaceholderName = nil
         }
     }
 }

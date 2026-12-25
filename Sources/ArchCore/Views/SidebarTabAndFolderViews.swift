@@ -327,8 +327,9 @@ internal struct SidebarTabContextMenuContent: View {
                 }
                 Divider()
                 Button("New Folder with Selection…") {
-                    let folder = store.createFolder(name: "Untitled", parentFolderID: nil)
+                    let folder = store.createFolder(name: "", parentFolderID: nil)
                     store.moveTabsToPinned(actionIDs, folderID: folder.id, before: nil)
+                    store.inlineFolderPlaceholderName = folder.name
                     store.inlineRenamingFolderID = folder.id
                 }
             }
@@ -373,8 +374,9 @@ internal struct SidebarTabContextMenuContent: View {
                     Divider()
                 }
                 Button("New Folder…") {
-                    let folder = store.createFolder(name: "Untitled", parentFolderID: nil)
+                    let folder = store.createFolder(name: "", parentFolderID: nil)
                     store.moveTab(tab.id, toFolderID: folder.id)
+                    store.inlineFolderPlaceholderName = folder.name
                     store.inlineRenamingFolderID = folder.id
                 }
             }
@@ -453,8 +455,23 @@ internal struct FolderTreeView: View {
         store.inlineRenamingFolderID == folder.id
     }
 
+    /// Distinct per-folder accent tone so pill badges and child guide bars clearly separate
+    /// folders from individual tab rows (#88).
+    private var folderAccentColor: Color {
+        let paletteColors: [Color] = [
+            Color(.sRGB, red: 0.48, green: 0.67, blue: 0.98, opacity: 1.0), // Soft Blue
+            Color(.sRGB, red: 0.68, green: 0.56, blue: 0.96, opacity: 1.0), // Lavender
+            Color(.sRGB, red: 0.36, green: 0.78, blue: 0.66, opacity: 1.0), // Mint
+            Color(.sRGB, red: 0.94, green: 0.65, blue: 0.38, opacity: 1.0), // Amber
+            Color(.sRGB, red: 0.92, green: 0.48, blue: 0.64, opacity: 1.0), // Rose
+            Color(.sRGB, red: 0.44, green: 0.78, blue: 0.90, opacity: 1.0)  // Sky
+        ]
+        let idx = abs(folder.id.uuidString.hashValue) % paletteColors.count
+        return paletteColors[idx]
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             folderRowBody(indent: depth)
                 .opacity(isLifted ? 0.30 : 1.0)
                 .contentShape(RoundedRectangle(cornerRadius: 8))
@@ -495,57 +512,69 @@ internal struct FolderTreeView: View {
                 )
                 let childFolders = store.activeSpace.childFolders(of: folder.id)
 
-                if childTabs.isEmpty && childFolders.isEmpty {
-                    Text("Empty folder — drag tabs here")
-                        .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .body))
-                        .foregroundStyle(palette.secondaryText.opacity(0.55))
-                        .padding(.leading, CGFloat(28 + depth * 14))
+                HStack(alignment: .top, spacing: 6) {
+                    // Left vertical guide bar delineating the folder's child scope (#88)
+                    Capsule(style: .continuous)
+                        .fill(folderAccentColor.opacity(palette.isDarkTheme ? 0.78 : 0.72))
+                        .frame(width: 2.5)
                         .padding(.vertical, 3)
-                        .onGeometryChange(for: CGRect.self) { proxy in
-                            proxy.frame(in: .named(SidebarDragSpace.name))
-                        } action: { frame in
-                            dragSession.registerFolderTabsFrame(frame, for: folder.id)
-                        }
-                } else {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(childTabs) { tab in
-                            SidebarTabRowView(
-                                store: store,
-                                dragSession: dragSession,
-                                tab: tab,
-                                section: .pinned(folderID: folder.id),
-                                indentLevel: depth + 1,
-                                fontSize: fontSize,
-                                rowIconSize: iconSize,
-                                uiScale: uiScale,
-                                sidebarWidth: sidebarWidth,
-                                palette: palette,
-                                tabFlightNamespace: tabFlightNamespace
-                            )
-                        }
-                    }
-                    .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
-                    .onGeometryChange(for: CGRect.self) { proxy in
-                        proxy.frame(in: .named(SidebarDragSpace.name))
-                    } action: { frame in
-                        dragSession.registerFolderTabsFrame(frame, for: folder.id)
-                    }
 
-                    ForEach(childFolders) { sub in
-                        FolderTreeView(
-                            store: store,
-                            dragSession: dragSession,
-                            folder: sub,
-                            depth: depth + 1,
-                            fontSize: fontSize,
-                            iconSize: iconSize,
-                            uiScale: uiScale,
-                            sidebarWidth: sidebarWidth,
-                            palette: palette,
-                            tabFlightNamespace: tabFlightNamespace
-                        )
+                    VStack(alignment: .leading, spacing: 4) {
+                        if childTabs.isEmpty && childFolders.isEmpty {
+                            Text("Empty folder — drag tabs here")
+                                .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .body))
+                                .foregroundStyle(palette.secondaryText.opacity(0.55))
+                                .padding(.leading, 6)
+                                .padding(.vertical, 3)
+                                .onGeometryChange(for: CGRect.self) { proxy in
+                                    proxy.frame(in: .named(SidebarDragSpace.name))
+                                } action: { frame in
+                                    dragSession.registerFolderTabsFrame(frame, for: folder.id)
+                                }
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(childTabs) { tab in
+                                    SidebarTabRowView(
+                                        store: store,
+                                        dragSession: dragSession,
+                                        tab: tab,
+                                        section: .pinned(folderID: folder.id),
+                                        indentLevel: 0,
+                                        fontSize: fontSize,
+                                        rowIconSize: iconSize,
+                                        uiScale: uiScale,
+                                        sidebarWidth: sidebarWidth,
+                                        palette: palette,
+                                        tabFlightNamespace: tabFlightNamespace
+                                    )
+                                }
+                            }
+                            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
+                            .onGeometryChange(for: CGRect.self) { proxy in
+                                proxy.frame(in: .named(SidebarDragSpace.name))
+                            } action: { frame in
+                                dragSession.registerFolderTabsFrame(frame, for: folder.id)
+                            }
+
+                            ForEach(childFolders) { sub in
+                                FolderTreeView(
+                                    store: store,
+                                    dragSession: dragSession,
+                                    folder: sub,
+                                    depth: 0,
+                                    fontSize: fontSize,
+                                    iconSize: iconSize,
+                                    uiScale: uiScale,
+                                    sidebarWidth: sidebarWidth,
+                                    palette: palette,
+                                    tabFlightNamespace: tabFlightNamespace
+                                )
+                            }
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(.leading, CGFloat(10 + depth * 12))
             }
         }
         .onDisappear {
@@ -554,43 +583,67 @@ internal struct FolderTreeView: View {
     }
 
     private func folderRowBody(indent: Int) -> some View {
-        ZStack(alignment: .trailing) {
-            HStack(spacing: 8) {
-                ArcFolderIconView(isOpen: folder.isExpanded, size: max(18, iconSize + 4))
+        let accent = folderAccentColor
+        let pillFill = isDropTargeted
+            ? accent.opacity(palette.isDarkTheme ? 0.36 : 0.24)
+            : accent.opacity(palette.isDarkTheme ? (isHovered ? 0.24 : 0.16) : (isHovered ? 0.16 : 0.11))
+        let pillStroke = accent.opacity(palette.isDarkTheme ? (isDropTargeted ? 0.85 : 0.45) : (isDropTargeted ? 0.78 : 0.38))
+        let labelColor = palette.isDarkTheme
+            ? accent.opacity(0.98)
+            : palette.primaryText.opacity(0.92)
+        let placeholderName = store.inlineFolderPlaceholderName
 
-                if isInlineRenaming {
-                    InlineRenameTextField(
-                        initialText: folder.name,
-                        fontSize: fontSize,
-                        isDarkTheme: palette.isDarkTheme,
-                        onCommit: { newName in
-                            store.commitInlineFolderRename(folderID: folder.id, newName: newName)
-                        },
-                        onCancel: {
-                            store.cancelInlineFolderRename(folderID: folder.id)
-                        }
-                    )
-                    .frame(height: fontSize + 6)
-                } else {
-                    Text(folder.name)
-                        .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
-                        .lineLimit(1)
-                        .foregroundStyle(palette.primaryText.opacity(0.92))
+        return ZStack(alignment: .trailing) {
+            HStack(spacing: 6) {
+                HStack(spacing: 7) {
+                    FolderDisclosureTriangle(isExpanded: folder.isExpanded)
+                        .fill(labelColor.opacity(0.9))
+                        .frame(width: 8, height: 8)
+
+                    if isInlineRenaming {
+                        InlineRenameTextField(
+                            initialText: placeholderName != nil ? "" : folder.name,
+                            placeholder: placeholderName,
+                            fontSize: fontSize,
+                            isDarkTheme: palette.isDarkTheme,
+                            onCommit: { newName in
+                                store.commitInlineFolderRename(folderID: folder.id, newName: newName)
+                            },
+                            onCancel: {
+                                store.cancelInlineFolderRename(folderID: folder.id)
+                            }
+                        )
+                        .frame(minWidth: 72, maxWidth: 140, minHeight: fontSize + 4, maxHeight: fontSize + 6)
+                    } else {
+                        Text(folder.name)
+                            .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .foregroundStyle(labelColor)
+                    }
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5 * uiScale)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(pillFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(pillStroke, lineWidth: 1)
+                        .allowsHitTesting(false)
+                )
 
                 Spacer(minLength: 4)
+
                 if isHovered && !isInlineRenaming {
-                    Color.clear.frame(width: 17, height: 17)
+                    Color.clear.frame(width: 20, height: 20)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, CGFloat(8 + indent * 14))
+            .padding(.leading, CGFloat(6 + indent * 12))
             .padding(.trailing, 7)
-            .padding(.vertical, 6 * uiScale)
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(isDropTargeted ? palette.activeSurfaceFill.opacity(0.92) : (isHovered ? palette.surfaceFill.opacity(0.7) : .clear))
-            )
+            .padding(.vertical, 2)
             .overlay {
                 if !isInlineRenaming && !isLifted {
                     SidebarItemInteractionOverlay(
@@ -599,6 +652,9 @@ internal struct FolderTreeView: View {
                             withAnimation(.easeInOut(duration: 0.14)) {
                                 store.toggleFolderExpanded(id: folder.id)
                             }
+                        },
+                        onDoubleClick: {
+                            store.presentRenameFolderSheet(folderID: folder.id)
                         },
                         onStartDrag: { itemFrame, cursor in
                             let visual = DraggedFolderVisual(
@@ -625,14 +681,38 @@ internal struct FolderTreeView: View {
                     store.presentCommandBar(mode: .newTabInFolder(folder.id))
                 } label: {
                     Image(systemName: "plus")
-                        .font(store.appearanceSettings.uiSymbolFont(size: max(10, fontSize * 0.75), role: .label))
-                        .foregroundStyle(palette.secondaryText)
-                        .frame(width: 17, height: 17)
+                        .font(store.appearanceSettings.uiSymbolFont(size: max(11, fontSize * 0.8), role: .emphasis))
+                        .foregroundStyle(labelColor.opacity(0.9))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 7)
                 .help("New Tab in \(folder.name)")
             }
         }
+    }
+}
+
+/// Small right-corner triangle indicator (`◢` when expanded, `▸` when collapsed) matching #88's pill folder header.
+private struct FolderDisclosureTriangle: Shape {
+    let isExpanded: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        if isExpanded {
+            // Bottom-right corner triangle (◢) matching the reference design
+            path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.closeSubpath()
+        } else {
+            // Right-pointing triangle (▸) when collapsed
+            path.move(to: CGPoint(x: rect.minX + rect.width * 0.15, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.15, y: rect.maxY))
+            path.closeSubpath()
+        }
+        return path
     }
 }
