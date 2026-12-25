@@ -84,6 +84,7 @@ internal struct SidebarTabRowView: View {
 
         let iconHost = URLResolver.host(for: tab.isPinned ? (tab.homeURL ?? tab.url) : (rt?.url ?? tab.url))
         let iconURL = tab.isPinned ? (tab.pinnedFaviconURL ?? tab.faviconURL) : tab.faviconURL
+        let sessionProfile = store.sessionProfile(for: tab)
 
         let labelContent = HStack(spacing: 8) {
             if rt?.isLoading == true {
@@ -91,14 +92,28 @@ internal struct SidebarTabRowView: View {
                     .controlSize(.mini)
                     .frame(width: rowIconSize, height: rowIconSize)
             } else {
-                FaviconView(
-                    host: iconHost,
-                    iconURL: iconURL,
-                    fallbackText: rowTitle,
-                    size: rowIconSize,
-                    isDarkBackground: palette.isDarkTheme
-                )
-                .opacity((tab.isPinned && !loaded && !selected) ? 0.72 : 1.0)
+                ZStack(alignment: .bottomTrailing) {
+                    FaviconView(
+                        host: iconHost,
+                        iconURL: iconURL,
+                        fallbackText: rowTitle,
+                        size: rowIconSize,
+                        isDarkBackground: palette.isDarkTheme
+                    )
+                    .opacity((tab.isPinned && !loaded && !selected) ? 0.72 : 1.0)
+
+                    if let sessionProfile {
+                        Circle()
+                            .fill(sessionProfile.color.color)
+                            .frame(width: 6.5, height: 6.5)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(palette.isDarkTheme ? Color.black.opacity(0.65) : Color.white.opacity(0.9), lineWidth: 1)
+                            )
+                            .offset(x: 2, y: 2)
+                            .help("セッション: \(sessionProfile.name)")
+                    }
+                }
             }
 
             if isInlineRenaming {
@@ -390,6 +405,42 @@ internal struct SidebarTabContextMenuContent: View {
             if store.isTabLoaded(tab.id) || store.isTabMuted(tab.id) {
                 Button(store.isTabMuted(tab.id) ? "ミュートを解除" : "タブをミュート") {
                     store.toggleMuteTab(tab.id)
+                }
+            }
+
+            Menu("セッション") {
+                Button {
+                    store.setTabSessionProfile(tab.id, profileID: nil)
+                } label: {
+                    if tab.sessionProfileID == nil {
+                        Label("スペース既定", systemImage: "checkmark")
+                    } else {
+                        Text("スペース既定")
+                    }
+                }
+
+                if !store.sessionProfiles.isEmpty {
+                    Divider()
+                    ForEach(store.sessionProfiles) { profile in
+                        Button {
+                            store.setTabSessionProfile(tab.id, profileID: profile.id)
+                        } label: {
+                            if tab.sessionProfileID == profile.id {
+                                Label(profile.name, systemImage: "checkmark")
+                            } else {
+                                Text(profile.name)
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+                Button("新しい独立セッションを割り当て") {
+                    let profile = store.createSessionProfile()
+                    store.setTabSessionProfile(tab.id, profileID: profile.id)
+                }
+                Button("新しい独立セッションで複製") {
+                    _ = store.duplicateTabInNewSession(tab.id)
                 }
             }
 

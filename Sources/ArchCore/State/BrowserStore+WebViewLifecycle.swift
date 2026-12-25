@@ -26,13 +26,23 @@ extension BrowserStore {
         }
     }
 
+    /// Resolves the `WKWebsiteDataStore(forIdentifier:)` UUID for `tab`:
+    /// per-tab `sessionProfileID` takes precedence over Grid/Space defaults (#92).
+    public func resolvedWebsiteDataStoreID(for tab: BrowserTab, in space: Space) -> UUID {
+        if let customProfileID = tab.sessionProfileID {
+            return customProfileID
+        }
+        return tab.isFavorite ? favoritesProfileID : space.profileID
+    }
+
     @discardableResult
     public func ensureManagedTab(for tab: BrowserTab, in space: Space) -> ManagedWebTab {
         if let existing = managedTabs[tab.id] {
             return existing
         }
 
-        let resolvedProfileID = tab.isFavorite ? favoritesProfileID : space.profileID
+        let resolvedProfileID = resolvedWebsiteDataStoreID(for: tab, in: space)
+        let inheritedSessionID = tab.sessionProfileID
         let managed = ManagedWebTab(
             tab: tab,
             space: space,
@@ -46,7 +56,7 @@ extension BrowserStore {
             self?.updateTabMetadata(tabID: tabID, title: title, urlString: urlString)
         }
         managed.onOpenNewTab = { [weak self] url, spaceID in
-            self?.openTab(url: url, inSpaceID: spaceID, activate: true)
+            self?.openTab(url: url, inSpaceID: spaceID, activate: true, sessionProfileID: inheritedSessionID)
         }
         managed.onDidCommitNavigation = { [weak self] tabID, _ in
             self?.handleTabDidCommitNavigation(tabID: tabID)

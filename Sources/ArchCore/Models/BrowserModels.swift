@@ -127,6 +127,32 @@ public struct TabFolder: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// Named per-tab isolated cookie/storage container backed by `WKWebsiteDataStore(forIdentifier:)` (#92).
+public struct TabSessionProfile: Identifiable, Codable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var color: RGBAColor
+
+    public static let presetColors: [RGBAColor] = [
+        RGBAColor(red: 0.36, green: 0.62, blue: 0.98), // Blue
+        RGBAColor(red: 0.66, green: 0.46, blue: 0.96), // Purple
+        RGBAColor(red: 0.28, green: 0.78, blue: 0.58), // Green
+        RGBAColor(red: 0.96, green: 0.60, blue: 0.28), // Orange
+        RGBAColor(red: 0.94, green: 0.42, blue: 0.58), // Pink
+        RGBAColor(red: 0.26, green: 0.74, blue: 0.86)  // Teal
+    ]
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        color: RGBAColor = TabSessionProfile.presetColors[0]
+    ) {
+        self.id = id
+        self.name = name
+        self.color = color
+    }
+}
+
 /// Snapshot of a closed tab kept in the LIFO reopen stack (`⌘⇧T`, #81).
 public struct ClosedTabRecord: Identifiable, Equatable, Sendable {
     public let id: UUID
@@ -140,6 +166,7 @@ public struct ClosedTabRecord: Identifiable, Equatable, Sendable {
     public let isPinned: Bool
     public let isFavorite: Bool
     public let folderID: UUID?
+    public let sessionProfileID: UUID?
     public let spaceID: UUID
     public let closedAt: Date
 
@@ -155,6 +182,7 @@ public struct ClosedTabRecord: Identifiable, Equatable, Sendable {
         self.isPinned = tab.isPinned
         self.isFavorite = tab.isFavorite
         self.folderID = tab.folderID
+        self.sessionProfileID = tab.sessionProfileID
         self.spaceID = spaceID
         self.closedAt = closedAt
     }
@@ -178,6 +206,8 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     public var isFavorite: Bool
     /// When set, this pinned tab belongs inside a Space folder.
     public var folderID: UUID?
+    /// Optional per-tab isolated `WKWebsiteDataStore` container ID overriding the Space/Grid default (#92).
+    public var sessionProfileID: UUID?
     public var createdAt: Date
     public var lastAccessedAt: Date
 
@@ -193,6 +223,7 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         isPinned: Bool = false,
         isFavorite: Bool = false,
         folderID: UUID? = nil,
+        sessionProfileID: UUID? = nil,
         createdAt: Date = Date(),
         lastAccessedAt: Date = Date()
     ) {
@@ -209,12 +240,13 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         self.isPinned = resolvedPinned
         self.isFavorite = isFavorite
         self.folderID = folderID
+        self.sessionProfileID = sessionProfileID
         self.createdAt = createdAt
         self.lastAccessedAt = lastAccessedAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, customTitle, urlString, pinnedURLString, pinnedTitle, pinnedFaviconURLString, faviconURLString, isPinned, isFavorite, folderID, createdAt, lastAccessedAt
+        case id, title, customTitle, urlString, pinnedURLString, pinnedTitle, pinnedFaviconURLString, faviconURLString, isPinned, isFavorite, folderID, sessionProfileID, createdAt, lastAccessedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -226,6 +258,7 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
         folderID = try c.decodeIfPresent(UUID.self, forKey: .folderID)
+        sessionProfileID = try c.decodeIfPresent(UUID.self, forKey: .sessionProfileID)
         let isPersistent = isPinned || isFavorite
         pinnedURLString = try c.decodeIfPresent(String.self, forKey: .pinnedURLString)
             ?? (isPersistent ? urlString : nil)
