@@ -89,6 +89,52 @@ extension BrowserStore {
         openTab(url: url, activate: true, isPinned: folderID != nil, folderID: folderID)
     }
 
+    /// Accepts external URLs delivered by macOS (default browser `http`/`https` links or local
+    /// HTML `file://` documents) and opens them as new Flow tabs in the active Space (#78).
+    /// Dismisses the launch Command Bar so cold-launched external links land directly on the page.
+    @discardableResult
+    public func openExternalURLs(_ urls: [URL]) -> [BrowserTab] {
+        let supported = urls.filter { Self.isSupportedExternalURL($0) }
+        guard !supported.isEmpty else { return [] }
+
+        isCommandBarPresented = false
+        dismissTransientPopovers()
+
+        var opened: [BrowserTab] = []
+        for (idx, url) in supported.enumerated() {
+            let isLast = (idx == supported.count - 1)
+            let tab = openTab(
+                url: url,
+                inSpaceID: activeSpaceID,
+                activate: isLast,
+                isPinned: false,
+                isFavorite: false
+            )
+            opened.append(tab)
+        }
+        if openMainWindowCount > 0 {
+            ensureActiveTabLoaded()
+        }
+        return opened
+    }
+
+    @discardableResult
+    public func openExternalURL(_ url: URL) -> BrowserTab? {
+        openExternalURLs([url]).first
+    }
+
+    public static func isSupportedExternalURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        switch scheme {
+        case "http", "https":
+            return url.host != nil && !(url.host?.isEmpty ?? true)
+        case "file":
+            return true
+        default:
+            return false
+        }
+    }
+
     public func selectTab(_ tabID: UUID, inSpaceID: UUID? = nil) {
         let targetID = inSpaceID ?? activeSpaceID
         guard let sIdx = spaces.firstIndex(where: { $0.id == targetID }) else { return }

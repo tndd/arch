@@ -887,4 +887,47 @@ struct BrowserStoreTests {
         #expect(store.activeTab == nil)
         #expect(store.displayedManagedTab == nil)
     }
+
+    @MainActor
+    @Test("External URL delivery opens Flow tabs in active Space, dismisses Command Bar, and filters unsupported schemes (#78)")
+    func openExternalURLsLifecycle() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-exturl-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        // Cold launch starts with Command Bar open and no active tab
+        #expect(store.isCommandBarPresented)
+        #expect(store.activeTab == nil)
+
+        // Unsupported schemes are ignored
+        #expect(!BrowserStore.isSupportedExternalURL(URL(string: "javascript:alert(1)")!))
+        #expect(!BrowserStore.isSupportedExternalURL(URL(string: "mailto:test@example.com")!))
+        #expect(BrowserStore.isSupportedExternalURL(URL(string: "https://example.com/docs")!))
+        #expect(BrowserStore.isSupportedExternalURL(URL(string: "http://localhost:3000/")!))
+        #expect(BrowserStore.isSupportedExternalURL(URL(fileURLWithPath: "/tmp/index.html")))
+
+        let ignored = store.openExternalURLs([URL(string: "mailto:test@example.com")!])
+        #expect(ignored.isEmpty)
+        #expect(store.isCommandBarPresented)
+
+        // Delivering external http/https links opens Flow tabs and activates the last link
+        let u1 = URL(string: "https://example.com/one")!
+        let u2 = URL(string: "https://example.com/two")!
+        let opened = store.openExternalURLs([u1, u2])
+        #expect(opened.count == 2)
+        #expect(!store.isCommandBarPresented)
+        #expect(opened.allSatisfy { !$0.isPinned && !$0.isFavorite })
+        #expect(store.activeTab?.urlString == u2.absoluteString)
+
+        // Works cleanly even when all windows were previously closed
+        store.handleMainWindowAppeared()
+        store.handleMainWindowDisappeared()
+        #expect(store.openMainWindowCount == 0)
+        let u3 = URL(string: "https://example.com/reopen")!
+        let reopenedTab = store.openExternalURL(u3)
+        #expect(reopenedTab != nil)
+        #expect(store.activeTab?.urlString == u3.absoluteString)
+    }
 }
