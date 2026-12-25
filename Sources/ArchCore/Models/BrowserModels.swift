@@ -304,7 +304,7 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         isPinnedSectionCollapsed: Bool = false,
         isSidebarBlurEnabled: Bool = true,
         sidebarBlurMaterial: SidebarBlurMaterial = .hudWindow,
-        sidebarThemeOpacity: Double = 0.25
+        sidebarThemeOpacity: Double = 0.60
     ) {
         self.id = id
         self.name = name
@@ -344,7 +344,7 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         isPinnedSectionCollapsed = try c.decodeIfPresent(Bool.self, forKey: .isPinnedSectionCollapsed) ?? false
         isSidebarBlurEnabled = try c.decodeIfPresent(Bool.self, forKey: .isSidebarBlurEnabled) ?? true
         sidebarBlurMaterial = try c.decodeIfPresent(SidebarBlurMaterial.self, forKey: .sidebarBlurMaterial) ?? .hudWindow
-        let decodedOpacity = try c.decodeIfPresent(Double.self, forKey: .sidebarThemeOpacity) ?? 0.25
+        let decodedOpacity = try c.decodeIfPresent(Double.self, forKey: .sidebarThemeOpacity) ?? 0.60
         sidebarThemeOpacity = max(0.0, min(1.0, decodedOpacity))
     }
 

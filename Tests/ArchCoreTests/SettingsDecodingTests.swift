@@ -28,7 +28,7 @@ struct SettingsDecodingTests {
         let legacySpace = try JSONDecoder().decode(Space.self, from: Data(legacyJSON.utf8))
         #expect(legacySpace.isSidebarBlurEnabled == true)
         #expect(legacySpace.sidebarBlurMaterial == .hudWindow)
-        #expect(legacySpace.sidebarThemeOpacity == 0.25)
+        #expect(legacySpace.sidebarThemeOpacity == 0.60)
 
         let customJSON = #"{"id":"\#(id)","name":"Work","isSidebarBlurEnabled":false,"sidebarBlurMaterial":"menu","sidebarThemeOpacity":1.5}"#
         let decoded = try JSONDecoder().decode(Space.self, from: Data(customJSON.utf8))
