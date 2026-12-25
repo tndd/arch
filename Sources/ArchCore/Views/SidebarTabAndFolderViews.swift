@@ -147,37 +147,64 @@ internal struct SidebarTabRowView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .overlay {
-            if !isInlineRenaming && !isLifted {
-                // AppKit overlay guarantees first-click activation (#72), reliable drags across sections (#69),
-                // Shift/Cmd multi-select (#73), and double-click inline rename (#74).
-                SidebarItemInteractionOverlay(
-                    dragSession: dragSession,
-                    onClick: { modifiers in
-                        store.handleTabClick(tab.id, modifiers: modifiers)
-                    },
-                    onDoubleClick: {
-                        store.presentRenameTab(tabID: tab.id)
-                    },
-                    onPrepareDrag: {
-                        let ids = store.effectiveActionTabIDs(for: tab.id)
-                        dragSession.beginDraggingTabs(ids, store: store)
-                        return .init(
-                            payload: SidebarDragPayload.encodeTabs(ids),
-                            title: rowTitle,
-                            count: ids.count,
-                            isDarkBackground: palette.isDarkTheme
-                        )
-                    },
-                    onDragEnded: {
-                        dragSession.endDrag()
-                    }
-                )
-            }
-        }
 
-        return HStack(spacing: 4) {
-            labelContent
+        let showsTrailingAction: Bool = tab.isPinned ? hovered : (hovered || selected)
+
+        return ZStack(alignment: .trailing) {
+            HStack(spacing: 4) {
+                labelContent
+                if showsTrailingAction {
+                    Color.clear
+                        .frame(width: tab.isPinned && (loaded || isAwayFromPinned) ? 20 : 18, height: 18)
+                }
+            }
+            .padding(.leading, CGFloat(8 + indent * 14))
+            .padding(.trailing, 7)
+            .padding(.vertical, 6 * uiScale)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(
+                        multiSelected
+                            ? palette.activeSurfaceFill.opacity(0.85)
+                            : (selected ? palette.activeSurfaceFill : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(
+                        multiSelected ? palette.primaryText.opacity(0.24) : .clear,
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+            )
+            .overlay {
+                if !isInlineRenaming && !isLifted {
+                    // Cover the ENTIRE padded row (left indent, top/bottom padding, and label)
+                    // so clicking anywhere on the visible tab row activates or drags on the first click (#72).
+                    SidebarItemInteractionOverlay(
+                        dragSession: dragSession,
+                        onClick: { modifiers in
+                            store.handleTabClick(tab.id, modifiers: modifiers)
+                        },
+                        onDoubleClick: {
+                            store.presentRenameTab(tabID: tab.id)
+                        },
+                        onPrepareDrag: {
+                            let ids = store.effectiveActionTabIDs(for: tab.id)
+                            dragSession.beginDraggingTabs(ids, store: store)
+                            return .init(
+                                payload: SidebarDragPayload.encodeTabs(ids),
+                                title: rowTitle,
+                                count: ids.count,
+                                isDarkBackground: palette.isDarkTheme
+                            )
+                        },
+                        onDragEnded: {
+                            dragSession.endDrag()
+                        }
+                    )
+                }
+            }
 
             if tab.isPinned {
                 if hovered {
@@ -192,6 +219,7 @@ internal struct SidebarTabRowView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .padding(.trailing, 7)
                         .help("Return to Stock URL (⌘W)")
                     } else {
                         Button {
@@ -204,6 +232,7 @@ internal struct SidebarTabRowView: View {
                                 .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                         }
                         .buttonStyle(.plain)
+                        .padding(.trailing, 7)
                         .help("Remove Tab")
                     }
                 }
@@ -218,28 +247,10 @@ internal struct SidebarTabRowView: View {
                         .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                 }
                 .buttonStyle(.plain)
+                .padding(.trailing, 7)
                 .help("Remove Tab")
             }
         }
-        .padding(.leading, CGFloat(8 + indent * 14))
-        .padding(.trailing, 7)
-        .padding(.vertical, 6 * uiScale)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(
-                    multiSelected
-                        ? palette.activeSurfaceFill.opacity(0.85)
-                        : (selected ? palette.activeSurfaceFill : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(
-                    multiSelected ? palette.primaryText.opacity(0.24) : .clear,
-                    lineWidth: 1
-                )
-                .allowsHitTesting(false)
-        )
     }
 }
 
@@ -493,7 +504,7 @@ internal struct FolderTreeView: View {
     }
 
     private func folderRowBody(indent: Int) -> some View {
-        HStack(spacing: 8) {
+        ZStack(alignment: .trailing) {
             HStack(spacing: 8) {
                 ArcFolderIconView(isOpen: folder.isExpanded, size: max(18, iconSize + 4))
 
@@ -518,9 +529,18 @@ internal struct FolderTreeView: View {
                 }
 
                 Spacer(minLength: 4)
+                if isHovered && !isInlineRenaming {
+                    Color.clear.frame(width: 17, height: 17)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .padding(.leading, CGFloat(8 + indent * 14))
+            .padding(.trailing, 7)
+            .padding(.vertical, 6 * uiScale)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(isDropTargeted ? palette.activeSurfaceFill.opacity(0.92) : (isHovered ? palette.surfaceFill.opacity(0.7) : .clear))
+            )
             .overlay {
                 if !isInlineRenaming {
                     SidebarItemInteractionOverlay(
@@ -556,15 +576,9 @@ internal struct FolderTreeView: View {
                         .frame(width: 17, height: 17)
                 }
                 .buttonStyle(.plain)
+                .padding(.trailing, 7)
                 .help("New Tab in \(folder.name)")
             }
         }
-        .padding(.leading, CGFloat(8 + indent * 14))
-        .padding(.trailing, 7)
-        .padding(.vertical, 6 * uiScale)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isDropTargeted ? palette.activeSurfaceFill.opacity(0.92) : (isHovered ? palette.surfaceFill.opacity(0.7) : .clear))
-        )
     }
 }

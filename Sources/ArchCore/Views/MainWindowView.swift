@@ -54,10 +54,27 @@ public struct MainWindowView: View {
                 .zIndex(15)
             }
 
+            // Visual dimming for Command Bar — purely passive, never blocks clicks anywhere.
+            if store.isCommandBarPresented && store.activeTab != nil {
+                Color.black.opacity(0.28)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .zIndex(19)
+            }
+
             if store.isCommandBarPresented {
-                CommandBarView(store: store)
-                    .transition(.opacity)
-                    .zIndex(20)
+                // Position Command Bar centered over the web canvas so it never overlaps
+                // sidebar tabs even at narrower window widths, and keep its frame strictly
+                // bounded to the card itself so outside clicks hit tabs on the very first click.
+                VStack(spacing: 0) {
+                    CommandBarView(store: store)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 165)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.leading, store.isSidebarVisible ? store.sidebarWidth + 6 : 0)
+                .zIndex(20)
             }
 
             // Isolated toast observer so showing/hiding toasts never re-evaluates MainWindowView or WebViewContainer
@@ -88,7 +105,6 @@ public struct MainWindowView: View {
         }
         .frame(minWidth: 860, minHeight: 580)
         .animation(.easeInOut(duration: 0.18), value: store.isHistoryDrawerPresented)
-        .animation(.easeInOut(duration: 0.16), value: store.isCommandBarPresented)
         // Window lifetime drives the "no window, no page work" rule: when the last
         // main window closes, the store stops every loaded tab; when a window comes
         // back, the visible tab resumes. The root view exists exactly once per main
