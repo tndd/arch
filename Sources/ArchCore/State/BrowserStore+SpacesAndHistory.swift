@@ -264,6 +264,7 @@ extension BrowserStore {
         }
         logBehavior("spaceDeleted", spaceID: spaceID, detail: spaces[idx].name)
         spaces.remove(at: idx)
+        closedTabStack.removeAll { $0.spaceID == spaceID && !$0.isFavorite }
         if activeSpaceID == spaceID {
             activeSpaceID = activeSpaces.first?.id ?? spaces[0].id
             resumeActiveTabIfNeeded()

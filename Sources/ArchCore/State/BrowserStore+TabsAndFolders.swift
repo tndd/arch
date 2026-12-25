@@ -494,7 +494,7 @@ extension BrowserStore {
     }
 
     /// Permanently removes a tab (including pinned/favorite tabs) from the sidebar.
-    public func deleteTab(_ tabID: UUID) {
+    public func deleteTab(_ tabID: UUID, recordForReopen: Bool = true) {
         guard let location = locateTab(tabID) else { return }
 
         switch location {
@@ -504,6 +504,9 @@ extension BrowserStore {
                 dismissTransientPopovers()
             }
             let closingTab = sharedFavorites[fIdx]
+            if recordForReopen {
+                pushClosedTabRecord(ClosedTabRecord(tab: closingTab, spaceID: activeSpaceID))
+            }
             logBehavior("tabClosed", tabID: tabID, spaceID: activeSpaceID, url: closingTab.urlString, title: closingTab.title)
             sharedFavorites.remove(at: fIdx)
             unloadWebView(for: tabID, reason: "tabDeleted")
@@ -525,7 +528,11 @@ extension BrowserStore {
                 dismissTransientPopovers()
             }
             let closingTab = spaces[sIdx].tabs[tIdx]
-            logBehavior("tabClosed", tabID: tabID, spaceID: spaces[sIdx].id, url: closingTab.urlString, title: closingTab.title)
+            let owningSpaceID = spaces[sIdx].id
+            if recordForReopen {
+                pushClosedTabRecord(ClosedTabRecord(tab: closingTab, spaceID: owningSpaceID))
+            }
+            logBehavior("tabClosed", tabID: tabID, spaceID: owningSpaceID, url: closingTab.urlString, title: closingTab.title)
             spaces[sIdx].tabs.remove(at: tIdx)
             unloadWebView(for: tabID, reason: "tabDeleted")
             tabTranslationStates.removeValue(forKey: tabID)
@@ -543,6 +550,70 @@ extension BrowserStore {
             pruneSelectedTabIDs()
             scheduleSave()
         }
+    }
+
+    internal func pushClosedTabRecord(_ record: ClosedTabRecord) {
+        guard !record.urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        closedTabStack.append(record)
+        if closedTabStack.count > Self.maxClosedTabStackCount {
+            closedTabStack.removeFirst(closedTabStack.count - Self.maxClosedTabStackCount)
+        }
+    }
+
+    public var canReopenClosedTab: Bool {
+        !closedTabStack.isEmpty
+    }
+
+    /// Reopens the most recently closed tab from `closedTabStack` (`⌘⇧T`, #81).
+    @discardableResult
+    public func reopenLastClosedTab() -> BrowserTab? {
+        while let record = closedTabStack.popLast() {
+            guard let url = URL(string: record.urlString) else { continue }
+            let targetSpaceIndex: Int
+            let spaceStillExists: Bool
+            if let idx = spaces.firstIndex(where: { $0.id == record.spaceID && !$0.isArchived }) {
+                targetSpaceIndex = idx
+                spaceStillExists = true
+            } else {
+                targetSpaceIndex = activeSpaceIndex
+                spaceStillExists = false
+            }
+            let targetSpaceID = spaces[targetSpaceIndex].id
+            let validFolderID: UUID? = {
+                guard spaceStillExists, let fID = record.folderID else { return nil }
+                return spaces[targetSpaceIndex].folders.contains(where: { $0.id == fID }) ? fID : nil
+            }()
+
+            isCommandBarPresented = false
+            dismissTransientPopovers()
+
+            let restored = openTab(
+                url: url,
+                inSpaceID: targetSpaceID,
+                activate: true,
+                isPinned: record.isFavorite ? false : record.isPinned,
+                isFavorite: record.isFavorite,
+                folderID: record.isFavorite ? nil : validFolderID
+            )
+            mutateTab(restored.id) { tab, _ in
+                if !record.title.isEmpty {
+                    tab.title = record.title
+                }
+                tab.customTitle = record.customTitle
+                if let pinnedURL = record.pinnedURLString, tab.isPinned || tab.isFavorite {
+                    tab.pinnedURLString = pinnedURL
+                }
+                if let pinnedTitle = record.pinnedTitle, tab.isPinned || tab.isFavorite {
+                    tab.pinnedTitle = pinnedTitle
+                }
+                tab.pinnedFaviconURLString = record.pinnedFaviconURLString
+                tab.faviconURLString = record.faviconURLString
+            }
+            scheduleSave()
+            showToast("閉じたタブを復元しました")
+            return tab(withID: restored.id) ?? restored
+        }
+        return nil
     }
 
     public func deleteTabs(_ tabIDs: [UUID]) {
@@ -645,13 +716,19 @@ extension BrowserStore {
 
     public func clearTodayTabs() {
         let sIdx = activeSpaceIndex
-        let toRemove = spaces[sIdx].todayTabs.map(\.id)
+        let owningSpaceID = spaces[sIdx].id
+        let todaySnapshot = spaces[sIdx].todayTabs
+        let toRemove = todaySnapshot.map(\.id)
         if let activeID = spaces[sIdx].activeTabID, toRemove.contains(activeID) {
             dismissTransientPopovers()
         }
+        // Push in reverse visual order so repeated `⌘⇧T` reopens from the top of the cleared list.
+        for tab in todaySnapshot.reversed() {
+            pushClosedTabRecord(ClosedTabRecord(tab: tab, spaceID: owningSpaceID))
+        }
         for id in toRemove {
             let tab = tabForLog(id)
-            logBehavior("tabClosed", tabID: id, spaceID: spaces[sIdx].id, url: tab?.urlString, title: tab?.title, detail: "clearToday")
+            logBehavior("tabClosed", tabID: id, spaceID: owningSpaceID, url: tab?.urlString, title: tab?.title, detail: "clearToday")
             unloadWebView(for: id, reason: "clearToday")
             tabTranslationStates.removeValue(forKey: id)
             tabDetectedLanguages.removeValue(forKey: id)
@@ -683,15 +760,21 @@ extension BrowserStore {
         activeManagedTab?.goForward()
     }
 
+    /// Always reloads the active tab (used by `⌘R` / `⌘⇧R`, #81).
+    public func reloadActiveTab(ignoringCache: Bool = false) {
+        guard let managed = activeManagedTab else { return }
+        if let id = activeTab?.id {
+            pendingNavigationKindByTabID[id] = ("reload", Date())
+        }
+        managed.reload(ignoringCache: ignoringCache)
+    }
+
     public func reloadOrStop() {
         guard let managed = activeManagedTab else { return }
         if managed.runtime.isLoading {
             managed.stopLoading()
         } else {
-            if let id = activeTab?.id {
-                pendingNavigationKindByTabID[id] = ("reload", Date())
-            }
-            managed.reload()
+            reloadActiveTab()
         }
     }
 

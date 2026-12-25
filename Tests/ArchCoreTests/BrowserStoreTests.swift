@@ -930,4 +930,69 @@ struct BrowserStoreTests {
         #expect(reopenedTab != nil)
         #expect(store.activeTab?.urlString == u3.absoluteString)
     }
+
+    @MainActor
+    @Test("Closed tab stack supports multi-step LIFO reopen, Clear Flow Tabs, capacity cap, and safe deleted-space handling (#81)")
+    func reopenClosedTabStackLifecycle() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-reopen-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.sharedFavorites = []
+        store.spaces[store.activeSpaceIndex].tabs = []
+
+        // 1. Close multiple tabs and reopen in LIFO order
+        let t1 = store.openTab(url: URL(string: "https://one.example")!, activate: true)
+        store.renameTab(id: t1.id, title: "First Custom")
+        let t2 = store.openTab(url: URL(string: "https://two.example")!, activate: true)
+        let t3 = store.openTab(url: URL(string: "https://three.example")!, activate: true)
+
+        store.deleteTab(t1.id)
+        store.deleteTab(t2.id)
+        store.deleteTab(t3.id)
+        #expect(store.closedTabStack.count == 3)
+
+        let r3 = store.reopenLastClosedTab()
+        #expect(r3?.urlString == "https://three.example")
+        #expect(store.activeTab?.id == r3?.id)
+
+        let r2 = store.reopenLastClosedTab()
+        #expect(r2?.urlString == "https://two.example")
+
+        let r1 = store.reopenLastClosedTab()
+        #expect(r1?.urlString == "https://one.example")
+        #expect(r1?.customTitle == "First Custom")
+        #expect(!store.canReopenClosedTab)
+        #expect(store.reopenLastClosedTab() == nil)
+
+        // 2. Clear Flow Tabs records all cleared tabs so they can be restored
+        store.clearTodayTabs()
+        #expect(store.activeSpace.todayTabs.isEmpty)
+        #expect(store.closedTabStack.count == 3)
+        let restoredAfterClear = store.reopenLastClosedTab()
+        #expect(restoredAfterClear != nil)
+
+        // 3. Space deletion prunes closed entries belonging to the deleted space safely
+        let secondSpace = store.createSpace(
+            name: "TempSpace",
+            iconName: "globe",
+            primaryColor: RGBAColor.presets[0].primary,
+            secondaryColor: RGBAColor.presets[0].secondary
+        )
+        store.selectSpace(secondSpace.id)
+        let st = store.openTab(url: URL(string: "https://temp-space.example")!, inSpaceID: secondSpace.id, activate: true)
+        store.deleteTab(st.id)
+        #expect(store.closedTabStack.contains(where: { $0.spaceID == secondSpace.id }))
+        store.deleteSpace(secondSpace.id)
+        #expect(!store.closedTabStack.contains(where: { $0.spaceID == secondSpace.id }))
+
+        // 4. Capacity cap enforced (<= maxClosedTabStackCount)
+        for i in 0..<(BrowserStore.maxClosedTabStackCount + 10) {
+            let tab = store.openTab(url: URL(string: "https://cap-\(i).example")!, activate: false)
+            store.deleteTab(tab.id)
+        }
+        #expect(store.closedTabStack.count == BrowserStore.maxClosedTabStackCount)
+    }
 }

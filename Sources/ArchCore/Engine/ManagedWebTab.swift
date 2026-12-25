@@ -441,13 +441,19 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
-    public func reload() {
+    public func reload(ignoringCache: Bool = false) {
         let retryURL = runtime.loadError?.url ?? (webView.url == nil ? (runtime.url ?? initialRequestURL) : nil)
         runtime.loadError = nil
         WebKitSPI.ensureResumed(webView) { [weak self] in
             guard let self else { return }
             if self.webView.url == nil, let retryURL {
-                self.webView.load(URLRequest(url: retryURL))
+                var request = URLRequest(url: retryURL)
+                if ignoringCache {
+                    request.cachePolicy = .reloadIgnoringLocalCacheData
+                }
+                self.webView.load(request)
+            } else if ignoringCache {
+                self.webView.reloadFromOrigin()
             } else {
                 self.webView.reload()
             }

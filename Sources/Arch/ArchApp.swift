@@ -298,6 +298,12 @@ struct ArchApp: App {
                 }
                 .keyboardShortcut("t", modifiers: .command)
 
+                Button("Reopen Closed Tab") {
+                    _ = store.reopenLastClosedTab()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(!store.canReopenClosedTab)
+
                 Button("Focus URL Bar") {
                     store.presentCommandBar(mode: .editCurrentURL)
                 }
@@ -362,9 +368,14 @@ struct ArchApp: App {
                 .keyboardShortcut("]", modifiers: .command)
 
                 Button("Reload Page") {
-                    store.reloadOrStop()
+                    store.reloadActiveTab()
                 }
                 .keyboardShortcut("r", modifiers: .command)
+
+                Button("Hard Reload Page") {
+                    store.reloadActiveTab(ignoringCache: true)
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
 
                 Divider()
 
@@ -453,7 +464,7 @@ struct ArchApp: App {
                 Button("Translate Page (On-Device)") {
                     store.toggleOrTranslateActiveTab()
                 }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .keyboardShortcut("t", modifiers: [.command, .option])
             }
 
             CommandMenu("Spaces") {
