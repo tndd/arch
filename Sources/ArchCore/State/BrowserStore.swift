@@ -130,6 +130,9 @@ public final class BrowserStore {
     public var isSiteControlPresented: Bool = false
     public var siteControlActiveTab: SiteControlTab = .overview
     public var history: [HistoryEntry] = []
+    /// LIFO stack of recently closed tabs for `⌘⇧T` Reopen Closed Tab (#81). Runtime-only.
+    public var closedTabStack: [ClosedTabRecord] = []
+    public static let maxClosedTabStackCount = 30
 
     public var adBlockSettings: AdBlockSettings
     public var darkModeSettings: DarkModeSettings

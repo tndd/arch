@@ -300,7 +300,7 @@ internal struct SidebarURLBarView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(isTranslated ? "Translated — click for options (⌘⇧T)" : "Translate this page (⌘⇧T)")
+                .help(isTranslated ? "Translated — click for options (⌘⌥T)" : "Translate this page (⌘⌥T)")
                 .popover(isPresented: $store.isTranslationPopoverPresented, arrowEdge: .bottom) {
                     TranslationPopoverView(store: store)
                 }

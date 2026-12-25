@@ -109,6 +109,39 @@ public struct TabFolder: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// Snapshot of a closed tab kept in the LIFO reopen stack (`⌘⇧T`, #81).
+public struct ClosedTabRecord: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let title: String
+    public let customTitle: String?
+    public let urlString: String
+    public let pinnedURLString: String?
+    public let pinnedTitle: String?
+    public let pinnedFaviconURLString: String?
+    public let faviconURLString: String?
+    public let isPinned: Bool
+    public let isFavorite: Bool
+    public let folderID: UUID?
+    public let spaceID: UUID
+    public let closedAt: Date
+
+    public init(tab: BrowserTab, spaceID: UUID, closedAt: Date = Date()) {
+        self.id = UUID()
+        self.title = tab.title
+        self.customTitle = tab.customTitle
+        self.urlString = tab.urlString
+        self.pinnedURLString = tab.pinnedURLString
+        self.pinnedTitle = tab.pinnedTitle
+        self.pinnedFaviconURLString = tab.pinnedFaviconURLString
+        self.faviconURLString = tab.faviconURLString
+        self.isPinned = tab.isPinned
+        self.isFavorite = tab.isFavorite
+        self.folderID = tab.folderID
+        self.spaceID = spaceID
+        self.closedAt = closedAt
+    }
+}
+
 public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var title: String
