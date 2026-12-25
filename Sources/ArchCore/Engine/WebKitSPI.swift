@@ -157,7 +157,7 @@ public enum WebKitSPI {
             setFeatureEnabled(true, key: "NavigationAPIEnabled", on: config.preferences)
         }
         if settings.masterSPIEnabled && !isSafeModeActive {
-            applyPreferences(config.preferences, settings: settings)
+            applyPreferences(config.preferences, settings: settings, isInitialLoadSettled: isInitialLoadSettled)
         }
         // Apply public `inactiveSchedulingPolicy` LAST because toggling `_WKFeature`
         // (`ShouldTakeNearSuspendedAssertions`) resets `inactiveSchedulingPolicy` inside WebKit.
@@ -210,7 +210,7 @@ public enum WebKitSPI {
             }
         }
 
-        applyPreferences(webView.configuration.preferences, settings: settings)
+        applyPreferences(webView.configuration.preferences, settings: settings, isInitialLoadSettled: isInitialLoadSettled)
         // Re-apply public `inactiveSchedulingPolicy` after `_WKFeature` mutations.
         applyEffectiveInactiveSchedulingPolicy(
             settings.inactiveSchedulingPolicy,
@@ -233,8 +233,15 @@ public enum WebKitSPI {
         applyInactiveSchedulingPolicy(effective, to: prefs)
     }
 
-    private static func applyPreferences(_ prefs: WKPreferences, settings: ExperimentalEngineSettings) {
-        setBool(settings.enableEscalatingTimerThrottling, on: prefs, selectorName: "_setHiddenPageDOMTimerThrottlingAutoIncreases:")
+    private static func applyPreferences(
+        _ prefs: WKPreferences,
+        settings: ExperimentalEngineSettings,
+        isInitialLoadSettled: Bool = true
+    ) {
+        // Hold off escalating DOM timer throttling until the tab's initial load & SPA hydration
+        // grace window settle so cold-start heavy SPAs (e.g. Muse, #90) never hit JS timeouts.
+        let effectiveTimerThrottling = isInitialLoadSettled ? settings.enableEscalatingTimerThrottling : false
+        setBool(effectiveTimerThrottling, on: prefs, selectorName: "_setHiddenPageDOMTimerThrottlingAutoIncreases:")
         setBool(!settings.disableAggressiveTileRetention, on: prefs, selectorName: "_setAggressiveTileRetentionEnabled:")
 
         // Live WebKit debug HUDs

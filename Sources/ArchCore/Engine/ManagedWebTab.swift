@@ -78,7 +78,10 @@ public final class ManagedWebTab: NSObject {
     public var hydrationGraceDelay: Duration = WebKitSPI.defaultDeepSuspendGraceDelay
     private var suspendPolicyPromotionTask: Task<Void, Never>?
     private var pendingInitialURL: URL?
+    internal var initialRequestURL: URL?
     private var didStartInitialLoad: Bool = false
+    internal var initialLoadTransientRetryCount: Int = 0
+    internal var initialLoadRetryTask: Task<Void, Never>?
     private var latestExperimentalSettings: ExperimentalEngineSettings
     internal var cancelledLoadRecoveryTask: Task<Void, Never>?
     /// Answers open-panel (file chooser) requests in place of an NSOpenPanel.
@@ -142,6 +145,7 @@ public final class ManagedWebTab: NSObject {
         self.hasSettledInitialLoad = initialSettled
         self.hasCompletedHydrationGrace = initialSettled || engineConfig.experimentalSettings.inactiveSchedulingPolicy != .suspend
         self.pendingInitialURL = tab.url
+        self.initialRequestURL = tab.url
         self.latestExperimentalSettings = engineConfig.experimentalSettings
 
         let config = WKWebViewConfiguration()
@@ -265,6 +269,8 @@ public final class ManagedWebTab: NSObject {
         lastSnapshotCapture = nil
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
+        initialLoadRetryTask?.cancel()
+        initialLoadRetryTask = nil
         suspendPolicyPromotionTask?.cancel()
         suspendPolicyPromotionTask = nil
         let popups = openPopups
@@ -787,20 +793,20 @@ public final class ManagedWebTab: NSObject {
 
         guard latestExperimentalSettings.inactiveSchedulingPolicy == .suspend else {
             hasCompletedHydrationGrace = true
-            WebKitSPI.applyEffectiveInactiveSchedulingPolicy(
-                latestExperimentalSettings.inactiveSchedulingPolicy,
-                isInitialLoadSettled: true,
-                to: webView.configuration.preferences
+            WebKitSPI.applyLivePreferences(
+                to: webView,
+                settings: latestExperimentalSettings,
+                isInitialLoadSettled: true
             )
             return
         }
 
         if hydrationGraceDelay <= .zero {
             hasCompletedHydrationGrace = true
-            WebKitSPI.applyEffectiveInactiveSchedulingPolicy(
-                .suspend,
-                isInitialLoadSettled: true,
-                to: webView.configuration.preferences
+            WebKitSPI.applyLivePreferences(
+                to: webView,
+                settings: latestExperimentalSettings,
+                isInitialLoadSettled: true
             )
             return
         }
@@ -818,10 +824,10 @@ public final class ManagedWebTab: NSObject {
             guard !Task.isCancelled, let self else { return }
             self.suspendPolicyPromotionTask = nil
             self.hasCompletedHydrationGrace = true
-            WebKitSPI.applyEffectiveInactiveSchedulingPolicy(
-                self.latestExperimentalSettings.inactiveSchedulingPolicy,
-                isInitialLoadSettled: self.hasSettledInitialLoad,
-                to: self.webView.configuration.preferences
+            WebKitSPI.applyLivePreferences(
+                to: self.webView,
+                settings: self.latestExperimentalSettings,
+                isInitialLoadSettled: self.hasSettledInitialLoad
             )
         }
     }

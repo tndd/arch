@@ -393,9 +393,11 @@ extension BrowserStore {
             prewarmedCount += 1
 
             let deadline = ContinuousClock.now + perTabTimeout
+            // Wait for `hasSettledInitialLoad` (didFinish / didFail), NOT early `contentReadyTabIDs`
+            // (which fires 120ms after didCommit), so heavy SPAs like Muse aren't hidden and
+            // timer-throttled mid-bootstrap causing client-side "timed out" errors (#90).
             while !Task.isCancelled
                 && !managed.hasSettledInitialLoad
-                && !contentReadyTabIDs.contains(liveTab.id)
                 && activeTab?.id != liveTab.id
                 && loadedTabIDs.contains(liveTab.id)
                 && ContinuousClock.now < deadline {
@@ -405,13 +407,15 @@ extension BrowserStore {
             prewarmingFavoriteTabIDs.remove(liveTab.id)
 
             // Once settled (or timed out), park in background power state if still unselected.
-            // Skip immediate Deep Page Suspend during prewarm so heavy SPAs (e.g. Muse #64) can
-            // finish client-side fetch/WebSocket hydration instead of freezing on a shell skeleton.
+            // Skip immediate Deep Page Suspend and animation freeze during prewarm so heavy SPAs
+            // (e.g. Muse #64, #90) finish client-side fetch/WebSocket hydration cleanly.
             if activeTab?.id != liveTab.id, loadedTabIDs.contains(liveTab.id) {
                 silentBackgroundedTabIDs.insert(liveTab.id)
+                var prewarmParkSettings = effectiveExperimentalSettings
+                prewarmParkSettings.enableBackgroundAnimationFreeze = false
                 managed.setBackgroundPowerState(
                     true,
-                    settings: effectiveExperimentalSettings,
+                    settings: prewarmParkSettings,
                     isAudible: false,
                     allowDeepPageSuspend: false
                 )

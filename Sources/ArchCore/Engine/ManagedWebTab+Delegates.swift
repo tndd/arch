@@ -15,6 +15,8 @@ extension ManagedWebTab: WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
+        initialLoadRetryTask?.cancel()
+        initialLoadRetryTask = nil
         onDidCommitNavigation?(tabID, webView.url)
     }
 
@@ -34,14 +36,22 @@ extension ManagedWebTab: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        handleNavigationFailure(webView: webView, error: error)
+        handleNavigationFailure(webView: webView, error: error, isProvisional: true)
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        handleNavigationFailure(webView: webView, error: error)
+        handleNavigationFailure(webView: webView, error: error, isProvisional: false)
     }
 
-    private func handleNavigationFailure(webView: WKWebView, error: Error) {
+    /// Returns true when a cold-start provisional load error is a transient timeout/connection drop
+    /// that warrants one automatic retry while WebKit's persistent networking/storage processes spin up (#90).
+    public static func isTransientColdStartLoadError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == NSURLErrorDomain else { return false }
+        return nsError.code == NSURLErrorTimedOut || nsError.code == NSURLErrorNetworkConnectionLost
+    }
+
+    private func handleNavigationFailure(webView: WKWebView, error: Error, isProvisional: Bool = false) {
         // A superseded navigation reports NSURLErrorCancelled while the replacement load is in
         // flight. If no replacement load starts within 350ms (e.g. SPA/OAuth cancel), settle
         // anyway so Display Hold can never stay stuck forever.
@@ -58,6 +68,26 @@ extension ManagedWebTab: WKNavigationDelegate {
             }
             return
         }
+
+        // Cold-start transient timeout recovery (#90): retry once automatically before surfacing failure.
+        if isProvisional,
+           !hasSettledInitialLoad,
+           initialLoadTransientRetryCount < 1,
+           Self.isTransientColdStartLoadError(error),
+           let retryURL = webView.url ?? initialRequestURL {
+            initialLoadTransientRetryCount += 1
+            let nsError = error as NSError
+            onDidFailLoadWithError?(tabID, retryURL, "autoRetry1 \(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
+            initialLoadRetryTask?.cancel()
+            initialLoadRetryTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, let self, !self.hasSettledInitialLoad else { return }
+                self.initialLoadRetryTask = nil
+                self.webView.load(URLRequest(url: retryURL))
+            }
+            return
+        }
+
         let nsError = error as NSError
         onDidFailLoadWithError?(tabID, webView.url, "\(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
         markInitialLoadSettled()
