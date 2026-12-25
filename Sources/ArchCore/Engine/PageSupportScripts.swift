@@ -208,6 +208,36 @@ public enum PageSupportScripts {
     })();
     """
 
+    /// Event-driven zero-polling observer for `<audio>` / `<video>` playback state (#82).
+    /// Posts to `archMedia` in `.defaultClient` only on playback transitions (play/pause/ended/volumechange).
+    public static let mediaPlaybackObserverJS: String = """
+    (() => {
+        if (window.__archMediaObserverInstalled) return;
+        window.__archMediaObserverInstalled = true;
+        let lastAudible = null;
+        function computeAudible() {
+            const media = document.querySelectorAll('audio, video');
+            for (const m of media) {
+                if (!m.paused && !m.ended && !m.muted && m.volume > 0 && m.readyState >= 2) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        function report() {
+            const audible = computeAudible();
+            if (audible === lastAudible) return;
+            lastAudible = audible;
+            try {
+                window.webkit?.messageHandlers?.archMedia?.postMessage({ playing: audible });
+            } catch (_) {}
+        }
+        for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {
+            document.addEventListener(ev, report, true);
+        }
+    })();
+    """
+
     public static let faviconExtractorJS: String = """
     (function() {
         let lastSent = '';

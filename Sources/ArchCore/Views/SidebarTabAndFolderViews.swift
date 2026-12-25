@@ -147,10 +147,17 @@ internal struct SidebarTabRowView: View {
         .contentShape(Rectangle())
 
         let showsTrailingAction: Bool = tab.isPinned ? hovered : (hovered || selected)
+        let isMuted = store.isTabMuted(tab.id)
+        let isPlayingAudio = rt?.isPlayingAudio == true
+        let showsAudioIndicator = isPlayingAudio || isMuted
 
         return ZStack(alignment: .trailing) {
             HStack(spacing: 4) {
                 labelContent
+                if showsAudioIndicator {
+                    Color.clear
+                        .frame(width: 20, height: 18)
+                }
                 if showsTrailingAction {
                     Color.clear
                         .frame(width: isAwayFromPinned ? 20 : 18, height: 18)
@@ -211,50 +218,68 @@ internal struct SidebarTabRowView: View {
                 }
             }
 
-            if tab.isPinned {
-                if hovered {
-                    if isAwayFromPinned {
-                        Button {
-                            store.closeOrSleepTab(tab.id)
-                        } label: {
-                            Image(systemName: "minus")
-                                .font(store.appearanceSettings.uiSymbolFont(size: max(11, fontSize * 0.82), role: .emphasis))
-                                .foregroundStyle(palette.secondaryText.opacity(0.9))
-                                .frame(width: 20, height: 20)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 7)
-                        .help("Return to Stock URL (⌘W)")
-                    } else {
-                        Button {
-                            store.deleteTab(tab.id)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize * 0.72), role: .heavy))
-                                .foregroundStyle(palette.secondaryText)
-                                .frame(width: 18, height: 18)
-                                .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 7)
-                        .help("Remove Tab")
+            HStack(spacing: 4) {
+                if showsAudioIndicator {
+                    Button {
+                        store.toggleMuteTab(tab.id)
+                    } label: {
+                        Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(store.appearanceSettings.uiSymbolFont(size: max(10, fontSize * 0.76), role: .emphasis))
+                            .foregroundStyle(isMuted ? palette.secondaryText : palette.primaryText.opacity(0.9))
+                            .frame(width: 20, height: 20)
+                            .background(
+                                isMuted ? palette.primaryText.opacity(0.08) : .clear,
+                                in: RoundedRectangle(cornerRadius: 4)
+                            )
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .help(isMuted ? "ミュートを解除" : "タブをミュート")
                 }
-            } else if hovered || selected {
-                Button {
-                    store.deleteTab(tab.id)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize * 0.72), role: .heavy))
-                        .foregroundStyle(palette.secondaryText)
-                        .frame(width: 18, height: 18)
-                        .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+
+                if tab.isPinned {
+                    if hovered {
+                        if isAwayFromPinned {
+                            Button {
+                                store.closeOrSleepTab(tab.id)
+                            } label: {
+                                Image(systemName: "minus")
+                                    .font(store.appearanceSettings.uiSymbolFont(size: max(11, fontSize * 0.82), role: .emphasis))
+                                    .foregroundStyle(palette.secondaryText.opacity(0.9))
+                                    .frame(width: 20, height: 20)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Return to Stock URL (⌘W)")
+                        } else {
+                            Button {
+                                store.deleteTab(tab.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize * 0.72), role: .heavy))
+                                    .foregroundStyle(palette.secondaryText)
+                                    .frame(width: 18, height: 18)
+                                    .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove Tab")
+                        }
+                    }
+                } else if hovered || selected {
+                    Button {
+                        store.deleteTab(tab.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize * 0.72), role: .heavy))
+                            .foregroundStyle(palette.secondaryText)
+                            .frame(width: 18, height: 18)
+                            .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove Tab")
                 }
-                .buttonStyle(.plain)
-                .padding(.trailing, 7)
-                .help("Remove Tab")
             }
+            .padding(.trailing, 7)
         }
     }
 }
@@ -357,6 +382,12 @@ internal struct SidebarTabContextMenuContent: View {
             if tab.canResetToPinnedURL {
                 Button("Reset to Stock URL") {
                     store.resetTabToPinnedURL(tabID: tab.id)
+                }
+            }
+
+            if store.isTabLoaded(tab.id) || store.isTabMuted(tab.id) {
+                Button(store.isTabMuted(tab.id) ? "ミュートを解除" : "タブをミュート") {
+                    store.toggleMuteTab(tab.id)
                 }
             }
 

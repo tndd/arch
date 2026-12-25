@@ -314,6 +314,13 @@ extension ManagedWebTab: WKScriptMessageHandler {
             return
         }
 
+        if message.name == "archMedia",
+           let body = message.body as? [String: Any],
+           let playing = body["playing"] as? Bool {
+            refreshAudioPlaybackState(domHint: playing)
+            return
+        }
+
         if message.name == "archWebAuthn",
            let body = message.body as? [String: Any],
            let action = body["action"] as? String,

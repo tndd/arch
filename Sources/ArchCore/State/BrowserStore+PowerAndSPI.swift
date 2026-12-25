@@ -12,10 +12,13 @@ extension BrowserStore {
     internal static let audibleGraceInterval: TimeInterval = 120
 
     /// The unified "do not stop this tab" check used by every power-saving path: a tab is
-    /// audible when it is playing audio now, or was observed playing within
-    /// `audibleGraceInterval`. Probing a live tab records the observation, which is how stop
-    /// paths entered between monitor ticks still feed the grace period.
+    /// audible when it is NOT user-muted AND (playing audio now, or observed playing within
+    /// `audibleGraceInterval`). Muted tabs are intentionally ineligible for audible exemption
+    /// so muted background media can still sleep/suspend to save battery (#82).
     internal func isAudibleTab(_ tabID: UUID, now: Date = Date()) -> Bool {
+        if mutedTabIDs.contains(tabID) {
+            return false
+        }
         if let managed = managedTabs[tabID], managed.isPlayingAudioNow() {
             lastAudibleAtByTabID[tabID] = now
             return true
@@ -30,6 +33,9 @@ extension BrowserStore {
     /// Async variant for paths that can await: also consults the public media playback state
     /// (via `ManagedWebTab.isAudiblyPlaying`) and records a positive observation.
     internal func isAudibleTabAsync(_ tabID: UUID, now: Date = Date()) async -> Bool {
+        if mutedTabIDs.contains(tabID) {
+            return false
+        }
         if isAudibleTab(tabID, now: now) {
             return true
         }
@@ -41,18 +47,68 @@ extension BrowserStore {
         return false
     }
 
+    // MARK: - Per-Tab Audio Indicator & One-Click Mute (#82)
+
+    public func isTabMuted(_ tabID: UUID) -> Bool {
+        mutedTabIDs.contains(tabID)
+    }
+
+    public func isTabPlayingAudio(_ tabID: UUID) -> Bool {
+        guard loadedTabIDs.contains(tabID) else { return false }
+        return managedTabs[tabID]?.runtime.isPlayingAudio ?? false
+    }
+
+    public func setTabMuted(_ tabID: UUID, muted: Bool) {
+        if muted {
+            mutedTabIDs.insert(tabID)
+            // Muting drops the audible power-saving exemption immediately so backgrounded
+            // muted tabs don't keep the CPU/GPU awake (#82).
+            lastAudibleAtByTabID.removeValue(forKey: tabID)
+        } else {
+            mutedTabIDs.remove(tabID)
+        }
+        managedTabs[tabID]?.setAudioMuted(muted)
+        logBehavior(muted ? "tabMuted" : "tabUnmuted", tabID: tabID, spaceID: spaceID(ofTab: tabID))
+    }
+
+    public func toggleMuteTab(_ tabID: UUID) {
+        let nextMuted = !mutedTabIDs.contains(tabID)
+        setTabMuted(tabID, muted: nextMuted)
+        showToast(nextMuted ? "タブをミュートしました" : "タブのミュートを解除しました")
+    }
+
+    public func toggleMuteActiveTab() {
+        guard let id = activeTab?.id else { return }
+        toggleMuteTab(id)
+    }
+
+    internal func handleTabAudioStateChanged(tabID: UUID, isPlaying: Bool) {
+        guard !mutedTabIDs.contains(tabID) else { return }
+        if isPlaying {
+            lastAudibleAtByTabID[tabID] = Date()
+        }
+    }
+
     /// Samples every loaded tab's audio state into `lastAudibleAtByTabID` and prunes entries
     /// that are unloaded or past the grace period. Runs on the existing 60-second monitor, so
     /// the grace material stays fresh without any new polling: one synchronous probe per
     /// loaded tab per tick.
     internal func sampleAudibleTabs(now: Date = Date()) {
         var currentlyAudible: Set<UUID> = []
-        for (tabID, managed) in managedTabs where managed.isPlayingAudioNow() {
-            lastAudibleAtByTabID[tabID] = now
-            currentlyAudible.insert(tabID)
+        for (tabID, managed) in managedTabs {
+            let rawPlaying = WebKitSPI.isPlayingAudio(managed.webView)
+            if managed.runtime.isPlayingAudio != rawPlaying {
+                managed.runtime.isPlayingAudio = rawPlaying
+            }
+            if rawPlaying && !mutedTabIDs.contains(tabID) {
+                lastAudibleAtByTabID[tabID] = now
+                currentlyAudible.insert(tabID)
+            }
         }
         lastAudibleAtByTabID = lastAudibleAtByTabID.filter { (tabID, last) in
-            managedTabs[tabID] != nil && now.timeIntervalSince(last) <= Self.audibleGraceInterval
+            managedTabs[tabID] != nil
+                && !mutedTabIDs.contains(tabID)
+                && now.timeIntervalSince(last) <= Self.audibleGraceInterval
         }
         // Behavior log: record audio start/stop as transitions against the previous
         // sample only, so a tab that keeps playing costs no repeated writes.

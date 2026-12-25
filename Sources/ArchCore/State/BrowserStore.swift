@@ -170,6 +170,8 @@ public final class BrowserStore {
 
     /// Tracks which tab IDs currently have live WKWebViews in memory (for Arc-style pinned tab sleep indicator).
     public var loadedTabIDs: Set<UUID> = []
+    /// Tabs currently muted by the user via the speaker indicator or context menu (#82). Runtime-only.
+    public var mutedTabIDs: Set<UUID> = []
 
     /// Tabs whose WebView has settled content to show (its first load finished or failed,
     /// so the unpainted pre-load background is gone). Runtime only, never persisted.

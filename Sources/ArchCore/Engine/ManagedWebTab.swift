@@ -155,6 +155,10 @@ public final class TabRuntimeState {
     public var hasLoginInput: Bool = false
     /// Non-nil when the latest main-frame navigation failed with a displayable load error (#79).
     public var loadError: TabLoadError? = nil
+    /// True when this tab is currently playing audio (updated event-driven + on low-frequency samples, #82).
+    public var isPlayingAudio: Bool = false
+    /// True when the user has muted this tab (#82).
+    public var isMuted: Bool = false
 
     public init(title: String = "New Tab", url: URL? = nil) {
         self.title = title
@@ -235,6 +239,7 @@ public final class ManagedWebTab: NSObject {
     /// Injectable hook for HTTP Basic/Digest auth challenges (used by tests; production presents an NSAlert sheet, #80).
     public var httpAuthPresenter: (@MainActor (_ host: String, _ realm: String?, _ previousFailureCount: Int) async -> HTTPAuthCredentials?)?
     public var onFaviconChanged: ((UUID, String) -> Void)?
+    public var onAudioPlaybackStateChanged: ((UUID, Bool) -> Void)?
     public var onWebAuthnCreate: ((WebAuthnCreateRequest) -> Void)?
     public var onWebAuthnGet: ((WebAuthnGetRequest) -> Void)?
     public var onCredentialsSubmitted: ((String, String, String, String, String) -> Void)?
@@ -345,6 +350,7 @@ public final class ManagedWebTab: NSObject {
         let weakHandler = WeakScriptMessageHandler(self)
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archAdBlock")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archFavicon")
+        controller.add(weakHandler, contentWorld: .defaultClient, name: "archMedia")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archWebAuthn")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archAutofill")
 
@@ -407,6 +413,7 @@ public final class ManagedWebTab: NSObject {
         webView.uiDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAdBlock", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archFavicon", contentWorld: .defaultClient)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "archMedia", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archWebAuthn", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAutofill", contentWorld: .defaultClient)
         snapshotCaptureTask?.cancel()
@@ -748,11 +755,17 @@ public final class ManagedWebTab: NSObject {
             ))
         }
 
-        // 4. Favicon observer (isolated .defaultClient world)
+        // 4. Favicon observer & event-driven audio playback observer (isolated .defaultClient world)
         controller.addUserScript(WKUserScript(
             source: PageSupportScripts.faviconExtractorJS,
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true,
+            in: .defaultClient
+        ))
+        controller.addUserScript(WKUserScript(
+            source: PageSupportScripts.mediaPlaybackObserverJS,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false,
             in: .defaultClient
         ))
 
@@ -906,7 +919,44 @@ public final class ManagedWebTab: NSObject {
     /// call sites (tab switch, settings toggles, manual sleep); asynchronous call sites should
     /// prefer `isAudiblyPlaying()`, which also consults the public media playback state.
     public func isPlayingAudioNow() -> Bool {
-        WebKitSPI.isPlayingAudio(webView)
+        if runtime.isMuted {
+            return false
+        }
+        let playing = WebKitSPI.isPlayingAudio(webView)
+        if runtime.isPlayingAudio != playing {
+            runtime.isPlayingAudio = playing
+        }
+        return playing
+    }
+
+    /// Refreshes `runtime.isPlayingAudio` from WebKit's `_isPlayingAudio` SPI (or DOM fallback)
+    /// without introducing any polling timer (#82).
+    public func refreshAudioPlaybackState(domHint: Bool? = nil) {
+        let spiPlaying = WebKitSPI.isPlayingAudio(webView)
+        let effective = spiPlaying || (domHint ?? false)
+        if runtime.isPlayingAudio != effective {
+            runtime.isPlayingAudio = effective
+        }
+        onAudioPlaybackStateChanged?(tabID, effective)
+    }
+
+    /// Mutes or unmutes this tab's audio output via `_setPageMuted:` (with JS fallback in Safe Mode, #82).
+    public func setAudioMuted(_ muted: Bool) {
+        runtime.isMuted = muted
+        WebKitSPI.performOrDeferUntilResumed(webView, key: "audioMute") { [weak self] in
+            guard let self else { return }
+            let applied = WebKitSPI.setPageAudioMuted(muted, on: self.webView)
+            if !applied {
+                let js = """
+                (() => {
+                    for (const el of document.querySelectorAll('audio, video')) {
+                        el.muted = \(muted ? "true" : "false");
+                    }
+                })();
+                """
+                self.webView.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+            }
+        }
     }
 
     /// Synchronous sleep-disabler check via WebKit's Private SPI (`_hasSleepDisabler`).

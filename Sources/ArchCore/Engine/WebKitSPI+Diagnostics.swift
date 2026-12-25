@@ -13,6 +13,31 @@ extension WebKitSPI {
         getBool(on: webView, selectorName: "_isPlayingAudio", defaultValue: false)
     }
 
+    /// Reads whether page audio is currently muted via `_mediaMutedState` (`_WKMediaAudioMuted = 1`, #82).
+    public static func isPageAudioMuted(_ webView: WKWebView) -> Bool {
+        let mask = getUInt(on: webView, selectorName: "_mediaMutedState", defaultValue: 0)
+        return (mask & 1) != 0
+    }
+
+    /// Mutes or unmutes all audio output (HTMLMediaElement, WebAudio, iframes) for `webView`
+    /// via `_setPageMuted:` (`_WKMediaAudioMuted = 1`, #82). Returns true if the SPI ran cleanly.
+    @discardableResult
+    public static func setPageAudioMuted(_ muted: Bool, on webView: WKWebView) -> Bool {
+        guard !isSafeModeActive else { return false }
+        guard let (sel, rawIMP) = resolveVerifiedIMP(
+            on: webView,
+            selectorName: "_setPageMuted:",
+            kind: .setUInt,
+            validateEncoding: { $0.hasPrefix("v") && $0.contains("Q") }
+        ) else { return false }
+        typealias Fn = @convention(c) (AnyObject, Selector, UInt) -> Void
+        let imp = unsafeBitCast(rawIMP, to: Fn.self)
+        let bitmask: UInt = muted ? 1 : 0
+        return performSafely("_setPageMuted:") {
+            imp(webView, sel, bitmask)
+        }
+    }
+
     /// Fast single-property sleep-disabler check via `_hasSleepDisabler` without probing all 7 diagnostic SPIs.
     public static func hasSleepDisabler(_ webView: WKWebView) -> Bool {
         getBool(on: webView, selectorName: "_hasSleepDisabler", defaultValue: false)
@@ -85,6 +110,9 @@ extension WebKitSPI {
         probeMethod(WKWebView.self, "_webProcessIdentifier", category: "Diag", note: "WebContent process PID")
         probeMethod(WKWebView.self, "_gpuProcessIdentifier", category: "Diag", note: "GPU process PID")
         probeMethod(WKWebView.self, "_isSuspended", category: "Diag", note: "WebPage suspend state")
+        probeMethod(WKWebView.self, "_isPlayingAudio", category: "Diag", note: "Audio playback state check")
+        probeMethod(WKWebView.self, "_mediaMutedState", category: "Power", note: "WebView page audio mute bitmask")
+        probeMethod(WKWebView.self, "_setPageMuted:", category: "Power", note: "Mute/unmute page audio per tab")
         probeMethod(WKWebView.self, "_hasSleepDisabler", category: "Diag", note: "Active idle-sleep blocker check")
         probeMethod(WKWebView.self, "_countOfUpdatesWithLayerChanges", category: "Diag", note: "Layer tree commit counter")
 
@@ -98,6 +126,7 @@ extension WebKitSPI {
         enum SignatureKind: Hashable {
             case setFeatureBool
             case setBool
+            case setUInt
             case getBool
             case getInt32
             case getInt
