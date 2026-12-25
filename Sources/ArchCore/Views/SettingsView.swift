@@ -149,6 +149,42 @@ public struct SettingsView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 16)
             }
+
+            Divider()
+                .opacity(0.4)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Arch v\(UpdateCheckService.currentAppVersion)")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        store.checkForUpdates(userInitiated: true)
+                    } label: {
+                        if store.isCheckingForUpdates {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Text("更新を確認")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(store.isCheckingForUpdates)
+                }
+
+                if case .updateAvailable(let release) = store.updateCheckResult {
+                    Button("v\(release.version) をダウンロード…") {
+                        store.openTab(url: release.dmgDownloadURL ?? release.htmlURL, activate: true)
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11))
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
         .frame(width: 216)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))

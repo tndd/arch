@@ -2,6 +2,14 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION_FILE="$ROOT_DIR/Resources/version.env"
+if [[ -f "$VERSION_FILE" ]]; then
+    # shellcheck disable=SC1090
+    source "$VERSION_FILE"
+fi
+APP_SHORT_VERSION="${APP_SHORT_VERSION:-0.4.0}"
+APP_BUILD_NUMBER="${APP_BUILD_NUMBER:-8}"
+
 CONFIG="${1:-release}"
 INSTALL_FLAG="${2:-}"
 APP_NAME="Arch"
@@ -37,7 +45,7 @@ if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
     cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
-cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
+cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -59,9 +67,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.4</string>
+    <string>${APP_SHORT_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>7</string>
+    <string>${APP_BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>NSHighResolutionCapable</key>
@@ -117,8 +125,6 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     </array>
     <key>NSAppTransportSecurity</key>
     <dict>
-        <key>NSAllowsArbitraryLoads</key>
-        <true/>
         <key>NSAllowsArbitraryLoadsInWebContent</key>
         <true/>
     </dict>
