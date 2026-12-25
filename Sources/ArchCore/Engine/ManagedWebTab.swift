@@ -239,9 +239,19 @@ public final class ManagedWebTab: NSObject {
             NotificationCenter.default.removeObserver(powerStateObserver)
             self.powerStateObserver = nil
         }
+        // Check suspend state BEFORE unregistering so we never send synchronous `stopLoading()`
+        // IPC to a deep-suspended WebContent process during teardown (#93).
+        let wasSuspended = WebKitSPI.isSuspendedOrSuspending(webView)
         WebKitSPI.unregister(webView)
-        WebKitSPI.performSafely("teardown.stopLoading") {
-            webView.stopLoading()
+        if let window = webView.window,
+           let firstResponder = window.firstResponder as? NSView,
+           firstResponder === webView || firstResponder.isDescendant(of: webView) {
+            window.makeFirstResponder(nil)
+        }
+        if !wasSuspended {
+            WebKitSPI.performSafely("teardown.stopLoading") {
+                webView.stopLoading()
+            }
         }
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -266,6 +276,7 @@ public final class ManagedWebTab: NSObject {
             archWV.swipeSnapshotProvider = nil
             archWV.onBecameVisibleInWindow = nil
         }
+        webView.isHidden = true
         webView.removeFromSuperview()
     }
 

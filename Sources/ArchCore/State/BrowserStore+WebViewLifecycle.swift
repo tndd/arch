@@ -102,6 +102,9 @@ extension BrowserStore {
             managed.teardown()
         }
         displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()
+        if heldDisplayTabID == tabID {
+            heldDisplayTabID = nil
+        }
         prewarmingFavoriteTabIDs.remove(tabID)
         loadedTabIDs.remove(tabID)
         contentReadyTabIDs.remove(tabID)

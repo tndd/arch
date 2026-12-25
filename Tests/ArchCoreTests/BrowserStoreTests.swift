@@ -845,4 +845,46 @@ struct BrowserStoreTests {
         #expect(tab.sidebarRowTitle(liveTitle: "Issue #96", currentURLString: "https://github.com/tndd/arch/issues/96") == "Arch Repo/Issue #96")
         #expect(tab.showsStockResetMinusButton(currentURLString: "https://github.com/tndd/arch/issues/96"))
     }
+
+    @MainActor
+    @Test("closeOrSleepTab in fullscreen transitions fallback tab cleanly and clears heldDisplayTabID without stalling (#93)")
+    func closeOrSleepStockTabInFullscreenTransitionsCleanly() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-issue93-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.sharedFavorites = []
+        store.spaces[store.activeSpaceIndex].tabs = []
+        store.isFullScreen = true
+        let stock = store.openTab(url: URL(string: "https://github.com/tndd/arch")!, activate: true, isPinned: true)
+        let fallback = store.openTab(url: URL(string: "https://example.com/")!, activate: false)
+
+        _ = store.ensureManagedTab(for: stock, in: store.activeSpace)
+        store.contentReadyTabIDs.insert(stock.id)
+        _ = store.ensureManagedTab(for: fallback, in: store.activeSpace)
+        store.contentReadyTabIDs.insert(fallback.id)
+
+        // Simulate navigated Stock tab while active in fullscreen
+        store.selectTab(stock.id)
+        store.navigateActiveTab(to: "https://github.com/tndd/arch/issues")
+        #expect(store.activeTab?.id == stock.id)
+        #expect(store.displayedManagedTab?.tabID == stock.id)
+
+        store.closeOrSleepTab(stock.id)
+
+        #expect(!store.isTabLoaded(stock.id))
+        #expect(store.tab(withID: stock.id)?.urlString == "https://github.com/tndd/arch")
+        #expect(store.activeTab?.id == fallback.id)
+        #expect(store.displayedManagedTab?.tabID == fallback.id)
+
+        // Sleeping when no fallback tab exists also clears displayedManagedTab cleanly
+        store.deleteTab(fallback.id)
+        store.selectTab(stock.id)
+        store.contentReadyTabIDs.insert(stock.id)
+        store.closeOrSleepTab(stock.id)
+        #expect(store.activeTab == nil)
+        #expect(store.displayedManagedTab == nil)
+    }
 }
