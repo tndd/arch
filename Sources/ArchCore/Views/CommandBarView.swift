@@ -180,7 +180,7 @@ public struct CommandBarView: View {
                 store.togglePinActiveTab()
             },
             .action(id: "new-folder", title: "New Folder (⌘⇧F)", icon: "folder.badge.plus") {
-                store.presentNewFolderSheet(parentFolderID: nil)
+                store.beginNewFolderInline(parentFolderID: nil)
             },
             .action(id: "reopen-closed-tab", title: "Reopen Closed Tab (⌘⇧T)", icon: "arrow.uturn.backward.circle") {
                 _ = store.reopenLastClosedTab()

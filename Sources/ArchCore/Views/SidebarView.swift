@@ -483,7 +483,7 @@ public struct SidebarView: View {
     private var sidebarEmptyAreaContextMenuEntries: [ThemedContextMenuEntry] {
         var entries: [ThemedContextMenuEntry] = [
             .item(L10n.string("menu.newFolder"), systemImage: "folder.badge.plus") {
-                store.presentNewFolderSheet(parentFolderID: nil)
+                store.beginNewFolderInline(parentFolderID: nil)
             },
             .item(L10n.string("menu.newTab"), systemImage: "plus") {
                 store.presentCommandBar(mode: .newTab)

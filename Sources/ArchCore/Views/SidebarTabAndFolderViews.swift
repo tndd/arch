@@ -338,8 +338,7 @@ internal enum SidebarTabContextMenuBuilder {
                 .item("New Folder with Selection…", systemImage: "folder.badge.plus") {
                     let folder = store.createFolder(name: "", parentFolderID: nil)
                     store.moveTabsToPinned(actionIDs, folderID: folder.id, before: nil)
-                    store.inlineFolderPlaceholderName = folder.name
-                    store.inlineRenamingFolderID = folder.id
+                    store.beginFolderRename(folderID: folder.id, placeholderName: folder.name)
                 }
             )
 
@@ -423,8 +422,7 @@ internal enum SidebarTabContextMenuBuilder {
             .item(L10n.string("menu.newFolder"), systemImage: "folder.badge.plus") {
                 let folder = store.createFolder(name: "", parentFolderID: nil)
                 store.moveTab(tab.id, toFolderID: folder.id)
-                store.inlineFolderPlaceholderName = folder.name
-                store.inlineRenamingFolderID = folder.id
+                store.beginFolderRename(folderID: folder.id, placeholderName: folder.name)
             }
         )
         entries.append(
@@ -571,8 +569,7 @@ internal struct SidebarTabContextMenuContent: View {
                 Button("New Folder with Selection…") {
                     let folder = store.createFolder(name: "", parentFolderID: nil)
                     store.moveTabsToPinned(actionIDs, folderID: folder.id, before: nil)
-                    store.inlineFolderPlaceholderName = folder.name
-                    store.inlineRenamingFolderID = folder.id
+                    store.beginFolderRename(folderID: folder.id, placeholderName: folder.name)
                 }
             }
 
@@ -618,8 +615,7 @@ internal struct SidebarTabContextMenuContent: View {
                 Button(L10n.string("menu.newFolder")) {
                     let folder = store.createFolder(name: "", parentFolderID: nil)
                     store.moveTab(tab.id, toFolderID: folder.id)
-                    store.inlineFolderPlaceholderName = folder.name
-                    store.inlineRenamingFolderID = folder.id
+                    store.beginFolderRename(folderID: folder.id, placeholderName: folder.name)
                 }
             }
 
@@ -764,10 +760,10 @@ internal struct FolderTreeView: View {
                                 store.presentCommandBar(mode: .newTabInFolder(folder.id))
                             },
                             .item(L10n.string("context.newSubfolder"), systemImage: "folder.badge.plus") {
-                                store.presentNewFolderSheet(parentFolderID: folder.id)
+                                store.beginNewFolderInline(parentFolderID: folder.id)
                             },
                             .item(L10n.string("context.renameFolder"), systemImage: "pencil") {
-                                store.presentRenameFolderSheet(folderID: folder.id)
+                                store.beginFolderRename(folderID: folder.id)
                             },
                             .submenu(
                                 L10n.string("context.folderColor"),
@@ -900,6 +896,17 @@ internal struct FolderTreeView: View {
         let placeholderName = store.inlineFolderPlaceholderName
         let cornerRadius: CGFloat = isInlineRenaming ? 10 : 8
         let cardShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let cardFill = isInlineRenaming
+            ? accent.opacity(palette.isDarkTheme ? 0.22 : 0.20)
+            : pillFill
+        let cardStroke = isInlineRenaming
+            ? accent.opacity(palette.isDarkTheme ? 0.58 : 0.62)
+            : pillStroke
+        let headerTrailingPadding: CGFloat = isInlineRenaming ? 10 : 13
+        let headerTopPadding: CGFloat = (isInlineRenaming ? 6 : 5) * uiScale
+        let shadowColor = Color.black.opacity(isInlineRenaming ? (palette.isDarkTheme ? 0.22 : 0.08) : 0)
+        let shadowRadius: CGFloat = isInlineRenaming ? 6 : 0
+        let shadowY: CGFloat = isInlineRenaming ? 2 : 0
 
         return ZStack(alignment: .trailing) {
             HStack(spacing: 6) {
@@ -938,8 +945,8 @@ internal struct FolderTreeView: View {
                         }
                     }
                     .padding(.leading, 10)
-                    .padding(.trailing, isInlineRenaming ? 10 : 13)
-                    .padding(.top, isInlineRenaming ? 6 * uiScale : 5 * uiScale)
+                    .padding(.trailing, headerTrailingPadding)
+                    .padding(.top, headerTopPadding)
                     .padding(.bottom, 5 * uiScale)
 
                     if isInlineRenaming {
@@ -969,8 +976,7 @@ internal struct FolderTreeView: View {
                 .frame(maxWidth: isInlineRenaming ? .infinity : nil, alignment: .leading)
                 .background {
                     ZStack {
-                        cardShape
-                            .fill(isInlineRenaming ? accent.opacity(palette.isDarkTheme ? 0.22 : 0.20) : pillFill)
+                        cardShape.fill(cardFill)
                         if isInlineRenaming {
                             FolderInlineEditOutsideClickMonitor {
                                 store.commitInlineFolderRename(folderID: folder.id, newName: draftFolderName)
@@ -981,20 +987,10 @@ internal struct FolderTreeView: View {
                 .clipShape(cardShape)
                 .overlay(
                     cardShape
-                        .strokeBorder(
-                            isInlineRenaming
-                                ? accent.opacity(palette.isDarkTheme ? 0.58 : 0.62)
-                                : pillStroke,
-                            lineWidth: 1
-                        )
+                        .strokeBorder(cardStroke, lineWidth: 1)
                         .allowsHitTesting(false)
                 )
-                .shadow(
-                    color: Color.black.opacity(isInlineRenaming ? (palette.isDarkTheme ? 0.22 : 0.08) : 0),
-                    radius: isInlineRenaming ? 6 : 0,
-                    x: 0,
-                    y: isInlineRenaming ? 2 : 0
-                )
+                .shadow(color: shadowColor, radius: shadowRadius, x: 0, y: shadowY)
 
                 if !isInlineRenaming {
                     Spacer(minLength: 4)
@@ -1018,7 +1014,7 @@ internal struct FolderTreeView: View {
                             }
                         },
                         onDoubleClick: {
-                            store.presentRenameFolderSheet(folderID: folder.id)
+                            store.beginFolderRename(folderID: folder.id)
                         },
                         onStartDrag: { itemFrame, cursor in
                             let visual = DraggedFolderVisual(

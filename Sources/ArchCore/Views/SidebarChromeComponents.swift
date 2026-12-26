@@ -507,7 +507,7 @@ internal struct SidebarSpaceHeaderRowView: View {
 
             Menu {
                 Button(L10n.string("menu.newFolder")) {
-                    store.presentNewFolderSheet(parentFolderID: nil)
+                    store.beginNewFolderInline(parentFolderID: nil)
                 }
                 Button(L10n.string("context.editSpace")) {
                     store.editingSpaceID = store.activeSpaceID

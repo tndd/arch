@@ -1038,8 +1038,8 @@ struct BrowserStoreTests {
         let f1 = store.createFolder(name: "")
         #expect(TabFolder.defaultAnimalNames.contains(f1.name))
 
-        // presentNewFolderSheet sets faint placeholder and commits it when left blank
-        store.presentNewFolderSheet()
+        // beginNewFolderInline sets faint placeholder and commits it when left blank
+        store.beginNewFolderInline()
         let renamingID = store.inlineRenamingFolderID
         let placeholder = store.inlineFolderPlaceholderName
         #expect(renamingID != nil)
@@ -1052,7 +1052,7 @@ struct BrowserStoreTests {
         #expect(store.activeSpace.folders.first(where: { $0.id == renamingID })?.name == placeholder)
 
         // Providing a custom name overrides the animal placeholder
-        store.presentNewFolderSheet()
+        store.beginNewFolderInline()
         let f3ID = store.inlineRenamingFolderID!
         store.commitInlineFolderRename(folderID: f3ID, newName: "Design")
         #expect(store.activeSpace.folders.first(where: { $0.id == f3ID })?.name == "Design")
