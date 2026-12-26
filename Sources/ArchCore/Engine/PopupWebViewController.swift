@@ -2,6 +2,146 @@ import AppKit
 import Foundation
 @preconcurrency import WebKit
 
+/// 直近の Cmd+クリック / 中クリック / Cmd+Return 操作をウィンドウ単位で記録するトラッカー。
+/// React / Primer 等が JS の `window.open(url, '_blank')` や `window.location` で遷移すると
+/// WebKit が `WKNavigationAction.modifierFlags` や `buttonNumber` を落とすため、
+/// AppKit 側の実イベントからバックグラウンドタブ起動意図を確実に引き継ぐ。
+@MainActor
+public final class BackgroundOpenGestureTracker {
+    public static let shared = BackgroundOpenGestureTracker()
+    public static let defaultGestureWindow: Duration = .milliseconds(900)
+
+    private var lastGestureByWindow: [ObjectIdentifier: ContinuousClock.Instant] = [:]
+    private var lastFallbackGesture: ContinuousClock.Instant?
+
+    public init() {}
+
+    public static func isBackgroundOpenEvent(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        switch event.type {
+        case .leftMouseDown, .leftMouseUp:
+            return flags.contains(.command)
+        case .otherMouseDown, .otherMouseUp:
+            return event.buttonNumber == 2
+        case .keyDown:
+            return flags.contains(.command) && (event.keyCode == 36 || event.keyCode == 76)
+        default:
+            return false
+        }
+    }
+
+    public static func isPlainLeftMouseDown(_ event: NSEvent) -> Bool {
+        event.type == .leftMouseDown
+            && !event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command)
+    }
+
+    public func recordGesture(inWindow window: NSWindow?, at now: ContinuousClock.Instant = .now) {
+        if let window {
+            lastGestureByWindow[ObjectIdentifier(window)] = now
+        } else {
+            lastFallbackGesture = now
+        }
+    }
+
+    public func clearGesture(inWindow window: NSWindow?) {
+        if let window {
+            lastGestureByWindow.removeValue(forKey: ObjectIdentifier(window))
+        } else {
+            lastFallbackGesture = nil
+        }
+    }
+
+    public func hasRecentGesture(
+        inWindow window: NSWindow?,
+        within duration: Duration = defaultGestureWindow,
+        now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        if let window, let timestamp = lastGestureByWindow[ObjectIdentifier(window)] {
+            if now - timestamp <= duration {
+                return true
+            }
+            lastGestureByWindow.removeValue(forKey: ObjectIdentifier(window))
+        }
+        if let timestamp = lastFallbackGesture {
+            if now - timestamp <= duration {
+                return true
+            }
+            lastFallbackGesture = nil
+        }
+        return false
+    }
+
+    public func consumeGesture(inWindow window: NSWindow?) {
+        clearGesture(inWindow: window)
+        lastFallbackGesture = nil
+    }
+}
+
+/// `const w = window.open('', '_blank'); w.location = url;` のように空 URL で新規ウィンドウを開き
+/// 直後に遷移先 URL を設定するサイトで、可視のポップアップウィンドウを出さずに最初の http/https URL
+/// だけを捕捉してバックグラウンドタブへ振り替えるためのヘッドレス一時 WKWebView。
+@MainActor
+internal final class BackgroundTabRedirectCapture: NSObject, WKNavigationDelegate, WKUIDelegate {
+    let webView: WKWebView
+    private var isFinished: Bool = false
+    private var timeoutTask: Task<Void, Never>?
+    private let onCaptureURL: (URL) -> Void
+    private let onFinish: (BackgroundTabRedirectCapture) -> Void
+
+    init(
+        configuration: WKWebViewConfiguration,
+        timeout: Duration = .seconds(3),
+        onCaptureURL: @escaping (URL) -> Void,
+        onFinish: @escaping (BackgroundTabRedirectCapture) -> Void
+    ) {
+        self.webView = WKWebView(frame: .zero, configuration: configuration)
+        self.onCaptureURL = onCaptureURL
+        self.onFinish = onFinish
+        super.init()
+        self.webView.navigationDelegate = self
+        self.webView.uiDelegate = self
+        self.timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled, let self else { return }
+            self.finish()
+        }
+    }
+
+    func finish() {
+        guard !isFinished else { return }
+        isFinished = true
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        WebKitSPI.performSafely("bgCapture.stopLoading") {
+            webView.stopLoading()
+        }
+        onFinish(self)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+    ) {
+        if let url = navigationAction.request.url,
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            decisionHandler(.cancel)
+            let callback = onCaptureURL
+            finish()
+            callback(url)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        finish()
+    }
+}
+
 /// Hosts a child `WKWebView` created via `WKUIDelegate.webView(_:createWebViewWith:for:windowFeatures:)`.
 /// Keeping the WebKit-supplied `WKWebViewConfiguration` inside a dedicated child `NSWindow`
 /// preserves `window.opener`, `window.postMessage`, session cookies, and `window.close()` —
@@ -41,7 +181,7 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
         let height = min(960, max(420, requestedHeight ?? Self.defaultHeight))
         let contentRect = NSRect(x: 0, y: 0, width: width, height: height)
 
-        let popupWebView = WKWebView(frame: contentRect, configuration: configuration)
+        let popupWebView = ArchWebView(frame: contentRect, configuration: configuration)
         WebKitSPI.disableAutomaticTextSubstitutions(on: popupWebView)
         popupWebView.allowsBackForwardNavigationGestures = true
         popupWebView.isInspectable = isInspectable
@@ -146,13 +286,32 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
         return navigationType != .linkActivated
     }
 
-    public static func isBackgroundTabOpenAction(_ navigationAction: WKNavigationAction) -> Bool {
-        navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2
+    public static func isBackgroundTabOpenAction(
+        _ navigationAction: WKNavigationAction,
+        hasRecentBackgroundGesture: Bool = false,
+        currentEvent: NSEvent? = nil,
+        liveModifierFlags: NSEvent.ModifierFlags? = nil
+    ) -> Bool {
+        if navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2 {
+            return true
+        }
+        if hasRecentBackgroundGesture {
+            return true
+        }
+        if let currentEvent, BackgroundOpenGestureTracker.isBackgroundOpenEvent(currentEvent) {
+            return true
+        }
+        if let liveModifierFlags,
+           liveModifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command) {
+            return true
+        }
+        return false
     }
 
     public static func shouldOpenInPopupWindow(
         for navigationAction: WKNavigationAction,
-        windowFeatures: WKWindowFeatures
+        windowFeatures: WKWindowFeatures,
+        opensInBackgroundTab: Bool? = nil
     ) -> Bool {
         let hasWidth = (windowFeatures.width?.doubleValue ?? 0) > 0
         let hasHeight = (windowFeatures.height?.doubleValue ?? 0) > 0
@@ -161,7 +320,7 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
             requestURL: navigationAction.request.url,
             hasExplicitWidth: hasWidth,
             hasExplicitHeight: hasHeight,
-            opensInBackgroundTab: isBackgroundTabOpenAction(navigationAction)
+            opensInBackgroundTab: opensInBackgroundTab ?? isBackgroundTabOpenAction(navigationAction)
         )
     }
 }
@@ -172,9 +331,15 @@ extension PopupWebViewController: WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
+        let hasRecentGesture = BackgroundOpenGestureTracker.shared.hasRecentGesture(inWindow: webView.window)
         if navigationAction.navigationType == .linkActivated,
            let url = navigationAction.request.url,
-           Self.isBackgroundTabOpenAction(navigationAction) {
+           Self.isBackgroundTabOpenAction(
+               navigationAction,
+               hasRecentBackgroundGesture: hasRecentGesture,
+               currentEvent: NSApp?.currentEvent
+           ) {
+            BackgroundOpenGestureTracker.shared.consumeGesture(inWindow: webView.window)
             (onOpenBackgroundTab ?? onOpenNewTab)?(url)
             decisionHandler(.cancel)
             return
@@ -213,7 +378,17 @@ extension PopupWebViewController: WKUIDelegate {
     ) -> WKWebView? {
         if let url = navigationAction.request.url,
            url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https" {
-            if Self.isBackgroundTabOpenAction(navigationAction) {
+            let hasRecentGesture = BackgroundOpenGestureTracker.shared.hasRecentGesture(inWindow: webView.window)
+            let liveFlags: NSEvent.ModifierFlags? = (webView.window != nil && (NSApp?.isActive ?? false))
+                ? NSEvent.modifierFlags
+                : nil
+            if Self.isBackgroundTabOpenAction(
+                navigationAction,
+                hasRecentBackgroundGesture: hasRecentGesture,
+                currentEvent: NSApp?.currentEvent,
+                liveModifierFlags: liveFlags
+            ) {
+                BackgroundOpenGestureTracker.shared.consumeGesture(inWindow: webView.window)
                 (onOpenBackgroundTab ?? onOpenNewTab)?(url)
             } else {
                 onOpenNewTab?(url)

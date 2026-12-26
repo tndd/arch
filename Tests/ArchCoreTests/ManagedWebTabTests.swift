@@ -774,6 +774,81 @@ struct ManagedWebTabTests {
     }
 
     @MainActor
+    @Test("JS window.open (direct URL and about:blank redirect) after Cmd/middle-click opens background tab instead of popup window")
+    func jsWindowOpenAfterBackgroundGestureOpensBackgroundTab() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-js-bgtab-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let currentTab = store.openTab(url: URL(string: "https://github.com/tndd/arch")!, activate: true)
+        let managed = store.ensureManagedTab(for: currentTab, in: store.activeSpace)
+        managed.presentPopupsVisibly = false
+
+        var backgroundURLs: [URL] = []
+        var foregroundURLs: [URL] = []
+        managed.onOpenBackgroundTab = { url, _ in backgroundURLs.append(url) }
+        managed.onOpenNewTab = { url, _ in foregroundURLs.append(url) }
+
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        let html = """
+        <html><body>
+        <script>
+        window.__openDirect = () => {
+            window.open('https://github.com/tndd/sizuku_storage', '_blank', 'noopener,noreferrer');
+            return 'ok';
+        };
+        window.__openTwoStep = () => {
+            const w = window.open('', '_blank');
+            if (w) { w.location.href = 'https://github.com/tndd/signals-studio'; }
+            return w ? 'ok' : 'nil';
+        };
+        </script>
+        </body></html>
+        """
+        managed.webView.loadHTMLString(html, baseURL: URL(string: "https://github.com/tndd/arch"))
+
+        let loadDeadline = Date().addingTimeInterval(10.0)
+        while !finished && Date() < loadDeadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(finished)
+
+        guard let archWV = managed.webView as? ArchWebView else {
+            Issue.record("Expected ArchWebView")
+            return
+        }
+
+        // 1) GitHub の Switch repository 等のように JS の window.open(url, '_blank') を呼ぶケース
+        archWV.recordBackgroundOpenGesture()
+        _ = try? await managed.evaluateJSInPageWorld("window.__openDirect()")
+        let directDeadline = Date().addingTimeInterval(3.0)
+        while backgroundURLs.isEmpty && Date() < directDeadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(backgroundURLs.contains(URL(string: "https://github.com/tndd/sizuku_storage")!))
+        #expect(foregroundURLs.isEmpty)
+        #expect(managed.openPopups.isEmpty)
+
+        // 2) `const w = window.open('', '_blank'); w.location = url;` の二段階遷移ケース
+        archWV.recordBackgroundOpenGesture()
+        _ = try? await managed.evaluateJSInPageWorld("window.__openTwoStep()")
+        let twoStepDeadline = Date().addingTimeInterval(3.0)
+        while backgroundURLs.count < 2 && Date() < twoStepDeadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(backgroundURLs.contains(URL(string: "https://github.com/tndd/signals-studio")!))
+        #expect(foregroundURLs.isEmpty)
+        #expect(managed.openPopups.isEmpty)
+
+        // 3) 通常クリックでジェスチャがクリアされた後は OAuth ポップアップ判定を維持する
+        archWV.clearBackgroundOpenGesture()
+        #expect(!archWV.hasRecentBackgroundOpenGesture())
+    }
+
+    @MainActor
     @Test("Child popup preserves window.opener postMessage and closes via window.close() (#68)")
     func oauthPopupPreservesOpenerAndCloses() async {
         let tempDir = FileManager.default.temporaryDirectory

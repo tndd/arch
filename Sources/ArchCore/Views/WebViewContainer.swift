@@ -818,6 +818,17 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             return nil
         }
 
+        private static func isInsideWebView(_ view: NSView?) -> Bool {
+            var current = view
+            while let candidate = current {
+                if candidate is WKWebView {
+                    return true
+                }
+                current = candidate.superview
+            }
+            return false
+        }
+
         func configureIfNeeded(
             window: NSWindow,
             isWindowTranslucent: Bool = false,
@@ -839,12 +850,25 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             updateStandardWindowButtonsVisibility(hidden: isFS ? false : shouldHideStandardWindowButtons, window: window)
             installInteractionRecoveryObserversIfNeeded()
             if mouseMonitor == nil {
-                mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
+                mouseMonitor = NSEvent.addLocalMonitorForEvents(
+                    matching: [.leftMouseDown, .leftMouseUp, .otherMouseDown, .otherMouseUp]
+                ) { [weak self] event in
                     guard let self, let targetWindow = self.configuredWindow else { return event }
                     guard event.window === targetWindow || NSApp.keyWindow === targetWindow else { return event }
+                    // WebView 内の Cmd+クリック / 中クリックを AppKit 層で記録し、JS window.open 経由でも
+                    // バックグラウンドタブ起動意図を取りこぼさないようにする（サイドバーの Cmd+選択は対象外）。
+                    if let contentView = targetWindow.contentView,
+                       Self.isInsideWebView(contentView.hitTest(event.locationInWindow)) {
+                        if BackgroundOpenGestureTracker.isBackgroundOpenEvent(event) {
+                            BackgroundOpenGestureTracker.shared.recordGesture(inWindow: targetWindow)
+                        } else if BackgroundOpenGestureTracker.isPlainLeftMouseDown(event) {
+                            BackgroundOpenGestureTracker.shared.clearGesture(inWindow: targetWindow)
+                        }
+                    }
                     // Button 2 = middle click (preserve for open-in-new-tab).
                     // Button 3 = mouse Back side button, Button 4 = mouse Forward side button.
-                    if event.buttonNumber == 3 || event.buttonNumber == 4 {
+                    if (event.type == .otherMouseDown || event.type == .otherMouseUp),
+                       (event.buttonNumber == 3 || event.buttonNumber == 4) {
                         if event.type == .otherMouseUp {
                             let isBack = (event.buttonNumber == 3)
                             Task { @MainActor [weak self] in
