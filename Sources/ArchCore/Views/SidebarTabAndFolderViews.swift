@@ -18,6 +18,9 @@ internal struct SidebarTabRowView: View {
 
     @State private var isHovered: Bool = false
     @State private var draftFolderName: String = ""
+    @State private var pulseIntensity: Double = 0
+    @State private var shimmerProgress: CGFloat = -0.4
+    @State private var pulseTask: Task<Void, Never>?
 
     private var isSelected: Bool {
         store.activeTab?.id == tab.id
@@ -66,6 +69,20 @@ internal struct SidebarTabRowView: View {
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .onHover { hovering in
                 isHovered = hovering
+            }
+            .onAppear {
+                if isBackgroundPulseActive {
+                    runBackgroundOpenFlash()
+                }
+            }
+            .onChange(of: isBackgroundPulseActive) { _, active in
+                if active {
+                    runBackgroundOpenFlash()
+                }
+            }
+            .onDisappear {
+                pulseTask?.cancel()
+                pulseTask = nil
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
@@ -188,34 +205,73 @@ internal struct SidebarTabRowView: View {
             .padding(.trailing, 7)
             .padding(.vertical, 6 * uiScale)
             .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(
-                        multiSelected
-                            ? palette.activeSurfaceFill.opacity(0.85)
-                            : (selected
-                                ? palette.activeSurfaceFill
-                                : (isBackgroundPulseActive
-                                    ? Color.accentColor.opacity(palette.isDarkTheme ? 0.28 : 0.18)
-                                    : (hovered ? palette.surfaceFill.opacity(0.7) : .clear)))
-                    )
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(
+                            multiSelected
+                                ? palette.activeSurfaceFill.opacity(0.85)
+                                : (selected
+                                    ? palette.activeSurfaceFill
+                                    : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
+                        )
+                    if pulseIntensity > 0.001 {
+                        // Base bright flash so it pops even against matching-domain rows and translucent blur
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(
+                                palette.isDarkTheme
+                                    ? Color.white.opacity(0.24 * pulseIntensity)
+                                    : Color.white.opacity(0.85 * pulseIntensity)
+                            )
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(
+                                Color.accentColor.opacity(
+                                    (palette.isDarkTheme ? 0.34 : 0.24) * pulseIntensity
+                                )
+                            )
+                        // Horizontal light sweep across the newly inserted row
+                        GeometryReader { proxy in
+                            let width = proxy.size.width
+                            let bandWidth = max(48, width * 0.45)
+                            LinearGradient(
+                                colors: [
+                                    .clear,
+                                    Color.white.opacity(palette.isDarkTheme ? 0.48 : 0.92),
+                                    .clear
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: bandWidth)
+                            .offset(x: shimmerProgress * width - bandWidth * 0.5)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .opacity(pulseIntensity)
+                    }
+                }
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(
-                        isBackgroundPulseActive
-                            ? Color.accentColor.opacity(palette.isDarkTheme ? 0.72 : 0.58)
+                        pulseIntensity > 0.001
+                            ? Color.accentColor.opacity((palette.isDarkTheme ? 0.90 : 0.78) * pulseIntensity)
                             : (multiSelected ? palette.primaryText.opacity(0.24) : .clear),
-                        lineWidth: isBackgroundPulseActive ? 1.25 : 1
+                        lineWidth: pulseIntensity > 0.001 ? 1.5 : 1
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(
+                                Color.white.opacity((palette.isDarkTheme ? 0.55 : 0.90) * pulseIntensity),
+                                lineWidth: 1
+                            )
                     )
                     .shadow(
-                        color: isBackgroundPulseActive
-                            ? Color.accentColor.opacity(palette.isDarkTheme ? 0.35 : 0.22)
+                        color: pulseIntensity > 0.001
+                            ? Color.accentColor.opacity((palette.isDarkTheme ? 0.55 : 0.35) * pulseIntensity)
                             : .clear,
-                        radius: isBackgroundPulseActive ? 6 : 0
+                        radius: pulseIntensity > 0.001 ? 8 : 0
                     )
                     .allowsHitTesting(false)
             )
-            .animation(.easeInOut(duration: 0.32), value: isBackgroundPulseActive)
             .overlay {
                 if !isInlineRenaming && !isLifted {
                     // Cover the ENTIRE padded row (left indent, top/bottom padding, and label)
@@ -314,6 +370,30 @@ internal struct SidebarTabRowView: View {
                 }
             }
             .padding(.trailing, 7)
+        }
+    }
+
+    private func runBackgroundOpenFlash() {
+        pulseTask?.cancel()
+        pulseIntensity = 0
+        shimmerProgress = -0.35
+
+        pulseTask = Task { @MainActor in
+            // 次フレームにずらして確実に 0 -> 1 の立ち上がりフラッシュを発火させる
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+
+            withAnimation(.easeOut(duration: 0.14)) {
+                pulseIntensity = 1.0
+            }
+            withAnimation(.easeInOut(duration: 0.58)) {
+                shimmerProgress = 1.35
+            }
+            try? await Task.sleep(for: .milliseconds(340))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.65)) {
+                pulseIntensity = 0
+            }
         }
     }
 }
