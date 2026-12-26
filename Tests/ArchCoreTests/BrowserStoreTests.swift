@@ -1171,4 +1171,45 @@ struct BrowserStoreTests {
         #expect(store.tab(withID: pinned.id)?.urlString == "https://www.apple.com/mac")
         #expect(store.toastMessage == nil)
     }
+
+    @MainActor
+    @Test("Folder colors stay deterministic for legacy folders, persist across restarts, and have richer light-mode contrast (#98)")
+    func folderColorDeterminismPersistenceAndLightContrast() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-folder-color-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Legacy TabFolder JSON without `color` field must decode and resolve deterministically
+        let fixedUUID = try #require(UUID(uuidString: "14BCD658-FC26-474A-A09E-249BC1DF418F"))
+        let legacyJSON = """
+        {"id":"\(fixedUUID.uuidString)","name":"Github","iconName":"folder","isExpanded":true}
+        """
+        let decodedLegacy = try JSONDecoder().decode(TabFolder.self, from: Data(legacyJSON.utf8))
+        #expect(decodedLegacy.color == nil)
+        let expectedDeterministic = FolderAccentColor.deterministicDefault(for: fixedUUID)
+        #expect(decodedLegacy.resolvedColor == expectedDeterministic)
+        #expect(FolderAccentColor.deterministicDefault(for: fixedUUID) == expectedDeterministic)
+
+        // New folders receive a persisted color and `setFolderColor` persists across restarts
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        let folder = store.createFolder(name: "Work")
+        #expect(folder.color != nil)
+
+        store.setFolderColor(id: folder.id, color: .emerald)
+        #expect(store.activeSpace.folders.first(where: { $0.id == folder.id })?.color == .emerald)
+        store.saveImmediately()
+
+        let reloaded = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        let reloadedFolder = reloaded.activeSpace.folders.first(where: { $0.id == folder.id })
+        #expect(reloadedFolder?.color == .emerald)
+        #expect(reloadedFolder?.resolvedColor == .emerald)
+
+        // Light-mode accents and labels must be meaningfully darker (lower luminance) than dark-mode accents
+        for option in FolderAccentColor.allCases {
+            #expect(option.lightRGBA.luminance < option.darkRGBA.luminance)
+            #expect(option.lightLabelRGBA.luminance < option.lightRGBA.luminance)
+            #expect(option.lightLabelRGBA.luminance < 0.42)
+        }
+    }
 }

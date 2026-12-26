@@ -185,6 +185,81 @@ public final class ArcFolderIconCache {
     }
 }
 
+/// Caches tiny non-template colored swatch `NSImage`s for the folder color context menu (#98)
+/// so macOS `NSMenu` renders true-color dots instead of monochrome template glyphs.
+@MainActor
+internal final class FolderColorSwatchCache {
+    static let shared = FolderColorSwatchCache()
+
+    private struct Key: Hashable {
+        let color: FolderAccentColor
+        let isDarkTheme: Bool
+        let isSelected: Bool
+    }
+
+    private var cache: [Key: NSImage] = [:]
+
+    private init() {}
+
+    func image(for color: FolderAccentColor, isDarkTheme: Bool, isSelected: Bool) -> NSImage {
+        let key = Key(color: color, isDarkTheme: isDarkTheme, isSelected: isSelected)
+        if let existing = cache[key] {
+            return existing
+        }
+        let size: CGFloat = 13
+        let scale: CGFloat = 2
+        let px = Int((size * scale).rounded())
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: px,
+            height: px,
+            bitsPerComponent: 8,
+            bytesPerRow: px * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return NSImage(size: NSSize(width: size, height: size))
+        }
+
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.scaleBy(x: scale, y: scale)
+
+        let rgba = color.accentRGBA(isDarkTheme: isDarkTheme)
+        let fillColor = CGColor(srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: 1.0)
+        let inset: CGFloat = 1.0
+        let circleRect = CGRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
+
+        ctx.setFillColor(fillColor)
+        ctx.fillEllipse(in: circleRect)
+
+        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: isDarkTheme ? 0.25 : 0.18))
+        ctx.setLineWidth(0.75)
+        ctx.strokeEllipse(in: circleRect)
+
+        if isSelected {
+            // Crisp white checkmark inside the swatch so the active color is unmistakable.
+            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.98))
+            ctx.setLineWidth(1.5)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.move(to: CGPoint(x: 3.8, y: 6.4))
+            ctx.addLine(to: CGPoint(x: 5.7, y: 4.4))
+            ctx.addLine(to: CGPoint(x: 9.2, y: 8.4))
+            ctx.strokePath()
+        }
+
+        guard let cg = ctx.makeImage() else {
+            return NSImage(size: NSSize(width: size, height: size))
+        }
+        let img = NSImage(cgImage: cg, size: NSSize(width: size, height: size))
+        img.isTemplate = false
+        cache[key] = img
+        return img
+    }
+}
+
 /// Custom vector folder icon matching Arc's vibrant cobalt-blue fill with crisp white outline,
 /// backed by `ArcFolderIconCache` to avoid per-redraw SwiftUI Canvas work.
 public struct ArcFolderIconView: View {

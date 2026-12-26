@@ -87,25 +87,160 @@ public struct HistoryEntry: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// Curated folder accent colors persisted on `TabFolder` (#98).
+/// Provides distinct luminous sRGB tones for dark sidebars and richer, higher-contrast
+/// tones for light sidebars so folder pills and guide bars remain vivid in both appearances.
+public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case blue
+    case lavender
+    case mint
+    case amber
+    case rose
+    case sky
+    case coral
+    case emerald
+
+    public var id: String { rawValue }
+
+    public var localizedName: String {
+        switch self {
+        case .blue: return L10n.string("folderColor.blue")
+        case .lavender: return L10n.string("folderColor.lavender")
+        case .mint: return L10n.string("folderColor.mint")
+        case .amber: return L10n.string("folderColor.amber")
+        case .rose: return L10n.string("folderColor.rose")
+        case .sky: return L10n.string("folderColor.sky")
+        case .coral: return L10n.string("folderColor.coral")
+        case .emerald: return L10n.string("folderColor.emerald")
+        }
+    }
+
+    /// Vivid accent RGBA used on dark backgrounds.
+    public var darkRGBA: RGBAColor {
+        switch self {
+        case .blue:     return RGBAColor(red: 0.48, green: 0.67, blue: 0.98)
+        case .lavender: return RGBAColor(red: 0.68, green: 0.56, blue: 0.96)
+        case .mint:     return RGBAColor(red: 0.36, green: 0.78, blue: 0.66)
+        case .amber:    return RGBAColor(red: 0.94, green: 0.65, blue: 0.38)
+        case .rose:     return RGBAColor(red: 0.92, green: 0.48, blue: 0.64)
+        case .sky:      return RGBAColor(red: 0.44, green: 0.78, blue: 0.90)
+        case .coral:    return RGBAColor(red: 0.96, green: 0.50, blue: 0.42)
+        case .emerald:  return RGBAColor(red: 0.42, green: 0.82, blue: 0.48)
+        }
+    }
+
+    /// Richer, higher-saturation accent RGBA used on light backgrounds so pills and guide bars
+    /// never look washed out in macOS Light Mode (#98).
+    public var lightRGBA: RGBAColor {
+        switch self {
+        case .blue:     return RGBAColor(red: 0.18, green: 0.44, blue: 0.90)
+        case .lavender: return RGBAColor(red: 0.46, green: 0.28, blue: 0.86)
+        case .mint:     return RGBAColor(red: 0.10, green: 0.56, blue: 0.44)
+        case .amber:    return RGBAColor(red: 0.84, green: 0.45, blue: 0.06)
+        case .rose:     return RGBAColor(red: 0.82, green: 0.20, blue: 0.44)
+        case .sky:      return RGBAColor(red: 0.08, green: 0.52, blue: 0.74)
+        case .coral:    return RGBAColor(red: 0.84, green: 0.26, blue: 0.18)
+        case .emerald:  return RGBAColor(red: 0.14, green: 0.58, blue: 0.24)
+        }
+    }
+
+    /// Deep hue-matched ink RGBA used for folder titles and disclosure triangles in Light Mode.
+    public var lightLabelRGBA: RGBAColor {
+        switch self {
+        case .blue:     return RGBAColor(red: 0.11, green: 0.29, blue: 0.66)
+        case .lavender: return RGBAColor(red: 0.31, green: 0.17, blue: 0.62)
+        case .mint:     return RGBAColor(red: 0.06, green: 0.38, blue: 0.29)
+        case .amber:    return RGBAColor(red: 0.56, green: 0.28, blue: 0.03)
+        case .rose:     return RGBAColor(red: 0.58, green: 0.11, blue: 0.29)
+        case .sky:      return RGBAColor(red: 0.05, green: 0.35, blue: 0.52)
+        case .coral:    return RGBAColor(red: 0.58, green: 0.15, blue: 0.09)
+        case .emerald:  return RGBAColor(red: 0.08, green: 0.39, blue: 0.15)
+        }
+    }
+
+    public func accentRGBA(isDarkTheme: Bool) -> RGBAColor {
+        isDarkTheme ? darkRGBA : lightRGBA
+    }
+
+    public func accentColor(isDarkTheme: Bool) -> Color {
+        accentRGBA(isDarkTheme: isDarkTheme).color
+    }
+
+    public func labelColor(isDarkTheme: Bool) -> Color {
+        isDarkTheme ? darkRGBA.color.opacity(0.98) : lightLabelRGBA.color
+    }
+
+    /// Deterministic FNV-1a hash over the UUID's 16 raw bytes so legacy folders without a saved
+    /// `color` field always resolve to the exact same color across restarts (unlike Swift's
+    /// process-random `String.hashValue`, #98).
+    public static func deterministicDefault(for id: UUID) -> FolderAccentColor {
+        let all = Self.allCases
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        let bytes = withUnsafeBytes(of: id.uuid) { Array($0) }
+        for b in bytes {
+            hash ^= UInt64(b)
+            hash &*= 1_099_511_628_211
+        }
+        return all[Int(hash % UInt64(all.count))]
+    }
+
+    /// Picks a distinct color for a newly created folder, preferring colors not already used
+    /// by sibling folders in the same Space.
+    public static func nextDefaultColor(excluding used: Set<FolderAccentColor>, fallbackID: UUID) -> FolderAccentColor {
+        let unused = Self.allCases.filter { !used.contains($0) }
+        if !unused.isEmpty {
+            let deterministic = deterministicDefault(for: fallbackID)
+            if unused.contains(deterministic) {
+                return deterministic
+            }
+            return unused[0]
+        }
+        return deterministicDefault(for: fallbackID)
+    }
+}
+
 public struct TabFolder: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var name: String
     public var iconName: String
     public var isExpanded: Bool
     public var parentFolderID: UUID?
+    /// Persisted folder accent color (#98). Nil for legacy state.json entries, which resolve
+    /// deterministically via `FolderAccentColor.deterministicDefault(for: id)`.
+    public var color: FolderAccentColor?
 
     public init(
         id: UUID = UUID(),
         name: String,
         iconName: String = "folder",
         isExpanded: Bool = true,
-        parentFolderID: UUID? = nil
+        parentFolderID: UUID? = nil,
+        color: FolderAccentColor? = nil
     ) {
         self.id = id
         self.name = name
         self.iconName = iconName
         self.isExpanded = isExpanded
         self.parentFolderID = parentFolderID
+        self.color = color
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, iconName, isExpanded, parentFolderID, color
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        iconName = try c.decodeIfPresent(String.self, forKey: .iconName) ?? "folder"
+        isExpanded = try c.decodeIfPresent(Bool.self, forKey: .isExpanded) ?? true
+        parentFolderID = try c.decodeIfPresent(UUID.self, forKey: .parentFolderID)
+        color = try c.decodeIfPresent(FolderAccentColor.self, forKey: .color)
+    }
+
+    public var resolvedColor: FolderAccentColor {
+        color ?? FolderAccentColor.deterministicDefault(for: id)
     }
 
     /// Short animal names used when a folder is created with an empty name (#88).

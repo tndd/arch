@@ -55,7 +55,12 @@ extension BrowserStore {
     }
 
     @discardableResult
-    public func createFolder(name: String = "", parentFolderID: UUID? = nil, iconName: String = "folder") -> TabFolder {
+    public func createFolder(
+        name: String = "",
+        parentFolderID: UUID? = nil,
+        iconName: String = "folder",
+        color: FolderAccentColor? = nil
+    ) -> TabFolder {
         let sIdx = activeSpaceIndex
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName: String = {
@@ -63,11 +68,16 @@ extension BrowserStore {
             let existing = Set(spaces[sIdx].folders.map(\.name))
             return TabFolder.nextDefaultAnimalName(excluding: existing)
         }()
+        let folderID = UUID()
+        let usedColors = Set(spaces[sIdx].folders.map(\.resolvedColor))
+        let resolvedColor = color ?? FolderAccentColor.nextDefaultColor(excluding: usedColors, fallbackID: folderID)
         let folder = TabFolder(
+            id: folderID,
             name: resolvedName,
             iconName: iconName,
             isExpanded: true,
-            parentFolderID: parentFolderID
+            parentFolderID: parentFolderID,
+            color: resolvedColor
         )
         spaces[sIdx].folders.append(folder)
         if let parentFolderID, let pIdx = spaces[sIdx].folders.firstIndex(where: { $0.id == parentFolderID }) {
@@ -75,6 +85,15 @@ extension BrowserStore {
         }
         scheduleSave()
         return folder
+    }
+
+    public func setFolderColor(id: UUID, color: FolderAccentColor) {
+        let sIdx = activeSpaceIndex
+        if let fIdx = spaces[sIdx].folders.firstIndex(where: { $0.id == id }) {
+            guard spaces[sIdx].folders[fIdx].color != color else { return }
+            spaces[sIdx].folders[fIdx].color = color
+            scheduleSave()
+        }
     }
 
     public func renameFolder(id: UUID, name: String) {
