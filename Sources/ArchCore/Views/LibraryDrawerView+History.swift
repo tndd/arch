@@ -234,23 +234,28 @@ extension LibraryDrawerView {
         .onHover { hovering in
             hoveredHistoryID = hovering ? entry.id : (hoveredHistoryID == entry.id ? nil : hoveredHistoryID)
         }
-        .contextMenu {
-            Button("新しいタブで開く") {
-                if let url = entry.url {
-                    store.openTab(url: url, activate: true)
-                    closeDrawer()
-                }
+        .themedContextMenu(
+            theme: { ThemedContextMenuTheme.from(store: store) },
+            entries: {
+                [
+                    .item("新しいタブで開く", systemImage: "plus.rectangle") {
+                        if let url = entry.url {
+                            store.openTab(url: url, activate: true)
+                            closeDrawer()
+                        }
+                    },
+                    .item("URL をコピー", systemImage: "link") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(entry.urlString, forType: .string)
+                        store.showToast("Copied URL")
+                    },
+                    .divider,
+                    .item("履歴から削除", systemImage: "trash", isDestructive: true) {
+                        store.deleteHistoryEntry(entry.id)
+                    }
+                ]
             }
-            Button("URL をコピー") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(entry.urlString, forType: .string)
-                store.showToast("Copied URL")
-            }
-            Divider()
-            Button("履歴から削除", role: .destructive) {
-                store.deleteHistoryEntry(entry.id)
-            }
-        }
+        )
     }
 
 }
