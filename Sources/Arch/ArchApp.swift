@@ -246,6 +246,7 @@ struct ArchApp: App {
             MainWindowView(store: store)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .toolbar(removing: .title)
+                .windowToolbarFullScreenVisibility(.onHover)
                 .onOpenURL { url in
                     handleExternalURLs([url])
                 }

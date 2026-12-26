@@ -16,6 +16,7 @@
 "context.deletePermanently" = "完全に削除";
 "context.deleteSpace" = "スペースを削除";
 "context.editSpace" = "スペースを編集…";
+"context.folderColor" = "フォルダの色";
 "context.moveFolderTopLevel" = "フォルダを最上位へ移動";
 "context.moveToFolder" = "フォルダへ移動";
 "context.newSubfolder" = "サブフォルダを作成";
@@ -30,6 +31,14 @@
 "context.topLevelStock" = "最上位（ストック）";
 "context.unloadTab" = "タブをスリープ（メモリ解放）";
 "drm.bannerMessage" = "%@ は DRM 保護動画を使用しています。再生できない場合は Safari や Chrome で開いてください:";
+"folderColor.amber" = "アンバー";
+"folderColor.blue" = "ブルー";
+"folderColor.coral" = "コーラル";
+"folderColor.emerald" = "エメラルド";
+"folderColor.lavender" = "ラベンダー";
+"folderColor.mint" = "ミント";
+"folderColor.rose" = "ローズ";
+"folderColor.sky" = "スカイ";
 "menu.actualSize" = "実際のサイズ";
 "menu.back" = "戻る";
 "menu.checkUpdates" = "アップデートを確認…";

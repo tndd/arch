@@ -506,19 +506,13 @@ internal struct FolderTreeView: View {
         store.inlineRenamingFolderID == folder.id
     }
 
-    /// Distinct per-folder accent tone so pill badges and child guide bars clearly separate
-    /// folders from individual tab rows (#88).
+    /// Persisted (or deterministically resolved) per-folder accent color (#88, #98).
+    private var resolvedFolderColor: FolderAccentColor {
+        folder.resolvedColor
+    }
+
     private var folderAccentColor: Color {
-        let paletteColors: [Color] = [
-            Color(.sRGB, red: 0.48, green: 0.67, blue: 0.98, opacity: 1.0), // Soft Blue
-            Color(.sRGB, red: 0.68, green: 0.56, blue: 0.96, opacity: 1.0), // Lavender
-            Color(.sRGB, red: 0.36, green: 0.78, blue: 0.66, opacity: 1.0), // Mint
-            Color(.sRGB, red: 0.94, green: 0.65, blue: 0.38, opacity: 1.0), // Amber
-            Color(.sRGB, red: 0.92, green: 0.48, blue: 0.64, opacity: 1.0), // Rose
-            Color(.sRGB, red: 0.44, green: 0.78, blue: 0.90, opacity: 1.0)  // Sky
-        ]
-        let idx = abs(folder.id.uuidString.hashValue) % paletteColors.count
-        return paletteColors[idx]
+        resolvedFolderColor.accentColor(isDarkTheme: palette.isDarkTheme)
     }
 
     var body: some View {
@@ -544,6 +538,23 @@ internal struct FolderTreeView: View {
                     Button(L10n.string("context.renameFolder")) {
                         store.presentRenameFolderSheet(folderID: folder.id)
                     }
+                    Menu(L10n.string("context.folderColor")) {
+                        ForEach(FolderAccentColor.allCases) { option in
+                            Button {
+                                store.setFolderColor(id: folder.id, color: option)
+                            } label: {
+                                Label {
+                                    Text(option.localizedName)
+                                } icon: {
+                                    Image(nsImage: FolderColorSwatchCache.shared.image(
+                                        for: option,
+                                        isDarkTheme: palette.isDarkTheme,
+                                        isSelected: option == resolvedFolderColor
+                                    ))
+                                }
+                            }
+                        }
+                    }
                     if folder.parentFolderID != nil {
                         Button(L10n.string("context.moveFolderTopLevel")) {
                             store.moveFolder(folder.id, intoParent: nil)
@@ -564,9 +575,9 @@ internal struct FolderTreeView: View {
                 let childFolders = store.activeSpace.childFolders(of: folder.id)
 
                 HStack(alignment: .top, spacing: 6) {
-                    // Left vertical guide bar delineating the folder's child scope (#88)
+                    // Left vertical guide bar delineating the folder's child scope (#88, #98)
                     Capsule(style: .continuous)
-                        .fill(folderAccentColor.opacity(palette.isDarkTheme ? 0.78 : 0.72))
+                        .fill(folderAccentColor.opacity(palette.isDarkTheme ? 0.80 : 0.88))
                         .frame(width: 2.5)
                         .padding(.vertical, 3)
 
@@ -634,14 +645,13 @@ internal struct FolderTreeView: View {
     }
 
     private func folderRowBody(indent: Int) -> some View {
-        let accent = folderAccentColor
+        let folderColor = resolvedFolderColor
+        let accent = folderColor.accentColor(isDarkTheme: palette.isDarkTheme)
         let pillFill = isDropTargeted
-            ? accent.opacity(palette.isDarkTheme ? 0.36 : 0.24)
-            : accent.opacity(palette.isDarkTheme ? (isHovered ? 0.24 : 0.16) : (isHovered ? 0.16 : 0.11))
-        let pillStroke = accent.opacity(palette.isDarkTheme ? (isDropTargeted ? 0.85 : 0.45) : (isDropTargeted ? 0.78 : 0.38))
-        let labelColor = palette.isDarkTheme
-            ? accent.opacity(0.98)
-            : palette.primaryText.opacity(0.92)
+            ? accent.opacity(palette.isDarkTheme ? 0.36 : 0.32)
+            : accent.opacity(palette.isDarkTheme ? (isHovered ? 0.24 : 0.16) : (isHovered ? 0.25 : 0.19))
+        let pillStroke = accent.opacity(palette.isDarkTheme ? (isDropTargeted ? 0.85 : 0.45) : (isDropTargeted ? 0.88 : 0.60))
+        let labelColor = folderColor.labelColor(isDarkTheme: palette.isDarkTheme)
         let placeholderName = store.inlineFolderPlaceholderName
 
         return ZStack(alignment: .trailing) {

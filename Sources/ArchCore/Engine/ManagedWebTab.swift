@@ -209,6 +209,8 @@ public final class ManagedWebTab: NSObject {
     public var onDidFinishLoad: ((UUID, URL?) -> Void)?
     public var onDidFailLoad: ((UUID) -> Void)?
     public var onDidFailLoadWithError: ((UUID, URL?, String) -> Void)?
+    public var onInitialLoadMilestone: ((UUID, String, Int, URL?, String) -> Void)?
+    public var onClientError: ((UUID, URL?, String) -> Void)?
     public var onWebProcessTerminated: ((UUID, URL?) -> Void)?
     public var onDownloadCreated: ((WKDownload, URL?) -> Void)?
     /// True once the tab's first navigation has settled (finished or failed) or if the tab had
@@ -220,11 +222,20 @@ public final class ManagedWebTab: NSObject {
     /// user configured `.suspend`, preventing WebKit from freezing client-side fetch/WebSocket
     /// hydration during brief tab switches or Display Hold.
     public private(set) var hasCompletedHydrationGrace: Bool
+    /// True once both the first navigation AND the post-`didFinish` SPA hydration grace window
+    /// have completed. Until then, background throttling, animation freeze, NearSuspended
+    /// assertions, and Deep Page Suspend remain deferred (#70, #90, #99).
+    public var isReadyForBackgroundThrottling: Bool {
+        hasSettledInitialLoad && hasCompletedHydrationGrace
+    }
     public var hydrationGraceDelay: Duration = WebKitSPI.defaultDeepSuspendGraceDelay
     private var suspendPolicyPromotionTask: Task<Void, Never>?
+    private var pendingAttachLoadFallbackTask: Task<Void, Never>?
     private var pendingInitialURL: URL?
     internal var initialRequestURL: URL?
-    private var didStartInitialLoad: Bool = false
+    public private(set) var didStartInitialLoad: Bool = false
+    internal var initialLoadStartedAt: ContinuousClock.Instant?
+    internal var reportedInitialMilestones: Set<String> = []
     internal var initialLoadTransientRetryCount: Int = 0
     internal var initialLoadRetryTask: Task<Void, Never>?
     private var latestExperimentalSettings: ExperimentalEngineSettings
@@ -293,7 +304,7 @@ public final class ManagedWebTab: NSObject {
         self.runtime = TabRuntimeState(title: tab.title, url: tab.url)
         let initialSettled = (tab.url == nil)
         self.hasSettledInitialLoad = initialSettled
-        self.hasCompletedHydrationGrace = initialSettled || engineConfig.experimentalSettings.inactiveSchedulingPolicy != .suspend
+        self.hasCompletedHydrationGrace = initialSettled || !Self.requiresHydrationGrace(for: engineConfig.experimentalSettings)
         self.pendingInitialURL = tab.url
         self.initialRequestURL = tab.url
         self.latestExperimentalSettings = engineConfig.experimentalSettings
@@ -340,6 +351,10 @@ public final class ManagedWebTab: NSObject {
             self?.resumeMutedAutoplayVideosIfNeeded()
             self?.restoreCaretAndInputReadinessIfNeeded()
         }
+        archWebView.onDidMoveToWindow = { [weak self] window in
+            guard window != nil else { return }
+            self?.startInitialLoadIfNeeded()
+        }
 
         self.webView.navigationDelegate = self
         self.webView.uiDelegate = self
@@ -353,6 +368,7 @@ public final class ManagedWebTab: NSObject {
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archMedia")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archWebAuthn")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archAutofill")
+        controller.add(weakHandler, contentWorld: .defaultClient, name: "archDiag")
 
         updateUserScripts(configuration: engineConfig, scriptTemplates: scriptTemplates)
 
@@ -375,10 +391,63 @@ public final class ManagedWebTab: NSObject {
 
     /// Starts loading the tab's initial URL once (called after callbacks are wired by `BrowserStore`).
     public func startInitialLoadIfNeeded() {
+        pendingAttachLoadFallbackTask?.cancel()
+        pendingAttachLoadFallbackTask = nil
         guard !didStartInitialLoad, let initialURL = pendingInitialURL else { return }
         didStartInitialLoad = true
         pendingInitialURL = nil
+        initialLoadStartedAt = ContinuousClock.now
         self.webView.load(URLRequest(url: initialURL))
+    }
+
+    /// Defers the initial `webView.load()` until the `WKWebView` is attached to an `NSWindow`
+    /// (usually the next SwiftUI frame, ~8–16ms) so WebKit boots the WebContent process with
+    /// foreground window visibility and real viewport dimensions instead of `window == nil` /
+    /// `0×0` background priority (#99). Falls back after `fallbackDelay` so loads never stall.
+    public func scheduleInitialLoadOnWindowAttach(fallbackDelay: Duration = .milliseconds(80)) {
+        guard !didStartInitialLoad, pendingInitialURL != nil else { return }
+        if webView.window != nil {
+            startInitialLoadIfNeeded()
+            return
+        }
+        pendingAttachLoadFallbackTask?.cancel()
+        pendingAttachLoadFallbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: fallbackDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.pendingAttachLoadFallbackTask = nil
+            self.startInitialLoadIfNeeded()
+        }
+    }
+
+    private static func requiresHydrationGrace(for settings: ExperimentalEngineSettings) -> Bool {
+        settings.inactiveSchedulingPolicy != .none
+            || (settings.masterSPIEnabled && (
+                settings.enableNearSuspendedAssertions
+                || settings.enableEscalatingTimerThrottling
+                || settings.enableDeepPageSuspend
+                || settings.enableBackgroundAnimationFreeze
+            ))
+    }
+
+    internal func recordInitialLoadMilestone(_ milestone: String, url: URL?, extra: String = "") {
+        guard !hasSettledInitialLoad || milestone == "didFinish",
+              reportedInitialMilestones.insert(milestone).inserted else {
+            return
+        }
+        let elapsedMs: Int
+        if let started = initialLoadStartedAt {
+            let dur = ContinuousClock.now - started
+            let comps = dur.components
+            elapsedMs = max(0, Int(comps.seconds * 1000) + Int(comps.attoseconds / 1_000_000_000_000_000))
+        } else {
+            elapsedMs = 0
+        }
+        let inWindow = (webView.window != nil)
+        let isHidden = webView.isHidden
+        let detail = extra.isEmpty
+            ? "inWindow=\(inWindow) hidden=\(isHidden)"
+            : "inWindow=\(inWindow) hidden=\(isHidden) \(extra)"
+        onInitialLoadMilestone?(tabID, milestone, elapsedMs, url ?? webView.url ?? initialRequestURL, detail)
     }
 
     deinit {
@@ -416,6 +485,7 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archMedia", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archWebAuthn", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAutofill", contentWorld: .defaultClient)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "archDiag", contentWorld: .defaultClient)
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = nil
         lastSnapshotCapture = nil
@@ -423,6 +493,8 @@ public final class ManagedWebTab: NSObject {
         cancelledLoadRecoveryTask = nil
         initialLoadRetryTask?.cancel()
         initialLoadRetryTask = nil
+        pendingAttachLoadFallbackTask?.cancel()
+        pendingAttachLoadFallbackTask = nil
         suspendPolicyPromotionTask?.cancel()
         suspendPolicyPromotionTask = nil
         let popups = openPopups
@@ -434,6 +506,7 @@ public final class ManagedWebTab: NSObject {
         if let archWV = webView as? ArchWebView {
             archWV.swipeSnapshotProvider = nil
             archWV.onBecameVisibleInWindow = nil
+            archWV.onDidMoveToWindow = nil
         }
         webView.isHidden = true
         webView.removeFromSuperview()
@@ -800,6 +873,12 @@ public final class ManagedWebTab: NSObject {
             forMainFrameOnly: false,
             in: .defaultClient
         ))
+        controller.addUserScript(WKUserScript(
+            source: PageSupportScripts.clientErrorObserverJS,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true,
+            in: .defaultClient
+        ))
 
         // 5. Bitwarden Autofill / Save (isolated .defaultClient) + stealth WebAuthn shim (.page when enabled)
         if configuration.bitwardenSettings.isEnabled {
@@ -1023,16 +1102,17 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
-    /// Marks the tab's first navigation as settled and schedules promotion of
-    /// `inactiveSchedulingPolicy` from `.throttle` to `.suspend` after `hydrationGraceDelay`
-    /// so SPAs (e.g. Muse, #64, #70) can finish post-shell fetch/WebSocket hydration cleanly.
+    /// Marks the tab's first navigation as settled and schedules promotion of deferred
+    /// throttling/suspension policies (`inactiveSchedulingPolicy`, `ShouldTakeNearSuspendedAssertions`,
+    /// escalating timer throttling, Deep Page Suspend) after `hydrationGraceDelay` so SPAs
+    /// (e.g. Muse, #64, #70, #90, #99) can finish post-shell fetch/IndexedDB/WebSocket hydration cleanly.
     internal func markInitialLoadSettled() {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
         guard !hasSettledInitialLoad else { return }
         hasSettledInitialLoad = true
 
-        guard latestExperimentalSettings.inactiveSchedulingPolicy == .suspend else {
+        guard Self.requiresHydrationGrace(for: latestExperimentalSettings) else {
             hasCompletedHydrationGrace = true
             WebKitSPI.applyLivePreferences(
                 to: webView,
@@ -1053,10 +1133,10 @@ public final class ManagedWebTab: NSObject {
         }
 
         hasCompletedHydrationGrace = false
-        WebKitSPI.applyEffectiveInactiveSchedulingPolicy(
-            .suspend,
-            isInitialLoadSettled: false,
-            to: webView.configuration.preferences
+        WebKitSPI.applyLivePreferences(
+            to: webView,
+            settings: latestExperimentalSettings,
+            isInitialLoadSettled: false
         )
         suspendPolicyPromotionTask?.cancel()
         let delay = hydrationGraceDelay
@@ -1068,7 +1148,7 @@ public final class ManagedWebTab: NSObject {
             WebKitSPI.applyLivePreferences(
                 to: self.webView,
                 settings: self.latestExperimentalSettings,
-                isInitialLoadSettled: self.hasSettledInitialLoad
+                isInitialLoadSettled: self.isReadyForBackgroundThrottling
             )
         }
     }
@@ -1077,7 +1157,7 @@ public final class ManagedWebTab: NSObject {
     public func applyExperimentalSettings(_ settings: ExperimentalEngineSettings) {
         latestExperimentalSettings = settings
         webView.isInspectable = settings.enableWebInspector
-        if settings.inactiveSchedulingPolicy != .suspend {
+        if !Self.requiresHydrationGrace(for: settings) {
             suspendPolicyPromotionTask?.cancel()
             suspendPolicyPromotionTask = nil
             hasCompletedHydrationGrace = true
@@ -1085,13 +1165,16 @@ public final class ManagedWebTab: NSObject {
         WebKitSPI.applyLivePreferences(
             to: webView,
             settings: settings,
-            isInitialLoadSettled: hasSettledInitialLoad && hasCompletedHydrationGrace
+            isInitialLoadSettled: isReadyForBackgroundThrottling
         )
     }
 
     /// Delegates background animation freeze & optional deep page suspend to `WebKitSPI`.
     /// `isAudible` carries BrowserStore's grace-aware audible judgment so Deep Page Suspend
     /// honors the same exemption as every other power-saving path.
+    /// Holds off background throttling/freezing until BOTH initial navigation AND SPA hydration
+    /// grace complete (`isReadyForBackgroundThrottling`), preventing brief app focus loss during
+    /// cold SPA boot from freezing hydration (#99).
     public func setBackgroundPowerState(
         _ isBackground: Bool,
         settings: ExperimentalEngineSettings,
@@ -1109,7 +1192,7 @@ public final class ManagedWebTab: NSObject {
             for: webView,
             settings: effective,
             isAudible: isAudible,
-            isInitialLoadSettled: hasSettledInitialLoad,
+            isInitialLoadSettled: isReadyForBackgroundThrottling,
             deepSuspendGrace: deepSuspendGrace
         )
     }

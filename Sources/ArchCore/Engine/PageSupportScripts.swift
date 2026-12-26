@@ -238,6 +238,45 @@ public enum PageSupportScripts {
     })();
     """
 
+    /// Lightweight event-driven diagnostic observer injected exclusively into `.defaultClient`
+    /// (zero `.page` footprint, zero polling) that reports timeout / abort / storage / fatal
+    /// client-side errors (capped at 5 per document) to `archDiag` for BehaviorLog diagnosis (#99).
+    public static let clientErrorObserverJS: String = """
+    (() => {
+        if (window.__archDiagObserverInstalled) return;
+        window.__archDiagObserverInstalled = true;
+        let reportedCount = 0;
+        const MAX_REPORTS = 5;
+        const INTERESTING = /timeout|timed\\s*out|abort|network|indexeddb|websocket|failed to fetch|quota|chunkloaderror/i;
+
+        function emit(kind, message) {
+            if (reportedCount >= MAX_REPORTS) return;
+            const text = String(message || '').trim().slice(0, 220);
+            if (!text || !INTERESTING.test(text)) return;
+            reportedCount++;
+            try {
+                window.webkit?.messageHandlers?.archDiag?.postMessage({
+                    kind: kind,
+                    message: text,
+                    visibility: document.visibilityState || '',
+                    readyState: document.readyState || ''
+                });
+            } catch (_) {}
+        }
+
+        window.addEventListener('unhandledrejection', (e) => {
+            const reason = e && e.reason;
+            const msg = reason && (reason.message || reason.name || String(reason));
+            emit('unhandledrejection', msg);
+        }, true);
+
+        window.addEventListener('error', (e) => {
+            const msg = (e && (e.message || (e.error && e.error.message))) || '';
+            emit('error', msg);
+        }, true);
+    })();
+    """
+
     public static let faviconExtractorJS: String = """
     (function() {
         let lastSent = '';

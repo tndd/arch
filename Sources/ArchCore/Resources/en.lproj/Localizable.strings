@@ -16,6 +16,7 @@
 "context.deletePermanently" = "Delete Permanently";
 "context.deleteSpace" = "Delete Space";
 "context.editSpace" = "Edit Space…";
+"context.folderColor" = "Folder Color";
 "context.moveFolderTopLevel" = "Move Folder to Top Level";
 "context.moveToFolder" = "Move to Folder";
 "context.newSubfolder" = "New Subfolder";
@@ -30,6 +31,14 @@
 "context.topLevelStock" = "Top Level (Stock)";
 "context.unloadTab" = "Unload Tab (Sleep)";
 "drm.bannerMessage" = "%@ uses DRM video protection. If playback fails in WKWebView, open it in Safari or Chrome:";
+"folderColor.amber" = "Amber";
+"folderColor.blue" = "Blue";
+"folderColor.coral" = "Coral";
+"folderColor.emerald" = "Emerald";
+"folderColor.lavender" = "Lavender";
+"folderColor.mint" = "Mint";
+"folderColor.rose" = "Rose";
+"folderColor.sky" = "Sky";
 "menu.actualSize" = "Actual Size";
 "menu.back" = "Back";
 "menu.checkUpdates" = "Check for Updates…";

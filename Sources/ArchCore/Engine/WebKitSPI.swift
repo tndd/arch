@@ -65,6 +65,9 @@ public enum WebKitSPI {
     /// and deferring/queuing WKWebView operations that would otherwise trigger `THROW_IF_SUSPENDED`.
     private static let suspendControllers = NSMapTable<WKWebView, PageSuspendController>.weakToStrongObjects()
 
+    /// Optional diagnostic hook invoked on suspend/resume transitions for BehaviorLog (#97, #99).
+    public static var onDiagnosticEvent: (@MainActor (_ kind: String, _ detail: String) -> Void)?
+
     public static var isSafeModeActive: Bool {
         SPISafeModeGuard.shared.isSafeModeActive
     }
@@ -219,17 +222,15 @@ public enum WebKitSPI {
         )
     }
 
-    /// Prevents `.suspend` from freezing a brand-new WKWebView before its initial load settles
-    /// (for instance while warming behind the held tab or on cold launch), then restores the
-    /// user's configured policy as soon as the first navigation finishes or fails.
+    /// Prevents `.suspend` or `.throttle` from starving a brand-new WKWebView before its
+    /// initial load and SPA hydration grace settle (e.g. cold-start Muse #70, #90, #99), then
+    /// restores the user's configured policy afterwards.
     public static func applyEffectiveInactiveSchedulingPolicy(
         _ option: InactiveSchedulingPolicyOption,
         isInitialLoadSettled: Bool,
         to prefs: WKPreferences
     ) {
-        let effective: InactiveSchedulingPolicyOption = (!isInitialLoadSettled && option == .suspend)
-            ? .throttle
-            : option
+        let effective: InactiveSchedulingPolicyOption = isInitialLoadSettled ? option : .none
         applyInactiveSchedulingPolicy(effective, to: prefs)
     }
 
@@ -238,8 +239,9 @@ public enum WebKitSPI {
         settings: ExperimentalEngineSettings,
         isInitialLoadSettled: Bool = true
     ) {
-        // Hold off escalating DOM timer throttling until the tab's initial load & SPA hydration
-        // grace window settle so cold-start heavy SPAs (e.g. Muse, #90) never hit JS timeouts.
+        // Hold off escalating DOM timer throttling and RunningBoard NearSuspended assertions
+        // until the tab's initial load & SPA hydration grace settle so cold-start heavy SPAs
+        // (e.g. Muse, #90, #99) never hit client-side JS/IndexedDB/WebSocket timeouts.
         let effectiveTimerThrottling = isInitialLoadSettled ? settings.enableEscalatingTimerThrottling : false
         setBool(effectiveTimerThrottling, on: prefs, selectorName: "_setHiddenPageDOMTimerThrottlingAutoIncreases:")
         setBool(!settings.disableAggressiveTileRetention, on: prefs, selectorName: "_setAggressiveTileRetentionEnabled:")
@@ -250,7 +252,8 @@ public enum WebKitSPI {
         setBool(settings.showCompositingBorders, on: prefs, selectorName: "_setCompositingRepaintCountersVisible:")
 
         // _WKFeature toggles
-        setFeatureEnabled(settings.enableNearSuspendedAssertions, key: "ShouldTakeNearSuspendedAssertions", on: prefs)
+        let effectiveNearSuspended = isInitialLoadSettled ? settings.enableNearSuspendedAssertions : false
+        setFeatureEnabled(effectiveNearSuspended, key: "ShouldTakeNearSuspendedAssertions", on: prefs)
         setFeatureEnabled(settings.enableLowPowerWebGL, key: "ForceWebGLUsesLowPower", on: prefs)
         setFeatureEnabled(settings.prefer60FPS, key: "PreferPageRenderingUpdatesNear60FPSEnabled", on: prefs)
     }
@@ -540,6 +543,7 @@ public enum WebKitSPI {
             }
 
             ctrl.isTransitioning = true
+            onDiagnosticEvent?("spiResumeStart", "wasKnownSuspended=\(ctrl.isKnownSuspended) raw=\(rawSuspended)")
             Task { @MainActor [weak webView] in
                 guard let webView, !ctrl.isTornDown else {
                     ctrl.isTransitioning = false
@@ -548,9 +552,10 @@ public enum WebKitSPI {
                     return
                 }
 
-                _ = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
+                let ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
                 ctrl.isKnownSuspended = getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
                 ctrl.isTransitioning = false
+                onDiagnosticEvent?("spiResumeEnd", "ok=\(ok) isSuspended=\(ctrl.isKnownSuspended)")
                 notifyTransitionWaiters(ctrl: ctrl)
 
                 guard !ctrl.isTornDown else {
@@ -586,6 +591,7 @@ public enum WebKitSPI {
             }
 
             ctrl.isTransitioning = true
+            onDiagnosticEvent?("spiSuspendStart", "raw=\(rawSuspended)")
             Task { @MainActor [weak webView] in
                 guard let webView, !ctrl.isTornDown else {
                     ctrl.isTransitioning = false
@@ -598,6 +604,7 @@ public enum WebKitSPI {
                 let postSuspended = ok || getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
                 ctrl.isKnownSuspended = postSuspended
                 ctrl.isTransitioning = false
+                onDiagnosticEvent?("spiSuspendEnd", "ok=\(ok) isSuspended=\(postSuspended) desired=\(ctrl.desiredState == .active ? "active" : "suspended")")
                 notifyTransitionWaiters(ctrl: ctrl)
 
                 guard !ctrl.isTornDown else {

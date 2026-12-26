@@ -51,6 +51,7 @@ extension BrowserStore {
             scriptTemplates: tabScriptTemplates,
             autoStartLoad: false
         )
+        managed.hydrationGraceDelay = deepSuspendGraceDelay
 
         managed.onMetadataChanged = { [weak self] tabID, title, urlString in
             self?.updateTabMetadata(tabID: tabID, title: title, urlString: urlString)
@@ -70,6 +71,20 @@ extension BrowserStore {
         managed.onDidFailLoadWithError = { [weak self] tabID, url, detail in
             guard let self else { return }
             self.logBehavior("tabLoadFailed", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString, detail: detail)
+        }
+        managed.onInitialLoadMilestone = { [weak self] tabID, milestone, elapsedMs, url, detail in
+            guard let self else { return }
+            self.logBehavior(
+                "tabLoadTiming",
+                tabID: tabID,
+                spaceID: self.spaceID(ofTab: tabID),
+                url: url?.absoluteString,
+                detail: "\(milestone) +\(elapsedMs)ms \(detail)"
+            )
+        }
+        managed.onClientError = { [weak self] tabID, url, detail in
+            guard let self else { return }
+            self.logBehavior("pageClientError", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString, detail: detail)
         }
         managed.onWebProcessTerminated = { [weak self] tabID, url in
             guard let self else { return }
@@ -105,7 +120,14 @@ extension BrowserStore {
         if mutedTabIDs.contains(tab.id) {
             managed.setAudioMuted(true)
         }
-        managed.startInitialLoadIfNeeded()
+        if openMainWindowCount > 0 {
+            // Defer initial load until OpaqueWebHostNSView attaches this WebView to the live
+            // NSWindow (~1 frame, with an 80ms fallback) so WebKit never cold-starts the page
+            // off-window at 0×0 bounds with background priority (#99).
+            managed.scheduleInitialLoadOnWindowAttach()
+        } else {
+            managed.startInitialLoadIfNeeded()
+        }
         return managed
     }
 

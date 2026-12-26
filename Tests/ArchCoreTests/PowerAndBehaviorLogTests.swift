@@ -544,4 +544,92 @@ struct PowerAndBehaviorLogTests {
         #expect(!managed.runtime.isMuted)
         #expect(!WebKitSPI.isPageAudioMuted(managed.webView))
     }
+
+    @Test("MainThreadHangWatchdog detects a blocked main thread from background queue and flushes BehaviorLogger safely (#97)")
+    func mainThreadHangWatchdogLogsBlockedMainThread() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-watchdog-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let logger = BehaviorLogger(directory: tempDir)
+        let watchdog = MainThreadHangWatchdog(
+            checkInterval: 0.03,
+            stallThreshold: 0.05,
+            hangThreshold: 0.08
+        ) { elapsedMs, crumb, isOngoing in
+            logger.log(
+                kind: isOngoing ? "mainThreadHang" : "mainThreadStall",
+                detail: "elapsedMs=\(elapsedMs) ongoing=\(isOngoing) crumb=\(crumb)"
+            )
+        }
+        watchdog.recordBreadcrumb("fullScreenWillEnter")
+        watchdog.setActive(true)
+
+        // Intentionally block the main thread briefly (180ms) so the background watchdog catches it.
+        await MainActor.run {
+            Thread.sleep(forTimeInterval: 0.18)
+        }
+        try? await Task.sleep(for: .milliseconds(80))
+        watchdog.stop()
+        logger.close()
+
+        let days = BehaviorLogReader.availableDayStamps(in: tempDir)
+        #expect(days.count == 1)
+        let events = days.first.map { BehaviorLogReader.events(in: tempDir, dayStamp: $0) } ?? []
+        let matched = events.filter { $0.kind == "mainThreadHang" || $0.kind == "mainThreadStall" }
+        #expect(!matched.isEmpty)
+        #expect(matched.allSatisfy { ($0.detail ?? "").contains("crumb=fullScreenWillEnter") })
+    }
+
+    @MainActor
+    @Test("Fullscreen transition defers isFullScreen and opacity mutations while pausing behind-window vibrancy (#97)")
+    func fullscreenTransitionDefersChromeMutationsAndPausesVibrancy() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let vev = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        vev.blendingMode = .behindWindow
+        vev.state = .followsWindowActiveState
+        window.contentView?.addSubview(vev)
+
+        var reportedFullScreenChanges: [Bool] = []
+        var transitionStates: [Bool] = []
+        let configurator = WindowChromeConfigurator(
+            onFullScreenTransitionChanged: { transitionStates.append($0) },
+            onFullScreenChanged: { reportedFullScreenChanges.append($0) }
+        )
+        let coordinator = configurator.makeCoordinator()
+
+        coordinator.configureIfNeeded(
+            window: window,
+            isWindowTranslucent: true,
+            shouldHideStandardWindowButtons: false
+        )
+        #expect(window.isOpaque == false)
+        #expect(vev.state == .followsWindowActiveState)
+
+        // Begin entering fullscreen: must NOT fire onFullScreenChanged mid-transition,
+        // must pause behind-window vibrancy, and must block mid-transition isOpaque mutations.
+        coordinator.handleFullScreenTransitionWillBegin(enteringFullScreen: true)
+        #expect(coordinator.isInFullScreenTransition == true)
+        #expect(transitionStates == [true])
+        #expect(reportedFullScreenChanges.isEmpty)
+        #expect(vev.state == .inactive)
+
+        coordinator.configureIfNeeded(
+            window: window,
+            isWindowTranslucent: false,
+            shouldHideStandardWindowButtons: false
+        )
+        #expect(window.isOpaque == false)
+
+        // End transition: transition state clears and chrome syncs cleanly afterwards.
+        coordinator.handleFullScreenTransitionDidEnd()
+        #expect(coordinator.isInFullScreenTransition == false)
+        #expect(transitionStates == [true, false])
+        #expect(window.isOpaque == true)
+    }
 }
