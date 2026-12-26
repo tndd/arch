@@ -241,8 +241,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
     public var onNavigateBack: (() -> Void)?
     public var onNavigateForward: (() -> Void)?
     public var onWindowOcclusionChanged: ((Bool) -> Void)?
+    public var onFullScreenTransitionChanged: ((Bool) -> Void)?
     public var onFullScreenChanged: ((Bool) -> Void)?
     public var onSidebarPeekChanged: ((Bool) -> Void)?
+    public var onDiagnostic: ((String, String) -> Void)?
 
     public init(
         isWindowTranslucent: Bool = false,
@@ -254,8 +256,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         onNavigateBack: (() -> Void)? = nil,
         onNavigateForward: (() -> Void)? = nil,
         onWindowOcclusionChanged: ((Bool) -> Void)? = nil,
+        onFullScreenTransitionChanged: ((Bool) -> Void)? = nil,
         onFullScreenChanged: ((Bool) -> Void)? = nil,
-        onSidebarPeekChanged: ((Bool) -> Void)? = nil
+        onSidebarPeekChanged: ((Bool) -> Void)? = nil,
+        onDiagnostic: ((String, String) -> Void)? = nil
     ) {
         self.isWindowTranslucent = isWindowTranslucent
         self.sidebarWidth = sidebarWidth
@@ -266,8 +270,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         self.onNavigateBack = onNavigateBack
         self.onNavigateForward = onNavigateForward
         self.onWindowOcclusionChanged = onWindowOcclusionChanged
+        self.onFullScreenTransitionChanged = onFullScreenTransitionChanged
         self.onFullScreenChanged = onFullScreenChanged
         self.onSidebarPeekChanged = onSidebarPeekChanged
+        self.onDiagnostic = onDiagnostic
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -280,8 +286,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             onNavigateBack: onNavigateBack,
             onNavigateForward: onNavigateForward,
             onWindowOcclusionChanged: onWindowOcclusionChanged,
+            onFullScreenTransitionChanged: onFullScreenTransitionChanged,
             onFullScreenChanged: onFullScreenChanged,
-            onSidebarPeekChanged: onSidebarPeekChanged
+            onSidebarPeekChanged: onSidebarPeekChanged,
+            onDiagnostic: onDiagnostic
         )
     }
 
@@ -311,10 +319,23 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         coordinator.onNavigateBack = onNavigateBack
         coordinator.onNavigateForward = onNavigateForward
         coordinator.onWindowOcclusionChanged = onWindowOcclusionChanged
+        coordinator.onFullScreenTransitionChanged = onFullScreenTransitionChanged
         coordinator.onFullScreenChanged = onFullScreenChanged
         coordinator.onSidebarPeekChanged = onSidebarPeekChanged
+        coordinator.onDiagnostic = onDiagnostic
         let translucent = isWindowTranslucent
         let hideButtons = shouldHideStandardWindowButtons
+        coordinator.desiredWindowTranslucent = translucent
+        // Avoid redundant main-queue window mutations on every SwiftUI update and NEVER
+        // mutate NSWindow opacity/background mid-fullscreen-transition on macOS 15 (#97).
+        guard !coordinator.isInFullScreenTransition,
+              !coordinator.isChromeSynced(
+                  for: nsView.window,
+                  isWindowTranslucent: translucent,
+                  shouldHideStandardWindowButtons: hideButtons
+              ) else {
+            return
+        }
         DispatchQueue.main.async { [weak nsView] in
             guard let window = nsView?.window else { return }
             coordinator.configureIfNeeded(
@@ -333,11 +354,16 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         var isSidebarPeekVisible: Bool
         var isSidebarAutoHideSuspended: Bool
         var shouldHideStandardWindowButtons: Bool
+        var desiredWindowTranslucent: Bool = false
+        private var lastAppliedWindowTranslucent: Bool?
+        private var lastAppliedHideButtons: Bool?
         var onNavigateBack: (() -> Void)?
         var onNavigateForward: (() -> Void)?
         var onWindowOcclusionChanged: ((Bool) -> Void)?
+        var onFullScreenTransitionChanged: ((Bool) -> Void)?
         var onFullScreenChanged: ((Bool) -> Void)?
         var onSidebarPeekChanged: ((Bool) -> Void)?
+        var onDiagnostic: ((String, String) -> Void)?
         nonisolated(unsafe) private var mouseMonitor: Any?
         nonisolated(unsafe) private var sidebarEdgeHoverMonitor: Any?
         nonisolated(unsafe) private var interactionRecoveryObservers: [NSObjectProtocol] = []
@@ -348,8 +374,8 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         nonisolated(unsafe) private var spaceSettleCheckTask: Task<Void, Never>?
         nonisolated(unsafe) private var fullScreenTransitionGuardTask: Task<Void, Never>?
         /// True while AppKit is animating native fullscreen entry or exit so occlusion
-        /// changes mid-transition never freeze/suspend the active WKWebView.
-        private var isInFullScreenTransition = false
+        /// changes and window-chrome mutations mid-transition never freeze/suspend the window (#97).
+        internal private(set) var isInFullScreenTransition = false
         /// Tracks the last reported fullscreen state so we only notify SwiftUI on transitions.
         private var lastReportedFullScreen = false
         /// Debounce window occlusion->hidden transitions so fullscreen Space switch animations
@@ -365,8 +391,10 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             onNavigateBack: (() -> Void)?,
             onNavigateForward: (() -> Void)?,
             onWindowOcclusionChanged: ((Bool) -> Void)?,
+            onFullScreenTransitionChanged: ((Bool) -> Void)? = nil,
             onFullScreenChanged: ((Bool) -> Void)? = nil,
-            onSidebarPeekChanged: ((Bool) -> Void)? = nil
+            onSidebarPeekChanged: ((Bool) -> Void)? = nil,
+            onDiagnostic: ((String, String) -> Void)? = nil
         ) {
             self.sidebarWidth = sidebarWidth
             self.isCompactSidebarMode = isCompactSidebarMode
@@ -376,8 +404,20 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             self.onNavigateBack = onNavigateBack
             self.onNavigateForward = onNavigateForward
             self.onWindowOcclusionChanged = onWindowOcclusionChanged
+            self.onFullScreenTransitionChanged = onFullScreenTransitionChanged
             self.onFullScreenChanged = onFullScreenChanged
             self.onSidebarPeekChanged = onSidebarPeekChanged
+            self.onDiagnostic = onDiagnostic
+        }
+
+        internal func isChromeSynced(
+            for window: NSWindow?,
+            isWindowTranslucent: Bool,
+            shouldHideStandardWindowButtons: Bool
+        ) -> Bool {
+            guard let window, configuredWindow === window else { return false }
+            return lastAppliedWindowTranslucent == isWindowTranslucent
+                && lastAppliedHideButtons == shouldHideStandardWindowButtons
         }
 
         deinit {
@@ -485,33 +525,67 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         }
 
         private func handleActiveSpaceChanged() {
+            let win = configuredWindow
+            let vis = win?.occlusionState.contains(.visible) ?? false
+            let isFS = win?.styleMask.contains(.fullScreen) ?? false
+            onDiagnostic?("activeSpaceChanged", "visible=\(vis) isFS=\(isFS) appActive=\(NSApp.isActive)")
             restoreWindowInteractivityIfNeeded()
             notifyWindowVisibility()
-            // Re-check once macOS finishes the fullscreen Space slide animation in case
-            // `occlusionState` lagged behind `activeSpaceDidChangeNotification` (#62).
+            scheduleMultiStepVisibilitySettleCheck(delaysMs: [250, 650, 1200])
+        }
+
+        /// Re-checks window visibility and interactivity across macOS's fullscreen Space slide
+        /// animation window (~500–900ms), stopping as soon as a browser window reports visible (#62, #97).
+        private func scheduleMultiStepVisibilitySettleCheck(delaysMs: [Int]) {
             spaceSettleCheckTask?.cancel()
             spaceSettleCheckTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled, let self else { return }
-                self.restoreWindowInteractivityIfNeeded()
-                self.notifyWindowVisibility()
+                var elapsed = 0
+                for targetMs in delaysMs {
+                    let delta = max(0, targetMs - elapsed)
+                    elapsed = targetMs
+                    try? await Task.sleep(for: .milliseconds(delta))
+                    guard !Task.isCancelled, let self else { return }
+                    self.restoreWindowInteractivityIfNeeded()
+                    self.notifyWindowVisibility()
+                    if BrowserStore.hasLiveVisibleBrowserWindow(in: NSApp.windows) {
+                        return
+                    }
+                }
+            }
+        }
+
+        private static func setBehindWindowVibrancySuspended(_ suspended: Bool, in root: NSView?) {
+            guard let root else { return }
+            if let vev = root as? NSVisualEffectView, vev.blendingMode == .behindWindow {
+                let targetState: NSVisualEffectView.State = suspended ? .inactive : (vev.isHidden ? .inactive : .followsWindowActiveState)
+                if vev.state != targetState {
+                    vev.state = targetState
+                }
+            }
+            for sub in root.subviews {
+                setBehindWindowVibrancySuspended(suspended, in: sub)
             }
         }
 
         internal func handleFullScreenTransitionWillBegin(enteringFullScreen: Bool = false) {
             isInFullScreenTransition = true
+            onFullScreenTransitionChanged?(true)
+            let isOpaque = configuredWindow?.isOpaque ?? true
+            let styleFS = configuredWindow?.styleMask.contains(.fullScreen) ?? false
+            onDiagnostic?(
+                enteringFullScreen ? "fullScreenWillEnter" : "fullScreenWillExit",
+                "isOpaque=\(isOpaque) styleFS=\(styleFS)"
+            )
             occlusionDebounceTask?.cancel()
             occlusionDebounceTask = nil
-            if isSidebarPeekVisible {
-                isSidebarPeekVisible = false
-                onSidebarPeekChanged?(false)
-            }
+            // Pause behind-window NSVisualEffectView compositing without tearing down views or
+            // mutating NSWindow.isOpaque / SwiftUI state mid-fullscreen-transition on macOS 15 (#97).
+            Self.setBehindWindowVibrancySuspended(true, in: configuredWindow?.contentView)
             if enteringFullScreen {
                 configuredWindow?.acceptsMouseMovedEvents = true
                 // Keep native traffic lights unhidden so macOS displays them in the fullscreen
                 // titlebar overlay when the cursor moves to the top edge of the screen.
                 updateStandardWindowButtonsVisibility(hidden: false)
-                updateReportedFullScreen(true)
             } else {
                 updateStandardWindowButtonsVisibility(hidden: shouldHideStandardWindowButtons)
             }
@@ -520,6 +594,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             fullScreenTransitionGuardTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(2500))
                 guard !Task.isCancelled, let self, self.isInFullScreenTransition else { return }
+                self.onDiagnostic?("fullScreenGuardExpired", "recoveringTransitionState")
                 self.handleFullScreenTransitionDidEnd()
             }
         }
@@ -528,10 +603,19 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             fullScreenTransitionGuardTask?.cancel()
             fullScreenTransitionGuardTask = nil
             isInFullScreenTransition = false
+            onFullScreenTransitionChanged?(false)
             let isFS = configuredWindow?.styleMask.contains(.fullScreen) ?? false
+            onDiagnostic?(
+                isFS ? "fullScreenDidEnter" : "fullScreenDidExit",
+                "isOpaque=\(configuredWindow?.isOpaque ?? true) visible=\(configuredWindow?.occlusionState.contains(.visible) ?? false)"
+            )
             updateReportedFullScreen(isFS)
             if isFS {
                 configuredWindow?.acceptsMouseMovedEvents = true
+                if isSidebarPeekVisible {
+                    isSidebarPeekVisible = false
+                    onSidebarPeekChanged?(false)
+                }
                 // Keep native traffic lights unhidden so macOS displays them in the fullscreen
                 // titlebar overlay when the cursor moves to the top edge of the screen.
                 updateStandardWindowButtonsVisibility(hidden: false)
@@ -542,14 +626,26 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 }
                 updateStandardWindowButtonsVisibility(hidden: shouldHideStandardWindowButtons)
             }
+            if let window = configuredWindow {
+                let targetTranslucent = !isFS && desiredWindowTranslucent
+                applyWindowOpacityAndBackground(window: window, isWindowTranslucent: targetTranslucent)
+                lastAppliedWindowTranslucent = targetTranslucent
+                lastAppliedHideButtons = isFS ? false : shouldHideStandardWindowButtons
+                Self.setBehindWindowVibrancySuspended(isFS || !targetTranslucent, in: window.contentView)
+            }
             restoreWindowInteractivityIfNeeded()
             notifyWindowVisibility()
-            spaceSettleCheckTask?.cancel()
-            spaceSettleCheckTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled, let self else { return }
-                self.restoreWindowInteractivityIfNeeded()
-                self.notifyWindowVisibility()
+            scheduleMultiStepVisibilitySettleCheck(delaysMs: [200, 600, 1200])
+        }
+
+        private func applyWindowOpacityAndBackground(window: NSWindow, isWindowTranslucent: Bool) {
+            let desiredOpaque = !isWindowTranslucent
+            let desiredBackgroundColor: NSColor = isWindowTranslucent ? .clear : .windowBackgroundColor
+            if window.isOpaque != desiredOpaque {
+                window.isOpaque = desiredOpaque
+            }
+            if window.backgroundColor != desiredBackgroundColor {
+                window.backgroundColor = desiredBackgroundColor
             }
         }
 
@@ -727,18 +823,19 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             isWindowTranslucent: Bool = false,
             shouldHideStandardWindowButtons: Bool = false
         ) {
-            let desiredOpaque = !isWindowTranslucent
-            let desiredBackgroundColor: NSColor = isWindowTranslucent ? .clear : .windowBackgroundColor
-            if window.isOpaque != desiredOpaque {
-                window.isOpaque = desiredOpaque
+            desiredWindowTranslucent = isWindowTranslucent
+            // Never mutate window opacity/background/chrome while AppKit is animating fullscreen (#97).
+            if configuredWindow === window && isInFullScreenTransition {
+                return
             }
-            if window.backgroundColor != desiredBackgroundColor {
-                window.backgroundColor = desiredBackgroundColor
-            }
+            let isFS = window.styleMask.contains(.fullScreen)
+            let effectiveTranslucent = !isFS && isWindowTranslucent
+            applyWindowOpacityAndBackground(window: window, isWindowTranslucent: effectiveTranslucent)
+            lastAppliedWindowTranslucent = isWindowTranslucent
+            lastAppliedHideButtons = isFS ? false : shouldHideStandardWindowButtons
             if !window.acceptsMouseMovedEvents {
                 window.acceptsMouseMovedEvents = true
             }
-            let isFS = window.styleMask.contains(.fullScreen)
             updateStandardWindowButtonsVisibility(hidden: isFS ? false : shouldHideStandardWindowButtons, window: window)
             installInteractionRecoveryObserversIfNeeded()
             if mouseMonitor == nil {
@@ -781,8 +878,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             window.collectionBehavior.remove(.fullScreenAuxiliary)
             // Opacity/background are synced at the top of configureIfNeeded based on
             // whether behind-window sidebar vibrancy is enabled.
-            window.isOpaque = desiredOpaque
-            window.backgroundColor = desiredBackgroundColor
+            applyWindowOpacityAndBackground(window: window, isWindowTranslucent: effectiveTranslucent)
             // Must be false so sidebar items (Favorites, tabs, folders) start drag-and-drop cleanly
             // instead of moving the entire window.
             window.isMovableByWindowBackground = false

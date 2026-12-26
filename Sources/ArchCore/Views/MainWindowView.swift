@@ -115,6 +115,9 @@ public struct MainWindowView: View {
                 onWindowOcclusionChanged: { isVisible in
                     store.handleMainWindowOcclusionChanged(isVisible: isVisible)
                 },
+                onFullScreenTransitionChanged: { inTransition in
+                    store.handleFullScreenTransitionChanged(inProgress: inTransition)
+                },
                 onFullScreenChanged: { isFS in
                     store.isFullScreen = isFS
                     if !isFS {
@@ -125,6 +128,9 @@ public struct MainWindowView: View {
                     withAnimation(.easeOut(duration: 0.18)) {
                         store.isSidebarPeekVisible = isPeekVisible
                     }
+                },
+                onDiagnostic: { kind, detail in
+                    store.logDiagnostic(kind, detail: detail)
                 }
             )
         )
@@ -171,15 +177,13 @@ private struct SpaceThemeBackdropView: View {
         )
 
         ZStack {
-            // Apply macOS behind-window vibrancy across the entire chrome frame
-            // (sidebar + surrounding bezels/corners) so there is no seam at the sidebar edge;
-            // the WebView canvas itself remains completely opaque on top.
-            if isBlurActive {
-                SidebarVibrancyBackdropView(material: activeSpace.sidebarBlurMaterial)
-                themeGradient.opacity(themeOpacity)
-            } else {
-                themeGradient
-            }
+            // Keep NSVisualEffectView permanently mounted and toggle its active/hidden state
+            // rather than destroying/recreating it across fullscreen transitions (#97).
+            SidebarVibrancyBackdropView(
+                material: activeSpace.sidebarBlurMaterial,
+                isActive: isBlurActive
+            )
+            themeGradient.opacity(isBlurActive ? themeOpacity : 1.0)
         }
         .ignoresSafeArea()
         .overlay(alignment: .top) {
@@ -193,6 +197,7 @@ private struct SpaceThemeBackdropView: View {
 private struct SidebarVibrancyBackdropView: NSViewRepresentable {
     let material: SidebarBlurMaterial
     var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    var isActive: Bool = true
 
     private var appKitMaterial: NSVisualEffectView.Material {
         switch material {
@@ -209,9 +214,10 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.blendingMode = blendingMode
-        view.state = .active
+        view.state = isActive ? .followsWindowActiveState : .inactive
         view.material = appKitMaterial
         view.isEmphasized = false
+        view.isHidden = !isActive
         return view
     }
 
@@ -222,8 +228,12 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
         if nsView.blendingMode != blendingMode {
             nsView.blendingMode = blendingMode
         }
-        if nsView.state != .active {
-            nsView.state = .active
+        let targetState: NSVisualEffectView.State = isActive ? .followsWindowActiveState : .inactive
+        if nsView.state != targetState {
+            nsView.state = targetState
+        }
+        if nsView.isHidden != !isActive {
+            nsView.isHidden = !isActive
         }
         if nsView.isEmphasized {
             nsView.isEmphasized = false

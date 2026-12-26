@@ -580,4 +580,56 @@ struct PowerAndBehaviorLogTests {
         #expect(!matched.isEmpty)
         #expect(matched.allSatisfy { ($0.detail ?? "").contains("crumb=fullScreenWillEnter") })
     }
+
+    @MainActor
+    @Test("Fullscreen transition defers isFullScreen and opacity mutations while pausing behind-window vibrancy (#97)")
+    func fullscreenTransitionDefersChromeMutationsAndPausesVibrancy() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let vev = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        vev.blendingMode = .behindWindow
+        vev.state = .followsWindowActiveState
+        window.contentView?.addSubview(vev)
+
+        var reportedFullScreenChanges: [Bool] = []
+        var transitionStates: [Bool] = []
+        let configurator = WindowChromeConfigurator(
+            onFullScreenTransitionChanged: { transitionStates.append($0) },
+            onFullScreenChanged: { reportedFullScreenChanges.append($0) }
+        )
+        let coordinator = configurator.makeCoordinator()
+
+        coordinator.configureIfNeeded(
+            window: window,
+            isWindowTranslucent: true,
+            shouldHideStandardWindowButtons: false
+        )
+        #expect(window.isOpaque == false)
+        #expect(vev.state == .followsWindowActiveState)
+
+        // Begin entering fullscreen: must NOT fire onFullScreenChanged mid-transition,
+        // must pause behind-window vibrancy, and must block mid-transition isOpaque mutations.
+        coordinator.handleFullScreenTransitionWillBegin(enteringFullScreen: true)
+        #expect(coordinator.isInFullScreenTransition == true)
+        #expect(transitionStates == [true])
+        #expect(reportedFullScreenChanges.isEmpty)
+        #expect(vev.state == .inactive)
+
+        coordinator.configureIfNeeded(
+            window: window,
+            isWindowTranslucent: false,
+            shouldHideStandardWindowButtons: false
+        )
+        #expect(window.isOpaque == false)
+
+        // End transition: transition state clears and chrome syncs cleanly afterwards.
+        coordinator.handleFullScreenTransitionDidEnd()
+        #expect(coordinator.isInFullScreenTransition == false)
+        #expect(transitionStates == [true, false])
+        #expect(window.isOpaque == true)
+    }
 }

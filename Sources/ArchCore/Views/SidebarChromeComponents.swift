@@ -116,7 +116,11 @@ private struct FullScreenTrafficLightButtonsView: View {
                 enabled: true,
                 help: "全画面を終了"
             ) {
-                NSApp.keyWindow?.toggleFullScreen(nil)
+                // Dispatch on the next runloop turn so SwiftUI finishes the button click
+                // transaction cleanly before AppKit initiates the fullscreen exit animation (#97).
+                DispatchQueue.main.async {
+                    (NSApp.keyWindow ?? NSApp.mainWindow)?.toggleFullScreen(nil)
+                }
             }
         }
         .padding(.leading, 4)

@@ -262,6 +262,10 @@ public final class BrowserStore {
     }
     @ObservationIgnored
     internal var isFullScreenTransitionInProgress: Bool = false
+    /// Multi-step post-activation visibility check that rescues fullscreen windows when macOS
+    /// delivers `appDidBecomeActive` before the Space slide updates `occlusionState` (#97).
+    @ObservationIgnored
+    internal var activationVisibilityRecoveryTask: Task<Void, Never>?
     /// Append-only behavior log ("strong history") writer. The log files live next to
     /// state.json in a `BehaviorLog/` folder. Runtime wiring only; events are recorded
     /// through `logBehavior`, which honors `powerSettings.behaviorLogEnabled`.
@@ -537,8 +541,11 @@ public final class BrowserStore {
     }
 
     public func handleAppWillResignActive() {
+        activationVisibilityRecoveryTask?.cancel()
+        activationVisibilityRecoveryTask = nil
         dismissTransientPopovers()
         isAppActive = false
+        recordDiagnosticBreadcrumb("appWillResignActive")
         logBehavior("appWillResignActive", tabID: activeTab?.id, spaceID: activeSpaceID)
         reconcileForegroundVisibility(reason: "appResignActive")
     }
@@ -572,10 +579,20 @@ public final class BrowserStore {
     }
 
     public func handleMainWindowOcclusionChanged(isVisible: Bool) {
+        if isVisible {
+            activationVisibilityRecoveryTask?.cancel()
+            activationVisibilityRecoveryTask = nil
+        }
         guard hasVisibleMainWindow != isVisible else { return }
         hasVisibleMainWindow = isVisible
+        recordDiagnosticBreadcrumb(isVisible ? "windowVisible" : "windowOccluded")
         logBehavior(isVisible ? "windowVisible" : "windowOccluded", tabID: activeTab?.id, spaceID: activeSpaceID)
         reconcileForegroundVisibility(reason: isVisible ? "windowVisible" : "windowOccluded")
+    }
+
+    public func handleFullScreenTransitionChanged(inProgress: Bool) {
+        isFullScreenTransitionInProgress = inProgress
+        syncHangWatchdogState()
     }
 
     /// Unified foreground/background power transition driven by app activation, display sleep,
@@ -620,19 +637,29 @@ public final class BrowserStore {
     }
 
     /// Returns true if any non-panel, non-settings browser window is currently visible,
-    /// unminiaturized, and unoccluded on screen.
-    public static func hasLiveVisibleBrowserWindow(in windows: [NSWindow]) -> Bool {
+    /// unminiaturized, and either reports `.visible` occlusion OR is actively key/main while
+    /// the app is foregrounded (covers macOS 15 fullscreen Space-return occlusion lag, #97).
+    public static func hasLiveVisibleBrowserWindow(
+        in windows: [NSWindow],
+        allowActiveKeyFallback: Bool = false
+    ) -> Bool {
         windows.contains { win in
-            !(win is NSPanel)
-                && win.frameAutosaveName != "ArchSettingsWindow"
-                && win.isVisible
-                && !win.isMiniaturized
-                && win.occlusionState.contains(.visible)
+            guard !(win is NSPanel),
+                  win.frameAutosaveName != "ArchSettingsWindow",
+                  win.isVisible,
+                  !win.isMiniaturized else {
+                return false
+            }
+            if win.occlusionState.contains(.visible) {
+                return true
+            }
+            return allowActiveKeyFallback && (win.isKeyWindow || win.isMainWindow)
         }
     }
 
     public func handleAppDidBecomeActive() {
         isAppActive = true
+        recordDiagnosticBreadcrumb("appDidBecomeActive")
         if !hasVisibleMainWindow, !stoppedTabsForWindowClose,
            Self.hasLiveVisibleBrowserWindow(in: NSApp.windows) {
             // Recover immediately if macOS delayed/dropped didChangeOcclusionStateNotification
@@ -659,6 +686,46 @@ public final class BrowserStore {
                    && $0.attachedSheet == nil
            }) {
             main.makeKey()
+        }
+        scheduleActivationVisibilityRecoveryIfNeeded()
+    }
+
+    /// When switching back to a fullscreen Space, macOS often posts `appDidBecomeActive`
+    /// while the Space slide animation is still in progress and `occlusionState` is still
+    /// hidden. Re-check across the slide window so `hasVisibleMainWindow` never stays stuck
+    /// `false` leaving the active tab deep-suspended (#97).
+    internal func scheduleActivationVisibilityRecoveryIfNeeded() {
+        activationVisibilityRecoveryTask?.cancel()
+        activationVisibilityRecoveryTask = nil
+        guard isAppActive, !hasVisibleMainWindow, !stoppedTabsForWindowClose else { return }
+
+        activationVisibilityRecoveryTask = Task { @MainActor [weak self] in
+            let checkpointsMs = [180, 500, 1000]
+            var elapsed = 0
+            for targetMs in checkpointsMs {
+                let delta = max(0, targetMs - elapsed)
+                elapsed = targetMs
+                try? await Task.sleep(for: .milliseconds(delta))
+                guard !Task.isCancelled, let self else { return }
+                guard self.isAppActive, !self.hasVisibleMainWindow, !self.stoppedTabsForWindowClose else {
+                    self.activationVisibilityRecoveryTask = nil
+                    return
+                }
+                let allowKeyFallback = (targetMs >= 500 && NSApp.isActive)
+                if Self.hasLiveVisibleBrowserWindow(in: NSApp.windows, allowActiveKeyFallback: allowKeyFallback) {
+                    self.hasVisibleMainWindow = true
+                    self.activationVisibilityRecoveryTask = nil
+                    self.logBehavior(
+                        "windowVisible",
+                        tabID: self.activeTab?.id,
+                        spaceID: self.activeSpaceID,
+                        detail: "recoveredAfterActivation+\(targetMs)ms"
+                    )
+                    self.reconcileForegroundVisibility(reason: "activationVisibilityRecovery")
+                    return
+                }
+            }
+            self?.activationVisibilityRecoveryTask = nil
         }
     }
 
@@ -698,6 +765,8 @@ public final class BrowserStore {
     /// not reset, so a reopened window returns through `resumeActiveTabIfNeeded`
     /// without a reload.
     internal func stopAllTabsForWindowClose() {
+        activationVisibilityRecoveryTask?.cancel()
+        activationVisibilityRecoveryTask = nil
         cancelFavoritePrewarm()
         stoppedTabsForWindowClose = true
         lastForegroundVisible = false
