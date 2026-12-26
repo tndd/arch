@@ -1,0 +1,301 @@
+import AppKit
+import SwiftUI
+
+// MARK: - View Model
+
+@MainActor
+@Observable
+internal final class ThemedContextMenuViewModel {
+    let entries: [ThemedContextMenuEntry]
+    let theme: ThemedContextMenuTheme
+    let minWidth: CGFloat
+    let maxWidth: CGFloat
+    let onTriggerAction: @MainActor (@escaping @MainActor () -> Void) -> Void
+    let onHoverSubmenu: @MainActor (UUID, [ThemedContextMenuEntry], CGRect) -> Void
+    let onHoverNonSubmenu: @MainActor () -> Void
+
+    var highlightedID: UUID?
+    var openSubmenuID: UUID?
+    var rowFrames: [UUID: CGRect] = [:]
+
+    init(
+        entries: [ThemedContextMenuEntry],
+        theme: ThemedContextMenuTheme,
+        minWidth: CGFloat,
+        maxWidth: CGFloat,
+        onTriggerAction: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void,
+        onHoverSubmenu: @escaping @MainActor (UUID, [ThemedContextMenuEntry], CGRect) -> Void,
+        onHoverNonSubmenu: @escaping @MainActor () -> Void
+    ) {
+        self.entries = entries
+        self.theme = theme
+        self.minWidth = minWidth
+        self.maxWidth = maxWidth
+        self.onTriggerAction = onTriggerAction
+        self.onHoverSubmenu = onHoverSubmenu
+        self.onHoverNonSubmenu = onHoverNonSubmenu
+    }
+
+    func moveHighlight(by delta: Int) {
+        let interactiveIDs = entries.compactMap { $0.isInteractive ? $0.entryID : nil }
+        guard !interactiveIDs.isEmpty else { return }
+        if let current = highlightedID, let idx = interactiveIDs.firstIndex(of: current) {
+            let next = (idx + delta + interactiveIDs.count) % interactiveIDs.count
+            highlightedID = interactiveIDs[next]
+        } else {
+            highlightedID = delta >= 0 ? interactiveIDs.first : interactiveIDs.last
+        }
+    }
+
+    func openHighlightedSubmenu() {
+        guard let highlightedID else { return }
+        for entry in entries {
+            if case .submenu(let id, _, _, let items) = entry, id == highlightedID {
+                let rect = rowFrames[id] ?? CGRect(x: 0, y: 0, width: minWidth, height: 28)
+                onHoverSubmenu(id, items, rect)
+                return
+            }
+        }
+    }
+
+    func activateHighlighted() -> Bool {
+        guard let highlightedID else { return false }
+        for entry in entries {
+            switch entry {
+            case .item(let action) where action.id == highlightedID:
+                onTriggerAction(action.action)
+                return true
+            case .submenu(let id, _, _, let items) where id == highlightedID:
+                let rect = rowFrames[id] ?? CGRect(x: 0, y: 0, width: minWidth, height: 28)
+                onHoverSubmenu(id, items, rect)
+                return true
+            default:
+                continue
+            }
+        }
+        return false
+    }
+}
+
+// MARK: - SwiftUI Menu View
+
+internal struct ThemedContextMenuView: View {
+    @Bindable var viewModel: ThemedContextMenuViewModel
+
+    nonisolated private static let coordinateSpaceName = "ThemedContextMenuSpace"
+
+    var body: some View {
+        let theme = viewModel.theme
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(viewModel.entries.enumerated()), id: \.offset) { _, entry in
+                switch entry {
+                case .divider:
+                    Rectangle()
+                        .fill(theme.dividerColor)
+                        .frame(height: 1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+
+                case .item(let action):
+                    itemRow(action: action, theme: theme)
+
+                case .submenu(let id, let title, let systemImage, let items):
+                    submenuRow(id: id, title: title, systemImage: systemImage, items: items, theme: theme)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 6)
+        .frame(minWidth: viewModel.minWidth, maxWidth: viewModel.maxWidth, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: true)
+        .coordinateSpace(name: Self.coordinateSpaceName)
+        .background {
+            ZStack {
+                MenuVibrancyBackdrop(isDark: theme.isDark)
+                LinearGradient(
+                    colors: [theme.backgroundTopColor, theme.backgroundBottomColor],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+            .clipShape(shape)
+        }
+        .overlay {
+            shape
+                .strokeBorder(theme.borderColor, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .overlay {
+            shape
+                .inset(by: 1)
+                .strokeBorder(theme.innerHighlightColor, lineWidth: 0.75)
+                .allowsHitTesting(false)
+        }
+        .clipShape(shape)
+    }
+
+    private func itemRow(action: ThemedContextMenuAction, theme: ThemedContextMenuTheme) -> some View {
+        let isHighlighted = viewModel.highlightedID == action.id
+        let textColor = action.isDestructive ? theme.destructiveColor : theme.primaryTextColor
+        let iconColor = action.isDestructive ? theme.destructiveColor.opacity(0.92) : theme.iconColor
+        let hoverFill = action.isDestructive ? theme.destructiveHoverFillColor : theme.hoverFillColor
+
+        return HStack(spacing: 10) {
+            leadingVisual(
+                systemImage: action.systemImage,
+                swatchColor: action.swatchColor,
+                isChecked: action.isChecked,
+                iconColor: iconColor,
+                theme: theme
+            )
+
+            Text(action.title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(textColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 14)
+
+            if let shortcut = action.shortcutHint, !shortcut.isEmpty {
+                Text(shortcut)
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(theme.secondaryTextColor)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHighlighted ? hoverFill : .clear)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .onHover { hovering in
+            if hovering {
+                viewModel.highlightedID = action.id
+                viewModel.onHoverNonSubmenu()
+            } else if viewModel.highlightedID == action.id {
+                viewModel.highlightedID = nil
+            }
+        }
+        .onTapGesture {
+            viewModel.onTriggerAction(action.action)
+        }
+    }
+
+    private func submenuRow(
+        id: UUID,
+        title: String,
+        systemImage: String?,
+        items: [ThemedContextMenuEntry],
+        theme: ThemedContextMenuTheme
+    ) -> some View {
+        let isHighlighted = viewModel.highlightedID == id || viewModel.openSubmenuID == id
+
+        return HStack(spacing: 10) {
+            leadingVisual(
+                systemImage: systemImage,
+                swatchColor: nil,
+                isChecked: false,
+                iconColor: theme.iconColor,
+                theme: theme
+            )
+
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(theme.primaryTextColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 14)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(theme.secondaryTextColor)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHighlighted ? theme.hoverFillColor : .clear)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(Self.coordinateSpaceName))
+        } action: { rect in
+            viewModel.rowFrames[id] = rect
+        }
+        .onHover { hovering in
+            if hovering {
+                viewModel.highlightedID = id
+                let rect = viewModel.rowFrames[id] ?? CGRect(x: 0, y: 0, width: viewModel.minWidth, height: 28)
+                viewModel.onHoverSubmenu(id, items, rect)
+            } else if viewModel.highlightedID == id && viewModel.openSubmenuID != id {
+                viewModel.highlightedID = nil
+            }
+        }
+        .onTapGesture {
+            let rect = viewModel.rowFrames[id] ?? CGRect(x: 0, y: 0, width: viewModel.minWidth, height: 28)
+            viewModel.onHoverSubmenu(id, items, rect)
+        }
+    }
+
+    @ViewBuilder
+    private func leadingVisual(
+        systemImage: String?,
+        swatchColor: Color?,
+        isChecked: Bool,
+        iconColor: Color,
+        theme: ThemedContextMenuTheme
+    ) -> some View {
+        ZStack {
+            if let swatchColor {
+                Circle()
+                    .fill(swatchColor)
+                    .frame(width: 13, height: 13)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color.black.opacity(theme.isDark ? 0.25 : 0.16), lineWidth: 0.75)
+                    )
+                    .overlay {
+                        if isChecked {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 7.5, weight: .bold))
+                                .foregroundStyle(Color.white.opacity(0.96))
+                        }
+                    }
+            } else if isChecked {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(theme.primaryTextColor)
+            } else if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(iconColor)
+            }
+        }
+        .frame(width: 16, height: 16)
+    }
+}
+
+private struct MenuVibrancyBackdrop: NSViewRepresentable {
+    let isDark: Bool
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.material = isDark ? .hudWindow : .popover
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = isDark ? .hudWindow : .popover
+        nsView.state = .active
+    }
+}
