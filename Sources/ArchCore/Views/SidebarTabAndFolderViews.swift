@@ -1,6 +1,108 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Reliable On-Demand Tab State-Change Pulse Overlay
+
+/// タブの作成（バックグラウンド・通常）・画面遷移・状態変化時に確実に発火する
+/// オンデマンド `TimelineView` ベースのハイライトパルス＋シマースイープ。
+/// 待機中は `EmptyView` のみを返すためアイドル時の描画コストはゼロ。
+internal struct TabPulseOverlayView: View {
+    let pulseToken: Int
+    let isPulseActiveOnAppear: Bool
+    let cornerRadius: CGFloat
+    let isDarkTheme: Bool
+
+    @State private var pulseStartDate: Date?
+    @State private var lastAnimatedToken: Int = 0
+    @State private var clearTask: Task<Void, Never>?
+
+    private static let totalDuration: TimeInterval = 0.92
+
+    var body: some View {
+        Group {
+            if let startDate = pulseStartDate {
+                TimelineView(.animation) { context in
+                    let elapsed = max(0, context.date.timeIntervalSince(startDate))
+                    let progress = min(1.0, elapsed / Self.totalDuration)
+                    pulseLayer(progress: progress)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .onAppear {
+            if isPulseActiveOnAppear, pulseToken > 0, lastAnimatedToken != pulseToken {
+                startPulse(token: pulseToken)
+            } else {
+                lastAnimatedToken = pulseToken
+            }
+        }
+        .onChange(of: pulseToken) { _, nextToken in
+            guard nextToken > 0, nextToken != lastAnimatedToken else { return }
+            startPulse(token: nextToken)
+        }
+        .onDisappear {
+            clearTask?.cancel()
+            clearTask = nil
+            pulseStartDate = nil
+        }
+    }
+
+    private func startPulse(token: Int) {
+        lastAnimatedToken = token
+        clearTask?.cancel()
+        pulseStartDate = Date()
+        let clearDelayMs = Int(Self.totalDuration * 1000) + 45
+        clearTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(clearDelayMs))
+            guard !Task.isCancelled else { return }
+            pulseStartDate = nil
+            clearTask = nil
+        }
+    }
+
+    @ViewBuilder
+    private func pulseLayer(progress: Double) -> some View {
+        // 0.00 -> 0.14: 立ち上がり / 0.14 -> 0.36: 発光キープ / 0.36 -> 1.00: 滑らかに減衰
+        let intensity: Double = {
+            if progress < 0.14 {
+                let u = progress / 0.14
+                return 1.0 - pow(1.0 - u, 2.5)
+            } else if progress < 0.36 {
+                let u = (progress - 0.14) / 0.22
+                return 1.0 - 0.12 * u
+            } else {
+                let u = min(1.0, (progress - 0.36) / 0.64)
+                return 0.88 * pow(1.0 - u, 2.2)
+            }
+        }()
+
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        // ふちだけを光らせる（塗り・スイープなし）: 太い外光 + 芯のアクセント線 + 白い内芯
+        ZStack {
+            shape.strokeBorder(
+                Color.accentColor.opacity((isDarkTheme ? 0.55 : 0.42) * intensity),
+                lineWidth: 3.5
+            )
+            .blur(radius: 3.0 * intensity + 0.5)
+
+            shape.strokeBorder(
+                Color.accentColor.opacity((isDarkTheme ? 1.0 : 0.92) * intensity),
+                lineWidth: 1.75
+            )
+
+            shape.strokeBorder(
+                Color.white.opacity((isDarkTheme ? 0.70 : 0.90) * intensity),
+                lineWidth: 0.75
+            )
+        }
+        .shadow(
+            color: Color.accentColor.opacity((isDarkTheme ? 0.75 : 0.50) * intensity),
+            radius: 7 * intensity
+        )
+    }
+}
+
 // MARK: - Isolated Tab Row View (Local Hover State — Hovering 1 Row Never Diffs Siblings)
 
 internal struct SidebarTabRowView: View {
@@ -33,6 +135,14 @@ internal struct SidebarTabRowView: View {
 
     private var isInlineRenaming: Bool {
         store.inlineRenamingTabID == tab.id
+    }
+
+    private var tabPulseToken: Int {
+        store.tabPulseToken(for: tab.id)
+    }
+
+    private var isTabPulseActive: Bool {
+        store.isTabPulseActive(tab.id)
     }
 
     private var runtime: TabRuntimeState? {
@@ -188,7 +298,9 @@ internal struct SidebarTabRowView: View {
                     .fill(
                         multiSelected
                             ? palette.activeSurfaceFill.opacity(0.85)
-                            : (selected ? palette.activeSurfaceFill : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
+                            : (selected
+                                ? palette.activeSurfaceFill
+                                : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
                     )
             )
             .overlay(
@@ -199,6 +311,14 @@ internal struct SidebarTabRowView: View {
                     )
                     .allowsHitTesting(false)
             )
+            .overlay {
+                TabPulseOverlayView(
+                    pulseToken: tabPulseToken,
+                    isPulseActiveOnAppear: isTabPulseActive,
+                    cornerRadius: 8,
+                    isDarkTheme: palette.isDarkTheme
+                )
+            }
             .overlay {
                 if !isInlineRenaming && !isLifted {
                     // Cover the ENTIRE padded row (left indent, top/bottom padding, and label)

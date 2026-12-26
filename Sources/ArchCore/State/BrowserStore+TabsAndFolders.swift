@@ -69,6 +69,7 @@ extension BrowserStore {
             }
             logBehavior("tabShown", tabID: tab.id, spaceID: targetSpaceID, url: tab.urlString, title: tab.title)
         }
+        triggerTabPulse(tab.id)
         scheduleSave()
         return tab
     }
@@ -226,6 +227,7 @@ extension BrowserStore {
             return true
         } ?? false
         if updated {
+            triggerTabPulse(id)
             scheduleSave()
         }
     }
@@ -237,6 +239,7 @@ extension BrowserStore {
             return true
         } ?? false
         if updated {
+            triggerTabPulse(id)
             scheduleSave()
         }
     }
@@ -467,6 +470,7 @@ extension BrowserStore {
                     resumeActiveTabIfNeeded()
                 }
             }
+            triggerTabPulse(tabID)
             showToast(L10n.string("toast.returnedToStock"))
             scheduleSave()
 
@@ -499,6 +503,7 @@ extension BrowserStore {
                     resumeActiveTabIfNeeded()
                 }
             }
+            triggerTabPulse(tabID)
             showToast(L10n.string("toast.returnedToStock"))
             scheduleSave()
         }
@@ -521,6 +526,7 @@ extension BrowserStore {
             logBehavior("tabClosed", tabID: tabID, spaceID: activeSpaceID, url: closingTab.urlString, title: closingTab.title)
             sharedFavorites.remove(at: fIdx)
             unloadWebView(for: tabID, reason: "tabDeleted")
+            clearTabPulseState(for: tabID)
             tabTranslationStates.removeValue(forKey: tabID)
             tabDetectedLanguages.removeValue(forKey: tabID)
 
@@ -546,6 +552,7 @@ extension BrowserStore {
             logBehavior("tabClosed", tabID: tabID, spaceID: owningSpaceID, url: closingTab.urlString, title: closingTab.title)
             spaces[sIdx].tabs.remove(at: tIdx)
             unloadWebView(for: tabID, reason: "tabDeleted")
+            clearTabPulseState(for: tabID)
             tabTranslationStates.removeValue(forKey: tabID)
             tabDetectedLanguages.removeValue(forKey: tabID)
 
@@ -692,6 +699,7 @@ extension BrowserStore {
             ensureActiveTabLoaded()
         }
         let label = profileID.flatMap { id in sessionProfiles.first(where: { $0.id == id })?.name } ?? "スペース既定"
+        triggerTabPulse(tabID)
         showToast("セッションを変更: \(label)")
         scheduleSave()
     }
@@ -784,6 +792,7 @@ extension BrowserStore {
                         spaces[sIdx].tabs[tIdx].pinnedTitle = nil
                         spaces[sIdx].tabs[tIdx].pinnedFaviconURLString = nil
                     }
+                    triggerTabPulse(tabID)
                     scheduleSave()
                     return
                 }
@@ -812,6 +821,7 @@ extension BrowserStore {
             dismissTransientPopovers()
         }
         managedTabs[tabID]?.load(url: homeURL)
+        triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
         scheduleSave()
         showToast(L10n.string(isFavorite ? "toast.returnedToTile" : "toast.returnedToStock"))
     }
@@ -832,6 +842,7 @@ extension BrowserStore {
             let tab = tabForLog(id)
             logBehavior("tabClosed", tabID: id, spaceID: owningSpaceID, url: tab?.urlString, title: tab?.title, detail: "clearToday")
             unloadWebView(for: id, reason: "clearToday")
+            clearTabPulseState(for: id)
             tabTranslationStates.removeValue(forKey: id)
             tabDetectedLanguages.removeValue(forKey: id)
         }
@@ -867,6 +878,7 @@ extension BrowserStore {
         guard let managed = activeManagedTab else { return }
         if let id = activeTab?.id {
             pendingNavigationKindByTabID[id] = ("reload", Date())
+            triggerTabPulse(id, coalesceInterval: .milliseconds(300))
         }
         managed.reload(ignoringCache: ignoringCache)
     }

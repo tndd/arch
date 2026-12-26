@@ -109,6 +109,26 @@ extension ManagedWebTab: WKNavigationDelegate {
         onDidFailLoad?(tabID)
     }
 
+    internal static func isWebNavigationURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    internal func hasRecentBackgroundOpenGesture() -> Bool {
+        if let archWebView = webView as? ArchWebView {
+            return archWebView.hasRecentBackgroundOpenGesture()
+        }
+        return BackgroundOpenGestureTracker.shared.hasRecentGesture(inWindow: webView.window)
+    }
+
+    internal func consumeBackgroundOpenGesture() {
+        if let archWebView = webView as? ArchWebView {
+            archWebView.consumeBackgroundOpenGesture()
+        } else {
+            BackgroundOpenGestureTracker.shared.consumeGesture(inWindow: webView.window)
+        }
+    }
+
     public func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
@@ -118,12 +138,29 @@ extension ManagedWebTab: WKNavigationDelegate {
             decisionHandler(.download)
             return
         }
-        // Middle-click or Cmd-click opens link in a new tab
-        if navigationAction.navigationType == .linkActivated,
-           let url = navigationAction.request.url {
-            let flags = navigationAction.modifierFlags
-            if flags.contains(.command) || navigationAction.buttonNumber == 2 {
-                onOpenNewTab?(url, spaceID)
+        // Cmd+クリック / 中クリックはポップアップやアクティブ切替を行わずバックグラウンドタブで開く
+        if let url = navigationAction.request.url,
+           Self.isWebNavigationURL(url) {
+            let hasRecentGesture = hasRecentBackgroundOpenGesture()
+            let directBackgroundAction = PopupWebViewController.isBackgroundTabOpenAction(
+                navigationAction,
+                currentEvent: NSApp?.currentEvent
+            )
+            if navigationAction.navigationType == .linkActivated,
+               (directBackgroundAction || hasRecentGesture) {
+                consumeBackgroundOpenGesture()
+                (onOpenBackgroundTab ?? onOpenNewTab)?(url, spaceID)
+                decisionHandler(.cancel)
+                return
+            }
+            // GitHub の Switch repository 等の React / Primer コンポーネントが
+            // Cmd+クリック / 中クリック時に JS で window.location 遷移する場合も捕捉する
+            if navigationAction.navigationType == .other,
+               navigationAction.targetFrame?.isMainFrame == true,
+               (directBackgroundAction || hasRecentGesture),
+               url != webView.url {
+                consumeBackgroundOpenGesture()
+                (onOpenBackgroundTab ?? onOpenNewTab)?(url, spaceID)
                 decisionHandler(.cancel)
                 return
             }
@@ -182,9 +219,44 @@ extension ManagedWebTab: WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
+        let hasRecentGesture = hasRecentBackgroundOpenGesture()
+        let liveFlags: NSEvent.ModifierFlags? = (webView.window != nil && (NSApp?.isActive ?? false))
+            ? NSEvent.modifierFlags
+            : nil
+        let opensInBackground = PopupWebViewController.isBackgroundTabOpenAction(
+            navigationAction,
+            hasRecentBackgroundGesture: hasRecentGesture,
+            currentEvent: NSApp?.currentEvent,
+            liveModifierFlags: liveFlags
+        )
+
+        if opensInBackground {
+            consumeBackgroundOpenGesture()
+            if let url = navigationAction.request.url,
+               Self.isWebNavigationURL(url) {
+                (onOpenBackgroundTab ?? onOpenNewTab)?(url, spaceID)
+                return nil
+            }
+            // `window.open('', '_blank')` + `w.location = url` 等の二段階遷移でも
+            // ポップアップウィンドウを出さずにバックグラウンドタブで開く
+            let capture = BackgroundTabRedirectCapture(
+                configuration: configuration,
+                onCaptureURL: { [weak self] capturedURL in
+                    guard let self else { return }
+                    (self.onOpenBackgroundTab ?? self.onOpenNewTab)?(capturedURL, self.spaceID)
+                },
+                onFinish: { [weak self] finished in
+                    self?.pendingBackgroundTabCaptures.removeAll { $0 === finished }
+                }
+            )
+            pendingBackgroundTabCaptures.append(capture)
+            return capture.webView
+        }
+
         if PopupWebViewController.shouldOpenInPopupWindow(
             for: navigationAction,
-            windowFeatures: windowFeatures
+            windowFeatures: windowFeatures,
+            opensInBackgroundTab: false
         ) {
             let popup = PopupWebViewController(
                 configuration: configuration,
@@ -195,6 +267,10 @@ extension ManagedWebTab: WKUIDelegate {
                 onOpenNewTab: { [weak self] url in
                     guard let self else { return }
                     self.onOpenNewTab?(url, self.spaceID)
+                },
+                onOpenBackgroundTab: { [weak self] url in
+                    guard let self else { return }
+                    (self.onOpenBackgroundTab ?? self.onOpenNewTab)?(url, self.spaceID)
                 },
                 onClose: { [weak self] closing in
                     self?.openPopups.removeAll { $0 === closing }

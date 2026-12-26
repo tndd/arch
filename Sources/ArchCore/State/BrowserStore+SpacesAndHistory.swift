@@ -272,6 +272,7 @@ extension BrowserStore {
         }
         for tab in spaces[idx].tabs {
             unloadWebView(for: tab.id, reason: "spaceDeleted")
+            clearTabPulseState(for: tab.id)
             tabTranslationStates.removeValue(forKey: tab.id)
             tabDetectedLanguages.removeValue(forKey: tab.id)
         }

@@ -199,6 +199,9 @@ extension BrowserStore {
 
     internal func handleTabDidFinishLoad(tabID: UUID, url: URL?) {
         markTabContentReady(tabID)
+        if activeTab?.id != tabID && !prewarmingFavoriteTabIDs.contains(tabID) {
+            triggerTabPulse(tabID, coalesceInterval: .milliseconds(500))
+        }
         if tabsAwaitingFaviconAfterHostChange.contains(tabID) {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(750))

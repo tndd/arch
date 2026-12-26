@@ -354,7 +354,9 @@ public struct SidebarView: View {
             isSelected: isSelected,
             tileHeight: tileHeight,
             iconSize: iconSize,
-            palette: palette
+            palette: palette,
+            pulseToken: store.tabPulseToken(for: tab.id),
+            isPulseActive: store.isTabPulseActive(tab.id)
         )
     }
 
@@ -471,6 +473,14 @@ public struct SidebarView: View {
                     sidebarWidth: store.sidebarWidth,
                     palette: palette,
                     tabFlightNamespace: tabFlightNamespace
+                )
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: .top)
+                            .combined(with: .opacity)
+                            .combined(with: .scale(scale: 0.96, anchor: .top)),
+                        removal: .opacity
+                    )
                 )
             }
         }

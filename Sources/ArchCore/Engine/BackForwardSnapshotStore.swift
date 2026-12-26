@@ -151,14 +151,84 @@ public final class ArchWebView: WKWebView {
     nonisolated(unsafe) private var trackingTimer: Timer?
     private var trackingTicksRemaining: Int = 0
     private var lastHorizontalDeltaX: CGFloat = 0
+    private var lastBackgroundOpenGestureAt: ContinuousClock.Instant?
     nonisolated(unsafe) private var pasteboardRestoreWorkItem: DispatchWorkItem?
     /// Keep staged `image.png` on the pasteboard long enough for WebKit's async IPC read even
-    /// under heavy load or Low Power Mode (#6, #63, #65); guarded by `changeCount`.
-    internal static let pasteboardRestoreDelay: TimeInterval = 1.5
+    /// under heavy load, CI runners, or Low Power Mode (#6, #63, #65); guarded by `changeCount`.
+    internal static let pasteboardRestoreDelay: TimeInterval = 3.0
 
     deinit {
         trackingTimer?.invalidate()
         pasteboardRestoreWorkItem?.cancel()
+    }
+
+    public func recordBackgroundOpenGesture(at now: ContinuousClock.Instant = .now) {
+        lastBackgroundOpenGestureAt = now
+        BackgroundOpenGestureTracker.shared.recordGesture(inWindow: window, at: now)
+    }
+
+    public func clearBackgroundOpenGesture() {
+        lastBackgroundOpenGestureAt = nil
+        BackgroundOpenGestureTracker.shared.clearGesture(inWindow: window)
+    }
+
+    public func hasRecentBackgroundOpenGesture(
+        within duration: Duration = BackgroundOpenGestureTracker.defaultGestureWindow,
+        now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        if let timestamp = lastBackgroundOpenGestureAt {
+            if now - timestamp <= duration {
+                return true
+            }
+            lastBackgroundOpenGestureAt = nil
+        }
+        return BackgroundOpenGestureTracker.shared.hasRecentGesture(
+            inWindow: window,
+            within: duration,
+            now: now
+        )
+    }
+
+    public func consumeBackgroundOpenGesture() {
+        lastBackgroundOpenGestureAt = nil
+        BackgroundOpenGestureTracker.shared.consumeGesture(inWindow: window)
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        if BackgroundOpenGestureTracker.isBackgroundOpenEvent(event) {
+            recordBackgroundOpenGesture()
+        } else if BackgroundOpenGestureTracker.isPlainLeftMouseDown(event) {
+            clearBackgroundOpenGesture()
+        }
+        super.mouseDown(with: event)
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        if BackgroundOpenGestureTracker.isBackgroundOpenEvent(event) {
+            recordBackgroundOpenGesture()
+        }
+        super.mouseUp(with: event)
+    }
+
+    public override func otherMouseDown(with event: NSEvent) {
+        if BackgroundOpenGestureTracker.isBackgroundOpenEvent(event) {
+            recordBackgroundOpenGesture()
+        }
+        super.otherMouseDown(with: event)
+    }
+
+    public override func otherMouseUp(with event: NSEvent) {
+        if BackgroundOpenGestureTracker.isBackgroundOpenEvent(event) {
+            recordBackgroundOpenGesture()
+        }
+        super.otherMouseUp(with: event)
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        if BackgroundOpenGestureTracker.isBackgroundOpenEvent(event) {
+            recordBackgroundOpenGesture()
+        }
+        super.keyDown(with: event)
     }
 
     public override func viewDidMoveToWindow() {

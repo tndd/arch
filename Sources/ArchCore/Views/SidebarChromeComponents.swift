@@ -369,6 +369,8 @@ internal struct FavoriteTileCardView: View {
     let tileHeight: CGFloat
     let iconSize: CGFloat
     let palette: SidebarThemePalette
+    var pulseToken: Int = 0
+    var isPulseActive: Bool = false
 
     @State private var accentColor: Color?
     @State private var isHovered: Bool = false
@@ -426,6 +428,14 @@ internal struct FavoriteTileCardView: View {
                     lineWidth: 1.0
                 )
             }
+        }
+        .overlay {
+            TabPulseOverlayView(
+                pulseToken: pulseToken,
+                isPulseActiveOnAppear: isPulseActive,
+                cornerRadius: 10,
+                isDarkTheme: palette.isDarkTheme
+            )
         }
         .contentShape(shape)
         .onHover { hovering in
