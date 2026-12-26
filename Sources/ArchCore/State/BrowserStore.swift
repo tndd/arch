@@ -142,7 +142,6 @@ public final class BrowserStore {
     public var activeLibrarySection: LibrarySection = .spaces
     public var isSiteControlPresented: Bool = false
     public var siteControlActiveTab: SiteControlTab = .overview
-    public var isZoomPopoverPresented: Bool = false
     public var history: [HistoryEntry] = []
     /// LIFO stack of recently closed tabs for `⌘⇧T` Reopen Closed Tab (#81). Runtime-only.
     public var closedTabStack: [ClosedTabRecord] = []
@@ -518,9 +517,6 @@ public final class BrowserStore {
         }
         if isTranslationPopoverPresented {
             isTranslationPopoverPresented = false
-        }
-        if isZoomPopoverPresented {
-            isZoomPopoverPresented = false
         }
     }
 

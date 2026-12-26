@@ -102,7 +102,6 @@ public struct MainWindowView: View {
                 isCompactSidebarMode: store.isCompactSidebarMode,
                 isSidebarPeekVisible: store.isSidebarPeekVisible,
                 isSidebarAutoHideSuspended: store.isSiteControlPresented
-                    || store.isZoomPopoverPresented
                     || store.isHistoryDrawerPresented
                     || store.isCommandBarPresented
                     || store.isSpaceEditorPresented

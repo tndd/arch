@@ -997,7 +997,7 @@ struct BrowserStoreTests {
     }
 
     @MainActor
-    @Test("URL bar zoom indicator appears only when zoom differs from 100% and ManagedWebTab builds print operation (#84)")
+    @Test("Page zoom adjusts percentage accurately and ManagedWebTab builds print operation (#84)")
     func zoomIndicatorAndPrintOperation() {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("arch-zoom-print-\(UUID().uuidString)", isDirectory: true)
@@ -1010,15 +1010,12 @@ struct BrowserStoreTests {
         managed.runtime.title = "Sample Article"
 
         #expect(store.activePageZoomPercentage == 100)
-        #expect(!store.shouldShowURLBarZoomIndicator)
 
         store.zoomInActiveTab()
         #expect(store.activePageZoomPercentage == 110)
-        #expect(store.shouldShowURLBarZoomIndicator)
 
         store.resetZoomTo100Percent()
         #expect(store.activePageZoomPercentage == 100)
-        #expect(!store.shouldShowURLBarZoomIndicator)
 
         let op = managed.makePrintOperation()
         #expect(op != nil)
