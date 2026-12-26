@@ -936,7 +936,8 @@ internal struct FolderTreeView: View {
                             .foregroundStyle(labelColor)
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.leading, 10)
+                .padding(.trailing, 13)
                 .padding(.vertical, 5 * uiScale)
                 .background {
                     ZStack {
@@ -948,6 +949,7 @@ internal struct FolderTreeView: View {
                                 selectedColor: folderColor,
                                 isDarkTheme: palette.isDarkTheme,
                                 theme: ThemedContextMenuTheme.from(store: store),
+                                sidebarWidth: sidebarWidth,
                                 onSelectColor: { color in
                                     store.setFolderColor(id: folder.id, color: color)
                                 },

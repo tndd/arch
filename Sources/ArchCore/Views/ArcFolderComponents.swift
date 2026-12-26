@@ -423,29 +423,38 @@ public struct InlineRenameTextField: NSViewRepresentable {
 }
 
 /// Floating color swatch palette displayed directly below the inline folder rename input.
+/// Sized to always fit within the sidebar width using macOS system tag colors.
 public struct FolderRenameColorPaletteView: View {
     public let selectedColor: FolderAccentColor
     public let isDarkTheme: Bool
     public let theme: ThemedContextMenuTheme
+    public let maxWidth: CGFloat
     public let onSelectColor: (FolderAccentColor) -> Void
+
+    private static let displayOrder: [FolderAccentColor] = [
+        .coral, .amber, .emerald, .mint, .sky, .blue, .lavender, .rose
+    ]
 
     public init(
         selectedColor: FolderAccentColor,
         isDarkTheme: Bool,
         theme: ThemedContextMenuTheme,
+        maxWidth: CGFloat = 200,
         onSelectColor: @escaping (FolderAccentColor) -> Void
     ) {
         self.selectedColor = selectedColor
         self.isDarkTheme = isDarkTheme
         self.theme = theme
+        self.maxWidth = max(160, maxWidth)
         self.onSelectColor = onSelectColor
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let dotSize: CGFloat = max(14, min(17, ((maxWidth - 16) - 7 * 5) / 8))
 
-        HStack(spacing: 6) {
-            ForEach(FolderAccentColor.allCases) { option in
+        HStack(spacing: 0) {
+            ForEach(Array(Self.displayOrder.enumerated()), id: \.element.id) { index, option in
                 let isSelected = option == selectedColor
                 let fill = option.accentColor(isDarkTheme: isDarkTheme)
 
@@ -454,33 +463,34 @@ public struct FolderRenameColorPaletteView: View {
                 } label: {
                     Circle()
                         .fill(fill)
-                        .frame(width: 20, height: 20)
+                        .frame(width: dotSize, height: dotSize)
                         .overlay(
                             Circle()
                                 .strokeBorder(
-                                    isSelected
-                                        ? (isDarkTheme ? Color.white.opacity(0.92) : Color.black.opacity(0.55))
-                                        : Color.black.opacity(isDarkTheme ? 0.25 : 0.16),
-                                    lineWidth: isSelected ? 1.5 : 0.75
+                                    Color.black.opacity(isDarkTheme ? 0.22 : 0.12),
+                                    lineWidth: 0.5
                                 )
                         )
                         .overlay {
                             if isSelected {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(isDarkTheme ? Color.black.opacity(0.86) : Color.white.opacity(0.96))
+                                    .font(.system(size: max(8, dotSize * 0.54), weight: .bold))
+                                    .foregroundStyle(Color.white)
                             }
                         }
-                        .scaleEffect(isSelected ? 1.06 : 1.0)
-                        .animation(.easeOut(duration: 0.12), value: isSelected)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help(option.localizedName)
+
+                if index < Self.displayOrder.count - 1 {
+                    Spacer(minLength: 4)
+                }
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 7)
+        .padding(.vertical, 6)
+        .frame(width: maxWidth)
         .background {
             ZStack {
                 LinearGradient(
@@ -493,16 +503,16 @@ public struct FolderRenameColorPaletteView: View {
         }
         .overlay {
             shape
-                .strokeBorder(theme.borderColor, lineWidth: 1)
+                .strokeBorder(theme.borderColor, lineWidth: 0.75)
                 .allowsHitTesting(false)
         }
-        .shadow(color: Color.black.opacity(isDarkTheme ? 0.38 : 0.16), radius: 10, x: 0, y: 4)
+        .shadow(color: Color.black.opacity(isDarkTheme ? 0.34 : 0.12), radius: 8, x: 0, y: 3)
     }
 }
 
 /// Hosts the floating folder rename color palette in a borderless `NSPanel` positioned
-/// right beneath the inline folder rename pill so it is never clipped by the sidebar edge
-/// or scroll view, and keeps editing alive when clicking color swatches.
+/// right beneath the inline folder rename pill, clamped within the sidebar width so it
+/// never overflows into the web view area.
 @MainActor
 public final class FolderRenamePalettePresenter {
     public static let shared = FolderRenamePalettePresenter()
@@ -510,6 +520,7 @@ public final class FolderRenamePalettePresenter {
     private var panel: NSPanel?
     private var activeFolderID: UUID?
     private var anchorRectProvider: (() -> CGRect)?
+    private var sidebarScreenBoundsProvider: (() -> CGRect?)?
     private var onCommitOutside: (() -> Void)?
     nonisolated(unsafe) private var mouseMonitor: Any?
 
@@ -525,16 +536,26 @@ public final class FolderRenamePalettePresenter {
         isDarkTheme: Bool,
         theme: ThemedContextMenuTheme,
         anchorScreenRect: CGRect,
+        sidebarScreenBounds: CGRect?,
         onSelectColor: @escaping @MainActor (FolderAccentColor) -> Void,
         onCommitOutside: @escaping @MainActor () -> Void
     ) {
         self.activeFolderID = folderID
         self.onCommitOutside = onCommitOutside
+        self.sidebarScreenBoundsProvider = { sidebarScreenBounds }
+
+        let targetWidth: CGFloat = {
+            if let bounds = sidebarScreenBounds, bounds.width > 120 {
+                return max(160, bounds.width - 16)
+            }
+            return 200
+        }()
 
         let content = FolderRenameColorPaletteView(
             selectedColor: selectedColor,
             isDarkTheme: isDarkTheme,
             theme: theme,
+            maxWidth: targetWidth,
             onSelectColor: onSelectColor
         )
 
@@ -555,7 +576,7 @@ public final class FolderRenamePalettePresenter {
             )
             newPanel.isOpaque = false
             newPanel.backgroundColor = .clear
-            newPanel.hasShadow = false // SwiftUI view draws its own crisp shadow
+            newPanel.hasShadow = false
             newPanel.level = .popUpMenu
             newPanel.isMovable = false
             newPanel.isReleasedWhenClosed = false
@@ -567,15 +588,10 @@ public final class FolderRenamePalettePresenter {
 
         targetPanel.appearance = NSAppearance(named: isDarkTheme ? .darkAqua : .aqua)
 
-        let screen = NSScreen.screens.first { $0.frame.intersects(anchorScreenRect) } ?? NSScreen.main
-        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        // Anchor directly below the folder pill (AppKit bottom-left coordinates).
-        let anchorPoint = CGPoint(x: anchorScreenRect.minX, y: anchorScreenRect.minY - 5)
-        let origin = ThemedContextMenuPresenter.clampedMenuOrigin(
-            anchor: anchorPoint,
-            size: size,
-            visibleFrame: visibleFrame,
-            padding: 8
+        let origin = computedOrigin(
+            anchorScreenRect: anchorScreenRect,
+            sidebarScreenBounds: sidebarScreenBounds,
+            size: size
         )
         targetPanel.setFrame(CGRect(origin: origin, size: size), display: true)
         targetPanel.orderFrontRegardless()
@@ -584,20 +600,51 @@ public final class FolderRenamePalettePresenter {
         installMonitorIfNeeded()
     }
 
-    public func updateAnchor(screenRect: CGRect) {
+    public func updateAnchor(screenRect: CGRect, sidebarScreenBounds: CGRect?) {
         self.anchorRectProvider = { screenRect }
+        self.sidebarScreenBoundsProvider = { sidebarScreenBounds }
         guard let panel else { return }
         let size = panel.frame.size
-        let screen = NSScreen.screens.first { $0.frame.intersects(screenRect) } ?? NSScreen.main
-        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let anchorPoint = CGPoint(x: screenRect.minX, y: screenRect.minY - 5)
-        let origin = ThemedContextMenuPresenter.clampedMenuOrigin(
-            anchor: anchorPoint,
-            size: size,
-            visibleFrame: visibleFrame,
-            padding: 8
+        let origin = computedOrigin(
+            anchorScreenRect: screenRect,
+            sidebarScreenBounds: sidebarScreenBounds,
+            size: size
         )
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
+    }
+
+    private func computedOrigin(
+        anchorScreenRect: CGRect,
+        sidebarScreenBounds: CGRect?,
+        size: CGSize
+    ) -> CGPoint {
+        let screen = NSScreen.screens.first { $0.frame.intersects(anchorScreenRect) } ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        // Align to sidebar left inset when known, otherwise to the folder pill.
+        let desiredX: CGFloat = {
+            if let bounds = sidebarScreenBounds, bounds.width > 120 {
+                return bounds.minX + 8
+            }
+            return anchorScreenRect.minX
+        }()
+        let anchorPoint = CGPoint(x: desiredX, y: anchorScreenRect.minY - 5)
+        let clampBounds: CGRect = {
+            if let bounds = sidebarScreenBounds, bounds.width > 120 {
+                return CGRect(
+                    x: bounds.minX + 4,
+                    y: visibleFrame.minY,
+                    width: bounds.width - 8,
+                    height: visibleFrame.height
+                )
+            }
+            return visibleFrame
+        }()
+        return ThemedContextMenuPresenter.clampedMenuOrigin(
+            anchor: anchorPoint,
+            size: size,
+            visibleFrame: clampBounds,
+            padding: 4
+        )
     }
 
     public func dismiss(for folderID: UUID? = nil) {
@@ -655,6 +702,7 @@ internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
     let selectedColor: FolderAccentColor
     let isDarkTheme: Bool
     let theme: ThemedContextMenuTheme
+    let sidebarWidth: CGFloat
     let onSelectColor: @MainActor (FolderAccentColor) -> Void
     let onCommitOutside: @MainActor () -> Void
 
@@ -664,6 +712,7 @@ internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
         view.selectedColor = selectedColor
         view.isDarkTheme = isDarkTheme
         view.theme = theme
+        view.sidebarWidth = sidebarWidth
         view.onSelectColor = onSelectColor
         view.onCommitOutside = onCommitOutside
         return view
@@ -674,10 +723,12 @@ internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
             || nsView.selectedColor != selectedColor
             || nsView.isDarkTheme != isDarkTheme
             || nsView.theme != theme
+            || abs(nsView.sidebarWidth - sidebarWidth) > 0.5
         nsView.folderID = folderID
         nsView.selectedColor = selectedColor
         nsView.isDarkTheme = isDarkTheme
         nsView.theme = theme
+        nsView.sidebarWidth = sidebarWidth
         nsView.onSelectColor = onSelectColor
         nsView.onCommitOutside = onCommitOutside
         if needsRefresh {
@@ -703,6 +754,7 @@ internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
             primaryColor: RGBAColor.presets[0].primary,
             secondaryColor: RGBAColor.presets[0].secondary
         )
+        var sidebarWidth: CGFloat = 240
         var onSelectColor: (@MainActor (FolderAccentColor) -> Void)?
         var onCommitOutside: (@MainActor () -> Void)?
         private var lastScreenRect: CGRect = .zero
@@ -736,6 +788,18 @@ internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
             return screenRect
         }
 
+        private func currentSidebarScreenBounds() -> CGRect? {
+            guard let window, let contentView = window.contentView else { return nil }
+            let contentScreenRect = window.convertToScreen(contentView.convert(contentView.bounds, to: nil))
+            // Sidebar is always pinned to the leading edge of the window with width `sidebarWidth`.
+            return CGRect(
+                x: contentScreenRect.minX,
+                y: contentScreenRect.minY,
+                width: sidebarWidth,
+                height: contentScreenRect.height
+            )
+        }
+
         func presentOrUpdatePalette() {
             guard let rect = currentScreenRect(),
                   let onSelectColor,
@@ -747,6 +811,7 @@ internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
                 isDarkTheme: isDarkTheme,
                 theme: theme,
                 anchorScreenRect: rect,
+                sidebarScreenBounds: currentSidebarScreenBounds(),
                 onSelectColor: onSelectColor,
                 onCommitOutside: onCommitOutside
             )
@@ -756,7 +821,10 @@ internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
             guard let rect = currentScreenRect() else { return }
             if rect != lastScreenRect {
                 lastScreenRect = rect
-                FolderRenamePalettePresenter.shared.updateAnchor(screenRect: rect)
+                FolderRenamePalettePresenter.shared.updateAnchor(
+                    screenRect: rect,
+                    sidebarScreenBounds: currentSidebarScreenBounds()
+                )
             }
         }
     }
