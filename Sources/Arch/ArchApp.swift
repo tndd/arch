@@ -323,7 +323,7 @@ struct ArchApp: App {
                 .keyboardShortcut("d", modifiers: .command)
 
                 Button(L10n.string("menu.newFolder")) {
-                    store.presentNewFolderSheet(parentFolderID: nil)
+                    store.beginNewFolderInline(parentFolderID: nil)
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
 

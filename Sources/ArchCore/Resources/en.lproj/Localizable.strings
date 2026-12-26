@@ -35,10 +35,16 @@
 "folderColor.blue" = "Blue";
 "folderColor.coral" = "Coral";
 "folderColor.emerald" = "Emerald";
+"folderColor.gray" = "Gray";
+"folderColor.green" = "Green";
 "folderColor.lavender" = "Lavender";
 "folderColor.mint" = "Mint";
+"folderColor.orange" = "Orange";
+"folderColor.purple" = "Purple";
+"folderColor.red" = "Red";
 "folderColor.rose" = "Rose";
 "folderColor.sky" = "Sky";
+"folderColor.yellow" = "Yellow";
 "menu.actualSize" = "Actual Size";
 "menu.back" = "Back";
 "menu.checkUpdates" = "Check for Updates…";

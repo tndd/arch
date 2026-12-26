@@ -139,9 +139,10 @@ public struct SidebarView: View {
                         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
                         .frame(minHeight: scrollGeo.size.height, alignment: .top)
                         .contentShape(Rectangle())
-                        .contextMenu {
-                            sidebarEmptyAreaContextMenu
-                        }
+                        .themedContextMenu(
+                            theme: { ThemedContextMenuTheme.from(store: store) },
+                            entries: { sidebarEmptyAreaContextMenuEntries }
+                        )
                     }
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .named(SidebarDragSpace.name))
@@ -333,9 +334,10 @@ public struct SidebarView: View {
                         }
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                         .help(tab.displayTitle)
-                        .contextMenu {
-                            SidebarTabContextMenuContent(store: store, tab: tab)
-                        }
+                        .themedContextMenu(
+                            theme: { ThemedContextMenuTheme.from(store: store) },
+                            entries: { SidebarTabContextMenuBuilder.entries(store: store, tab: tab, palette: palette) }
+                        )
                     }
                 }
                 .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
@@ -478,29 +480,37 @@ public struct SidebarView: View {
 
     // MARK: - Empty Sidebar Area Context Menu
 
-    @ViewBuilder
-    private var sidebarEmptyAreaContextMenu: some View {
-        Button(L10n.string("menu.newFolder")) {
-            store.presentNewFolderSheet(parentFolderID: nil)
-        }
-        Button(L10n.string("menu.newTab")) {
-            store.presentCommandBar(mode: .newTab)
-        }
-        Divider()
-        if !store.activeSpace.todayTabs.isEmpty {
-            Button(L10n.string("menu.clearFlowTabs")) {
-                store.clearTodayTabs()
+    private var sidebarEmptyAreaContextMenuEntries: [ThemedContextMenuEntry] {
+        var entries: [ThemedContextMenuEntry] = [
+            .item(L10n.string("menu.newFolder"), systemImage: "folder.badge.plus") {
+                store.beginNewFolderInline(parentFolderID: nil)
+            },
+            .item(L10n.string("menu.newTab"), systemImage: "plus") {
+                store.presentCommandBar(mode: .newTab)
             }
-            Divider()
+        ]
+        if !store.activeSpace.todayTabs.isEmpty {
+            entries.append(.divider)
+            entries.append(
+                .item(L10n.string("menu.clearFlowTabs"), systemImage: "wind") {
+                    store.clearTodayTabs()
+                }
+            )
         }
-        Button(L10n.string("context.editSpace")) {
-            store.editingSpaceID = store.activeSpaceID
-            store.isSpaceEditorPresented = true
-        }
-        Button(L10n.string("menu.newSpace")) {
-            store.editingSpaceID = nil
-            store.isSpaceEditorPresented = true
-        }
+        entries.append(.divider)
+        entries.append(
+            .item(L10n.string("context.editSpace"), systemImage: "slider.horizontal.3") {
+                store.editingSpaceID = store.activeSpaceID
+                store.isSpaceEditorPresented = true
+            }
+        )
+        entries.append(
+            .item(L10n.string("menu.newSpace"), systemImage: "plus.square.on.square") {
+                store.editingSpaceID = nil
+                store.isSpaceEditorPresented = true
+            }
+        )
+        return entries
     }
 
     /// Shows the bottom-bar space indicator dots/pill only when more than one active Space exists (#66).
@@ -529,21 +539,31 @@ public struct SidebarView: View {
                         }
                         .buttonStyle(.plain)
                         .help("\(space.name) (Isolated Cookies)")
-                        .contextMenu {
-                            Button(L10n.string("context.editSpace")) {
-                                store.editingSpaceID = space.id
-                                store.isSpaceEditorPresented = true
-                            }
-                            if store.activeSpaces.count > 1 {
-                                Divider()
-                                Button(L10n.string("context.archiveSpace")) {
-                                    store.archiveSpace(space.id)
+                        .themedContextMenu(
+                            theme: { ThemedContextMenuTheme.from(store: store) },
+                            entries: {
+                                var items: [ThemedContextMenuEntry] = [
+                                    .item(L10n.string("context.editSpace"), systemImage: "slider.horizontal.3") {
+                                        store.editingSpaceID = space.id
+                                        store.isSpaceEditorPresented = true
+                                    }
+                                ]
+                                if store.activeSpaces.count > 1 {
+                                    items.append(.divider)
+                                    items.append(
+                                        .item(L10n.string("context.archiveSpace"), systemImage: "archivebox") {
+                                            store.archiveSpace(space.id)
+                                        }
+                                    )
+                                    items.append(
+                                        .item(L10n.string("context.deleteSpace"), systemImage: "trash", isDestructive: true) {
+                                            store.deleteSpace(space.id)
+                                        }
+                                    )
                                 }
-                                Button(L10n.string("context.deleteSpace"), role: .destructive) {
-                                    store.deleteSpace(space.id)
-                                }
+                                return items
                             }
-                        }
+                        )
                     }
                 }
                 .animation(.easeInOut(duration: 0.18), value: store.activeSpaceID)

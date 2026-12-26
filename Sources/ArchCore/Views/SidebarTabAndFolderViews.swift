@@ -17,6 +17,7 @@ internal struct SidebarTabRowView: View {
     let tabFlightNamespace: Namespace.ID
 
     @State private var isHovered: Bool = false
+    @State private var draftFolderName: String = ""
 
     private var isSelected: Bool {
         store.activeTab?.id == tab.id
@@ -69,9 +70,10 @@ internal struct SidebarTabRowView: View {
                     dragSession.rowHeight = height
                 }
             }
-            .contextMenu {
-                SidebarTabContextMenuContent(store: store, tab: tab)
-            }
+            .themedContextMenu(
+                theme: { ThemedContextMenuTheme.from(store: store) },
+                entries: { SidebarTabContextMenuBuilder.entries(store: store, tab: tab, palette: palette) }
+            )
     }
 
     private func tabRowBody(indent: Int, selected: Bool, multiSelected: Bool, hovered: Bool) -> some View {
@@ -299,6 +301,229 @@ internal struct SidebarTabRowView: View {
     }
 }
 
+internal enum SidebarTabContextMenuBuilder {
+    @MainActor
+    static func entries(
+        store: BrowserStore,
+        tab: BrowserTab,
+        palette: SidebarThemePalette
+    ) -> [ThemedContextMenuEntry] {
+        let actionIDs = store.effectiveActionTabIDs(for: tab.id)
+        let isBulk = actionIDs.count > 1
+        let bulkCount = actionIDs.count
+
+        if isBulk {
+            let tabs = actionIDs.compactMap { store.tab(withID: $0) }
+            let allPinned = tabs.allSatisfy(\.isPinned)
+            let allFavorite = tabs.allSatisfy(\.isFavorite)
+
+            var folderSubItems: [ThemedContextMenuEntry] = [
+                .item("Top Level (Stock)", systemImage: "tray") {
+                    store.moveTabsToPinned(actionIDs, folderID: nil, before: nil)
+                }
+            ]
+            if !store.activeSpace.folders.isEmpty {
+                folderSubItems.append(.divider)
+                for folder in store.activeSpace.folders {
+                    let dot = folder.resolvedColor.accentColor(isDarkTheme: palette.isDarkTheme)
+                    folderSubItems.append(
+                        .item(folder.name, swatchColor: dot) {
+                            store.moveTabsToPinned(actionIDs, folderID: folder.id, before: nil)
+                        }
+                    )
+                }
+            }
+            folderSubItems.append(.divider)
+            folderSubItems.append(
+                .item("New Folder with Selection…", systemImage: "folder.badge.plus") {
+                    let folder = store.createFolder(name: "", parentFolderID: nil)
+                    store.moveTabsToPinned(actionIDs, folderID: folder.id, before: nil)
+                    store.beginFolderRename(folderID: folder.id, placeholderName: folder.name)
+                }
+            )
+
+            return [
+                .item(
+                    allPinned ? "Remove \(bulkCount) Tabs from Stock" : "Add \(bulkCount) Tabs to Stock",
+                    systemImage: allPinned ? "pin.slash" : "pin"
+                ) {
+                    store.togglePinTabs(actionIDs, pin: !allPinned)
+                },
+                .item(
+                    allFavorite ? "Remove \(bulkCount) Tabs from Grid" : "Add \(bulkCount) Tabs to Grid",
+                    systemImage: allFavorite ? "heart.slash" : "heart"
+                ) {
+                    store.toggleFavoriteTabs(actionIDs, favorite: !allFavorite)
+                },
+                .submenu("Move \(bulkCount) Tabs to Folder", systemImage: "folder", items: folderSubItems),
+                .divider,
+                .item("Close \(bulkCount) Tabs", systemImage: "xmark", isDestructive: true) {
+                    store.deleteTabs(actionIDs)
+                }
+            ]
+        }
+
+        var entries: [ThemedContextMenuEntry] = []
+
+        entries.append(
+            .item(L10n.string("context.renameTab"), systemImage: "pencil") {
+                store.presentRenameTab(tabID: tab.id)
+            }
+        )
+        if tab.customTitle != nil {
+            entries.append(
+                .item(L10n.string("context.resetTabName"), systemImage: "arrow.uturn.backward") {
+                    store.clearCustomTabTitle(id: tab.id)
+                }
+            )
+        }
+
+        entries.append(.divider)
+
+        entries.append(
+            .item(
+                tab.isPinned ? L10n.string("context.removeFromStock") : L10n.string("context.addToStock"),
+                systemImage: tab.isPinned ? "pin.slash" : "pin",
+                shortcutHint: "⌘D"
+            ) {
+                store.togglePin(tabID: tab.id)
+            }
+        )
+        entries.append(
+            .item(
+                tab.isFavorite ? L10n.string("context.removeFromGrid") : L10n.string("context.addToGrid"),
+                systemImage: tab.isFavorite ? "heart.slash" : "heart"
+            ) {
+                store.toggleFavorite(tabID: tab.id)
+            }
+        )
+
+        var folderItems: [ThemedContextMenuEntry] = []
+        if tab.folderID != nil {
+            folderItems.append(
+                .item(L10n.string("context.topLevelStock"), systemImage: "tray") {
+                    store.moveTab(tab.id, toFolderID: nil)
+                }
+            )
+            folderItems.append(.divider)
+        }
+        for folder in store.activeSpace.folders {
+            let dot = folder.resolvedColor.accentColor(isDarkTheme: palette.isDarkTheme)
+            folderItems.append(
+                .item(folder.name, swatchColor: dot, isChecked: tab.folderID == folder.id) {
+                    store.moveTab(tab.id, toFolderID: folder.id)
+                }
+            )
+        }
+        if !store.activeSpace.folders.isEmpty {
+            folderItems.append(.divider)
+        }
+        folderItems.append(
+            .item(L10n.string("menu.newFolder"), systemImage: "folder.badge.plus") {
+                let folder = store.createFolder(name: "", parentFolderID: nil)
+                store.moveTab(tab.id, toFolderID: folder.id)
+                store.beginFolderRename(folderID: folder.id, placeholderName: folder.name)
+            }
+        )
+        entries.append(
+            .submenu(L10n.string("context.moveToFolder"), systemImage: "folder", items: folderItems)
+        )
+
+        if tab.canResetToPinnedURL {
+            entries.append(
+                .item(L10n.string("context.resetToStockURL"), systemImage: "arrow.uturn.left") {
+                    store.resetTabToPinnedURL(tabID: tab.id)
+                }
+            )
+        }
+
+        if store.isTabLoaded(tab.id) || store.isTabMuted(tab.id) {
+            let isMuted = store.isTabMuted(tab.id)
+            entries.append(
+                .item(
+                    isMuted ? "ミュートを解除" : "タブをミュート",
+                    systemImage: isMuted ? "speaker.wave.2" : "speaker.slash"
+                ) {
+                    store.toggleMuteTab(tab.id)
+                }
+            )
+        }
+
+        var sessionItems: [ThemedContextMenuEntry] = [
+            .item("スペース既定", isChecked: tab.sessionProfileID == nil) {
+                store.setTabSessionProfile(tab.id, profileID: nil)
+            }
+        ]
+        if !store.sessionProfiles.isEmpty {
+            sessionItems.append(.divider)
+            for profile in store.sessionProfiles {
+                sessionItems.append(
+                    .item(profile.name, swatchColor: profile.color.color, isChecked: tab.sessionProfileID == profile.id) {
+                        store.setTabSessionProfile(tab.id, profileID: profile.id)
+                    }
+                )
+            }
+        }
+        sessionItems.append(.divider)
+        sessionItems.append(
+            .item("新しい独立セッションを割り当て", systemImage: "person.badge.plus") {
+                let profile = store.createSessionProfile()
+                store.setTabSessionProfile(tab.id, profileID: profile.id)
+            }
+        )
+        sessionItems.append(
+            .item("新しい独立セッションで複製", systemImage: "plus.square.on.square") {
+                _ = store.duplicateTabInNewSession(tab.id)
+            }
+        )
+        entries.append(
+            .submenu("セッション", systemImage: "person.2", items: sessionItems)
+        )
+
+        entries.append(.divider)
+
+        entries.append(
+            .item(L10n.string("context.copyURL"), systemImage: "link", shortcutHint: "⇧⌘C") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(tab.urlString, forType: .string)
+                store.showToast(L10n.string("toast.copiedURL"))
+            }
+        )
+        entries.append(
+            .item(L10n.string("context.openInSafari"), systemImage: "safari") {
+                if let url = tab.url {
+                    _ = MediaCompatibility.openInSafari(url)
+                }
+            }
+        )
+
+        entries.append(.divider)
+
+        if tab.isPinned || tab.isFavorite {
+            if store.isTabLoaded(tab.id) {
+                entries.append(
+                    .item(L10n.string("context.unloadTab"), systemImage: "moon.zzz") {
+                        store.closeOrSleepTab(tab.id)
+                    }
+                )
+            }
+            entries.append(
+                .item(L10n.string("context.deletePermanently"), systemImage: "trash", isDestructive: true) {
+                    store.deleteTab(tab.id)
+                }
+            )
+        } else {
+            entries.append(
+                .item(L10n.string("context.closeTab"), systemImage: "xmark", isDestructive: true) {
+                    store.deleteTab(tab.id)
+                }
+            )
+        }
+
+        return entries
+    }
+}
+
 internal struct SidebarTabContextMenuContent: View {
     let store: BrowserStore
     let tab: BrowserTab
@@ -344,8 +569,7 @@ internal struct SidebarTabContextMenuContent: View {
                 Button("New Folder with Selection…") {
                     let folder = store.createFolder(name: "", parentFolderID: nil)
                     store.moveTabsToPinned(actionIDs, folderID: folder.id, before: nil)
-                    store.inlineFolderPlaceholderName = folder.name
-                    store.inlineRenamingFolderID = folder.id
+                    store.beginFolderRename(folderID: folder.id, placeholderName: folder.name)
                 }
             }
 
@@ -391,8 +615,7 @@ internal struct SidebarTabContextMenuContent: View {
                 Button(L10n.string("menu.newFolder")) {
                     let folder = store.createFolder(name: "", parentFolderID: nil)
                     store.moveTab(tab.id, toFolderID: folder.id)
-                    store.inlineFolderPlaceholderName = folder.name
-                    store.inlineRenamingFolderID = folder.id
+                    store.beginFolderRename(folderID: folder.id, placeholderName: folder.name)
                 }
             }
 
@@ -493,6 +716,7 @@ internal struct FolderTreeView: View {
     let tabFlightNamespace: Namespace.ID
 
     @State private var isHovered: Bool = false
+    @State private var draftFolderName: String = ""
 
     private var isDropTargeted: Bool {
         dragSession.hoverTargetFolderID == folder.id && dragSession.isDragging
@@ -528,43 +752,49 @@ internal struct FolderTreeView: View {
                 } action: { frame in
                     dragSession.registerFolderRowFrame(frame, for: folder.id)
                 }
-                .contextMenu {
-                    Button(L10n.string("context.newTabInFolder")) {
-                        store.presentCommandBar(mode: .newTabInFolder(folder.id))
-                    }
-                    Button(L10n.string("context.newSubfolder")) {
-                        store.presentNewFolderSheet(parentFolderID: folder.id)
-                    }
-                    Button(L10n.string("context.renameFolder")) {
-                        store.presentRenameFolderSheet(folderID: folder.id)
-                    }
-                    Menu(L10n.string("context.folderColor")) {
-                        ForEach(FolderAccentColor.allCases) { option in
-                            Button {
-                                store.setFolderColor(id: folder.id, color: option)
-                            } label: {
-                                Label {
-                                    Text(option.localizedName)
-                                } icon: {
-                                    Image(nsImage: FolderColorSwatchCache.shared.image(
-                                        for: option,
-                                        isDarkTheme: palette.isDarkTheme,
-                                        isSelected: option == resolvedFolderColor
-                                    ))
+                .themedContextMenu(
+                    theme: { ThemedContextMenuTheme.from(store: store) },
+                    entries: {
+                        var items: [ThemedContextMenuEntry] = [
+                            .item(L10n.string("context.newTabInFolder"), systemImage: "plus.rectangle.on.folder") {
+                                store.presentCommandBar(mode: .newTabInFolder(folder.id))
+                            },
+                            .item(L10n.string("context.newSubfolder"), systemImage: "folder.badge.plus") {
+                                store.beginNewFolderInline(parentFolderID: folder.id)
+                            },
+                            .item(L10n.string("context.renameFolder"), systemImage: "pencil") {
+                                store.beginFolderRename(folderID: folder.id)
+                            },
+                            .submenu(
+                                L10n.string("context.folderColor"),
+                                systemImage: "paintpalette",
+                                items: FolderAccentColor.paletteOrder.map { option in
+                                    .item(
+                                        option.localizedName,
+                                        swatchColor: option.accentColor(isDarkTheme: palette.isDarkTheme),
+                                        isChecked: option == resolvedFolderColor
+                                    ) {
+                                        store.setFolderColor(id: folder.id, color: option)
+                                    }
                                 }
+                            )
+                        ]
+                        if folder.parentFolderID != nil {
+                            items.append(
+                                .item(L10n.string("context.moveFolderTopLevel"), systemImage: "arrow.up.left") {
+                                    store.moveFolder(folder.id, intoParent: nil)
+                                }
+                            )
+                        }
+                        items.append(.divider)
+                        items.append(
+                            .item(L10n.string("context.deleteFolder"), systemImage: "trash", isDestructive: true) {
+                                store.deleteFolder(id: folder.id)
                             }
-                        }
+                        )
+                        return items
                     }
-                    if folder.parentFolderID != nil {
-                        Button(L10n.string("context.moveFolderTopLevel")) {
-                            store.moveFolder(folder.id, intoParent: nil)
-                        }
-                    }
-                    Divider()
-                    Button(L10n.string("context.deleteFolder"), role: .destructive) {
-                        store.deleteFolder(id: folder.id)
-                    }
-                }
+                )
 
             if folder.isExpanded && !isLifted {
                 let childTabs = dragSession.projectedPinnedTabs(
@@ -642,6 +872,17 @@ internal struct FolderTreeView: View {
         .onDisappear {
             dragSession.unregisterFolderFrames(for: folder.id)
         }
+        .onAppear {
+            if isInlineRenaming {
+                draftFolderName = store.inlineFolderPlaceholderName != nil ? "" : folder.name
+            }
+        }
+        .onChange(of: isInlineRenaming) { _, renaming in
+            if renaming {
+                draftFolderName = store.inlineFolderPlaceholderName != nil ? "" : folder.name
+            }
+        }
+        .animation(.spring(response: 0.26, dampingFraction: 0.84), value: isInlineRenaming)
     }
 
     private func folderRowBody(indent: Int) -> some View {
@@ -653,52 +894,110 @@ internal struct FolderTreeView: View {
         let pillStroke = accent.opacity(palette.isDarkTheme ? (isDropTargeted ? 0.85 : 0.45) : (isDropTargeted ? 0.88 : 0.60))
         let labelColor = folderColor.labelColor(isDarkTheme: palette.isDarkTheme)
         let placeholderName = store.inlineFolderPlaceholderName
+        let cornerRadius: CGFloat = isInlineRenaming ? 10 : 8
+        let cardShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let cardFill = isInlineRenaming
+            ? accent.opacity(palette.isDarkTheme ? 0.22 : 0.20)
+            : pillFill
+        let cardStroke = isInlineRenaming
+            ? accent.opacity(palette.isDarkTheme ? 0.58 : 0.62)
+            : pillStroke
+        let headerTrailingPadding: CGFloat = isInlineRenaming ? 10 : 13
+        let headerTopPadding: CGFloat = (isInlineRenaming ? 6 : 5) * uiScale
+        let shadowColor = Color.black.opacity(isInlineRenaming ? (palette.isDarkTheme ? 0.22 : 0.08) : 0)
+        let shadowRadius: CGFloat = isInlineRenaming ? 6 : 0
+        let shadowY: CGFloat = isInlineRenaming ? 2 : 0
 
         return ZStack(alignment: .trailing) {
             HStack(spacing: 6) {
-                HStack(spacing: 7) {
-                    FolderDisclosureTriangle(isExpanded: folder.isExpanded)
-                        .fill(labelColor.opacity(0.9))
-                        .frame(width: 8, height: 8)
+                // Single unified container (#102) so SwiftUI smoothly morphs the border,
+                // width, and height as the folder pill expands/collapses into the edit card.
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 7) {
+                        FolderDisclosureTriangle(isExpanded: folder.isExpanded)
+                            .fill(labelColor.opacity(0.9))
+                            .frame(width: 8, height: 8)
+
+                        if isInlineRenaming {
+                            InlineRenameTextField(
+                                initialText: placeholderName != nil ? "" : folder.name,
+                                placeholder: placeholderName,
+                                fontSize: fontSize,
+                                isDarkTheme: palette.isDarkTheme,
+                                commitOnEndEditing: false,
+                                onTextChange: { text in
+                                    draftFolderName = text
+                                },
+                                onCommit: { newName in
+                                    store.commitInlineFolderRename(folderID: folder.id, newName: newName)
+                                },
+                                onCancel: {
+                                    store.cancelInlineFolderRename(folderID: folder.id)
+                                }
+                            )
+                            .frame(maxWidth: .infinity, minHeight: fontSize + 4, maxHeight: fontSize + 6)
+                        } else {
+                            Text(folder.name)
+                                .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .foregroundStyle(labelColor)
+                        }
+                    }
+                    .padding(.leading, 10)
+                    .padding(.trailing, headerTrailingPadding)
+                    .padding(.top, headerTopPadding)
+                    .padding(.bottom, 5 * uiScale)
 
                     if isInlineRenaming {
-                        InlineRenameTextField(
-                            initialText: placeholderName != nil ? "" : folder.name,
-                            placeholder: placeholderName,
-                            fontSize: fontSize,
-                            isDarkTheme: palette.isDarkTheme,
-                            onCommit: { newName in
-                                store.commitInlineFolderRename(folderID: folder.id, newName: newName)
-                            },
-                            onCancel: {
-                                store.cancelInlineFolderRename(folderID: folder.id)
-                            }
-                        )
-                        .frame(minWidth: 72, maxWidth: 140, minHeight: fontSize + 4, maxHeight: fontSize + 6)
-                    } else {
-                        Text(folder.name)
-                            .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .foregroundStyle(labelColor)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Rectangle()
+                                .fill(accent.opacity(palette.isDarkTheme ? 0.24 : 0.22))
+                                .frame(height: 0.75)
+                                .padding(.horizontal, 10)
+
+                            FolderInlineColorPaletteRow(
+                                selectedColor: folderColor,
+                                isDarkTheme: palette.isDarkTheme,
+                                dotSize: 16,
+                                onSelectColor: { color in
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        store.setFolderColor(id: folder.id, color: color)
+                                    }
+                                }
+                            )
+                            .padding(.horizontal, 10)
+                            .padding(.top, 6)
+                            .padding(.bottom, 7)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5 * uiScale)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(pillFill)
-                )
+                .frame(maxWidth: isInlineRenaming ? .infinity : nil, alignment: .leading)
+                .background {
+                    ZStack {
+                        cardShape.fill(cardFill)
+                        if isInlineRenaming {
+                            FolderInlineEditOutsideClickMonitor {
+                                store.commitInlineFolderRename(folderID: folder.id, newName: draftFolderName)
+                            }
+                        }
+                    }
+                }
+                .clipShape(cardShape)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(pillStroke, lineWidth: 1)
+                    cardShape
+                        .strokeBorder(cardStroke, lineWidth: 1)
                         .allowsHitTesting(false)
                 )
+                .shadow(color: shadowColor, radius: shadowRadius, x: 0, y: shadowY)
 
-                Spacer(minLength: 4)
+                if !isInlineRenaming {
+                    Spacer(minLength: 4)
 
-                if isHovered && !isInlineRenaming {
-                    Color.clear.frame(width: 20, height: 20)
+                    if isHovered {
+                        Color.clear.frame(width: 20, height: 20)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -715,7 +1014,7 @@ internal struct FolderTreeView: View {
                             }
                         },
                         onDoubleClick: {
-                            store.presentRenameFolderSheet(folderID: folder.id)
+                            store.beginFolderRename(folderID: folder.id)
                         },
                         onStartDrag: { itemFrame, cursor in
                             let visual = DraggedFolderVisual(

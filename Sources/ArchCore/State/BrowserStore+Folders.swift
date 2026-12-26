@@ -127,18 +127,14 @@ extension BrowserStore {
         scheduleSave()
     }
 
-    public func presentNewFolderSheet(parentFolderID: UUID? = nil) {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-            let folder = createFolder(name: "", parentFolderID: parentFolderID)
-            inlineRenamingTabID = nil
-            inlineFolderPlaceholderName = folder.name
-            inlineRenamingFolderID = folder.id
-        }
+    public func beginNewFolderInline(parentFolderID: UUID? = nil) {
+        let folder = createFolder(name: "", parentFolderID: parentFolderID)
+        beginFolderRename(folderID: folder.id, placeholderName: folder.name)
     }
 
-    public func presentRenameFolderSheet(folderID: UUID) {
+    public func beginFolderRename(folderID: UUID, placeholderName: String? = nil) {
         inlineRenamingTabID = nil
-        inlineFolderPlaceholderName = nil
+        inlineFolderPlaceholderName = placeholderName
         inlineRenamingFolderID = folderID
     }
 

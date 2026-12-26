@@ -286,6 +286,8 @@ public struct InlineRenameTextField: NSViewRepresentable {
     public let placeholder: String?
     public let fontSize: CGFloat
     public let isDarkTheme: Bool
+    public let commitOnEndEditing: Bool
+    public let onTextChange: ((String) -> Void)?
     public let onCommit: (String) -> Void
     public let onCancel: () -> Void
 
@@ -294,6 +296,8 @@ public struct InlineRenameTextField: NSViewRepresentable {
         placeholder: String? = nil,
         fontSize: CGFloat,
         isDarkTheme: Bool,
+        commitOnEndEditing: Bool = true,
+        onTextChange: ((String) -> Void)? = nil,
         onCommit: @escaping (String) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -301,12 +305,19 @@ public struct InlineRenameTextField: NSViewRepresentable {
         self.placeholder = placeholder
         self.fontSize = fontSize
         self.isDarkTheme = isDarkTheme
+        self.commitOnEndEditing = commitOnEndEditing
+        self.onTextChange = onTextChange
         self.onCommit = onCommit
         self.onCancel = onCancel
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(onCommit: onCommit, onCancel: onCancel)
+        Coordinator(
+            commitOnEndEditing: commitOnEndEditing,
+            onTextChange: onTextChange,
+            onCommit: onCommit,
+            onCancel: onCancel
+        )
     }
 
     public func makeNSView(context: Context) -> NSTextField {
@@ -333,6 +344,10 @@ public struct InlineRenameTextField: NSViewRepresentable {
     public func updateNSView(_ nsView: NSTextField, context: Context) {
         nsView.font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
         nsView.textColor = isDarkTheme ? NSColor.white.withAlphaComponent(0.95) : NSColor.black.withAlphaComponent(0.9)
+        context.coordinator.commitOnEndEditing = commitOnEndEditing
+        context.coordinator.onTextChange = onTextChange
+        context.coordinator.onCommit = onCommit
+        context.coordinator.onCancel = onCancel
         applyPlaceholder(to: nsView)
     }
 
@@ -354,13 +369,27 @@ public struct InlineRenameTextField: NSViewRepresentable {
     }
 
     public final class Coordinator: NSObject, NSTextFieldDelegate {
-        let onCommit: (String) -> Void
-        let onCancel: () -> Void
+        var commitOnEndEditing: Bool
+        var onTextChange: ((String) -> Void)?
+        var onCommit: (String) -> Void
+        var onCancel: () -> Void
         private var finished = false
 
-        init(onCommit: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+        init(
+            commitOnEndEditing: Bool,
+            onTextChange: ((String) -> Void)?,
+            onCommit: @escaping (String) -> Void,
+            onCancel: @escaping () -> Void
+        ) {
+            self.commitOnEndEditing = commitOnEndEditing
+            self.onTextChange = onTextChange
             self.onCommit = onCommit
             self.onCancel = onCancel
+        }
+
+        public func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            onTextChange?(field.stringValue)
         }
 
         public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -376,6 +405,7 @@ public struct InlineRenameTextField: NSViewRepresentable {
         }
 
         public func controlTextDidEndEditing(_ obj: Notification) {
+            guard commitOnEndEditing else { return }
             guard let field = obj.object as? NSTextField else { return }
             finish(with: field.stringValue, cancelled: false)
         }
@@ -388,6 +418,182 @@ public struct InlineRenameTextField: NSViewRepresentable {
             } else {
                 onCommit(text)
             }
+        }
+    }
+}
+
+/// Inline color swatch row embedded inside the expanding folder rename card (#102).
+/// Renders directly in the sidebar view tree so scrolling never lags and the card
+/// visibly owns both the folder name and its accent color.
+public struct FolderInlineColorPaletteRow: View {
+    public let selectedColor: FolderAccentColor
+    public let isDarkTheme: Bool
+    public let dotSize: CGFloat
+    public let onSelectColor: (FolderAccentColor) -> Void
+
+    private static let displayOrder: [FolderAccentColor] = FolderAccentColor.paletteOrder
+
+    public init(
+        selectedColor: FolderAccentColor,
+        isDarkTheme: Bool,
+        dotSize: CGFloat = 16,
+        onSelectColor: @escaping (FolderAccentColor) -> Void
+    ) {
+        self.selectedColor = selectedColor
+        self.isDarkTheme = isDarkTheme
+        self.dotSize = dotSize
+        self.onSelectColor = onSelectColor
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(Self.displayOrder.enumerated()), id: \.element.id) { index, option in
+                let isSelected = option == selectedColor
+                let fill = option.accentColor(isDarkTheme: isDarkTheme)
+
+                Button {
+                    onSelectColor(option)
+                } label: {
+                    ZStack {
+                        if isSelected {
+                            Circle()
+                                .strokeBorder(
+                                    Color.white.opacity(isDarkTheme ? 0.65 : 0.90),
+                                    lineWidth: 1.5
+                                )
+                                .frame(width: dotSize + 4, height: dotSize + 4)
+                        }
+                        Circle()
+                            .fill(fill)
+                            .frame(width: dotSize, height: dotSize)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        Color.black.opacity(isDarkTheme ? 0.24 : 0.14),
+                                        lineWidth: 0.5
+                                    )
+                            )
+                            .overlay {
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: max(8, dotSize * 0.52), weight: .bold))
+                                        .foregroundStyle(Color.white)
+                                }
+                            }
+                    }
+                    .frame(width: dotSize + 4, height: dotSize + 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(option.localizedName)
+
+                if index < Self.displayOrder.count - 1 {
+                    Spacer(minLength: 2)
+                }
+            }
+        }
+    }
+}
+
+/// Invisible background monitor attached to the inline expanding folder edit card (#102).
+/// Commits editing when the user clicks outside the card or the app/window loses focus,
+/// using live window coordinates so it always tracks scrolling accurately.
+internal struct FolderInlineEditOutsideClickMonitor: NSViewRepresentable {
+    let onCommitOutside: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> MonitorNSView {
+        let view = MonitorNSView()
+        view.onCommitOutside = onCommitOutside
+        return view
+    }
+
+    func updateNSView(_ nsView: MonitorNSView, context: Context) {
+        nsView.onCommitOutside = onCommitOutside
+    }
+
+    static func dismantleNSView(_ nsView: MonitorNSView, coordinator: ()) {
+        nsView.stopMonitoring()
+    }
+
+    final class MonitorNSView: NSView {
+        var onCommitOutside: (@MainActor () -> Void)?
+        nonisolated(unsafe) private var mouseMonitor: Any?
+        nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window {
+                startMonitoring(window: window)
+            } else {
+                stopMonitoring()
+            }
+        }
+
+        private func startMonitoring(window: NSWindow) {
+            stopMonitoring()
+
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown]
+            ) { [weak self] event in
+                guard let self, let win = self.window else { return event }
+                if event.window === win {
+                    let cardRectInWindow = self.convert(self.bounds, to: nil)
+                    if cardRectInWindow.insetBy(dx: -2, dy: -2).contains(event.locationInWindow) {
+                        return event
+                    }
+                }
+                let commit = self.onCommitOutside
+                self.stopMonitoring()
+                Task { @MainActor in
+                    commit?()
+                }
+                return event
+            }
+
+            let appResign = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let commit = self.onCommitOutside
+                    self.stopMonitoring()
+                    commit?()
+                }
+            }
+            let winResign = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let commit = self.onCommitOutside
+                    self.stopMonitoring()
+                    commit?()
+                }
+            }
+            observers = [appResign, winResign]
+        }
+
+        nonisolated func stopMonitoring() {
+            if let mouseMonitor {
+                NSEvent.removeMonitor(mouseMonitor)
+                self.mouseMonitor = nil
+            }
+            for obs in observers {
+                NotificationCenter.default.removeObserver(obs)
+            }
+            observers.removeAll()
+        }
+
+        deinit {
+            stopMonitoring()
         }
     }
 }

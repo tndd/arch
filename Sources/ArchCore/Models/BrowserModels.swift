@@ -99,12 +99,29 @@ public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hash
     case sky
     case coral
     case emerald
+    case gray
+    case red
+    case orange
+    case yellow
+    case green
+    case purple
+
+    /// Exact 7 macOS Finder tag colors matching the reference screenshot left-to-right / top-to-bottom.
+    public static let paletteOrder: [FolderAccentColor] = [
+        .red, .orange, .yellow, .green, .blue, .purple, .gray
+    ]
 
     public var id: String { rawValue }
 
     public var localizedName: String {
         switch self {
+        case .red: return L10n.string("folderColor.red")
+        case .orange: return L10n.string("folderColor.orange")
+        case .yellow: return L10n.string("folderColor.yellow")
+        case .green: return L10n.string("folderColor.green")
         case .blue: return L10n.string("folderColor.blue")
+        case .purple: return L10n.string("folderColor.purple")
+        case .gray: return L10n.string("folderColor.gray")
         case .lavender: return L10n.string("folderColor.lavender")
         case .mint: return L10n.string("folderColor.mint")
         case .amber: return L10n.string("folderColor.amber")
@@ -115,46 +132,63 @@ public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hash
         }
     }
 
-    /// Vivid accent RGBA used on dark backgrounds.
+    /// Vivid accent RGBA used on dark backgrounds (slightly brighter than lightRGBA for contrast).
     public var darkRGBA: RGBAColor {
         switch self {
-        case .blue:     return RGBAColor(red: 0.48, green: 0.67, blue: 0.98)
-        case .lavender: return RGBAColor(red: 0.68, green: 0.56, blue: 0.96)
-        case .mint:     return RGBAColor(red: 0.36, green: 0.78, blue: 0.66)
-        case .amber:    return RGBAColor(red: 0.94, green: 0.65, blue: 0.38)
-        case .rose:     return RGBAColor(red: 0.92, green: 0.48, blue: 0.64)
-        case .sky:      return RGBAColor(red: 0.44, green: 0.78, blue: 0.90)
-        case .coral:    return RGBAColor(red: 0.96, green: 0.50, blue: 0.42)
-        case .emerald:  return RGBAColor(red: 0.42, green: 0.82, blue: 0.48)
+        case .red:      return RGBAColor(red: 1.0000, green: 0.2706, blue: 0.2275)
+        case .orange:   return RGBAColor(red: 1.0000, green: 0.6235, blue: 0.0392)
+        case .yellow:   return RGBAColor(red: 1.0000, green: 0.8392, blue: 0.0392)
+        case .green:    return RGBAColor(red: 0.1882, green: 0.8196, blue: 0.3451)
+        case .blue:     return RGBAColor(red: 0.0392, green: 0.5176, blue: 1.0000)
+        case .purple:   return RGBAColor(red: 0.7490, green: 0.3529, blue: 0.9490)
+        case .gray:     return RGBAColor(red: 0.5961, green: 0.5961, blue: 0.6157)
+        case .lavender: return RGBAColor(red: 0.7490, green: 0.3529, blue: 0.9490)
+        case .mint:     return RGBAColor(red: 0.39, green: 0.90, blue: 0.89)
+        case .amber:    return RGBAColor(red: 1.0000, green: 0.6235, blue: 0.0392)
+        case .rose:     return RGBAColor(red: 1.00, green: 0.22, blue: 0.37)
+        case .sky:      return RGBAColor(red: 0.39, green: 0.82, blue: 1.00)
+        case .coral:    return RGBAColor(red: 1.0000, green: 0.2706, blue: 0.2275)
+        case .emerald:  return RGBAColor(red: 0.1882, green: 0.8196, blue: 0.3451)
         }
     }
 
-    /// Richer, higher-saturation accent RGBA used on light backgrounds so pills and guide bars
-    /// never look washed out in macOS Light Mode (#98).
+    /// Exact RGB values sampled from the macOS Finder tag color dots.
     public var lightRGBA: RGBAColor {
         switch self {
-        case .blue:     return RGBAColor(red: 0.18, green: 0.44, blue: 0.90)
-        case .lavender: return RGBAColor(red: 0.46, green: 0.28, blue: 0.86)
-        case .mint:     return RGBAColor(red: 0.10, green: 0.56, blue: 0.44)
-        case .amber:    return RGBAColor(red: 0.84, green: 0.45, blue: 0.06)
-        case .rose:     return RGBAColor(red: 0.82, green: 0.20, blue: 0.44)
-        case .sky:      return RGBAColor(red: 0.08, green: 0.52, blue: 0.74)
-        case .coral:    return RGBAColor(red: 0.84, green: 0.26, blue: 0.18)
-        case .emerald:  return RGBAColor(red: 0.14, green: 0.58, blue: 0.24)
+        case .red:      return RGBAColor(red: 0.9765, green: 0.2078, blue: 0.1647) // #F9352A
+        case .orange:   return RGBAColor(red: 0.9098, green: 0.4941, blue: 0.0000) // #E87E00
+        case .yellow:   return RGBAColor(red: 0.9098, green: 0.7098, blue: 0.0000) // #E8B500
+        case .green:    return RGBAColor(red: 0.0667, green: 0.7137, blue: 0.1608) // #11B629
+        case .blue:     return RGBAColor(red: 0.0000, green: 0.4392, blue: 0.9569) // #0070F4
+        case .purple:   return RGBAColor(red: 0.6157, green: 0.2863, blue: 0.7765) // #9D49C6
+        case .gray:     return RGBAColor(red: 0.4314, green: 0.4314, blue: 0.4471) // #6E6E72
+        case .lavender: return RGBAColor(red: 0.6157, green: 0.2863, blue: 0.7765)
+        case .mint:     return RGBAColor(red: 0.00, green: 0.78, blue: 0.75)
+        case .amber:    return RGBAColor(red: 0.9098, green: 0.4941, blue: 0.0000)
+        case .rose:     return RGBAColor(red: 1.00, green: 0.18, blue: 0.33)
+        case .sky:      return RGBAColor(red: 0.20, green: 0.68, blue: 0.90)
+        case .coral:    return RGBAColor(red: 0.9765, green: 0.2078, blue: 0.1647)
+        case .emerald:  return RGBAColor(red: 0.0667, green: 0.7137, blue: 0.1608)
         }
     }
 
-    /// Deep hue-matched ink RGBA used for folder titles and disclosure triangles in Light Mode.
+    /// Hue-matched ink RGBA used for folder titles and disclosure triangles in Light Mode.
     public var lightLabelRGBA: RGBAColor {
         switch self {
-        case .blue:     return RGBAColor(red: 0.11, green: 0.29, blue: 0.66)
-        case .lavender: return RGBAColor(red: 0.31, green: 0.17, blue: 0.62)
-        case .mint:     return RGBAColor(red: 0.06, green: 0.38, blue: 0.29)
-        case .amber:    return RGBAColor(red: 0.56, green: 0.28, blue: 0.03)
-        case .rose:     return RGBAColor(red: 0.58, green: 0.11, blue: 0.29)
-        case .sky:      return RGBAColor(red: 0.05, green: 0.35, blue: 0.52)
-        case .coral:    return RGBAColor(red: 0.58, green: 0.15, blue: 0.09)
-        case .emerald:  return RGBAColor(red: 0.08, green: 0.39, blue: 0.15)
+        case .red:      return RGBAColor(red: 0.76, green: 0.12, blue: 0.08)
+        case .orange:   return RGBAColor(red: 0.66, green: 0.34, blue: 0.00)
+        case .yellow:   return RGBAColor(red: 0.56, green: 0.41, blue: 0.00)
+        case .green:    return RGBAColor(red: 0.04, green: 0.46, blue: 0.12)
+        case .blue:     return RGBAColor(red: 0.00, green: 0.32, blue: 0.74)
+        case .purple:   return RGBAColor(red: 0.46, green: 0.16, blue: 0.62)
+        case .gray:     return RGBAColor(red: 0.30, green: 0.30, blue: 0.32)
+        case .lavender: return RGBAColor(red: 0.46, green: 0.16, blue: 0.62)
+        case .mint:     return RGBAColor(red: 0.00, green: 0.44, blue: 0.42)
+        case .amber:    return RGBAColor(red: 0.66, green: 0.34, blue: 0.00)
+        case .rose:     return RGBAColor(red: 0.76, green: 0.08, blue: 0.23)
+        case .sky:      return RGBAColor(red: 0.04, green: 0.44, blue: 0.64)
+        case .coral:    return RGBAColor(red: 0.76, green: 0.12, blue: 0.08)
+        case .emerald:  return RGBAColor(red: 0.04, green: 0.46, blue: 0.12)
         }
     }
 
@@ -187,7 +221,7 @@ public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hash
     /// Picks a distinct color for a newly created folder, preferring colors not already used
     /// by sibling folders in the same Space.
     public static func nextDefaultColor(excluding used: Set<FolderAccentColor>, fallbackID: UUID) -> FolderAccentColor {
-        let unused = Self.allCases.filter { !used.contains($0) }
+        let unused = Self.paletteOrder.filter { !used.contains($0) }
         if !unused.isEmpty {
             let deterministic = deterministicDefault(for: fallbackID)
             if unused.contains(deterministic) {
