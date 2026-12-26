@@ -99,6 +99,13 @@ public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hash
     case sky
     case coral
     case emerald
+    case gray
+
+    /// Shared display order used identically by the inline folder rename palette and the
+    /// right-click "Folder Color" submenu (aligned left-to-right with macOS tag hues, ending in Gray).
+    public static let paletteOrder: [FolderAccentColor] = [
+        .coral, .amber, .emerald, .mint, .sky, .blue, .lavender, .gray
+    ]
 
     public var id: String { rawValue }
 
@@ -112,6 +119,7 @@ public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hash
         case .sky: return L10n.string("folderColor.sky")
         case .coral: return L10n.string("folderColor.coral")
         case .emerald: return L10n.string("folderColor.emerald")
+        case .gray: return L10n.string("folderColor.gray")
         }
     }
 
@@ -126,6 +134,7 @@ public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hash
         case .sky:      return RGBAColor(red: 0.39, green: 0.82, blue: 1.00) // System Cyan
         case .coral:    return RGBAColor(red: 1.00, green: 0.27, blue: 0.23) // System Red
         case .emerald:  return RGBAColor(red: 0.19, green: 0.82, blue: 0.35) // System Green
+        case .gray:     return RGBAColor(red: 0.60, green: 0.60, blue: 0.62) // System Gray (dark)
         }
     }
 
@@ -140,6 +149,7 @@ public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hash
         case .sky:      return RGBAColor(red: 0.20, green: 0.68, blue: 0.90) // #32ADE6
         case .coral:    return RGBAColor(red: 1.00, green: 0.23, blue: 0.19) // #FF3B30
         case .emerald:  return RGBAColor(red: 0.20, green: 0.78, blue: 0.35) // #34C759
+        case .gray:     return RGBAColor(red: 0.56, green: 0.56, blue: 0.58) // #8E8E93
         }
     }
 
@@ -154,6 +164,7 @@ public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hash
         case .sky:      return RGBAColor(red: 0.04, green: 0.44, blue: 0.64)
         case .coral:    return RGBAColor(red: 0.76, green: 0.12, blue: 0.08)
         case .emerald:  return RGBAColor(red: 0.10, green: 0.50, blue: 0.19)
+        case .gray:     return RGBAColor(red: 0.34, green: 0.34, blue: 0.36)
         }
     }
 
@@ -186,7 +197,7 @@ public enum FolderAccentColor: String, Codable, CaseIterable, Identifiable, Hash
     /// Picks a distinct color for a newly created folder, preferring colors not already used
     /// by sibling folders in the same Space.
     public static func nextDefaultColor(excluding used: Set<FolderAccentColor>, fallbackID: UUID) -> FolderAccentColor {
-        let unused = Self.allCases.filter { !used.contains($0) }
+        let unused = Self.paletteOrder.filter { !used.contains($0) }
         if !unused.isEmpty {
             let deterministic = deterministicDefault(for: fallbackID)
             if unused.contains(deterministic) {

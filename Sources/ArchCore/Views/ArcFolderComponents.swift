@@ -431,9 +431,7 @@ public struct FolderRenameColorPaletteView: View {
     public let maxWidth: CGFloat
     public let onSelectColor: (FolderAccentColor) -> Void
 
-    private static let displayOrder: [FolderAccentColor] = [
-        .coral, .amber, .emerald, .mint, .sky, .blue, .lavender, .rose
-    ]
+    private static let displayOrder: [FolderAccentColor] = FolderAccentColor.paletteOrder
 
     public init(
         selectedColor: FolderAccentColor,

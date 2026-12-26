@@ -772,7 +772,7 @@ internal struct FolderTreeView: View {
                             .submenu(
                                 L10n.string("context.folderColor"),
                                 systemImage: "paintpalette",
-                                items: FolderAccentColor.allCases.map { option in
+                                items: FolderAccentColor.paletteOrder.map { option in
                                     .item(
                                         option.localizedName,
                                         swatchColor: option.accentColor(isDarkTheme: palette.isDarkTheme),
