@@ -71,6 +71,10 @@ struct SidebarInteractionTests {
         hostingView.frame = NSRect(x: 0, y: 0, width: 1280, height: 640)
         window.contentView = hostingView
         window.setContentSize(NSSize(width: 1280, height: 640))
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.layoutIfNeeded()
@@ -358,6 +362,10 @@ struct SidebarInteractionTests {
         hostingView.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
         window.contentView = hostingView
         window.setContentSize(NSSize(width: 1000, height: 700))
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.layoutIfNeeded()
@@ -523,6 +531,10 @@ struct SidebarInteractionTests {
         ))
 
         let favCountBefore = store.sharedFavorites.count
+        // Re-ensure key/active window state before Drag #2 so parallel suites creating/closing
+        // test windows cannot cause AppKit to drop synthetic NSApp.sendEvent drag/up delivery.
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         flowRowToPromote.mouseDown(with: pDown)
         flowRowToPromote.mouseDragged(with: pDrag1)
         try? await Task.sleep(for: .milliseconds(80))
