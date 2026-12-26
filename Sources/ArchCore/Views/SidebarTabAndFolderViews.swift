@@ -76,57 +76,29 @@ internal struct TabPulseOverlayView: View {
             }
         }()
 
-        // 前半 68% で左端から右端へ光帯をスイープ
-        let sweepU = min(1.0, progress / 0.68)
-        let easedSweep = sweepU < 0.5
-            ? 2 * sweepU * sweepU
-            : 1 - pow(-2 * sweepU + 2, 2) / 2
-        let shimmerPos = -0.35 + easedSweep * 1.70
-        let shimmerAlpha = intensity * sin(sweepU * .pi)
-
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
+        // ふちだけを光らせる（塗り・スイープなし）: 太い外光 + 芯のアクセント線 + 白い内芯
         ZStack {
-            // テキストの可読性を保ちながら視認しやすい発光ウォッシュ
-            shape.fill(
-                isDarkTheme
-                    ? Color.white.opacity(0.18 * intensity)
-                    : Color.white.opacity(0.28 * intensity)
+            shape.strokeBorder(
+                Color.accentColor.opacity((isDarkTheme ? 0.55 : 0.42) * intensity),
+                lineWidth: 3.5
             )
-            shape.fill(
-                Color.accentColor.opacity((isDarkTheme ? 0.30 : 0.22) * intensity)
-            )
-            // 左→右へ流れるハイライトスイープ
-            GeometryReader { proxy in
-                let width = max(1, proxy.size.width)
-                let bandWidth = max(42, width * 0.48)
-                LinearGradient(
-                    colors: [
-                        .clear,
-                        Color.white.opacity((isDarkTheme ? 0.56 : 0.88) * shimmerAlpha),
-                        .clear
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: bandWidth)
-                .offset(x: shimmerPos * width - bandWidth * 0.5)
-            }
-            .clipShape(shape)
+            .blur(radius: 3.0 * intensity + 0.5)
 
-            // 輪郭のアクセントリム＋内側ハイライト
             shape.strokeBorder(
-                Color.accentColor.opacity((isDarkTheme ? 0.92 : 0.84) * intensity),
-                lineWidth: 1.5
+                Color.accentColor.opacity((isDarkTheme ? 1.0 : 0.92) * intensity),
+                lineWidth: 1.75
             )
+
             shape.strokeBorder(
-                Color.white.opacity((isDarkTheme ? 0.52 : 0.82) * intensity),
+                Color.white.opacity((isDarkTheme ? 0.70 : 0.90) * intensity),
                 lineWidth: 0.75
             )
         }
         .shadow(
-            color: Color.accentColor.opacity((isDarkTheme ? 0.55 : 0.36) * intensity),
-            radius: 6 * intensity
+            color: Color.accentColor.opacity((isDarkTheme ? 0.75 : 0.50) * intensity),
+            radius: 7 * intensity
         )
     }
 }
