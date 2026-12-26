@@ -449,7 +449,8 @@ public struct FolderRenameColorPaletteView: View {
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        let dotSize: CGFloat = max(14, min(17, ((maxWidth - 16) - 7 * 5) / 8))
+        let count = CGFloat(Self.displayOrder.count)
+        let dotSize: CGFloat = max(15, min(18, ((maxWidth - 16) - (count - 1) * 5) / count))
 
         HStack(spacing: 0) {
             ForEach(Array(Self.displayOrder.enumerated()), id: \.element.id) { index, option in

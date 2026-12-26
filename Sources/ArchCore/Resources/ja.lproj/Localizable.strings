@@ -35,11 +35,16 @@
 "folderColor.blue" = "ブルー";
 "folderColor.coral" = "コーラル";
 "folderColor.emerald" = "エメラルド";
-"folderColor.gray" = "グレー";
+"folderColor.gray" = "グレイ";
+"folderColor.green" = "グリーン";
 "folderColor.lavender" = "ラベンダー";
 "folderColor.mint" = "ミント";
+"folderColor.orange" = "オレンジ";
+"folderColor.purple" = "パープル";
+"folderColor.red" = "レッド";
 "folderColor.rose" = "ローズ";
 "folderColor.sky" = "スカイ";
+"folderColor.yellow" = "イエロー";
 "menu.actualSize" = "実際のサイズ";
 "menu.back" = "戻る";
 "menu.checkUpdates" = "アップデートを確認…";
