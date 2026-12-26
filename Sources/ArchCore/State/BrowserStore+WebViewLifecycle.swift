@@ -119,7 +119,14 @@ extension BrowserStore {
         if mutedTabIDs.contains(tab.id) {
             managed.setAudioMuted(true)
         }
-        managed.startInitialLoadIfNeeded()
+        if openMainWindowCount > 0 {
+            // Defer initial load until OpaqueWebHostNSView attaches this WebView to the live
+            // NSWindow (~1 frame, with an 80ms fallback) so WebKit never cold-starts the page
+            // off-window at 0×0 bounds with background priority (#99).
+            managed.scheduleInitialLoadOnWindowAttach()
+        } else {
+            managed.startInitialLoadIfNeeded()
+        }
         return managed
     }
 

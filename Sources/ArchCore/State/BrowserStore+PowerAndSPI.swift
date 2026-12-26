@@ -1,6 +1,25 @@
 import Foundation
+@preconcurrency import WebKit
 
 extension BrowserStore {
+    // MARK: - Lightweight DataStore Warmup (Zero WebContent / Zero Network, #99)
+
+    /// Spins up the persistent `WKWebsiteDataStore(forIdentifier:)` networking & IndexedDB storage
+    /// daemons at app launch without spawning any `WKWebView` or `WebContent` process (so it stays
+    /// safe even in macOS Low Power Mode when favorite tab prewarming is skipped). Eliminates the
+    /// cold-start SQLite/WAL open latency that caused client-side JS timeouts on heavy SPAs like Muse (#99).
+    internal func warmActiveWebsiteDataStores() {
+        var profileIDs: [UUID] = [favoritesProfileID]
+        let activeID = activeSpace.profileID
+        if !profileIDs.contains(activeID) {
+            profileIDs.append(activeID)
+        }
+        for id in profileIDs {
+            let store = WKWebsiteDataStore(forIdentifier: id)
+            store.httpCookieStore.getAllCookies { _ in }
+            store.fetchDataRecords(ofTypes: [WKWebsiteDataTypeIndexedDBDatabases]) { _ in }
+        }
+    }
     // MARK: - Power & Memory Management (Public WebKit APIs)
 
     /// How long a tab still counts as audible after it was last observed playing audio.

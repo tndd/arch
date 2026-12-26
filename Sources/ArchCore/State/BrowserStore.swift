@@ -489,6 +489,7 @@ public final class BrowserStore {
                 self?.logDiagnostic(kind, detail: detail)
             }
             Task { @MainActor [weak self] in
+                self?.warmActiveWebsiteDataStores()
                 await self?.recompileAdBlocker(reloadActive: false)
                 self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
             }

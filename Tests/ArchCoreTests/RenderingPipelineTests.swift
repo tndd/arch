@@ -83,7 +83,7 @@ struct RenderingPipelineTests {
 
     @MainActor
     @Test("Phase B ExperimentalEngineSettings applies to WKWebView and persists cleanly")
-    func phaseBExperimentalSettings() {
+    func phaseBExperimentalSettings() async {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("arch-phase-b-\(UUID().uuidString)", isDirectory: true)
         let stateURL = tempDir.appendingPathComponent("state.json")
@@ -99,6 +99,14 @@ struct RenderingPipelineTests {
         let tab = store.openTab(url: URL(string: "https://example.com")!)
         let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
         let diag = managed.spiDiagnostics()
+        // During unsettled initial load, inactiveSchedulingPolicy stays .none (#99) until settled.
+        let unthrottledDuringBoot = managed.webView.configuration.preferences.inactiveSchedulingPolicy == .none
+        managed.hydrationGraceDelay = .zero
+        managed.webView.loadHTMLString("<html><body>OK</body></html>", baseURL: URL(string: "https://example.com"))
+        let deadline = Date().addingTimeInterval(5.0)
+        while !managed.hasSettledInitialLoad && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
         let prefApplied = managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle
 
         store.saveImmediately()
@@ -108,6 +116,7 @@ struct RenderingPipelineTests {
             && reloaded.experimentalSettings.prefer60FPS == false
             && reloaded.experimentalSettings.showResourceUsageOverlay == true
 
+        #expect(unthrottledDuringBoot)
         #expect(prefApplied)
         #expect(persistedOK)
         #expect(diag.webProcessPID >= 0)
@@ -182,22 +191,26 @@ struct RenderingPipelineTests {
         let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
         managed.hydrationGraceDelay = .milliseconds(120)
         let relaxedWhileLoading = !managed.hasSettledInitialLoad
-            && managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle
+            && managed.webView.configuration.preferences.inactiveSchedulingPolicy == .none
 
         // Backgrounding while initial load is still unsettled must NOT trigger _suspendPage:
         managed.setBackgroundPowerState(true, settings: store.experimentalSettings)
         let notSuspendedDuringBoot = !WebKitSPI.isSuspendedOrSuspending(managed.webView)
 
-        // Once first navigation settles, stay .throttle through the SPA hydration grace (#70),
+        // Once first navigation settles, stay .none through the SPA hydration grace (#70, #99),
         // then promote to the user's configured .suspend policy afterwards.
         managed.webView.loadHTMLString("<html><body>Ready</body></html>", baseURL: URL(string: "https://example.com"))
         let deadline = Date().addingTimeInterval(5.0)
         while !managed.hasSettledInitialLoad && Date() < deadline {
             try? await Task.sleep(for: .milliseconds(25))
         }
-        let throttledDuringHydration = managed.hasSettledInitialLoad
+        let unthrottledDuringHydration = managed.hasSettledInitialLoad
             && !managed.hasCompletedHydrationGrace
-            && managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle
+            && managed.webView.configuration.preferences.inactiveSchedulingPolicy == .none
+
+        // Backgrounding during hydration grace must also hold off _suspendPage: (#99).
+        managed.setBackgroundPowerState(true, settings: store.experimentalSettings, deepSuspendGrace: .zero)
+        let notSuspendedDuringHydration = !WebKitSPI.isSuspendedOrSuspending(managed.webView)
 
         let promoteDeadline = Date().addingTimeInterval(3.0)
         while !managed.hasCompletedHydrationGrace && Date() < promoteDeadline {
@@ -208,7 +221,8 @@ struct RenderingPipelineTests {
 
         #expect(relaxedWhileLoading)
         #expect(notSuspendedDuringBoot)
-        #expect(throttledDuringHydration)
+        #expect(unthrottledDuringHydration)
+        #expect(notSuspendedDuringHydration)
         #expect(restoredAfterGrace)
     }
 

@@ -222,17 +222,15 @@ public enum WebKitSPI {
         )
     }
 
-    /// Prevents `.suspend` from freezing a brand-new WKWebView before its initial load settles
-    /// (for instance while warming behind the held tab or on cold launch), then restores the
-    /// user's configured policy as soon as the first navigation finishes or fails.
+    /// Prevents `.suspend` or `.throttle` from starving a brand-new WKWebView before its
+    /// initial load and SPA hydration grace settle (e.g. cold-start Muse #70, #90, #99), then
+    /// restores the user's configured policy afterwards.
     public static func applyEffectiveInactiveSchedulingPolicy(
         _ option: InactiveSchedulingPolicyOption,
         isInitialLoadSettled: Bool,
         to prefs: WKPreferences
     ) {
-        let effective: InactiveSchedulingPolicyOption = (!isInitialLoadSettled && option == .suspend)
-            ? .throttle
-            : option
+        let effective: InactiveSchedulingPolicyOption = isInitialLoadSettled ? option : .none
         applyInactiveSchedulingPolicy(effective, to: prefs)
     }
 
@@ -241,8 +239,9 @@ public enum WebKitSPI {
         settings: ExperimentalEngineSettings,
         isInitialLoadSettled: Bool = true
     ) {
-        // Hold off escalating DOM timer throttling until the tab's initial load & SPA hydration
-        // grace window settle so cold-start heavy SPAs (e.g. Muse, #90) never hit JS timeouts.
+        // Hold off escalating DOM timer throttling and RunningBoard NearSuspended assertions
+        // until the tab's initial load & SPA hydration grace settle so cold-start heavy SPAs
+        // (e.g. Muse, #90, #99) never hit client-side JS/IndexedDB/WebSocket timeouts.
         let effectiveTimerThrottling = isInitialLoadSettled ? settings.enableEscalatingTimerThrottling : false
         setBool(effectiveTimerThrottling, on: prefs, selectorName: "_setHiddenPageDOMTimerThrottlingAutoIncreases:")
         setBool(!settings.disableAggressiveTileRetention, on: prefs, selectorName: "_setAggressiveTileRetentionEnabled:")
@@ -253,7 +252,8 @@ public enum WebKitSPI {
         setBool(settings.showCompositingBorders, on: prefs, selectorName: "_setCompositingRepaintCountersVisible:")
 
         // _WKFeature toggles
-        setFeatureEnabled(settings.enableNearSuspendedAssertions, key: "ShouldTakeNearSuspendedAssertions", on: prefs)
+        let effectiveNearSuspended = isInitialLoadSettled ? settings.enableNearSuspendedAssertions : false
+        setFeatureEnabled(effectiveNearSuspended, key: "ShouldTakeNearSuspendedAssertions", on: prefs)
         setFeatureEnabled(settings.enableLowPowerWebGL, key: "ForceWebGLUsesLowPower", on: prefs)
         setFeatureEnabled(settings.prefer60FPS, key: "PreferPageRenderingUpdatesNear60FPSEnabled", on: prefs)
     }

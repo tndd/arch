@@ -147,6 +147,7 @@ public enum SwipeSnapshotLayerInjector {
 public final class ArchWebView: WKWebView {
     public var swipeSnapshotProvider: ((SwipeNavigationDirection) -> CGImage?)?
     public var onBecameVisibleInWindow: (() -> Void)?
+    public var onDidMoveToWindow: ((NSWindow?) -> Void)?
     nonisolated(unsafe) private var trackingTimer: Timer?
     private var trackingTicksRemaining: Int = 0
     private var lastHorizontalDeltaX: CGFloat = 0
@@ -162,6 +163,7 @@ public final class ArchWebView: WKWebView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        onDidMoveToWindow?(window)
         if window != nil && !isHidden {
             onBecameVisibleInWindow?()
         }

@@ -786,7 +786,7 @@ struct ManagedWebTabTests {
     }
 
     @MainActor
-    @Test("inactiveSchedulingPolicy=.suspend stays .throttle through hydration grace period (#70)")
+    @Test("inactiveSchedulingPolicy stays .none through initial load and hydration grace before promoting (#70, #99)")
     func inactiveSchedulingPolicyHydrationGrace() async {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("arch-hydration-grace-\(UUID().uuidString)", isDirectory: true)
@@ -797,6 +797,8 @@ struct ManagedWebTabTests {
         var spi = ExperimentalEngineSettings()
         spi.masterSPIEnabled = true
         spi.inactiveSchedulingPolicy = .suspend
+        spi.enableNearSuspendedAssertions = true
+        spi.enableDeepPageSuspend = true
         store.experimentalSettings = spi
 
         let tab = BrowserTab(title: "Muse", urlString: "https://example.com/")
@@ -808,8 +810,9 @@ struct ManagedWebTabTests {
             autoStartLoad: false
         )
         managed.hydrationGraceDelay = .milliseconds(250)
-        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
+        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .none)
         #expect(!managed.hasCompletedHydrationGrace)
+        #expect(!managed.isReadyForBackgroundThrottling)
 
         var finished = false
         managed.onDidFinishLoad = { _, _ in finished = true }
@@ -820,11 +823,14 @@ struct ManagedWebTabTests {
         }
         #expect(managed.hasSettledInitialLoad)
         #expect(!managed.hasCompletedHydrationGrace)
-        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
+        #expect(!managed.isReadyForBackgroundThrottling)
+        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .none)
 
-        // Calling applyExperimentalSettings while inside grace must not prematurely promote to .suspend.
+        // Calling applyExperimentalSettings or backgrounding while inside grace must not promote or suspend.
         managed.applyExperimentalSettings(spi)
-        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .throttle)
+        #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .none)
+        managed.setBackgroundPowerState(true, settings: spi, deepSuspendGrace: .zero)
+        #expect(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
 
         // Wait past hydrationGraceDelay and confirm promotion to .suspend.
         let promoteDeadline = Date().addingTimeInterval(2.0)
@@ -832,7 +838,42 @@ struct ManagedWebTabTests {
             try? await Task.sleep(for: .milliseconds(25))
         }
         #expect(managed.hasCompletedHydrationGrace)
+        #expect(managed.isReadyForBackgroundThrottling)
         #expect(managed.webView.configuration.preferences.inactiveSchedulingPolicy == .suspend)
+
+        managed.teardown()
+    }
+
+    @MainActor
+    @Test("scheduleInitialLoadOnWindowAttach waits for NSWindow attachment before starting initial load (#99)")
+    func scheduleInitialLoadWaitsForWindowAttach() async {
+        let space = Space(name: "Test")
+        let tab = BrowserTab(title: "Muse", urlString: "about:blank")
+        let managed = ManagedWebTab(
+            tab: tab,
+            space: space,
+            configuration: TabEngineConfiguration(),
+            autoStartLoad: false
+        )
+
+        managed.scheduleInitialLoadOnWindowAttach(fallbackDelay: .seconds(5))
+        // Still detached from any NSWindow -> load has not started yet.
+        #expect(!managed.didStartInitialLoad)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = OpaqueWebHostNSView(cornerRadius: 8)
+        host.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        window.contentView?.addSubview(host)
+
+        // Attaching into the live window triggers initial load immediately with window != nil.
+        host.displayWebView(managed.webView)
+        #expect(managed.webView.window === window)
+        #expect(managed.didStartInitialLoad)
 
         managed.teardown()
     }
