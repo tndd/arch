@@ -886,6 +886,7 @@ internal struct FolderTreeView: View {
                 draftFolderName = store.inlineFolderPlaceholderName != nil ? "" : folder.name
             }
         }
+        .animation(.spring(response: 0.26, dampingFraction: 0.84), value: isInlineRenaming)
     }
 
     private func folderRowBody(indent: Int) -> some View {
@@ -897,18 +898,20 @@ internal struct FolderTreeView: View {
         let pillStroke = accent.opacity(palette.isDarkTheme ? (isDropTargeted ? 0.85 : 0.45) : (isDropTargeted ? 0.88 : 0.60))
         let labelColor = folderColor.labelColor(isDarkTheme: palette.isDarkTheme)
         let placeholderName = store.inlineFolderPlaceholderName
+        let cornerRadius: CGFloat = isInlineRenaming ? 10 : 8
+        let cardShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         return ZStack(alignment: .trailing) {
             HStack(spacing: 6) {
-                if isInlineRenaming {
-                    // Option A (#102): expand the folder pill itself into a unified card
-                    // containing both the rename field and color swatches inside the ScrollView.
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 7) {
-                            FolderDisclosureTriangle(isExpanded: folder.isExpanded)
-                                .fill(labelColor.opacity(0.9))
-                                .frame(width: 8, height: 8)
+                // Single unified container (#102) so SwiftUI smoothly morphs the border,
+                // width, and height as the folder pill expands/collapses into the edit card.
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 7) {
+                        FolderDisclosureTriangle(isExpanded: folder.isExpanded)
+                            .fill(labelColor.opacity(0.9))
+                            .frame(width: 8, height: 8)
 
+                        if isInlineRenaming {
                             InlineRenameTextField(
                                 initialText: placeholderName != nil ? "" : folder.name,
                                 placeholder: placeholderName,
@@ -926,74 +929,74 @@ internal struct FolderTreeView: View {
                                 }
                             )
                             .frame(maxWidth: .infinity, minHeight: fontSize + 4, maxHeight: fontSize + 6)
+                        } else {
+                            Text(folder.name)
+                                .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .foregroundStyle(labelColor)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.top, 6 * uiScale)
-                        .padding(.bottom, 5 * uiScale)
-
-                        Rectangle()
-                            .fill(accent.opacity(palette.isDarkTheme ? 0.24 : 0.22))
-                            .frame(height: 0.75)
-                            .padding(.horizontal, 10)
-
-                        FolderInlineColorPaletteRow(
-                            selectedColor: folderColor,
-                            isDarkTheme: palette.isDarkTheme,
-                            dotSize: 16,
-                            onSelectColor: { color in
-                                store.setFolderColor(id: folder.id, color: color)
-                            }
-                        )
-                        .padding(.horizontal, 10)
-                        .padding(.top, 6)
-                        .padding(.bottom, 7)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(accent.opacity(palette.isDarkTheme ? 0.22 : 0.20))
+                    .padding(.leading, 10)
+                    .padding(.trailing, isInlineRenaming ? 10 : 13)
+                    .padding(.top, isInlineRenaming ? 6 * uiScale : 5 * uiScale)
+                    .padding(.bottom, 5 * uiScale)
+
+                    if isInlineRenaming {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Rectangle()
+                                .fill(accent.opacity(palette.isDarkTheme ? 0.24 : 0.22))
+                                .frame(height: 0.75)
+                                .padding(.horizontal, 10)
+
+                            FolderInlineColorPaletteRow(
+                                selectedColor: folderColor,
+                                isDarkTheme: palette.isDarkTheme,
+                                dotSize: 16,
+                                onSelectColor: { color in
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        store.setFolderColor(id: folder.id, color: color)
+                                    }
+                                }
+                            )
+                            .padding(.horizontal, 10)
+                            .padding(.top, 6)
+                            .padding(.bottom, 7)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .frame(maxWidth: isInlineRenaming ? .infinity : nil, alignment: .leading)
+                .background {
+                    ZStack {
+                        cardShape
+                            .fill(isInlineRenaming ? accent.opacity(palette.isDarkTheme ? 0.22 : 0.20) : pillFill)
+                        if isInlineRenaming {
                             FolderInlineEditOutsideClickMonitor {
                                 store.commitInlineFolderRename(folderID: folder.id, newName: draftFolderName)
                             }
                         }
                     }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(accent.opacity(palette.isDarkTheme ? 0.58 : 0.62), lineWidth: 1)
-                            .allowsHitTesting(false)
-                    )
-                    .shadow(
-                        color: Color.black.opacity(palette.isDarkTheme ? 0.22 : 0.08),
-                        radius: 6,
-                        x: 0,
-                        y: 2
-                    )
-                } else {
-                    HStack(spacing: 7) {
-                        FolderDisclosureTriangle(isExpanded: folder.isExpanded)
-                            .fill(labelColor.opacity(0.9))
-                            .frame(width: 8, height: 8)
+                }
+                .clipShape(cardShape)
+                .overlay(
+                    cardShape
+                        .strokeBorder(
+                            isInlineRenaming
+                                ? accent.opacity(palette.isDarkTheme ? 0.58 : 0.62)
+                                : pillStroke,
+                            lineWidth: 1
+                        )
+                        .allowsHitTesting(false)
+                )
+                .shadow(
+                    color: Color.black.opacity(isInlineRenaming ? (palette.isDarkTheme ? 0.22 : 0.08) : 0),
+                    radius: isInlineRenaming ? 6 : 0,
+                    x: 0,
+                    y: isInlineRenaming ? 2 : 0
+                )
 
-                        Text(folder.name)
-                            .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .foregroundStyle(labelColor)
-                    }
-                    .padding(.leading, 10)
-                    .padding(.trailing, 13)
-                    .padding(.vertical, 5 * uiScale)
-                    .background {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(pillFill)
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(pillStroke, lineWidth: 1)
-                            .allowsHitTesting(false)
-                    )
-
+                if !isInlineRenaming {
                     Spacer(minLength: 4)
 
                     if isHovered {
