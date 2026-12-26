@@ -286,6 +286,8 @@ public struct InlineRenameTextField: NSViewRepresentable {
     public let placeholder: String?
     public let fontSize: CGFloat
     public let isDarkTheme: Bool
+    public let commitOnEndEditing: Bool
+    public let onTextChange: ((String) -> Void)?
     public let onCommit: (String) -> Void
     public let onCancel: () -> Void
 
@@ -294,6 +296,8 @@ public struct InlineRenameTextField: NSViewRepresentable {
         placeholder: String? = nil,
         fontSize: CGFloat,
         isDarkTheme: Bool,
+        commitOnEndEditing: Bool = true,
+        onTextChange: ((String) -> Void)? = nil,
         onCommit: @escaping (String) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -301,12 +305,19 @@ public struct InlineRenameTextField: NSViewRepresentable {
         self.placeholder = placeholder
         self.fontSize = fontSize
         self.isDarkTheme = isDarkTheme
+        self.commitOnEndEditing = commitOnEndEditing
+        self.onTextChange = onTextChange
         self.onCommit = onCommit
         self.onCancel = onCancel
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(onCommit: onCommit, onCancel: onCancel)
+        Coordinator(
+            commitOnEndEditing: commitOnEndEditing,
+            onTextChange: onTextChange,
+            onCommit: onCommit,
+            onCancel: onCancel
+        )
     }
 
     public func makeNSView(context: Context) -> NSTextField {
@@ -333,6 +344,10 @@ public struct InlineRenameTextField: NSViewRepresentable {
     public func updateNSView(_ nsView: NSTextField, context: Context) {
         nsView.font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
         nsView.textColor = isDarkTheme ? NSColor.white.withAlphaComponent(0.95) : NSColor.black.withAlphaComponent(0.9)
+        context.coordinator.commitOnEndEditing = commitOnEndEditing
+        context.coordinator.onTextChange = onTextChange
+        context.coordinator.onCommit = onCommit
+        context.coordinator.onCancel = onCancel
         applyPlaceholder(to: nsView)
     }
 
@@ -354,13 +369,27 @@ public struct InlineRenameTextField: NSViewRepresentable {
     }
 
     public final class Coordinator: NSObject, NSTextFieldDelegate {
-        let onCommit: (String) -> Void
-        let onCancel: () -> Void
+        var commitOnEndEditing: Bool
+        var onTextChange: ((String) -> Void)?
+        var onCommit: (String) -> Void
+        var onCancel: () -> Void
         private var finished = false
 
-        init(onCommit: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+        init(
+            commitOnEndEditing: Bool,
+            onTextChange: ((String) -> Void)?,
+            onCommit: @escaping (String) -> Void,
+            onCancel: @escaping () -> Void
+        ) {
+            self.commitOnEndEditing = commitOnEndEditing
+            self.onTextChange = onTextChange
             self.onCommit = onCommit
             self.onCancel = onCancel
+        }
+
+        public func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            onTextChange?(field.stringValue)
         }
 
         public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -376,6 +405,7 @@ public struct InlineRenameTextField: NSViewRepresentable {
         }
 
         public func controlTextDidEndEditing(_ obj: Notification) {
+            guard commitOnEndEditing else { return }
             guard let field = obj.object as? NSTextField else { return }
             finish(with: field.stringValue, cancelled: false)
         }
@@ -387,6 +417,346 @@ public struct InlineRenameTextField: NSViewRepresentable {
                 onCancel()
             } else {
                 onCommit(text)
+            }
+        }
+    }
+}
+
+/// Floating color swatch palette displayed directly below the inline folder rename input.
+public struct FolderRenameColorPaletteView: View {
+    public let selectedColor: FolderAccentColor
+    public let isDarkTheme: Bool
+    public let theme: ThemedContextMenuTheme
+    public let onSelectColor: (FolderAccentColor) -> Void
+
+    public init(
+        selectedColor: FolderAccentColor,
+        isDarkTheme: Bool,
+        theme: ThemedContextMenuTheme,
+        onSelectColor: @escaping (FolderAccentColor) -> Void
+    ) {
+        self.selectedColor = selectedColor
+        self.isDarkTheme = isDarkTheme
+        self.theme = theme
+        self.onSelectColor = onSelectColor
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+
+        HStack(spacing: 6) {
+            ForEach(FolderAccentColor.allCases) { option in
+                let isSelected = option == selectedColor
+                let fill = option.accentColor(isDarkTheme: isDarkTheme)
+
+                Button {
+                    onSelectColor(option)
+                } label: {
+                    Circle()
+                        .fill(fill)
+                        .frame(width: 20, height: 20)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    isSelected
+                                        ? (isDarkTheme ? Color.white.opacity(0.92) : Color.black.opacity(0.55))
+                                        : Color.black.opacity(isDarkTheme ? 0.25 : 0.16),
+                                    lineWidth: isSelected ? 1.5 : 0.75
+                                )
+                        )
+                        .overlay {
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(isDarkTheme ? Color.black.opacity(0.86) : Color.white.opacity(0.96))
+                            }
+                        }
+                        .scaleEffect(isSelected ? 1.06 : 1.0)
+                        .animation(.easeOut(duration: 0.12), value: isSelected)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(option.localizedName)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background {
+            ZStack {
+                LinearGradient(
+                    colors: [theme.backgroundTopColor, theme.backgroundBottomColor],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+            .clipShape(shape)
+        }
+        .overlay {
+            shape
+                .strokeBorder(theme.borderColor, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: Color.black.opacity(isDarkTheme ? 0.38 : 0.16), radius: 10, x: 0, y: 4)
+    }
+}
+
+/// Hosts the floating folder rename color palette in a borderless `NSPanel` positioned
+/// right beneath the inline folder rename pill so it is never clipped by the sidebar edge
+/// or scroll view, and keeps editing alive when clicking color swatches.
+@MainActor
+public final class FolderRenamePalettePresenter {
+    public static let shared = FolderRenamePalettePresenter()
+
+    private var panel: NSPanel?
+    private var activeFolderID: UUID?
+    private var anchorRectProvider: (() -> CGRect)?
+    private var onCommitOutside: (() -> Void)?
+    nonisolated(unsafe) private var mouseMonitor: Any?
+
+    private init() {}
+
+    public var isPresented: Bool {
+        panel != nil
+    }
+
+    public func present(
+        folderID: UUID,
+        selectedColor: FolderAccentColor,
+        isDarkTheme: Bool,
+        theme: ThemedContextMenuTheme,
+        anchorScreenRect: CGRect,
+        onSelectColor: @escaping @MainActor (FolderAccentColor) -> Void,
+        onCommitOutside: @escaping @MainActor () -> Void
+    ) {
+        self.activeFolderID = folderID
+        self.onCommitOutside = onCommitOutside
+
+        let content = FolderRenameColorPaletteView(
+            selectedColor: selectedColor,
+            isDarkTheme: isDarkTheme,
+            theme: theme,
+            onSelectColor: onSelectColor
+        )
+
+        let hosting = NSHostingView(rootView: content)
+        hosting.sizingOptions = [.minSize, .intrinsicContentSize]
+        let size = hosting.fittingSize
+
+        let targetPanel: NSPanel
+        if let existing = panel {
+            existing.contentView = hosting
+            targetPanel = existing
+        } else {
+            let newPanel = FolderRenamePalettePanel(
+                contentRect: CGRect(origin: .zero, size: size),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            newPanel.isOpaque = false
+            newPanel.backgroundColor = .clear
+            newPanel.hasShadow = false // SwiftUI view draws its own crisp shadow
+            newPanel.level = .popUpMenu
+            newPanel.isMovable = false
+            newPanel.isReleasedWhenClosed = false
+            newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+            newPanel.contentView = hosting
+            panel = newPanel
+            targetPanel = newPanel
+        }
+
+        targetPanel.appearance = NSAppearance(named: isDarkTheme ? .darkAqua : .aqua)
+
+        let screen = NSScreen.screens.first { $0.frame.intersects(anchorScreenRect) } ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        // Anchor directly below the folder pill (AppKit bottom-left coordinates).
+        let anchorPoint = CGPoint(x: anchorScreenRect.minX, y: anchorScreenRect.minY - 5)
+        let origin = ThemedContextMenuPresenter.clampedMenuOrigin(
+            anchor: anchorPoint,
+            size: size,
+            visibleFrame: visibleFrame,
+            padding: 8
+        )
+        targetPanel.setFrame(CGRect(origin: origin, size: size), display: true)
+        targetPanel.orderFrontRegardless()
+
+        self.anchorRectProvider = { anchorScreenRect }
+        installMonitorIfNeeded()
+    }
+
+    public func updateAnchor(screenRect: CGRect) {
+        self.anchorRectProvider = { screenRect }
+        guard let panel else { return }
+        let size = panel.frame.size
+        let screen = NSScreen.screens.first { $0.frame.intersects(screenRect) } ?? NSScreen.main
+        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let anchorPoint = CGPoint(x: screenRect.minX, y: screenRect.minY - 5)
+        let origin = ThemedContextMenuPresenter.clampedMenuOrigin(
+            anchor: anchorPoint,
+            size: size,
+            visibleFrame: visibleFrame,
+            padding: 8
+        )
+        panel.setFrame(CGRect(origin: origin, size: size), display: true)
+    }
+
+    public func dismiss(for folderID: UUID? = nil) {
+        if let folderID, let activeFolderID, activeFolderID != folderID {
+            return
+        }
+        if let panel {
+            panel.orderOut(nil)
+            self.panel = nil
+        }
+        activeFolderID = nil
+        anchorRectProvider = nil
+        onCommitOutside = nil
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        }
+    }
+
+    private func installMonitorIfNeeded() {
+        guard mouseMonitor == nil else { return }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self, let panel = self.panel else { return event }
+            let screenPoint: CGPoint
+            if let win = event.window {
+                screenPoint = win.convertPoint(toScreen: event.locationInWindow)
+            } else {
+                screenPoint = NSEvent.mouseLocation
+            }
+            if panel.frame.contains(screenPoint) {
+                return event
+            }
+            if let anchorRect = self.anchorRectProvider?(), anchorRect.insetBy(dx: -4, dy: -4).contains(screenPoint) {
+                return event
+            }
+            let commit = self.onCommitOutside
+            self.dismiss()
+            commit?()
+            return event
+        }
+    }
+}
+
+private final class FolderRenamePalettePanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Invisible anchor placed behind the inline folder rename pill to track its exact
+/// screen rect and keep `FolderRenamePalettePresenter` docked directly beneath it.
+internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
+    let folderID: UUID
+    let selectedColor: FolderAccentColor
+    let isDarkTheme: Bool
+    let theme: ThemedContextMenuTheme
+    let onSelectColor: @MainActor (FolderAccentColor) -> Void
+    let onCommitOutside: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> AnchorNSView {
+        let view = AnchorNSView()
+        view.folderID = folderID
+        view.selectedColor = selectedColor
+        view.isDarkTheme = isDarkTheme
+        view.theme = theme
+        view.onSelectColor = onSelectColor
+        view.onCommitOutside = onCommitOutside
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorNSView, context: Context) {
+        let needsRefresh = nsView.folderID != folderID
+            || nsView.selectedColor != selectedColor
+            || nsView.isDarkTheme != isDarkTheme
+            || nsView.theme != theme
+        nsView.folderID = folderID
+        nsView.selectedColor = selectedColor
+        nsView.isDarkTheme = isDarkTheme
+        nsView.theme = theme
+        nsView.onSelectColor = onSelectColor
+        nsView.onCommitOutside = onCommitOutside
+        if needsRefresh {
+            nsView.presentOrUpdatePalette()
+        } else {
+            nsView.updateAnchorIfMoved()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: AnchorNSView, coordinator: ()) {
+        let id = nsView.folderID
+        MainActor.assumeIsolated {
+            FolderRenamePalettePresenter.shared.dismiss(for: id)
+        }
+    }
+
+    final class AnchorNSView: NSView {
+        var folderID: UUID = UUID()
+        var selectedColor: FolderAccentColor = .blue
+        var isDarkTheme: Bool = true
+        var theme: ThemedContextMenuTheme = ThemedContextMenuTheme(
+            isDark: true,
+            primaryColor: RGBAColor.presets[0].primary,
+            secondaryColor: RGBAColor.presets[0].secondary
+        )
+        var onSelectColor: (@MainActor (FolderAccentColor) -> Void)?
+        var onCommitOutside: (@MainActor () -> Void)?
+        private var lastScreenRect: CGRect = .zero
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil {
+                DispatchQueue.main.async { [weak self] in
+                    self?.presentOrUpdatePalette()
+                }
+            } else {
+                let id = folderID
+                FolderRenamePalettePresenter.shared.dismiss(for: id)
+            }
+        }
+
+        override func layout() {
+            super.layout()
+            updateAnchorIfMoved()
+        }
+
+        private func currentScreenRect() -> CGRect? {
+            guard let window else { return nil }
+            let rectInWindow = convert(bounds, to: nil)
+            let screenRect = window.convertToScreen(rectInWindow)
+            guard screenRect.width > 0, screenRect.height > 0 else { return nil }
+            return screenRect
+        }
+
+        func presentOrUpdatePalette() {
+            guard let rect = currentScreenRect(),
+                  let onSelectColor,
+                  let onCommitOutside else { return }
+            lastScreenRect = rect
+            FolderRenamePalettePresenter.shared.present(
+                folderID: folderID,
+                selectedColor: selectedColor,
+                isDarkTheme: isDarkTheme,
+                theme: theme,
+                anchorScreenRect: rect,
+                onSelectColor: onSelectColor,
+                onCommitOutside: onCommitOutside
+            )
+        }
+
+        func updateAnchorIfMoved() {
+            guard let rect = currentScreenRect() else { return }
+            if rect != lastScreenRect {
+                lastScreenRect = rect
+                FolderRenamePalettePresenter.shared.updateAnchor(screenRect: rect)
             }
         }
     }
