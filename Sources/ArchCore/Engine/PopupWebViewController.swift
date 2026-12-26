@@ -15,6 +15,7 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
     private var titleObservation: NSKeyValueObservation?
     private var isClosed: Bool = false
     private let onOpenNewTab: ((URL) -> Void)?
+    private let onOpenBackgroundTab: ((URL) -> Void)?
     private let onClose: (PopupWebViewController) -> Void
 
     public static let defaultWidth: CGFloat = 520
@@ -27,9 +28,11 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
         isInspectable: Bool,
         presentWindow: Bool = true,
         onOpenNewTab: ((URL) -> Void)? = nil,
+        onOpenBackgroundTab: ((URL) -> Void)? = nil,
         onClose: @escaping (PopupWebViewController) -> Void
     ) {
         self.onOpenNewTab = onOpenNewTab
+        self.onOpenBackgroundTab = onOpenBackgroundTab
         self.onClose = onClose
 
         let requestedWidth = windowFeatures.width.map { CGFloat($0.doubleValue) }.flatMap { $0 > 0 ? $0 : nil }
@@ -121,8 +124,15 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
         navigationType: WKNavigationType,
         requestURL: URL?,
         hasExplicitWidth: Bool,
-        hasExplicitHeight: Bool
+        hasExplicitHeight: Bool,
+        opensInBackgroundTab: Bool = false
     ) -> Bool {
+        if opensInBackgroundTab,
+           let url = requestURL,
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            return false
+        }
         if hasExplicitWidth || hasExplicitHeight {
             return true
         }
@@ -136,6 +146,10 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
         return navigationType != .linkActivated
     }
 
+    public static func isBackgroundTabOpenAction(_ navigationAction: WKNavigationAction) -> Bool {
+        navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2
+    }
+
     public static func shouldOpenInPopupWindow(
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
@@ -146,7 +160,8 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
             navigationType: navigationAction.navigationType,
             requestURL: navigationAction.request.url,
             hasExplicitWidth: hasWidth,
-            hasExplicitHeight: hasHeight
+            hasExplicitHeight: hasHeight,
+            opensInBackgroundTab: isBackgroundTabOpenAction(navigationAction)
         )
     }
 }
@@ -159,8 +174,8 @@ extension PopupWebViewController: WKNavigationDelegate {
     ) {
         if navigationAction.navigationType == .linkActivated,
            let url = navigationAction.request.url,
-           navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2 {
-            onOpenNewTab?(url)
+           Self.isBackgroundTabOpenAction(navigationAction) {
+            (onOpenBackgroundTab ?? onOpenNewTab)?(url)
             decisionHandler(.cancel)
             return
         }
@@ -198,7 +213,11 @@ extension PopupWebViewController: WKUIDelegate {
     ) -> WKWebView? {
         if let url = navigationAction.request.url,
            url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https" {
-            onOpenNewTab?(url)
+            if Self.isBackgroundTabOpenAction(navigationAction) {
+                (onOpenBackgroundTab ?? onOpenNewTab)?(url)
+            } else {
+                onOpenNewTab?(url)
+            }
         }
         return nil
     }

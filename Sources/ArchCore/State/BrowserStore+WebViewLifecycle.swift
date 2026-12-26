@@ -59,6 +59,9 @@ extension BrowserStore {
         managed.onOpenNewTab = { [weak self] url, spaceID in
             self?.openTab(url: url, inSpaceID: spaceID, activate: true, sessionProfileID: inheritedSessionID)
         }
+        managed.onOpenBackgroundTab = { [weak self] url, spaceID in
+            self?.openTab(url: url, inSpaceID: spaceID, activate: false, sessionProfileID: inheritedSessionID)
+        }
         managed.onDidCommitNavigation = { [weak self] tabID, _ in
             self?.handleTabDidCommitNavigation(tabID: tabID)
         }

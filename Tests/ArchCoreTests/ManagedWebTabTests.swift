@@ -725,6 +725,44 @@ struct ManagedWebTabTests {
             hasExplicitWidth: false,
             hasExplicitHeight: false
         ) == true)
+
+        // Cmd+クリック / 中クリックはサイズ指定や .other であってもポップアップではなくバックグラウンドタブで開く
+        #expect(PopupWebViewController.shouldOpenInPopupWindow(
+            navigationType: .other,
+            requestURL: URL(string: "https://example.com/article"),
+            hasExplicitWidth: true,
+            hasExplicitHeight: true,
+            opensInBackgroundTab: true
+        ) == false)
+
+        #expect(PopupWebViewController.shouldOpenInPopupWindow(
+            navigationType: .linkActivated,
+            requestURL: URL(string: "https://example.com/article"),
+            hasExplicitWidth: false,
+            hasExplicitHeight: false,
+            opensInBackgroundTab: true
+        ) == false)
+    }
+
+    @MainActor
+    @Test("Cmd-click background tab callback opens a tab without changing the active tab")
+    func backgroundTabCallbackKeepsActiveTab() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-bgtab-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let currentTab = store.openTab(url: URL(string: "https://example.com/current")!, activate: true)
+        let tabCountBefore = store.activeSpace.tabs.count
+        let managed = store.ensureManagedTab(for: currentTab, in: store.activeSpace)
+
+        let bgURL = URL(string: "https://example.com/background")!
+        managed.onOpenBackgroundTab?(bgURL, store.activeSpaceID)
+
+        #expect(store.activeTab?.id == currentTab.id)
+        #expect(store.activeSpace.tabs.contains { $0.urlString == bgURL.absoluteString })
+        #expect(store.activeSpace.tabs.count == tabCountBefore + 1)
     }
 
     @MainActor

@@ -118,15 +118,13 @@ extension ManagedWebTab: WKNavigationDelegate {
             decisionHandler(.download)
             return
         }
-        // Middle-click or Cmd-click opens link in a new tab
+        // Cmd+クリック / 中クリックはポップアップやアクティブ切替を行わずバックグラウンドタブで開く
         if navigationAction.navigationType == .linkActivated,
-           let url = navigationAction.request.url {
-            let flags = navigationAction.modifierFlags
-            if flags.contains(.command) || navigationAction.buttonNumber == 2 {
-                onOpenNewTab?(url, spaceID)
-                decisionHandler(.cancel)
-                return
-            }
+           let url = navigationAction.request.url,
+           PopupWebViewController.isBackgroundTabOpenAction(navigationAction) {
+            (onOpenBackgroundTab ?? onOpenNewTab)?(url, spaceID)
+            decisionHandler(.cancel)
+            return
         }
         if navigationAction.targetFrame?.isMainFrame == true {
             captureCurrentPageSnapshotIfReady()
@@ -182,6 +180,7 @@ extension ManagedWebTab: WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
+        let opensInBackground = PopupWebViewController.isBackgroundTabOpenAction(navigationAction)
         if PopupWebViewController.shouldOpenInPopupWindow(
             for: navigationAction,
             windowFeatures: windowFeatures
@@ -196,6 +195,10 @@ extension ManagedWebTab: WKUIDelegate {
                     guard let self else { return }
                     self.onOpenNewTab?(url, self.spaceID)
                 },
+                onOpenBackgroundTab: { [weak self] url in
+                    guard let self else { return }
+                    (self.onOpenBackgroundTab ?? self.onOpenNewTab)?(url, self.spaceID)
+                },
                 onClose: { [weak self] closing in
                     self?.openPopups.removeAll { $0 === closing }
                 }
@@ -205,7 +208,11 @@ extension ManagedWebTab: WKUIDelegate {
         }
 
         if let url = navigationAction.request.url {
-            onOpenNewTab?(url, spaceID)
+            if opensInBackground {
+                (onOpenBackgroundTab ?? onOpenNewTab)?(url, spaceID)
+            } else {
+                onOpenNewTab?(url, spaceID)
+            }
         }
         return nil
     }

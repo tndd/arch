@@ -205,6 +205,7 @@ public final class ManagedWebTab: NSObject {
 
     public var onMetadataChanged: ((UUID, String?, String?) -> Void)?
     public var onOpenNewTab: ((URL, UUID) -> Void)?
+    public var onOpenBackgroundTab: ((URL, UUID) -> Void)?
     public var onDidCommitNavigation: ((UUID, URL?) -> Void)?
     public var onDidFinishLoad: ((UUID, URL?) -> Void)?
     public var onDidFailLoad: ((UUID) -> Void)?
