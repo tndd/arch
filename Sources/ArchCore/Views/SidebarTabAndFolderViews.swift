@@ -875,7 +875,6 @@ internal struct FolderTreeView: View {
         }
         .onDisappear {
             dragSession.unregisterFolderFrames(for: folder.id)
-            FolderRenamePalettePresenter.shared.dismiss(for: folder.id)
         }
         .onAppear {
             if isInlineRenaming {
@@ -885,8 +884,6 @@ internal struct FolderTreeView: View {
         .onChange(of: isInlineRenaming) { _, renaming in
             if renaming {
                 draftFolderName = store.inlineFolderPlaceholderName != nil ? "" : folder.name
-            } else {
-                FolderRenamePalettePresenter.shared.dismiss(for: folder.id)
             }
         }
     }
@@ -903,73 +900,105 @@ internal struct FolderTreeView: View {
 
         return ZStack(alignment: .trailing) {
             HStack(spacing: 6) {
-                HStack(spacing: 7) {
-                    FolderDisclosureTriangle(isExpanded: folder.isExpanded)
-                        .fill(labelColor.opacity(0.9))
-                        .frame(width: 8, height: 8)
+                if isInlineRenaming {
+                    // Option A (#102): expand the folder pill itself into a unified card
+                    // containing both the rename field and color swatches inside the ScrollView.
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 7) {
+                            FolderDisclosureTriangle(isExpanded: folder.isExpanded)
+                                .fill(labelColor.opacity(0.9))
+                                .frame(width: 8, height: 8)
 
-                    if isInlineRenaming {
-                        InlineRenameTextField(
-                            initialText: placeholderName != nil ? "" : folder.name,
-                            placeholder: placeholderName,
-                            fontSize: fontSize,
+                            InlineRenameTextField(
+                                initialText: placeholderName != nil ? "" : folder.name,
+                                placeholder: placeholderName,
+                                fontSize: fontSize,
+                                isDarkTheme: palette.isDarkTheme,
+                                commitOnEndEditing: false,
+                                onTextChange: { text in
+                                    draftFolderName = text
+                                },
+                                onCommit: { newName in
+                                    store.commitInlineFolderRename(folderID: folder.id, newName: newName)
+                                },
+                                onCancel: {
+                                    store.cancelInlineFolderRename(folderID: folder.id)
+                                }
+                            )
+                            .frame(maxWidth: .infinity, minHeight: fontSize + 4, maxHeight: fontSize + 6)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 6 * uiScale)
+                        .padding(.bottom, 5 * uiScale)
+
+                        Rectangle()
+                            .fill(accent.opacity(palette.isDarkTheme ? 0.24 : 0.22))
+                            .frame(height: 0.75)
+                            .padding(.horizontal, 10)
+
+                        FolderInlineColorPaletteRow(
+                            selectedColor: folderColor,
                             isDarkTheme: palette.isDarkTheme,
-                            commitOnEndEditing: false,
-                            onTextChange: { text in
-                                draftFolderName = text
-                            },
-                            onCommit: { newName in
-                                FolderRenamePalettePresenter.shared.dismiss(for: folder.id)
-                                store.commitInlineFolderRename(folderID: folder.id, newName: newName)
-                            },
-                            onCancel: {
-                                FolderRenamePalettePresenter.shared.dismiss(for: folder.id)
-                                store.cancelInlineFolderRename(folderID: folder.id)
+                            dotSize: 16,
+                            onSelectColor: { color in
+                                store.setFolderColor(id: folder.id, color: color)
                             }
                         )
-                        .frame(minWidth: 72, maxWidth: 140, minHeight: fontSize + 4, maxHeight: fontSize + 6)
-                    } else {
+                        .padding(.horizontal, 10)
+                        .padding(.top, 6)
+                        .padding(.bottom, 7)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(accent.opacity(palette.isDarkTheme ? 0.22 : 0.20))
+                            FolderInlineEditOutsideClickMonitor {
+                                store.commitInlineFolderRename(folderID: folder.id, newName: draftFolderName)
+                            }
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(accent.opacity(palette.isDarkTheme ? 0.58 : 0.62), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    )
+                    .shadow(
+                        color: Color.black.opacity(palette.isDarkTheme ? 0.22 : 0.08),
+                        radius: 6,
+                        x: 0,
+                        y: 2
+                    )
+                } else {
+                    HStack(spacing: 7) {
+                        FolderDisclosureTriangle(isExpanded: folder.isExpanded)
+                            .fill(labelColor.opacity(0.9))
+                            .frame(width: 8, height: 8)
+
                         Text(folder.name)
                             .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .foregroundStyle(labelColor)
                     }
-                }
-                .padding(.leading, 10)
-                .padding(.trailing, 13)
-                .padding(.vertical, 5 * uiScale)
-                .background {
-                    ZStack {
+                    .padding(.leading, 10)
+                    .padding(.trailing, 13)
+                    .padding(.vertical, 5 * uiScale)
+                    .background {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(pillFill)
-                        if isInlineRenaming {
-                            FolderRenamePaletteAnchor(
-                                folderID: folder.id,
-                                selectedColor: folderColor,
-                                isDarkTheme: palette.isDarkTheme,
-                                theme: ThemedContextMenuTheme.from(store: store),
-                                sidebarWidth: sidebarWidth,
-                                onSelectColor: { color in
-                                    store.setFolderColor(id: folder.id, color: color)
-                                },
-                                onCommitOutside: {
-                                    store.commitInlineFolderRename(folderID: folder.id, newName: draftFolderName)
-                                }
-                            )
-                        }
                     }
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(pillStroke, lineWidth: 1)
-                        .allowsHitTesting(false)
-                )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(pillStroke, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    )
 
-                Spacer(minLength: 4)
+                    Spacer(minLength: 4)
 
-                if isHovered && !isInlineRenaming {
-                    Color.clear.frame(width: 20, height: 20)
+                    if isHovered {
+                        Color.clear.frame(width: 20, height: 20)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

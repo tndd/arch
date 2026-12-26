@@ -76,38 +76,10 @@ struct ThemedContextMenuTests {
         #expect(darkTheme != lightTheme)
     }
 
-    @Test("Folder palette caret points at folder pill center and clamps inside rounded corners")
-    func folderPaletteCaretCenterX() {
-        // Folder pill centered inside palette
-        let centered = FolderRenamePalettePresenter.caretCenterX(
-            folderMidX: 80,
-            paletteMinX: 16,
-            paletteWidth: 200
-        )
-        #expect(centered == 64)
-
-        // Folder pill near left edge -> clamped to inset
-        let clampedLeft = FolderRenamePalettePresenter.caretCenterX(
-            folderMidX: 10,
-            paletteMinX: 16,
-            paletteWidth: 200
-        )
-        #expect(clampedLeft == 16)
-
-        // Folder pill near right edge -> clamped to width - inset
-        let clampedRight = FolderRenamePalettePresenter.caretCenterX(
-            folderMidX: 250,
-            paletteMinX: 16,
-            paletteWidth: 200
-        )
-        #expect(clampedRight == 184)
-
-        // Disclosure triangle inside a top-level folder pill (window leading 8 + row 6 + triangle offset 14 = 28, palette minX = 8)
-        let triangleX = FolderRenamePalettePresenter.caretCenterX(
-            folderMidX: 14 + FolderRenamePalettePresenter.disclosureTriangleCenterOffset,
-            paletteMinX: 8,
-            paletteWidth: 224
-        )
-        #expect(triangleX == 20)
+    @Test("Folder palette order contains all 7 Finder colors ending with gray")
+    func folderPaletteOrder() {
+        let order = FolderAccentColor.paletteOrder
+        #expect(order.count == 7)
+        #expect(order.last == .gray)
     }
 }

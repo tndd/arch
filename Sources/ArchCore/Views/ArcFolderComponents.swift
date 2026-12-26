@@ -422,106 +422,30 @@ public struct InlineRenameTextField: NSViewRepresentable {
     }
 }
 
-/// Floating callout shape with an upward-pointing caret aligned to the edited folder pill (#102).
-private struct FolderRenamePaletteBubbleShape: Shape {
-    let cornerRadius: CGFloat
-    let arrowHeight: CGFloat
-    let arrowWidth: CGFloat
-    let arrowCenterX: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let bodyTop = rect.minY + arrowHeight
-        let bodyBottom = rect.maxY
-        let left = rect.minX
-        let right = rect.maxX
-        let r = min(cornerRadius, (bodyBottom - bodyTop) / 2, (right - left) / 2)
-        let halfW = arrowWidth / 2
-        let clampedX = min(max(arrowCenterX, left + r + halfW), right - r - halfW)
-
-        var path = Path()
-        path.move(to: CGPoint(x: left + r, y: bodyTop))
-        path.addLine(to: CGPoint(x: clampedX - halfW, y: bodyTop))
-        path.addLine(to: CGPoint(x: clampedX, y: rect.minY))
-        path.addLine(to: CGPoint(x: clampedX + halfW, y: bodyTop))
-        path.addLine(to: CGPoint(x: right - r, y: bodyTop))
-        path.addArc(
-            center: CGPoint(x: right - r, y: bodyTop + r),
-            radius: r,
-            startAngle: .degrees(-90),
-            endAngle: .degrees(0),
-            clockwise: false
-        )
-        path.addLine(to: CGPoint(x: right, y: bodyBottom - r))
-        path.addArc(
-            center: CGPoint(x: right - r, y: bodyBottom - r),
-            radius: r,
-            startAngle: .degrees(0),
-            endAngle: .degrees(90),
-            clockwise: false
-        )
-        path.addLine(to: CGPoint(x: left + r, y: bodyBottom))
-        path.addArc(
-            center: CGPoint(x: left + r, y: bodyBottom - r),
-            radius: r,
-            startAngle: .degrees(90),
-            endAngle: .degrees(180),
-            clockwise: false
-        )
-        path.addLine(to: CGPoint(x: left, y: bodyTop + r))
-        path.addArc(
-            center: CGPoint(x: left + r, y: bodyTop + r),
-            radius: r,
-            startAngle: .degrees(180),
-            endAngle: .degrees(270),
-            clockwise: false
-        )
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// Floating color swatch palette displayed directly below the inline folder rename input.
-/// Sized to always fit within the sidebar width using exact macOS Finder tag colors, with
-/// an upward caret pointing directly at the edited folder pill (#102).
-public struct FolderRenameColorPaletteView: View {
+/// Inline color swatch row embedded inside the expanding folder rename card (#102).
+/// Renders directly in the sidebar view tree so scrolling never lags and the card
+/// visibly owns both the folder name and its accent color.
+public struct FolderInlineColorPaletteRow: View {
     public let selectedColor: FolderAccentColor
     public let isDarkTheme: Bool
-    public let theme: ThemedContextMenuTheme
-    public let maxWidth: CGFloat
-    public let arrowCenterX: CGFloat
+    public let dotSize: CGFloat
     public let onSelectColor: (FolderAccentColor) -> Void
 
     private static let displayOrder: [FolderAccentColor] = FolderAccentColor.paletteOrder
-    private static let arrowHeight: CGFloat = 6
-    private static let arrowWidth: CGFloat = 12
 
     public init(
         selectedColor: FolderAccentColor,
         isDarkTheme: Bool,
-        theme: ThemedContextMenuTheme,
-        maxWidth: CGFloat = 200,
-        arrowCenterX: CGFloat = 48,
+        dotSize: CGFloat = 16,
         onSelectColor: @escaping (FolderAccentColor) -> Void
     ) {
         self.selectedColor = selectedColor
         self.isDarkTheme = isDarkTheme
-        self.theme = theme
-        self.maxWidth = max(160, maxWidth)
-        self.arrowCenterX = arrowCenterX
+        self.dotSize = dotSize
         self.onSelectColor = onSelectColor
     }
 
     public var body: some View {
-        let shape = FolderRenamePaletteBubbleShape(
-            cornerRadius: 10,
-            arrowHeight: Self.arrowHeight,
-            arrowWidth: Self.arrowWidth,
-            arrowCenterX: arrowCenterX
-        )
-        let selectedAccent = selectedColor.accentColor(isDarkTheme: isDarkTheme)
-        let count = CGFloat(Self.displayOrder.count)
-        let dotSize: CGFloat = max(15, min(18, ((maxWidth - 16) - (count - 1) * 5) / count))
-
         HStack(spacing: 0) {
             ForEach(Array(Self.displayOrder.enumerated()), id: \.element.id) { index, option in
                 let isSelected = option == selectedColor
@@ -530,409 +454,71 @@ public struct FolderRenameColorPaletteView: View {
                 Button {
                     onSelectColor(option)
                 } label: {
-                    Circle()
-                        .fill(fill)
-                        .frame(width: dotSize, height: dotSize)
-                        .overlay(
+                    ZStack {
+                        if isSelected {
                             Circle()
                                 .strokeBorder(
-                                    Color.black.opacity(isDarkTheme ? 0.22 : 0.12),
-                                    lineWidth: 0.5
+                                    Color.white.opacity(isDarkTheme ? 0.65 : 0.90),
+                                    lineWidth: 1.5
                                 )
-                        )
-                        .overlay {
-                            if isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: max(8, dotSize * 0.54), weight: .bold))
-                                    .foregroundStyle(Color.white)
-                            }
+                                .frame(width: dotSize + 4, height: dotSize + 4)
                         }
-                        .contentShape(Circle())
+                        Circle()
+                            .fill(fill)
+                            .frame(width: dotSize, height: dotSize)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        Color.black.opacity(isDarkTheme ? 0.24 : 0.14),
+                                        lineWidth: 0.5
+                                    )
+                            )
+                            .overlay {
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: max(8, dotSize * 0.52), weight: .bold))
+                                        .foregroundStyle(Color.white)
+                                }
+                            }
+                    }
+                    .frame(width: dotSize + 4, height: dotSize + 4)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(option.localizedName)
 
                 if index < Self.displayOrder.count - 1 {
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 2)
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 7 + Self.arrowHeight)
-        .padding(.bottom, 7)
-        .frame(width: maxWidth)
-        .background {
-            ZStack {
-                LinearGradient(
-                    colors: [theme.backgroundTopColor, theme.backgroundBottomColor],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                selectedAccent.opacity(isDarkTheme ? 0.12 : 0.08)
-            }
-            .clipShape(shape)
-        }
-        .overlay {
-            shape
-                .stroke(selectedAccent.opacity(isDarkTheme ? 0.55 : 0.45), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-        .shadow(color: Color.black.opacity(isDarkTheme ? 0.34 : 0.14), radius: 8, x: 0, y: 3)
     }
 }
 
-/// Hosts the floating folder rename color palette as a child window of the browser window
-/// so it never floats above other applications, and points its caret directly at the edited
-/// folder pill (#102).
-@MainActor
-public final class FolderRenamePalettePresenter {
-    public static let shared = FolderRenamePalettePresenter()
-
-    private var panel: NSPanel?
-    private weak var parentWindow: NSWindow?
-    private var activeFolderID: UUID?
-    private var anchorRectProvider: (() -> CGRect)?
-    private var sidebarScreenBoundsProvider: (() -> CGRect?)?
-    private var onCommitOutside: (() -> Void)?
-    nonisolated(unsafe) private var mouseMonitor: Any?
-    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
-
-    private init() {}
-
-    public var isPresented: Bool {
-        panel != nil
-    }
-
-    /// Horizontal offset from the folder pill's leading edge to the center of its
-    /// `FolderDisclosureTriangle` (10pt leading padding + half of the 8pt triangle).
-    nonisolated public static let disclosureTriangleCenterOffset: CGFloat = 14
-
-    /// Computes the horizontal center of the callout caret relative to the palette's width,
-    /// clamped inside the rounded corners so the caret always points cleanly at `targetScreenX`.
-    nonisolated public static func caretCenterX(
-        folderMidX: CGFloat,
-        paletteMinX: CGFloat,
-        paletteWidth: CGFloat,
-        inset: CGFloat = 16
-    ) -> CGFloat {
-        let local = folderMidX - paletteMinX
-        return min(max(local, inset), max(inset, paletteWidth - inset))
-    }
-
-    public func present(
-        folderID: UUID,
-        selectedColor: FolderAccentColor,
-        isDarkTheme: Bool,
-        theme: ThemedContextMenuTheme,
-        anchorScreenRect: CGRect,
-        sidebarScreenBounds: CGRect?,
-        hostWindow: NSWindow?,
-        arrowLeadingOffset: CGFloat = FolderRenamePalettePresenter.disclosureTriangleCenterOffset,
-        onSelectColor: @escaping @MainActor (FolderAccentColor) -> Void,
-        onCommitOutside: @escaping @MainActor () -> Void
-    ) {
-        // Do not show when the application or host window is inactive.
-        guard NSApp.isActive else {
-            dismiss()
-            return
-        }
-        self.activeFolderID = folderID
-        self.onCommitOutside = onCommitOutside
-        self.sidebarScreenBoundsProvider = { sidebarScreenBounds }
-
-        let targetWidth: CGFloat = {
-            if let bounds = sidebarScreenBounds, bounds.width > 120 {
-                return max(160, bounds.width - 16)
-            }
-            return 200
-        }()
-
-        let provisionalSize = CGSize(width: targetWidth, height: 38)
-        let origin = computedOrigin(
-            anchorScreenRect: anchorScreenRect,
-            sidebarScreenBounds: sidebarScreenBounds,
-            size: provisionalSize
-        )
-        let arrowX = Self.caretCenterX(
-            folderMidX: anchorScreenRect.minX + arrowLeadingOffset,
-            paletteMinX: origin.x,
-            paletteWidth: targetWidth
-        )
-
-        let content = FolderRenameColorPaletteView(
-            selectedColor: selectedColor,
-            isDarkTheme: isDarkTheme,
-            theme: theme,
-            maxWidth: targetWidth,
-            arrowCenterX: arrowX,
-            onSelectColor: onSelectColor
-        )
-
-        let hosting = NSHostingView(rootView: content)
-        hosting.sizingOptions = [.minSize, .intrinsicContentSize]
-        let size = hosting.fittingSize
-
-        let targetPanel: NSPanel
-        if let existing = panel {
-            existing.contentView = hosting
-            targetPanel = existing
-        } else {
-            let newPanel = FolderRenamePalettePanel(
-                contentRect: CGRect(origin: .zero, size: size),
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-            newPanel.isOpaque = false
-            newPanel.backgroundColor = .clear
-            newPanel.hasShadow = false
-            newPanel.level = .normal
-            newPanel.isMovable = false
-            newPanel.isReleasedWhenClosed = false
-            newPanel.collectionBehavior = [.transient]
-            newPanel.contentView = hosting
-            panel = newPanel
-            targetPanel = newPanel
-        }
-
-        targetPanel.appearance = NSAppearance(named: isDarkTheme ? .darkAqua : .aqua)
-
-        let finalOrigin = computedOrigin(
-            anchorScreenRect: anchorScreenRect,
-            sidebarScreenBounds: sidebarScreenBounds,
-            size: size
-        )
-        targetPanel.setFrame(CGRect(origin: finalOrigin, size: size), display: true)
-
-        if let hostWindow {
-            if parentWindow !== hostWindow {
-                if let oldParent = parentWindow {
-                    oldParent.removeChildWindow(targetPanel)
-                }
-                hostWindow.addChildWindow(targetPanel, ordered: .above)
-                parentWindow = hostWindow
-            }
-            targetPanel.order(.above, relativeTo: hostWindow.windowNumber)
-        } else {
-            targetPanel.orderFront(nil)
-        }
-
-        self.anchorRectProvider = { anchorScreenRect }
-        installMonitorsIfNeeded(hostWindow: hostWindow)
-    }
-
-    public func updateAnchor(screenRect: CGRect, sidebarScreenBounds: CGRect?) {
-        self.anchorRectProvider = { screenRect }
-        self.sidebarScreenBoundsProvider = { sidebarScreenBounds }
-        guard let panel else { return }
-        let size = panel.frame.size
-        let origin = computedOrigin(
-            anchorScreenRect: screenRect,
-            sidebarScreenBounds: sidebarScreenBounds,
-            size: size
-        )
-        panel.setFrame(CGRect(origin: origin, size: size), display: true)
-    }
-
-    private func computedOrigin(
-        anchorScreenRect: CGRect,
-        sidebarScreenBounds: CGRect?,
-        size: CGSize
-    ) -> CGPoint {
-        let screen = NSScreen.screens.first { $0.frame.intersects(anchorScreenRect) } ?? NSScreen.main
-        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        // Align to sidebar left inset when known, otherwise to the folder pill.
-        let desiredX: CGFloat = {
-            if let bounds = sidebarScreenBounds, bounds.width > 120 {
-                return bounds.minX + 8
-            }
-            return anchorScreenRect.minX
-        }()
-        let anchorPoint = CGPoint(x: desiredX, y: anchorScreenRect.minY - 2)
-        let clampBounds: CGRect = {
-            if let bounds = sidebarScreenBounds, bounds.width > 120 {
-                return CGRect(
-                    x: bounds.minX + 4,
-                    y: visibleFrame.minY,
-                    width: bounds.width - 8,
-                    height: visibleFrame.height
-                )
-            }
-            return visibleFrame
-        }()
-        return ThemedContextMenuPresenter.clampedMenuOrigin(
-            anchor: anchorPoint,
-            size: size,
-            visibleFrame: clampBounds,
-            padding: 4
-        )
-    }
-
-    public func dismiss(for folderID: UUID? = nil) {
-        if let folderID, let activeFolderID, activeFolderID != folderID {
-            return
-        }
-        if let panel {
-            if let parentWindow {
-                parentWindow.removeChildWindow(panel)
-            }
-            panel.orderOut(nil)
-            self.panel = nil
-        }
-        parentWindow = nil
-        activeFolderID = nil
-        anchorRectProvider = nil
-        sidebarScreenBoundsProvider = nil
-        onCommitOutside = nil
-        removeMonitors()
-    }
-
-    private func installMonitorsIfNeeded(hostWindow: NSWindow?) {
-        removeMonitors()
-
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown]
-        ) { [weak self] event in
-            guard let self, let panel = self.panel else { return event }
-            let screenPoint: CGPoint
-            if let win = event.window {
-                screenPoint = win.convertPoint(toScreen: event.locationInWindow)
-            } else {
-                screenPoint = NSEvent.mouseLocation
-            }
-            if panel.frame.contains(screenPoint) {
-                return event
-            }
-            if let anchorRect = self.anchorRectProvider?(), anchorRect.insetBy(dx: -4, dy: -4).contains(screenPoint) {
-                return event
-            }
-            let commit = self.onCommitOutside
-            self.dismiss()
-            commit?()
-            return event
-        }
-
-        let appResign = NotificationCenter.default.addObserver(
-            forName: NSApplication.didResignActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let commit = self.onCommitOutside
-                self.dismiss()
-                commit?()
-            }
-        }
-        observers.append(appResign)
-
-        if let hostWindow {
-            let winResign = NotificationCenter.default.addObserver(
-                forName: NSWindow.didResignKeyNotification,
-                object: hostWindow,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    let commit = self.onCommitOutside
-                    self.dismiss()
-                    commit?()
-                }
-            }
-            let winClose = NotificationCenter.default.addObserver(
-                forName: NSWindow.willCloseNotification,
-                object: hostWindow,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.dismiss()
-                }
-            }
-            observers.append(winResign)
-            observers.append(winClose)
-        }
-    }
-
-    private func removeMonitors() {
-        if let mouseMonitor {
-            NSEvent.removeMonitor(mouseMonitor)
-            self.mouseMonitor = nil
-        }
-        for obs in observers {
-            NotificationCenter.default.removeObserver(obs)
-        }
-        observers.removeAll()
-    }
-}
-
-private final class FolderRenamePalettePanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-}
-
-/// Invisible anchor placed behind the inline folder rename pill to track its exact
-/// screen rect and keep `FolderRenamePalettePresenter` docked directly beneath it.
-internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
-    let folderID: UUID
-    let selectedColor: FolderAccentColor
-    let isDarkTheme: Bool
-    let theme: ThemedContextMenuTheme
-    let sidebarWidth: CGFloat
-    let onSelectColor: @MainActor (FolderAccentColor) -> Void
+/// Invisible background monitor attached to the inline expanding folder edit card (#102).
+/// Commits editing when the user clicks outside the card or the app/window loses focus,
+/// using live window coordinates so it always tracks scrolling accurately.
+internal struct FolderInlineEditOutsideClickMonitor: NSViewRepresentable {
     let onCommitOutside: @MainActor () -> Void
 
-    func makeNSView(context: Context) -> AnchorNSView {
-        let view = AnchorNSView()
-        view.folderID = folderID
-        view.selectedColor = selectedColor
-        view.isDarkTheme = isDarkTheme
-        view.theme = theme
-        view.sidebarWidth = sidebarWidth
-        view.onSelectColor = onSelectColor
+    func makeNSView(context: Context) -> MonitorNSView {
+        let view = MonitorNSView()
         view.onCommitOutside = onCommitOutside
         return view
     }
 
-    func updateNSView(_ nsView: AnchorNSView, context: Context) {
-        let needsRefresh = nsView.folderID != folderID
-            || nsView.selectedColor != selectedColor
-            || nsView.isDarkTheme != isDarkTheme
-            || nsView.theme != theme
-            || abs(nsView.sidebarWidth - sidebarWidth) > 0.5
-        nsView.folderID = folderID
-        nsView.selectedColor = selectedColor
-        nsView.isDarkTheme = isDarkTheme
-        nsView.theme = theme
-        nsView.sidebarWidth = sidebarWidth
-        nsView.onSelectColor = onSelectColor
+    func updateNSView(_ nsView: MonitorNSView, context: Context) {
         nsView.onCommitOutside = onCommitOutside
-        if needsRefresh {
-            nsView.presentOrUpdatePalette()
-        } else {
-            nsView.updateAnchorIfMoved()
-        }
     }
 
-    static func dismantleNSView(_ nsView: AnchorNSView, coordinator: ()) {
-        let id = nsView.folderID
-        MainActor.assumeIsolated {
-            FolderRenamePalettePresenter.shared.dismiss(for: id)
-        }
+    static func dismantleNSView(_ nsView: MonitorNSView, coordinator: ()) {
+        nsView.stopMonitoring()
     }
 
-    final class AnchorNSView: NSView {
-        var folderID: UUID = UUID()
-        var selectedColor: FolderAccentColor = .blue
-        var isDarkTheme: Bool = true
-        var theme: ThemedContextMenuTheme = ThemedContextMenuTheme(
-            isDark: true,
-            primaryColor: RGBAColor.presets[0].primary,
-            secondaryColor: RGBAColor.presets[0].secondary
-        )
-        var sidebarWidth: CGFloat = 240
-        var onSelectColor: (@MainActor (FolderAccentColor) -> Void)?
+    final class MonitorNSView: NSView {
         var onCommitOutside: (@MainActor () -> Void)?
-        private var lastScreenRect: CGRect = .zero
+        nonisolated(unsafe) private var mouseMonitor: Any?
+        nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             nil
@@ -940,68 +526,74 @@ internal struct FolderRenamePaletteAnchor: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if window != nil {
-                DispatchQueue.main.async { [weak self] in
-                    self?.presentOrUpdatePalette()
-                }
+            if let window {
+                startMonitoring(window: window)
             } else {
-                let id = folderID
-                FolderRenamePalettePresenter.shared.dismiss(for: id)
+                stopMonitoring()
             }
         }
 
-        override func layout() {
-            super.layout()
-            updateAnchorIfMoved()
-        }
+        private func startMonitoring(window: NSWindow) {
+            stopMonitoring()
 
-        private func currentScreenRect() -> CGRect? {
-            guard let window else { return nil }
-            let rectInWindow = convert(bounds, to: nil)
-            let screenRect = window.convertToScreen(rectInWindow)
-            guard screenRect.width > 0, screenRect.height > 0 else { return nil }
-            return screenRect
-        }
-
-        private func currentSidebarScreenBounds() -> CGRect? {
-            guard let window, let contentView = window.contentView else { return nil }
-            let contentScreenRect = window.convertToScreen(contentView.convert(contentView.bounds, to: nil))
-            // Sidebar is always pinned to the leading edge of the window with width `sidebarWidth`.
-            return CGRect(
-                x: contentScreenRect.minX,
-                y: contentScreenRect.minY,
-                width: sidebarWidth,
-                height: contentScreenRect.height
-            )
-        }
-
-        func presentOrUpdatePalette() {
-            guard let rect = currentScreenRect(),
-                  let onSelectColor,
-                  let onCommitOutside else { return }
-            lastScreenRect = rect
-            FolderRenamePalettePresenter.shared.present(
-                folderID: folderID,
-                selectedColor: selectedColor,
-                isDarkTheme: isDarkTheme,
-                theme: theme,
-                anchorScreenRect: rect,
-                sidebarScreenBounds: currentSidebarScreenBounds(),
-                hostWindow: window,
-                onSelectColor: onSelectColor,
-                onCommitOutside: onCommitOutside
-            )
-        }
-
-        func updateAnchorIfMoved() {
-            guard let rect = currentScreenRect() else { return }
-            if rect != lastScreenRect {
-                lastScreenRect = rect
-                FolderRenamePalettePresenter.shared.updateAnchor(
-                    screenRect: rect,
-                    sidebarScreenBounds: currentSidebarScreenBounds()
-                )
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown]
+            ) { [weak self] event in
+                guard let self, let win = self.window else { return event }
+                if event.window === win {
+                    let cardRectInWindow = self.convert(self.bounds, to: nil)
+                    if cardRectInWindow.insetBy(dx: -2, dy: -2).contains(event.locationInWindow) {
+                        return event
+                    }
+                }
+                let commit = self.onCommitOutside
+                self.stopMonitoring()
+                Task { @MainActor in
+                    commit?()
+                }
+                return event
             }
+
+            let appResign = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let commit = self.onCommitOutside
+                    self.stopMonitoring()
+                    commit?()
+                }
+            }
+            let winResign = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let commit = self.onCommitOutside
+                    self.stopMonitoring()
+                    commit?()
+                }
+            }
+            observers = [appResign, winResign]
+        }
+
+        nonisolated func stopMonitoring() {
+            if let mouseMonitor {
+                NSEvent.removeMonitor(mouseMonitor)
+                self.mouseMonitor = nil
+            }
+            for obs in observers {
+                NotificationCenter.default.removeObserver(obs)
+            }
+            observers.removeAll()
+        }
+
+        deinit {
+            stopMonitoring()
         }
     }
 }
