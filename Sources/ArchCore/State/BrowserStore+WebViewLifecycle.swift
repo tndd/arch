@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import WebKit
 
 @MainActor
@@ -60,7 +61,11 @@ extension BrowserStore {
             self?.openTab(url: url, inSpaceID: spaceID, activate: true, sessionProfileID: inheritedSessionID)
         }
         managed.onOpenBackgroundTab = { [weak self] url, spaceID in
-            self?.openTab(url: url, inSpaceID: spaceID, activate: false, sessionProfileID: inheritedSessionID)
+            guard let self else { return }
+            let openedTab = withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                self.openTab(url: url, inSpaceID: spaceID, activate: false, sessionProfileID: inheritedSessionID)
+            }
+            self.triggerBackgroundTabPulse(openedTab.id)
         }
         managed.onDidCommitNavigation = { [weak self] tabID, _ in
             self?.handleTabDidCommitNavigation(tabID: tabID)

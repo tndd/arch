@@ -35,6 +35,10 @@ internal struct SidebarTabRowView: View {
         store.inlineRenamingTabID == tab.id
     }
 
+    private var isBackgroundPulseActive: Bool {
+        store.backgroundOpenedTabPulseIDs.contains(tab.id)
+    }
+
     private var runtime: TabRuntimeState? {
         store.runtimeState(for: tab.id)
     }
@@ -188,17 +192,30 @@ internal struct SidebarTabRowView: View {
                     .fill(
                         multiSelected
                             ? palette.activeSurfaceFill.opacity(0.85)
-                            : (selected ? palette.activeSurfaceFill : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
+                            : (selected
+                                ? palette.activeSurfaceFill
+                                : (isBackgroundPulseActive
+                                    ? Color.accentColor.opacity(palette.isDarkTheme ? 0.28 : 0.18)
+                                    : (hovered ? palette.surfaceFill.opacity(0.7) : .clear)))
                     )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(
-                        multiSelected ? palette.primaryText.opacity(0.24) : .clear,
-                        lineWidth: 1
+                        isBackgroundPulseActive
+                            ? Color.accentColor.opacity(palette.isDarkTheme ? 0.72 : 0.58)
+                            : (multiSelected ? palette.primaryText.opacity(0.24) : .clear),
+                        lineWidth: isBackgroundPulseActive ? 1.25 : 1
+                    )
+                    .shadow(
+                        color: isBackgroundPulseActive
+                            ? Color.accentColor.opacity(palette.isDarkTheme ? 0.35 : 0.22)
+                            : .clear,
+                        radius: isBackgroundPulseActive ? 6 : 0
                     )
                     .allowsHitTesting(false)
             )
+            .animation(.easeInOut(duration: 0.32), value: isBackgroundPulseActive)
             .overlay {
                 if !isInlineRenaming && !isLifted {
                     // Cover the ENTIRE padded row (left indent, top/bottom padding, and label)

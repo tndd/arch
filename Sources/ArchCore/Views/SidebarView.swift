@@ -472,6 +472,14 @@ public struct SidebarView: View {
                     palette: palette,
                     tabFlightNamespace: tabFlightNamespace
                 )
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: .top)
+                            .combined(with: .opacity)
+                            .combined(with: .scale(scale: 0.96, anchor: .top)),
+                        removal: .opacity
+                    )
+                )
             }
         }
         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)

@@ -222,7 +222,30 @@ public final class BrowserStore {
     /// Monotonic token incremented once when a foreign-language page finishes loading under
     /// `.iconOnly` mode so the URL bar translate icon glows once to draw attention (#87).
     public var translationIconFlashToken: Int = 0
+    /// Tabs recently opened in the background (e.g. Cmd-click / middle-click) so the sidebar
+    /// can briefly highlight them as they slide into place.
+    public var backgroundOpenedTabPulseIDs: Set<UUID> = []
     public var dismissedPromptDomains: Set<String> = []
+
+    @ObservationIgnored
+    private var backgroundTabPulseTasks: [UUID: Task<Void, Never>] = [:]
+
+    /// Briefly marks a background-opened tab so the sidebar row pulses once to make the
+    /// new tab obvious without switching focus away from the active page.
+    public func triggerBackgroundTabPulse(_ tabID: UUID, duration: Duration = .milliseconds(1100)) {
+        backgroundTabPulseTasks[tabID]?.cancel()
+        withAnimation(.easeOut(duration: 0.20)) {
+            _ = backgroundOpenedTabPulseIDs.insert(tabID)
+        }
+        backgroundTabPulseTasks[tabID] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.easeInOut(duration: 0.48)) {
+                _ = self.backgroundOpenedTabPulseIDs.remove(tabID)
+            }
+            self.backgroundTabPulseTasks[tabID] = nil
+        }
+    }
 
     @ObservationIgnored
     internal var pendingTranslationJob: PendingTranslationJob?

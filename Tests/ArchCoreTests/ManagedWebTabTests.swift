@@ -746,7 +746,7 @@ struct ManagedWebTabTests {
 
     @MainActor
     @Test("Cmd-click background tab callback opens a tab without changing the active tab")
-    func backgroundTabCallbackKeepsActiveTab() {
+    func backgroundTabCallbackKeepsActiveTab() async {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("arch-bgtab-\(UUID().uuidString)", isDirectory: true)
         let stateURL = tempDir.appendingPathComponent("state.json")
@@ -761,8 +761,16 @@ struct ManagedWebTabTests {
         managed.onOpenBackgroundTab?(bgURL, store.activeSpaceID)
 
         #expect(store.activeTab?.id == currentTab.id)
-        #expect(store.activeSpace.tabs.contains { $0.urlString == bgURL.absoluteString })
+        let openedTab = store.activeSpace.tabs.first { $0.urlString == bgURL.absoluteString }
+        #expect(openedTab != nil)
         #expect(store.activeSpace.tabs.count == tabCountBefore + 1)
+        if let openedID = openedTab?.id {
+            #expect(store.backgroundOpenedTabPulseIDs.contains(openedID))
+            // 短い duration で自動解除されることも確認
+            store.triggerBackgroundTabPulse(openedID, duration: .milliseconds(60))
+            try? await Task.sleep(for: .milliseconds(160))
+            #expect(!store.backgroundOpenedTabPulseIDs.contains(openedID))
+        }
     }
 
     @MainActor
