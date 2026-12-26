@@ -51,6 +51,7 @@ extension BrowserStore {
             scriptTemplates: tabScriptTemplates,
             autoStartLoad: false
         )
+        managed.hydrationGraceDelay = deepSuspendGraceDelay
 
         managed.onMetadataChanged = { [weak self] tabID, title, urlString in
             self?.updateTabMetadata(tabID: tabID, title: title, urlString: urlString)
