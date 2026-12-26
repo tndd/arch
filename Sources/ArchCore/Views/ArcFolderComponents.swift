@@ -603,8 +603,12 @@ public final class FolderRenamePalettePresenter {
         panel != nil
     }
 
+    /// Horizontal offset from the folder pill's leading edge to the center of its
+    /// `FolderDisclosureTriangle` (10pt leading padding + half of the 8pt triangle).
+    nonisolated public static let disclosureTriangleCenterOffset: CGFloat = 14
+
     /// Computes the horizontal center of the callout caret relative to the palette's width,
-    /// clamped inside the rounded corners so the caret always points cleanly at `folderMidX`.
+    /// clamped inside the rounded corners so the caret always points cleanly at `targetScreenX`.
     nonisolated public static func caretCenterX(
         folderMidX: CGFloat,
         paletteMinX: CGFloat,
@@ -623,6 +627,7 @@ public final class FolderRenamePalettePresenter {
         anchorScreenRect: CGRect,
         sidebarScreenBounds: CGRect?,
         hostWindow: NSWindow?,
+        arrowLeadingOffset: CGFloat = FolderRenamePalettePresenter.disclosureTriangleCenterOffset,
         onSelectColor: @escaping @MainActor (FolderAccentColor) -> Void,
         onCommitOutside: @escaping @MainActor () -> Void
     ) {
@@ -649,7 +654,7 @@ public final class FolderRenamePalettePresenter {
             size: provisionalSize
         )
         let arrowX = Self.caretCenterX(
-            folderMidX: anchorScreenRect.midX,
+            folderMidX: anchorScreenRect.minX + arrowLeadingOffset,
             paletteMinX: origin.x,
             paletteWidth: targetWidth
         )

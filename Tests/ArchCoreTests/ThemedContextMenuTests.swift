@@ -101,5 +101,13 @@ struct ThemedContextMenuTests {
             paletteWidth: 200
         )
         #expect(clampedRight == 184)
+
+        // Disclosure triangle inside a top-level folder pill (window leading 8 + row 6 + triangle offset 14 = 28, palette minX = 8)
+        let triangleX = FolderRenamePalettePresenter.caretCenterX(
+            folderMidX: 14 + FolderRenamePalettePresenter.disclosureTriangleCenterOffset,
+            paletteMinX: 8,
+            paletteWidth: 224
+        )
+        #expect(triangleX == 20)
     }
 }
