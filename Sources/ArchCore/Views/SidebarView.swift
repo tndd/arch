@@ -354,7 +354,9 @@ public struct SidebarView: View {
             isSelected: isSelected,
             tileHeight: tileHeight,
             iconSize: iconSize,
-            palette: palette
+            palette: palette,
+            pulseToken: store.tabPulseToken(for: tab.id),
+            isPulseActive: store.isTabPulseActive(tab.id)
         )
     }
 

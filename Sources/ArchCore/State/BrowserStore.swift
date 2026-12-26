@@ -222,29 +222,67 @@ public final class BrowserStore {
     /// Monotonic token incremented once when a foreign-language page finishes loading under
     /// `.iconOnly` mode so the URL bar translate icon glows once to draw attention (#87).
     public var translationIconFlashToken: Int = 0
-    /// Tabs recently opened in the background (e.g. Cmd-click / middle-click) so the sidebar
-    /// can briefly highlight them as they slide into place.
-    public var backgroundOpenedTabPulseIDs: Set<UUID> = []
+    /// Monotonic per-tab pulse counters incremented whenever a tab's state changes
+    /// (opened in background/foreground, navigated, reloaded, pinned/moved, slept, etc.)
+    /// so sidebar rows and favorite grid tiles reliably trigger a visual pulse every time.
+    public var tabPulseTokens: [UUID: Int] = [:]
+    /// Tabs currently within their active pulse window (~1.05s), used so newly mounted rows
+    /// pulse on appear while stale rows scrolled into view later never replay old pulses.
+    public var activeTabPulseIDs: Set<UUID> = []
+    /// Alias preserved for compatibility with existing callers/tests.
+    public var backgroundOpenedTabPulseIDs: Set<UUID> {
+        activeTabPulseIDs
+    }
     public var dismissedPromptDomains: Set<String> = []
 
     @ObservationIgnored
-    private var backgroundTabPulseTasks: [UUID: Task<Void, Never>] = [:]
+    private var tabPulseTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored
+    private var lastTabPulseAt: [UUID: ContinuousClock.Instant] = [:]
 
-    /// Briefly marks a background-opened tab so the sidebar row pulses once to make the
-    /// new tab obvious without switching focus away from the active page.
-    public func triggerBackgroundTabPulse(_ tabID: UUID, duration: Duration = .milliseconds(1100)) {
-        backgroundTabPulseTasks[tabID]?.cancel()
-        withAnimation(.easeOut(duration: 0.20)) {
-            _ = backgroundOpenedTabPulseIDs.insert(tabID)
+    /// Emits a visual pulse on the sidebar row or favorite grid tile for `tabID`.
+    /// Pass `coalesceInterval` for rapid lifecycle bursts (such as redirects or `didCommit` +
+    /// URL KVO arriving together) so a single transition produces one clean pulse.
+    public func triggerTabPulse(
+        _ tabID: UUID,
+        duration: Duration = .milliseconds(1050),
+        coalesceInterval: Duration = .zero
+    ) {
+        let now = ContinuousClock.now
+        if coalesceInterval > .zero,
+           let last = lastTabPulseAt[tabID],
+           now - last < coalesceInterval {
+            return
         }
-        backgroundTabPulseTasks[tabID] = Task { @MainActor [weak self] in
+        lastTabPulseAt[tabID] = now
+        tabPulseTokens[tabID, default: 0] += 1
+        activeTabPulseIDs.insert(tabID)
+        tabPulseTasks[tabID]?.cancel()
+        tabPulseTasks[tabID] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled, let self else { return }
-            withAnimation(.easeInOut(duration: 0.48)) {
-                _ = self.backgroundOpenedTabPulseIDs.remove(tabID)
-            }
-            self.backgroundTabPulseTasks[tabID] = nil
+            self.activeTabPulseIDs.remove(tabID)
+            self.tabPulseTasks[tabID] = nil
         }
+    }
+
+    public func tabPulseToken(for tabID: UUID) -> Int {
+        tabPulseTokens[tabID] ?? 0
+    }
+
+    public func isTabPulseActive(_ tabID: UUID) -> Bool {
+        activeTabPulseIDs.contains(tabID)
+    }
+
+    public func triggerBackgroundTabPulse(_ tabID: UUID, duration: Duration = .milliseconds(1050)) {
+        triggerTabPulse(tabID, duration: duration)
+    }
+
+    internal func clearTabPulseState(for tabID: UUID) {
+        tabPulseTasks.removeValue(forKey: tabID)?.cancel()
+        activeTabPulseIDs.remove(tabID)
+        tabPulseTokens.removeValue(forKey: tabID)
+        lastTabPulseAt.removeValue(forKey: tabID)
     }
 
     @ObservationIgnored
@@ -998,9 +1036,12 @@ public final class BrowserStore {
         }
     }
 
-    /// Called when WebKit commits the first HTML response. Reveals the tab after a short paint
-    /// grace instead of blocking until every slow SPA subresource fires `didFinish`.
+    /// Called when WebKit commits a navigation response. Pulses the tab for user-visible
+    /// transitions (skipping silent favorite prewarms) and reveals Display Hold after a short grace.
     internal func handleTabDidCommitNavigation(tabID: UUID) {
+        if !prewarmingFavoriteTabIDs.contains(tabID) {
+            triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
+        }
         guard !contentReadyTabIDs.contains(tabID) else { return }
         displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()
         let grace = displayHoldCommitGrace

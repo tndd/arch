@@ -122,6 +122,9 @@ extension BrowserStore {
         } else {
             spaces[sIdx].tabs.append(contentsOf: movingTabs)
         }
+        for moved in movingTabs {
+            triggerTabPulse(moved.id)
+        }
         scheduleSave()
     }
 
@@ -167,6 +170,9 @@ extension BrowserStore {
             sharedFavorites.insert(contentsOf: movingTabs, at: clamped)
         } else {
             sharedFavorites.append(contentsOf: movingTabs)
+        }
+        for moved in movingTabs {
+            triggerTabPulse(moved.id)
         }
         scheduleSave()
     }
@@ -271,6 +277,9 @@ extension BrowserStore {
             insertTabs(movingTabs, intoSpaceAt: sIdx, sectionIndex: rawIndex) { tab in
                 !tab.isPinned && !tab.isFavorite
             }
+        }
+        for moved in movingTabs {
+            triggerTabPulse(moved.id)
         }
         scheduleSave()
     }

@@ -1,6 +1,136 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Reliable On-Demand Tab State-Change Pulse Overlay
+
+/// タブの作成（バックグラウンド・通常）・画面遷移・状態変化時に確実に発火する
+/// オンデマンド `TimelineView` ベースのハイライトパルス＋シマースイープ。
+/// 待機中は `EmptyView` のみを返すためアイドル時の描画コストはゼロ。
+internal struct TabPulseOverlayView: View {
+    let pulseToken: Int
+    let isPulseActiveOnAppear: Bool
+    let cornerRadius: CGFloat
+    let isDarkTheme: Bool
+
+    @State private var pulseStartDate: Date?
+    @State private var lastAnimatedToken: Int = 0
+    @State private var clearTask: Task<Void, Never>?
+
+    private static let totalDuration: TimeInterval = 0.92
+
+    var body: some View {
+        Group {
+            if let startDate = pulseStartDate {
+                TimelineView(.animation) { context in
+                    let elapsed = max(0, context.date.timeIntervalSince(startDate))
+                    let progress = min(1.0, elapsed / Self.totalDuration)
+                    pulseLayer(progress: progress)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .onAppear {
+            if isPulseActiveOnAppear, pulseToken > 0, lastAnimatedToken != pulseToken {
+                startPulse(token: pulseToken)
+            } else {
+                lastAnimatedToken = pulseToken
+            }
+        }
+        .onChange(of: pulseToken) { _, nextToken in
+            guard nextToken > 0, nextToken != lastAnimatedToken else { return }
+            startPulse(token: nextToken)
+        }
+        .onDisappear {
+            clearTask?.cancel()
+            clearTask = nil
+            pulseStartDate = nil
+        }
+    }
+
+    private func startPulse(token: Int) {
+        lastAnimatedToken = token
+        clearTask?.cancel()
+        pulseStartDate = Date()
+        let clearDelayMs = Int(Self.totalDuration * 1000) + 45
+        clearTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(clearDelayMs))
+            guard !Task.isCancelled else { return }
+            pulseStartDate = nil
+            clearTask = nil
+        }
+    }
+
+    @ViewBuilder
+    private func pulseLayer(progress: Double) -> some View {
+        // 0.00 -> 0.14: 立ち上がり / 0.14 -> 0.36: 発光キープ / 0.36 -> 1.00: 滑らかに減衰
+        let intensity: Double = {
+            if progress < 0.14 {
+                let u = progress / 0.14
+                return 1.0 - pow(1.0 - u, 2.5)
+            } else if progress < 0.36 {
+                let u = (progress - 0.14) / 0.22
+                return 1.0 - 0.12 * u
+            } else {
+                let u = min(1.0, (progress - 0.36) / 0.64)
+                return 0.88 * pow(1.0 - u, 2.2)
+            }
+        }()
+
+        // 前半 68% で左端から右端へ光帯をスイープ
+        let sweepU = min(1.0, progress / 0.68)
+        let easedSweep = sweepU < 0.5
+            ? 2 * sweepU * sweepU
+            : 1 - pow(-2 * sweepU + 2, 2) / 2
+        let shimmerPos = -0.35 + easedSweep * 1.70
+        let shimmerAlpha = intensity * sin(sweepU * .pi)
+
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        ZStack {
+            // テキストの可読性を保ちながら視認しやすい発光ウォッシュ
+            shape.fill(
+                isDarkTheme
+                    ? Color.white.opacity(0.18 * intensity)
+                    : Color.white.opacity(0.28 * intensity)
+            )
+            shape.fill(
+                Color.accentColor.opacity((isDarkTheme ? 0.30 : 0.22) * intensity)
+            )
+            // 左→右へ流れるハイライトスイープ
+            GeometryReader { proxy in
+                let width = max(1, proxy.size.width)
+                let bandWidth = max(42, width * 0.48)
+                LinearGradient(
+                    colors: [
+                        .clear,
+                        Color.white.opacity((isDarkTheme ? 0.56 : 0.88) * shimmerAlpha),
+                        .clear
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: bandWidth)
+                .offset(x: shimmerPos * width - bandWidth * 0.5)
+            }
+            .clipShape(shape)
+
+            // 輪郭のアクセントリム＋内側ハイライト
+            shape.strokeBorder(
+                Color.accentColor.opacity((isDarkTheme ? 0.92 : 0.84) * intensity),
+                lineWidth: 1.5
+            )
+            shape.strokeBorder(
+                Color.white.opacity((isDarkTheme ? 0.52 : 0.82) * intensity),
+                lineWidth: 0.75
+            )
+        }
+        .shadow(
+            color: Color.accentColor.opacity((isDarkTheme ? 0.55 : 0.36) * intensity),
+            radius: 6 * intensity
+        )
+    }
+}
+
 // MARK: - Isolated Tab Row View (Local Hover State — Hovering 1 Row Never Diffs Siblings)
 
 internal struct SidebarTabRowView: View {
@@ -18,9 +148,6 @@ internal struct SidebarTabRowView: View {
 
     @State private var isHovered: Bool = false
     @State private var draftFolderName: String = ""
-    @State private var pulseIntensity: Double = 0
-    @State private var shimmerProgress: CGFloat = -0.4
-    @State private var pulseTask: Task<Void, Never>?
 
     private var isSelected: Bool {
         store.activeTab?.id == tab.id
@@ -38,8 +165,12 @@ internal struct SidebarTabRowView: View {
         store.inlineRenamingTabID == tab.id
     }
 
-    private var isBackgroundPulseActive: Bool {
-        store.backgroundOpenedTabPulseIDs.contains(tab.id)
+    private var tabPulseToken: Int {
+        store.tabPulseToken(for: tab.id)
+    }
+
+    private var isTabPulseActive: Bool {
+        store.isTabPulseActive(tab.id)
     }
 
     private var runtime: TabRuntimeState? {
@@ -69,20 +200,6 @@ internal struct SidebarTabRowView: View {
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .onHover { hovering in
                 isHovered = hovering
-            }
-            .onAppear {
-                if isBackgroundPulseActive {
-                    runBackgroundOpenFlash()
-                }
-            }
-            .onChange(of: isBackgroundPulseActive) { _, active in
-                if active {
-                    runBackgroundOpenFlash()
-                }
-            }
-            .onDisappear {
-                pulseTask?.cancel()
-                pulseTask = nil
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
@@ -205,73 +322,31 @@ internal struct SidebarTabRowView: View {
             .padding(.trailing, 7)
             .padding(.vertical, 6 * uiScale)
             .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(
-                            multiSelected
-                                ? palette.activeSurfaceFill.opacity(0.85)
-                                : (selected
-                                    ? palette.activeSurfaceFill
-                                    : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
-                        )
-                    if pulseIntensity > 0.001 {
-                        // Base bright flash so it pops even against matching-domain rows and translucent blur
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(
-                                palette.isDarkTheme
-                                    ? Color.white.opacity(0.24 * pulseIntensity)
-                                    : Color.white.opacity(0.85 * pulseIntensity)
-                            )
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(
-                                Color.accentColor.opacity(
-                                    (palette.isDarkTheme ? 0.34 : 0.24) * pulseIntensity
-                                )
-                            )
-                        // Horizontal light sweep across the newly inserted row
-                        GeometryReader { proxy in
-                            let width = proxy.size.width
-                            let bandWidth = max(48, width * 0.45)
-                            LinearGradient(
-                                colors: [
-                                    .clear,
-                                    Color.white.opacity(palette.isDarkTheme ? 0.48 : 0.92),
-                                    .clear
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                            .frame(width: bandWidth)
-                            .offset(x: shimmerProgress * width - bandWidth * 0.5)
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .opacity(pulseIntensity)
-                    }
-                }
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(
+                        multiSelected
+                            ? palette.activeSurfaceFill.opacity(0.85)
+                            : (selected
+                                ? palette.activeSurfaceFill
+                                : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(
-                        pulseIntensity > 0.001
-                            ? Color.accentColor.opacity((palette.isDarkTheme ? 0.90 : 0.78) * pulseIntensity)
-                            : (multiSelected ? palette.primaryText.opacity(0.24) : .clear),
-                        lineWidth: pulseIntensity > 0.001 ? 1.5 : 1
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(
-                                Color.white.opacity((palette.isDarkTheme ? 0.55 : 0.90) * pulseIntensity),
-                                lineWidth: 1
-                            )
-                    )
-                    .shadow(
-                        color: pulseIntensity > 0.001
-                            ? Color.accentColor.opacity((palette.isDarkTheme ? 0.55 : 0.35) * pulseIntensity)
-                            : .clear,
-                        radius: pulseIntensity > 0.001 ? 8 : 0
+                        multiSelected ? palette.primaryText.opacity(0.24) : .clear,
+                        lineWidth: 1
                     )
                     .allowsHitTesting(false)
             )
+            .overlay {
+                TabPulseOverlayView(
+                    pulseToken: tabPulseToken,
+                    isPulseActiveOnAppear: isTabPulseActive,
+                    cornerRadius: 8,
+                    isDarkTheme: palette.isDarkTheme
+                )
+            }
             .overlay {
                 if !isInlineRenaming && !isLifted {
                     // Cover the ENTIRE padded row (left indent, top/bottom padding, and label)
@@ -370,30 +445,6 @@ internal struct SidebarTabRowView: View {
                 }
             }
             .padding(.trailing, 7)
-        }
-    }
-
-    private func runBackgroundOpenFlash() {
-        pulseTask?.cancel()
-        pulseIntensity = 0
-        shimmerProgress = -0.35
-
-        pulseTask = Task { @MainActor in
-            // 次フレームにずらして確実に 0 -> 1 の立ち上がりフラッシュを発火させる
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-
-            withAnimation(.easeOut(duration: 0.14)) {
-                pulseIntensity = 1.0
-            }
-            withAnimation(.easeInOut(duration: 0.58)) {
-                shimmerProgress = 1.35
-            }
-            try? await Task.sleep(for: .milliseconds(340))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.65)) {
-                pulseIntensity = 0
-            }
         }
     }
 }
