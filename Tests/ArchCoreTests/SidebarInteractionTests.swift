@@ -440,21 +440,41 @@ struct SidebarInteractionTests {
         #expect(store.activeSpace.todayTabs.map(\.id) == [t2.id, t1.id])
 
         // Next, drag Flow tab t2 up onto the Grid tile area and verify it promotes into sharedFavorites!
+        // Allow the preceding spring reorder animation (0.24s) and geometry callbacks to fully settle
+        // on slower CI runners before sampling view coordinates.
+        var tileTarget: SidebarItemInteractionNSView?
+        var updatedRows: [SidebarItemInteractionNSView] = []
+        for _ in 0..<20 {
+            window.layoutIfNeeded()
+            hostingView.layoutSubtreeIfNeeded()
+            let updatedViews = findViews(of: SidebarItemInteractionNSView.self, in: hostingView)
+            let tileViews = updatedViews.filter {
+                let r = $0.convert($0.bounds, to: nil)
+                return r.width > 40 && r.width < 140 && r.height >= 36
+            }
+            updatedRows = updatedViews
+                .filter { $0.convert($0.bounds, to: nil).width > 150 }
+                .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
+            if let foundTile = tileViews.first, updatedRows.count >= 2 {
+                tileTarget = foundTile
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        try? await Task.sleep(for: .milliseconds(350))
         window.layoutIfNeeded()
         hostingView.layoutSubtreeIfNeeded()
-        try? await Task.sleep(for: .milliseconds(150))
-        hostingView.layoutSubtreeIfNeeded()
-        let updatedViews = findViews(of: SidebarItemInteractionNSView.self, in: hostingView)
-        let tileViews = updatedViews.filter {
+        let settledViews = findViews(of: SidebarItemInteractionNSView.self, in: hostingView)
+        let settledTileViews = settledViews.filter {
             let r = $0.convert($0.bounds, to: nil)
             return r.width > 40 && r.width < 140 && r.height >= 36
         }
-        let updatedRows = updatedViews
+        let settledRows = settledViews
             .filter { $0.convert($0.bounds, to: nil).width > 150 }
             .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
-        let tileTarget = try #require(tileViews.first)
-        let tileRect = tileTarget.convert(tileTarget.bounds, to: nil)
-        let flowRowToPromote = try #require(updatedRows.dropLast().last)
+        let resolvedTile = try #require(settledTileViews.first ?? tileTarget)
+        let tileRect = resolvedTile.convert(resolvedTile.bounds, to: nil)
+        let flowRowToPromote = try #require((settledRows.count >= 2 ? settledRows : updatedRows).dropLast().last)
         let promoteStartRect = flowRowToPromote.convert(flowRowToPromote.bounds, to: nil)
 
         let pDown = try #require(NSEvent.mouseEvent(
@@ -505,11 +525,16 @@ struct SidebarInteractionTests {
         let favCountBefore = store.sharedFavorites.count
         flowRowToPromote.mouseDown(with: pDown)
         flowRowToPromote.mouseDragged(with: pDrag1)
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(for: .milliseconds(80))
         NSApp.sendEvent(pDragGrid)
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(for: .milliseconds(80))
         NSApp.sendEvent(pUpGrid)
-        try? await Task.sleep(for: .milliseconds(120))
+        for _ in 0..<40 {
+            if store.sharedFavorites.count == favCountBefore + 1 {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
 
         #expect(store.sharedFavorites.count == favCountBefore + 1)
         #expect(store.sharedFavorites.contains(where: { $0.id == t2.id }))
