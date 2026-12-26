@@ -154,8 +154,8 @@ public final class ArchWebView: WKWebView {
     private var lastBackgroundOpenGestureAt: ContinuousClock.Instant?
     nonisolated(unsafe) private var pasteboardRestoreWorkItem: DispatchWorkItem?
     /// Keep staged `image.png` on the pasteboard long enough for WebKit's async IPC read even
-    /// under heavy load or Low Power Mode (#6, #63, #65); guarded by `changeCount`.
-    internal static let pasteboardRestoreDelay: TimeInterval = 1.5
+    /// under heavy load, CI runners, or Low Power Mode (#6, #63, #65); guarded by `changeCount`.
+    internal static let pasteboardRestoreDelay: TimeInterval = 3.0
 
     deinit {
         trackingTimer?.invalidate()
