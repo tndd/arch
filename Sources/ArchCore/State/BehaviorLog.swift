@@ -40,10 +40,13 @@ public struct BehaviorLogEvent: Codable, Sendable {
 /// new day's file is opened. Writes happen only at the moment an event occurs —
 /// there is no timer, queue, or background flush — so the log costs nothing while
 /// nothing is happening. Local files only; nothing is ever sent anywhere.
-@MainActor
-public final class BehaviorLogger {
+///
+/// Thread-safe via an internal lock so both `@MainActor` callers and the background
+/// `MainThreadHangWatchdog` can flush diagnostics even while the main thread is stalled (#97).
+public final class BehaviorLogger: @unchecked Sendable {
     public static let retentionDays = 14
 
+    private let lock = NSLock()
     private let directory: URL
     private var fileHandle: FileHandle?
     private var openDayStamp = ""
@@ -74,6 +77,8 @@ public final class BehaviorLogger {
         title: String? = nil,
         detail: String? = nil
     ) {
+        lock.lock()
+        defer { lock.unlock() }
         let now = Date()
         let event = BehaviorLogEvent(
             ts: isoFormatter.string(from: now),
@@ -86,7 +91,7 @@ public final class BehaviorLogger {
             detail: detail
         )
         guard let data = try? encoder.encode(event) else { return }
-        ensureOpen(dayStamp: dayStampFormatter.string(from: now))
+        ensureOpenLocked(dayStamp: dayStampFormatter.string(from: now))
         guard let fileHandle else { return }
         var line = data
         line.append(0x0A)
@@ -94,6 +99,12 @@ public final class BehaviorLogger {
     }
 
     public func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        closeLocked()
+    }
+
+    private func closeLocked() {
         if let fileHandle {
             try? fileHandle.close()
         }
@@ -101,11 +112,11 @@ public final class BehaviorLogger {
         openDayStamp = ""
     }
 
-    private func ensureOpen(dayStamp: String) {
+    private func ensureOpenLocked(dayStamp: String) {
         if fileHandle != nil, openDayStamp == dayStamp { return }
-        close()
+        closeLocked()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        pruneOldFiles()
+        pruneOldFilesLocked()
         let fileURL = directory.appendingPathComponent("behavior-\(dayStamp).jsonl")
         if !FileManager.default.fileExists(atPath: fileURL.path) {
             FileManager.default.createFile(atPath: fileURL.path, contents: nil)
@@ -116,7 +127,7 @@ public final class BehaviorLogger {
         openDayStamp = dayStamp
     }
 
-    private func pruneOldFiles() {
+    private func pruneOldFilesLocked() {
         let cutoff = dayStampFormatter.string(
             from: Date().addingTimeInterval(-Double(Self.retentionDays) * 86_400)
         )
@@ -126,6 +137,137 @@ public final class BehaviorLogger {
             if stamp < cutoff {
                 try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
             }
+        }
+    }
+}
+
+/// Lightweight background main-thread stall/hang watchdog (#97).
+/// Only runs while `setActive(true)` is engaged (active foreground browser window or
+/// in-flight fullscreen transition) so macOS App Nap is unaffected when idle/backgrounded.
+/// When the main thread blocks beyond `hangThreshold`, writes a diagnostic event directly
+/// from the background queue — capturing freezes even if the user has to force-quit.
+public final class MainThreadHangWatchdog: @unchecked Sendable {
+    public typealias StallHandler = @Sendable (_ elapsedMs: Int, _ breadcrumb: String, _ isOngoing: Bool) -> Void
+
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "dev.arch.watchdog.mainthread", qos: .utility)
+    private let checkInterval: TimeInterval
+    private let stallThreshold: TimeInterval
+    private let hangThreshold: TimeInterval
+    private let onStall: StallHandler
+
+    private var timer: DispatchSourceTimer?
+    private var isActive: Bool = false
+    private var pendingPingStart: UInt64?
+    private var reportedOngoingForCurrentPing: Bool = false
+    private var breadcrumb: String = "idle"
+
+    public init(
+        checkInterval: TimeInterval = 0.5,
+        stallThreshold: TimeInterval = 0.75,
+        hangThreshold: TimeInterval = 1.5,
+        onStall: @escaping StallHandler
+    ) {
+        self.checkInterval = max(0.02, checkInterval)
+        self.stallThreshold = max(0.05, stallThreshold)
+        self.hangThreshold = max(stallThreshold, hangThreshold)
+        self.onStall = onStall
+    }
+
+    deinit {
+        stop()
+    }
+
+    public func recordBreadcrumb(_ value: String) {
+        lock.lock()
+        breadcrumb = value
+        lock.unlock()
+    }
+
+    public func setActive(_ active: Bool) {
+        lock.lock()
+        guard isActive != active else {
+            lock.unlock()
+            return
+        }
+        isActive = active
+        if !active {
+            let existingTimer = timer
+            timer = nil
+            pendingPingStart = nil
+            reportedOngoingForCurrentPing = false
+            lock.unlock()
+            existingTimer?.cancel()
+            return
+        }
+
+        let source = DispatchSource.makeTimerSource(queue: queue)
+        let intervalMs = max(20, Int((checkInterval * 1000).rounded()))
+        let leewayMs = min(100, max(10, intervalMs / 4))
+        source.schedule(
+            deadline: .now() + .milliseconds(intervalMs),
+            repeating: .milliseconds(intervalMs),
+            leeway: .milliseconds(leewayMs)
+        )
+        source.setEventHandler { [weak self] in
+            self?.tickOnWatchdogQueue()
+        }
+        timer = source
+        lock.unlock()
+        source.resume()
+    }
+
+    public func stop() {
+        setActive(false)
+    }
+
+    private func tickOnWatchdogQueue() {
+        let now = DispatchTime.now().uptimeNanoseconds
+
+        lock.lock()
+        guard isActive else {
+            lock.unlock()
+            return
+        }
+        if let start = pendingPingStart {
+            let elapsed = Double(now - start) / 1_000_000_000.0
+            let shouldReport = elapsed >= hangThreshold && !reportedOngoingForCurrentPing
+            let crumb = breadcrumb
+            if shouldReport {
+                reportedOngoingForCurrentPing = true
+            }
+            lock.unlock()
+            if shouldReport {
+                onStall(Int((elapsed * 1000).rounded()), crumb, true)
+            }
+            return
+        }
+
+        pendingPingStart = now
+        reportedOngoingForCurrentPing = false
+        lock.unlock()
+
+        DispatchQueue.main.async { [weak self] in
+            self?.handleMainThreadPong(pingStart: now)
+        }
+    }
+
+    private func handleMainThreadPong(pingStart: UInt64) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        lock.lock()
+        guard pendingPingStart == pingStart else {
+            lock.unlock()
+            return
+        }
+        let elapsed = Double(now - pingStart) / 1_000_000_000.0
+        let crumb = breadcrumb
+        let wasOngoing = reportedOngoingForCurrentPing
+        pendingPingStart = nil
+        reportedOngoingForCurrentPing = false
+        lock.unlock()
+
+        if elapsed >= stallThreshold || wasOngoing {
+            onStall(Int((elapsed * 1000).rounded()), crumb, false)
         }
     }
 }
@@ -197,10 +339,46 @@ extension BrowserStore {
         }
     }
 
+    /// Records a diagnostic breadcrumb for the main-thread hang watchdog and optionally
+    /// writes a structured diagnostic event into `BehaviorLog` (#97, #99).
+    public func recordDiagnosticBreadcrumb(_ label: String) {
+        hangWatchdog?.recordBreadcrumb(label)
+    }
+
+    public func logDiagnostic(
+        _ kind: String,
+        tabID: UUID? = nil,
+        url: String? = nil,
+        detail: String? = nil
+    ) {
+        if let detail, !detail.isEmpty {
+            recordDiagnosticBreadcrumb("\(kind):\(detail)")
+        } else {
+            recordDiagnosticBreadcrumb(kind)
+        }
+        logBehavior(
+            kind,
+            tabID: tabID ?? activeTab?.id,
+            spaceID: tabID.flatMap { spaceID(ofTab: $0) } ?? activeSpaceID,
+            url: url,
+            detail: detail
+        )
+    }
+
+    /// Keeps the main-thread hang watchdog armed ONLY when a browser window is foreground-visible
+    /// (or mid-fullscreen-transition) so background/idle App Nap stays unaffected (#97).
+    internal func syncHangWatchdogState() {
+        guard let hangWatchdog else { return }
+        let shouldMonitor = powerSettings.behaviorLogEnabled
+            && (isBrowserForegroundVisible || isFullScreenTransitionInProgress)
+        hangWatchdog.setActive(shouldMonitor)
+    }
+
     /// Records the termination itself, distinguishing a sleep-triggered quit
     /// (`terminationDetail == "sleepQuit"`, set by `handleSystemWillSleep`) from a
     /// normal quit, then closes the log file before state is saved.
     public func logAppTerminating() {
+        hangWatchdog?.stop()
         logBehavior("appTerminating", detail: terminationDetail)
         behaviorLogger.close()
     }

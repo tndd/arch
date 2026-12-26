@@ -209,6 +209,8 @@ public final class ManagedWebTab: NSObject {
     public var onDidFinishLoad: ((UUID, URL?) -> Void)?
     public var onDidFailLoad: ((UUID) -> Void)?
     public var onDidFailLoadWithError: ((UUID, URL?, String) -> Void)?
+    public var onInitialLoadMilestone: ((UUID, String, Int, URL?, String) -> Void)?
+    public var onClientError: ((UUID, URL?, String) -> Void)?
     public var onWebProcessTerminated: ((UUID, URL?) -> Void)?
     public var onDownloadCreated: ((WKDownload, URL?) -> Void)?
     /// True once the tab's first navigation has settled (finished or failed) or if the tab had
@@ -225,6 +227,8 @@ public final class ManagedWebTab: NSObject {
     private var pendingInitialURL: URL?
     internal var initialRequestURL: URL?
     private var didStartInitialLoad: Bool = false
+    internal var initialLoadStartedAt: ContinuousClock.Instant?
+    internal var reportedInitialMilestones: Set<String> = []
     internal var initialLoadTransientRetryCount: Int = 0
     internal var initialLoadRetryTask: Task<Void, Never>?
     private var latestExperimentalSettings: ExperimentalEngineSettings
@@ -353,6 +357,7 @@ public final class ManagedWebTab: NSObject {
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archMedia")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archWebAuthn")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archAutofill")
+        controller.add(weakHandler, contentWorld: .defaultClient, name: "archDiag")
 
         updateUserScripts(configuration: engineConfig, scriptTemplates: scriptTemplates)
 
@@ -378,7 +383,29 @@ public final class ManagedWebTab: NSObject {
         guard !didStartInitialLoad, let initialURL = pendingInitialURL else { return }
         didStartInitialLoad = true
         pendingInitialURL = nil
+        initialLoadStartedAt = ContinuousClock.now
         self.webView.load(URLRequest(url: initialURL))
+    }
+
+    internal func recordInitialLoadMilestone(_ milestone: String, url: URL?, extra: String = "") {
+        guard !hasSettledInitialLoad || milestone == "didFinish",
+              reportedInitialMilestones.insert(milestone).inserted else {
+            return
+        }
+        let elapsedMs: Int
+        if let started = initialLoadStartedAt {
+            let dur = ContinuousClock.now - started
+            let comps = dur.components
+            elapsedMs = max(0, Int(comps.seconds * 1000) + Int(comps.attoseconds / 1_000_000_000_000_000))
+        } else {
+            elapsedMs = 0
+        }
+        let inWindow = (webView.window != nil)
+        let isHidden = webView.isHidden
+        let detail = extra.isEmpty
+            ? "inWindow=\(inWindow) hidden=\(isHidden)"
+            : "inWindow=\(inWindow) hidden=\(isHidden) \(extra)"
+        onInitialLoadMilestone?(tabID, milestone, elapsedMs, url ?? webView.url ?? initialRequestURL, detail)
     }
 
     deinit {
@@ -416,6 +443,7 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archMedia", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archWebAuthn", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAutofill", contentWorld: .defaultClient)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "archDiag", contentWorld: .defaultClient)
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = nil
         lastSnapshotCapture = nil
@@ -798,6 +826,12 @@ public final class ManagedWebTab: NSObject {
             source: PageSupportScripts.mediaPlaybackObserverJS,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false,
+            in: .defaultClient
+        ))
+        controller.addUserScript(WKUserScript(
+            source: PageSupportScripts.clientErrorObserverJS,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true,
             in: .defaultClient
         ))
 

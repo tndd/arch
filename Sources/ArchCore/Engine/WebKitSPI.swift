@@ -65,6 +65,9 @@ public enum WebKitSPI {
     /// and deferring/queuing WKWebView operations that would otherwise trigger `THROW_IF_SUSPENDED`.
     private static let suspendControllers = NSMapTable<WKWebView, PageSuspendController>.weakToStrongObjects()
 
+    /// Optional diagnostic hook invoked on suspend/resume transitions for BehaviorLog (#97, #99).
+    public static var onDiagnosticEvent: (@MainActor (_ kind: String, _ detail: String) -> Void)?
+
     public static var isSafeModeActive: Bool {
         SPISafeModeGuard.shared.isSafeModeActive
     }
@@ -540,6 +543,7 @@ public enum WebKitSPI {
             }
 
             ctrl.isTransitioning = true
+            onDiagnosticEvent?("spiResumeStart", "wasKnownSuspended=\(ctrl.isKnownSuspended) raw=\(rawSuspended)")
             Task { @MainActor [weak webView] in
                 guard let webView, !ctrl.isTornDown else {
                     ctrl.isTransitioning = false
@@ -548,9 +552,10 @@ public enum WebKitSPI {
                     return
                 }
 
-                _ = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
+                let ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
                 ctrl.isKnownSuspended = getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
                 ctrl.isTransitioning = false
+                onDiagnosticEvent?("spiResumeEnd", "ok=\(ok) isSuspended=\(ctrl.isKnownSuspended)")
                 notifyTransitionWaiters(ctrl: ctrl)
 
                 guard !ctrl.isTornDown else {
@@ -586,6 +591,7 @@ public enum WebKitSPI {
             }
 
             ctrl.isTransitioning = true
+            onDiagnosticEvent?("spiSuspendStart", "raw=\(rawSuspended)")
             Task { @MainActor [weak webView] in
                 guard let webView, !ctrl.isTornDown else {
                     ctrl.isTransitioning = false
@@ -598,6 +604,7 @@ public enum WebKitSPI {
                 let postSuspended = ok || getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
                 ctrl.isKnownSuspended = postSuspended
                 ctrl.isTransitioning = false
+                onDiagnosticEvent?("spiSuspendEnd", "ok=\(ok) isSuspended=\(postSuspended) desired=\(ctrl.desiredState == .active ? "active" : "suspended")")
                 notifyTransitionWaiters(ctrl: ctrl)
 
                 guard !ctrl.isTornDown else {

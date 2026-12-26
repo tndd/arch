@@ -10,6 +10,7 @@ extension ManagedWebTab: WKNavigationDelegate {
         cancelledLoadRecoveryTask = nil
         runtime.blockedCount = 0
         runtime.hasLoginInput = false
+        recordInitialLoadMilestone("didStartProvisional", url: webView.url)
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -18,12 +19,17 @@ extension ManagedWebTab: WKNavigationDelegate {
         initialLoadRetryTask?.cancel()
         initialLoadRetryTask = nil
         runtime.loadError = nil
+        recordInitialLoadMilestone("didCommit", url: webView.url)
         onDidCommitNavigation?(tabID, webView.url)
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         runtime.loadError = nil
+        let wasUnsettled = !hasSettledInitialLoad
         markInitialLoadSettled()
+        if wasUnsettled {
+            recordInitialLoadMilestone("didFinish", url: webView.url)
+        }
         onDidFinishLoad?(tabID, webView.url)
         resumeMutedAutoplayVideosIfNeeded()
         scheduleSettledSnapshotCapture()
@@ -352,6 +358,16 @@ extension ManagedWebTab: WKScriptMessageHandler {
                 )
                 onWebAuthnGet?(req)
             }
+            return
+        }
+
+        if message.name == "archDiag",
+           let body = message.body as? [String: Any],
+           let kind = body["kind"] as? String,
+           let msg = body["message"] as? String {
+            let vis = (body["visibility"] as? String) ?? ""
+            let rs = (body["readyState"] as? String) ?? ""
+            onClientError?(tabID, webView.url ?? runtime.url, "\(kind) vis=\(vis) ready=\(rs): \(msg)")
             return
         }
 

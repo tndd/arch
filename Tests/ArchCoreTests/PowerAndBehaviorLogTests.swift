@@ -544,4 +544,40 @@ struct PowerAndBehaviorLogTests {
         #expect(!managed.runtime.isMuted)
         #expect(!WebKitSPI.isPageAudioMuted(managed.webView))
     }
+
+    @Test("MainThreadHangWatchdog detects a blocked main thread from background queue and flushes BehaviorLogger safely (#97)")
+    func mainThreadHangWatchdogLogsBlockedMainThread() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-watchdog-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let logger = BehaviorLogger(directory: tempDir)
+        let watchdog = MainThreadHangWatchdog(
+            checkInterval: 0.03,
+            stallThreshold: 0.05,
+            hangThreshold: 0.08
+        ) { elapsedMs, crumb, isOngoing in
+            logger.log(
+                kind: isOngoing ? "mainThreadHang" : "mainThreadStall",
+                detail: "elapsedMs=\(elapsedMs) ongoing=\(isOngoing) crumb=\(crumb)"
+            )
+        }
+        watchdog.recordBreadcrumb("fullScreenWillEnter")
+        watchdog.setActive(true)
+
+        // Intentionally block the main thread briefly (180ms) so the background watchdog catches it.
+        await MainActor.run {
+            Thread.sleep(forTimeInterval: 0.18)
+        }
+        try? await Task.sleep(for: .milliseconds(80))
+        watchdog.stop()
+        logger.close()
+
+        let days = BehaviorLogReader.availableDayStamps(in: tempDir)
+        #expect(days.count == 1)
+        let events = days.first.map { BehaviorLogReader.events(in: tempDir, dayStamp: $0) } ?? []
+        let matched = events.filter { $0.kind == "mainThreadHang" || $0.kind == "mainThreadStall" }
+        #expect(!matched.isEmpty)
+        #expect(matched.allSatisfy { ($0.detail ?? "").contains("crumb=fullScreenWillEnter") })
+    }
 }

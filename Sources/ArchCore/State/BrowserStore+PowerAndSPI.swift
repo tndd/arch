@@ -256,8 +256,13 @@ extension BrowserStore {
         let previousPauseMedia = powerSettings.pauseMediaInBackgroundTabs
         let previousPrewarmFavorites = powerSettings.prewarmFavoriteTabs
         let previousAdaptive = powerSettings.adaptiveBatteryPowerSaving
+        let previousBehaviorLog = powerSettings.behaviorLogEnabled
         mutate(&powerSettings)
         scheduleSave()
+
+        if previousBehaviorLog != powerSettings.behaviorLogEnabled {
+            syncHangWatchdogState()
+        }
 
         if previousAdaptive != powerSettings.adaptiveBatteryPowerSaving {
             applyEffectiveExperimentalSettingsToAllTabs()

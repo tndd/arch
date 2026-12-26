@@ -71,6 +71,20 @@ extension BrowserStore {
             guard let self else { return }
             self.logBehavior("tabLoadFailed", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString, detail: detail)
         }
+        managed.onInitialLoadMilestone = { [weak self] tabID, milestone, elapsedMs, url, detail in
+            guard let self else { return }
+            self.logBehavior(
+                "tabLoadTiming",
+                tabID: tabID,
+                spaceID: self.spaceID(ofTab: tabID),
+                url: url?.absoluteString,
+                detail: "\(milestone) +\(elapsedMs)ms \(detail)"
+            )
+        }
+        managed.onClientError = { [weak self] tabID, url, detail in
+            guard let self else { return }
+            self.logBehavior("pageClientError", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString, detail: detail)
+        }
         managed.onWebProcessTerminated = { [weak self] tabID, url in
             guard let self else { return }
             self.logBehavior("webProcessTerminated", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString)
