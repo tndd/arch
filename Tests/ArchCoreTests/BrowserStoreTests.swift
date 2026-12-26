@@ -997,7 +997,7 @@ struct BrowserStoreTests {
     }
 
     @MainActor
-    @Test("URL bar zoom indicator appears only when zoom differs from 100% and ManagedWebTab builds print operation (#84)")
+    @Test("Page zoom adjusts percentage accurately and ManagedWebTab builds print operation (#84)")
     func zoomIndicatorAndPrintOperation() {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("arch-zoom-print-\(UUID().uuidString)", isDirectory: true)
@@ -1010,15 +1010,12 @@ struct BrowserStoreTests {
         managed.runtime.title = "Sample Article"
 
         #expect(store.activePageZoomPercentage == 100)
-        #expect(!store.shouldShowURLBarZoomIndicator)
 
         store.zoomInActiveTab()
         #expect(store.activePageZoomPercentage == 110)
-        #expect(store.shouldShowURLBarZoomIndicator)
 
         store.resetZoomTo100Percent()
         #expect(store.activePageZoomPercentage == 100)
-        #expect(!store.shouldShowURLBarZoomIndicator)
 
         let op = managed.makePrintOperation()
         #expect(op != nil)
@@ -1103,5 +1100,75 @@ struct BrowserStoreTests {
         reloaded.deleteSessionProfile(id: profile1.id)
         #expect(!reloaded.sessionProfiles.contains(where: { $0.id == profile1.id }))
         #expect(reloaded.tab(withID: tabA.id)?.sessionProfileID == nil)
+    }
+
+    @MainActor
+    @Test func favoriteTileReclickResetsToHomeURL() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-tile-reclick-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let space = store.createSpace(
+            name: "TileResetTest",
+            iconName: "star.fill",
+            primaryColor: RGBAColor.presets[0].primary,
+            secondaryColor: RGBAColor.presets[0].secondary
+        )
+        let fav = store.openTab(
+            url: URL(string: "https://example.com")!,
+            inSpaceID: space.id,
+            activate: true,
+            isFavorite: true
+        )
+        let pinned = store.openTab(
+            url: URL(string: "https://www.apple.com")!,
+            inSpaceID: space.id,
+            activate: true,
+            isPinned: true
+        )
+
+        // Simulate navigating both favorite tile and stock tab away from their home URLs
+        if let fIdx = store.sharedFavorites.firstIndex(where: { $0.id == fav.id }) {
+            store.sharedFavorites[fIdx].urlString = "https://example.com/articles/123"
+            store.sharedFavorites[fIdx].title = "Article 123"
+        }
+        if let pIdx = store.spaces[store.activeSpaceIndex].tabs.firstIndex(where: { $0.id == pinned.id }) {
+            store.spaces[store.activeSpaceIndex].tabs[pIdx].urlString = "https://www.apple.com/mac"
+            store.spaces[store.activeSpaceIndex].tabs[pIdx].title = "Mac"
+        }
+
+        // First click selects the inactive tile without resetting it
+        store.toastMessage = nil
+        store.handleTabClick(fav.id)
+        #expect(store.activeTab?.id == fav.id)
+        #expect(store.tab(withID: fav.id)?.urlString == "https://example.com/articles/123")
+        #expect(store.toastMessage == nil)
+
+        // Modifier-clicks on active tile do not reset it
+        store.handleTabClick(fav.id, modifiers: .command)
+        #expect(store.tab(withID: fav.id)?.urlString == "https://example.com/articles/123")
+        store.handleTabClick(fav.id, modifiers: .shift)
+        #expect(store.tab(withID: fav.id)?.urlString == "https://example.com/articles/123")
+
+        // Second plain click on the already-active tile resets it to its home URL & title
+        store.handleTabClick(fav.id)
+        #expect(store.tab(withID: fav.id)?.urlString == "https://example.com")
+        #expect(store.tab(withID: fav.id)?.title == "example.com")
+        #expect(store.toastMessage == L10n.string("toast.returnedToTile"))
+
+        // Clicking again while already at the home URL does not show the toast again
+        store.toastMessage = nil
+        store.handleTabClick(fav.id)
+        #expect(store.tab(withID: fav.id)?.urlString == "https://example.com")
+        #expect(store.toastMessage == nil)
+
+        // Re-clicking an active stock (pinned, non-favorite) tab does not auto-reset
+        store.handleTabClick(pinned.id)
+        #expect(store.activeTab?.id == pinned.id)
+        store.handleTabClick(pinned.id)
+        #expect(store.tab(withID: pinned.id)?.urlString == "https://www.apple.com/mac")
+        #expect(store.toastMessage == nil)
     }
 }

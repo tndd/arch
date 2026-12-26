@@ -100,5 +100,6 @@
 "toast.noBackgroundTabs" = "No background tabs in memory";
 "toast.openedInSafari" = "Opened in Safari";
 "toast.returnedToStock" = "Returned to Stock URL";
+"toast.returnedToTile" = "Returned to Tile URL";
 "toast.sleptBackgroundTabs" = "Put %lld background tab(s) to sleep";
 "toast.zoom" = "Zoom %lld%%";

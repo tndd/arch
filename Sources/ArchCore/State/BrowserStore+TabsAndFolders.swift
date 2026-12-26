@@ -280,6 +280,15 @@ extension BrowserStore {
         }
         clearTabSelection()
         selectionAnchorTabID = tabID
+        let targetSpaceID = inSpaceID ?? activeSpaceID
+        if targetSpaceID == activeSpaceID,
+           activeTab?.id == tabID,
+           let tab = tab(withID: tabID),
+           tab.isFavorite,
+           tab.canResetToPinnedURL {
+            resetTabToPinnedURL(tabID: tabID)
+            return
+        }
         selectTab(tabID, inSpaceID: inSpaceID)
     }
 
@@ -791,8 +800,10 @@ extension BrowserStore {
     }
 
     public func resetTabToPinnedURL(tabID: UUID) {
+        var isFavorite = false
         let homeURL: URL? = mutateTab(tabID) { tab, _ in
             guard let url = tab.homeURL else { return nil }
+            isFavorite = tab.isFavorite
             tab.resetToPinnedHome()
             return url
         } ?? nil
@@ -802,7 +813,7 @@ extension BrowserStore {
         }
         managedTabs[tabID]?.load(url: homeURL)
         scheduleSave()
-        showToast(L10n.string("toast.returnedToStock"))
+        showToast(L10n.string(isFavorite ? "toast.returnedToTile" : "toast.returnedToStock"))
     }
 
     public func clearTodayTabs() {

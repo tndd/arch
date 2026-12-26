@@ -443,11 +443,6 @@ extension BrowserStore {
         Int((activePageZoom * 100).rounded())
     }
 
-    /// True when the sidebar URL bar should display the compact zoom badge (e.g. `125%`, #84).
-    public var shouldShowURLBarZoomIndicator: Bool {
-        activeTab != nil && activePageZoomPercentage != 100
-    }
-
     public func printActiveTab() {
         guard let managed = activeManagedTab else { return }
         dismissTransientPopovers()

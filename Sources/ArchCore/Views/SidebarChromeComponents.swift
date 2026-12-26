@@ -191,7 +191,6 @@ internal struct SidebarURLBarView: View {
         }()
         let showKey = shouldShowKeyIcon || (store.isSiteControlPresented && store.siteControlActiveTab == .passwords)
         let showTranslate = store.shouldShowURLBarTranslateIcon || store.isTranslationPopoverPresented
-        let showZoom = store.shouldShowURLBarZoomIndicator || store.isZoomPopoverPresented
 
         HStack(spacing: 3) {
             Text(store.activeHost ?? (store.activeURLString.isEmpty ? L10n.string("sidebar.urlPlaceholder") : store.activeURLString))
@@ -204,67 +203,6 @@ internal struct SidebarURLBarView: View {
                 .onTapGesture {
                     store.presentCommandBar(mode: .editCurrentURL)
                 }
-
-            // Zoom percentage pill shown whenever active tab zoom != 100% (#84)
-            if showZoom {
-                Button {
-                    if NSEvent.modifierFlags.contains(.option) {
-                        store.resetZoomTo100Percent()
-                        store.isZoomPopoverPresented = false
-                    } else {
-                        store.isZoomPopoverPresented.toggle()
-                    }
-                } label: {
-                    Text("\(store.activePageZoomPercentage)%")
-                        .font(.system(size: max(9.5, fontSize - 3.5), weight: .semibold).monospacedDigit())
-                        .foregroundStyle(store.isZoomPopoverPresented ? palette.primaryText : palette.secondaryText)
-                        .padding(.horizontal, 5)
-                        .frame(height: 18)
-                        .background(
-                            store.isZoomPopoverPresented ? palette.activeSurfaceFill : palette.primaryText.opacity(0.08),
-                            in: Capsule()
-                        )
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("ズーム倍率 \(store.activePageZoomPercentage)%（クリックで調整・⌥クリックで100%にリセット）")
-                .popover(isPresented: $store.isZoomPopoverPresented, arrowEdge: .bottom) {
-                    VStack(spacing: 10) {
-                        HStack(spacing: 8) {
-                            Button {
-                                store.zoomOutActiveTab()
-                            } label: {
-                                Image(systemName: "minus")
-                                    .frame(width: 24, height: 22)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            Text("\(store.activePageZoomPercentage)%")
-                                .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                                .frame(minWidth: 46)
-
-                            Button {
-                                store.zoomInActiveTab()
-                            } label: {
-                                Image(systemName: "plus")
-                                    .frame(width: 24, height: 22)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-
-                        Button("100% にリセット") {
-                            store.resetZoomTo100Percent()
-                            store.isZoomPopoverPresented = false
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                    .padding(12)
-                }
-                .transition(.scale.combined(with: .opacity))
-            }
 
             // Site Control (Sliders) + contextual Key icon (shown to the RIGHT of Sliders ONLY on login/password input pages)
             HStack(spacing: 2) {

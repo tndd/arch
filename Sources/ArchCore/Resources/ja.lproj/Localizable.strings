@@ -100,5 +100,6 @@
 "toast.noBackgroundTabs" = "メモリ上のバックグラウンドタブはありません";
 "toast.openedInSafari" = "Safari で開きました";
 "toast.returnedToStock" = "ストックの元の URL に戻しました";
+"toast.returnedToTile" = "タイルの元の URL に戻しました";
 "toast.sleptBackgroundTabs" = "%lld 件のバックグラウンドタブをスリープしました";
 "toast.zoom" = "ズーム %lld%%";

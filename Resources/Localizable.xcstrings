@@ -559,6 +559,12 @@
         "ja" : { "stringUnit" : { "state" : "translated", "value" : "ストックの元の URL に戻しました" } }
       }
     },
+    "toast.returnedToTile" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Returned to Tile URL" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "タイルの元の URL に戻しました" } }
+      }
+    },
     "toast.clearedFlowTabs" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Cleared Flow tabs" } },
