@@ -71,6 +71,10 @@ struct SidebarInteractionTests {
         hostingView.frame = NSRect(x: 0, y: 0, width: 1280, height: 640)
         window.contentView = hostingView
         window.setContentSize(NSSize(width: 1280, height: 640))
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.layoutIfNeeded()
@@ -143,9 +147,14 @@ struct SidebarInteractionTests {
             pressure: 0.0
         ))
 
+        let feedback = try #require(target.feedback)
+        let before = feedback.releaseCount
         NSApp.sendEvent(downEvent)
+        #expect(feedback.contact != nil)
         try? await Task.sleep(for: .milliseconds(30))
         NSApp.sendEvent(upEvent)
+        #expect(feedback.contact == nil)
+        #expect(feedback.releaseCount == before + 1)
         try? await Task.sleep(for: .milliseconds(80))
 
         #expect(store.isCommandBarPresented == false)
@@ -358,6 +367,10 @@ struct SidebarInteractionTests {
         hostingView.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
         window.contentView = hostingView
         window.setContentSize(NSSize(width: 1000, height: 700))
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.layoutIfNeeded()
@@ -428,8 +441,12 @@ struct SidebarInteractionTests {
         ))
 
         // Trigger mouseDown + initial mouseDragged directly on the view, then deliver follow-up drag & mouseUp via NSApp
+        let feedback = try #require(topFlowRow.feedback)
         topFlowRow.mouseDown(with: downEvent)
+        #expect(feedback.contact != nil)
         topFlowRow.mouseDragged(with: startDragEvent)
+        #expect(feedback.contact == nil)
+        #expect(feedback.releaseCount == 0)
         try? await Task.sleep(for: .milliseconds(30))
         NSApp.sendEvent(moveEvent)
         try? await Task.sleep(for: .milliseconds(30))
@@ -473,6 +490,8 @@ struct SidebarInteractionTests {
             .filter { $0.convert($0.bounds, to: nil).width > 150 }
             .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
         let resolvedTile = try #require(settledTileViews.first ?? tileTarget)
+        #expect(resolvedTile.feedback != nil)
+        #expect(resolvedTile.feedback !== feedback)
         let tileRect = resolvedTile.convert(resolvedTile.bounds, to: nil)
         let flowRowToPromote = try #require((settledRows.count >= 2 ? settledRows : updatedRows).dropLast().last)
         let promoteStartRect = flowRowToPromote.convert(flowRowToPromote.bounds, to: nil)
@@ -523,6 +542,10 @@ struct SidebarInteractionTests {
         ))
 
         let favCountBefore = store.sharedFavorites.count
+        // Re-ensure key/active window state before Drag #2 so parallel suites creating/closing
+        // test windows cannot cause AppKit to drop synthetic NSApp.sendEvent drag/up delivery.
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         flowRowToPromote.mouseDown(with: pDown)
         flowRowToPromote.mouseDragged(with: pDrag1)
         try? await Task.sleep(for: .milliseconds(80))

@@ -369,6 +369,9 @@ internal struct FavoriteTileCardView: View {
     let tileHeight: CGFloat
     let iconSize: CGFloat
     let palette: SidebarThemePalette
+    let feedback: TabFeedback
+    var pulseToken: Int = 0
+    var isPulseActive: Bool = false
 
     @State private var accentColor: Color?
     @State private var isHovered: Bool = false
@@ -427,6 +430,9 @@ internal struct FavoriteTileCardView: View {
                 )
             }
         }
+        .modifier(TabFeedbackModifier(
+            feedback: feedback, pulseToken: pulseToken, isPulseActive: isPulseActive, tileTint: resolvedAccent
+        ))
         .contentShape(shape)
         .onHover { hovering in
             isHovered = hovering

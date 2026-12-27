@@ -16,6 +16,7 @@ internal struct SidebarTabRowView: View {
     let palette: SidebarThemePalette
     let tabFlightNamespace: Namespace.ID
 
+    @State private var feedback = TabFeedback()
     @State private var isHovered: Bool = false
     @State private var draftFolderName: String = ""
 
@@ -33,6 +34,14 @@ internal struct SidebarTabRowView: View {
 
     private var isInlineRenaming: Bool {
         store.inlineRenamingTabID == tab.id
+    }
+
+    private var tabPulseToken: Int {
+        store.tabPulseToken(for: tab.id)
+    }
+
+    private var isTabPulseActive: Bool {
+        store.isTabPulseActive(tab.id)
     }
 
     private var runtime: TabRuntimeState? {
@@ -188,7 +197,9 @@ internal struct SidebarTabRowView: View {
                     .fill(
                         multiSelected
                             ? palette.activeSurfaceFill.opacity(0.85)
-                            : (selected ? palette.activeSurfaceFill : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
+                            : (selected
+                                ? palette.activeSurfaceFill
+                                : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
                     )
             )
             .overlay(
@@ -199,12 +210,16 @@ internal struct SidebarTabRowView: View {
                     )
                     .allowsHitTesting(false)
             )
+            .modifier(TabFeedbackModifier(
+                feedback: feedback, pulseToken: tabPulseToken, isPulseActive: isTabPulseActive
+            ))
             .overlay {
                 if !isInlineRenaming && !isLifted {
                     // Cover the ENTIRE padded row (left indent, top/bottom padding, and label)
                     // so clicking anywhere on the visible tab row activates or drags on the first click (#72).
                     SidebarItemInteractionOverlay(
                         dragSession: dragSession,
+                        feedback: feedback,
                         onClick: { modifiers in
                             store.handleTabClick(tab.id, modifiers: modifiers)
                         },

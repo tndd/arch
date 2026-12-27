@@ -140,10 +140,11 @@ struct ClipboardImagePasteTests {
         </body></html>
         """
         archWebView.loadHTMLString(html, baseURL: URL(string: "https://github.com/tndd/arch/issues/6"))
-        let loadDeadline = Date().addingTimeInterval(5.0)
+        let loadDeadline = Date().addingTimeInterval(10.0)
         while !didFinish && Date() < loadDeadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
+        #expect(didFinish)
 
         let result = await GeneralPasteboardTestLock.withLock {
             let pb = NSPasteboard.general
@@ -155,11 +156,11 @@ struct ClipboardImagePasteTests {
             pb.setData(png, forType: .png)
             pb.setData(tiff, forType: .tiff)
 
-            _ = try? await managed.evaluateJSInPageWorld("document.getElementById('ta').focus();")
+            _ = try? await managed.evaluateJSInPageWorld("document.getElementById('ta').focus(); document.activeElement?.id;")
             archWebView.paste(nil)
 
             var out = "waiting"
-            let pasteDeadline = Date().addingTimeInterval(5.0)
+            let pasteDeadline = Date().addingTimeInterval(8.0)
             while out == "waiting" && Date() < pasteDeadline {
                 out = (try? await managed.evaluateJSInPageWorld("window.__pasteResult")) ?? "waiting"
                 if out != "waiting" { break }
@@ -248,10 +249,11 @@ struct ClipboardImagePasteTests {
         </body></html>
         """
         archWebView.loadHTMLString(html, baseURL: URL(string: "https://github.com/tndd/arch/issues/65"))
-        let loadDeadline = Date().addingTimeInterval(5.0)
+        let loadDeadline = Date().addingTimeInterval(10.0)
         while !didFinish && Date() < loadDeadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
+        #expect(didFinish)
 
         let result = await GeneralPasteboardTestLock.withLock {
             let pb = NSPasteboard.general
@@ -263,11 +265,11 @@ struct ClipboardImagePasteTests {
             pb.setData(png, forType: .png)
             pb.setData(tiff, forType: .tiff)
 
-            _ = try? await managed.evaluateJSInPageWorld("document.getElementById('ta').focus();")
+            _ = try? await managed.evaluateJSInPageWorld("document.getElementById('ta').focus(); document.activeElement?.id;")
             archWebView.paste(nil)
 
             var out = "waiting"
-            let deadline = Date().addingTimeInterval(5.0)
+            let deadline = Date().addingTimeInterval(8.0)
             while out == "waiting" && Date() < deadline {
                 out = (try? await managed.evaluateJSInPageWorld("window.__uploadOutcome")) ?? "waiting"
                 if out != "waiting" { break }

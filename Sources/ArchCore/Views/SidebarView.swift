@@ -76,6 +76,8 @@ public struct SidebarView: View {
                 )
 
                 GeometryReader { scrollGeo in
+                    // スクロール領域だけを広げ、タブの位置とヒット領域を保ったまま波紋を描く。
+                    let halo = EdgeInsets(top: 7, leading: 7, bottom: 0, trailing: 7)
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 6) {
                             if !store.sharedFavorites.isEmpty || dragSession.isDraggingTabs {
@@ -143,7 +145,10 @@ public struct SidebarView: View {
                             theme: { ThemedContextMenuTheme.from(store: store) },
                             entries: { sidebarEmptyAreaContextMenuEntries }
                         )
+                        .padding(halo)
                     }
+                    .padding(.horizontal, -halo.leading)
+                    .padding(.top, -halo.top)
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .named(SidebarDragSpace.name))
                     } action: { frame in
@@ -225,76 +230,78 @@ public struct SidebarView: View {
                         let isMultiSelected = store.isTabMultiSelected(tab.id)
                         let isLifted = dragSession.isDraggingTab(tab.id)
 
-                        favoriteTileContent(
-                            tab: tab,
-                            isSelected: isSelected,
-                            tileHeight: tileHeight,
-                            iconSize: iconSize,
-                            palette: palette
-                        )
-                        .opacity(isLifted ? 0.24 : 1.0)
-                        .overlay {
-                            if isLifted {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(palette.surfaceFill.opacity(0.32))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                            .foregroundStyle(palette.primaryText.opacity(0.28))
-                                    )
-                                    .allowsHitTesting(false)
-                            } else if isMultiSelected {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(palette.primaryText.opacity(0.32), lineWidth: 1.2)
-                                    .allowsHitTesting(false)
+                        TabFeedbackScope { feedback in
+                            favoriteTileContent(
+                                tab: tab, feedback: feedback,
+                                isSelected: isSelected,
+                                tileHeight: tileHeight,
+                                iconSize: iconSize,
+                                palette: palette
+                            )
+                            .opacity(isLifted ? 0.24 : 1.0)
+                            .overlay {
+                                if isLifted {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(palette.surfaceFill.opacity(0.32))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                                .foregroundStyle(palette.primaryText.opacity(0.28))
+                                        )
+                                        .allowsHitTesting(false)
+                                } else if isMultiSelected {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(palette.primaryText.opacity(0.32), lineWidth: 1.2)
+                                        .allowsHitTesting(false)
+                                }
                             }
-                        }
-                        .overlay {
-                            if store.inlineRenamingTabID == tab.id {
-                                InlineRenameTextField(
-                                    initialText: tab.displayTitle,
-                                    fontSize: max(11, fontSize - 2),
-                                    isDarkTheme: palette.isDarkTheme,
-                                    onCommit: { newTitle in
-                                        store.commitInlineTabRename(tabID: tab.id, newTitle: newTitle)
-                                    },
-                                    onCancel: {
-                                        store.cancelInlineTabRename(tabID: tab.id)
-                                    }
-                                )
-                                .padding(.horizontal, 6)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(palette.activeSurfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            } else if !isLifted {
-                                SidebarItemInteractionOverlay(
-                                    dragSession: dragSession,
-                                    onClick: { modifiers in
-                                        store.handleTabClick(tab.id, modifiers: modifiers)
-                                    },
-                                    onDoubleClick: {
-                                        store.presentRenameTab(tabID: tab.id)
-                                    },
-                                    onStartDrag: { itemFrame, cursor in
-                                        let ids = store.effectiveActionTabIDs(for: tab.id)
-                                        let visual = DraggedTabVisual(
-                                            tabID: tab.id,
-                                            title: tab.displayTitle,
-                                            host: URLResolver.host(for: tab.homeURL ?? tab.url),
-                                            iconURL: tab.pinnedFaviconURL ?? tab.faviconURL,
-                                            count: ids.count,
-                                            isDarkBackground: palette.isDarkTheme,
-                                            startedAsTile: true
-                                        )
-                                        dragSession.beginTabDrag(
-                                            ids: ids,
-                                            visual: visual,
-                                            store: store,
-                                            itemFrameInSidebar: itemFrame,
-                                            cursorInSidebar: cursor
-                                        )
-                                        return true
-                                    }
-                                )
+                            .overlay {
+                                if store.inlineRenamingTabID == tab.id {
+                                    InlineRenameTextField(
+                                        initialText: tab.displayTitle,
+                                        fontSize: max(11, fontSize - 2),
+                                        isDarkTheme: palette.isDarkTheme,
+                                        onCommit: { newTitle in
+                                            store.commitInlineTabRename(tabID: tab.id, newTitle: newTitle)
+                                        },
+                                        onCancel: {
+                                            store.cancelInlineTabRename(tabID: tab.id)
+                                        }
+                                    )
+                                    .padding(.horizontal, 6)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(palette.activeSurfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                } else if !isLifted {
+                                    SidebarItemInteractionOverlay(
+                                        dragSession: dragSession, feedback: feedback,
+                                        onClick: { modifiers in
+                                            store.handleTabClick(tab.id, modifiers: modifiers)
+                                        },
+                                        onDoubleClick: {
+                                            store.presentRenameTab(tabID: tab.id)
+                                        },
+                                        onStartDrag: { itemFrame, cursor in
+                                            let ids = store.effectiveActionTabIDs(for: tab.id)
+                                            let visual = DraggedTabVisual(
+                                                tabID: tab.id,
+                                                title: tab.displayTitle,
+                                                host: URLResolver.host(for: tab.homeURL ?? tab.url),
+                                                iconURL: tab.pinnedFaviconURL ?? tab.faviconURL,
+                                                count: ids.count,
+                                                isDarkBackground: palette.isDarkTheme,
+                                                startedAsTile: true
+                                            )
+                                            dragSession.beginTabDrag(
+                                                ids: ids,
+                                                visual: visual,
+                                                store: store,
+                                                itemFrameInSidebar: itemFrame,
+                                                cursorInSidebar: cursor
+                                            )
+                                            return true
+                                        }
+                                    )
+                                }
                             }
                         }
                         .overlay(alignment: .topTrailing) {
@@ -343,10 +350,11 @@ public struct SidebarView: View {
                 .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
             }
         }
-        .clipped()
+        // 並べ替え中の表示範囲を制限しつつ、外周の波紋に余白を残す。
+        .clipShape(Rectangle().inset(by: -10))
     }
 
-    private func favoriteTileContent(tab: BrowserTab, isSelected: Bool, tileHeight: CGFloat, iconSize: CGFloat, palette: SidebarThemePalette) -> some View {
+    private func favoriteTileContent(tab: BrowserTab, feedback: TabFeedback, isSelected: Bool, tileHeight: CGFloat, iconSize: CGFloat, palette: SidebarThemePalette) -> some View {
         FavoriteTileCardView(
             host: URLResolver.host(for: tab.homeURL ?? tab.url),
             iconURL: tab.pinnedFaviconURL ?? tab.faviconURL,
@@ -354,7 +362,10 @@ public struct SidebarView: View {
             isSelected: isSelected,
             tileHeight: tileHeight,
             iconSize: iconSize,
-            palette: palette
+            palette: palette,
+            feedback: feedback,
+            pulseToken: store.tabPulseToken(for: tab.id),
+            isPulseActive: store.isTabPulseActive(tab.id)
         )
     }
 
@@ -471,6 +482,14 @@ public struct SidebarView: View {
                     sidebarWidth: store.sidebarWidth,
                     palette: palette,
                     tabFlightNamespace: tabFlightNamespace
+                )
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: .top)
+                            .combined(with: .opacity)
+                            .combined(with: .scale(scale: 0.96, anchor: .top)),
+                        removal: .opacity
+                    )
                 )
             }
         }

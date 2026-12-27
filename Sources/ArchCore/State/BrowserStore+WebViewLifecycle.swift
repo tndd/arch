@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import WebKit
 
 @MainActor
@@ -57,7 +58,16 @@ extension BrowserStore {
             self?.updateTabMetadata(tabID: tabID, title: title, urlString: urlString)
         }
         managed.onOpenNewTab = { [weak self] url, spaceID in
-            self?.openTab(url: url, inSpaceID: spaceID, activate: true, sessionProfileID: inheritedSessionID)
+            guard let self else { return }
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                _ = self.openTab(url: url, inSpaceID: spaceID, activate: true, sessionProfileID: inheritedSessionID)
+            }
+        }
+        managed.onOpenBackgroundTab = { [weak self] url, spaceID in
+            guard let self else { return }
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                _ = self.openTab(url: url, inSpaceID: spaceID, activate: false, sessionProfileID: inheritedSessionID)
+            }
         }
         managed.onDidCommitNavigation = { [weak self] tabID, _ in
             self?.handleTabDidCommitNavigation(tabID: tabID)
@@ -231,6 +241,9 @@ extension BrowserStore {
         }
 
         if didChangeURL, let finalURL = updatedURL, !finalURL.isEmpty {
+            if !prewarmingFavoriteTabIDs.contains(tabID) {
+                triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
+            }
             if tabID == activeTab?.id && isFindBarPresented {
                 resetFindMatchCountsForContextChange()
             }

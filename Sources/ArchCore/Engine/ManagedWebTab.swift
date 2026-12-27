@@ -205,6 +205,7 @@ public final class ManagedWebTab: NSObject {
 
     public var onMetadataChanged: ((UUID, String?, String?) -> Void)?
     public var onOpenNewTab: ((URL, UUID) -> Void)?
+    public var onOpenBackgroundTab: ((URL, UUID) -> Void)?
     public var onDidCommitNavigation: ((UUID, URL?) -> Void)?
     public var onDidFinishLoad: ((UUID, URL?) -> Void)?
     public var onDidFailLoad: ((UUID) -> Void)?
@@ -258,6 +259,8 @@ public final class ManagedWebTab: NSObject {
     internal var observations: [NSKeyValueObservation] = []
     /// Active child popup windows opened via `window.open(...)` (e.g. Google Sign-In / OAuth popups, #68).
     public internal(set) var openPopups: [PopupWebViewController] = []
+    /// Headless staging WebViews capturing URLs from `window.open('', '_blank')` + `location = ...` on Cmd/middle-click.
+    internal var pendingBackgroundTabCaptures: [BackgroundTabRedirectCapture] = []
     /// Controls whether child popups order their `NSWindow` to the front; tests set `false` to avoid stealing focus.
     public var presentPopupsVisibly: Bool = true
     nonisolated(unsafe) private var powerStateObserver: NSObjectProtocol?
@@ -502,6 +505,11 @@ public final class ManagedWebTab: NSObject {
         for popup in popups {
             popup.close()
         }
+        let captures = pendingBackgroundTabCaptures
+        pendingBackgroundTabCaptures.removeAll()
+        for capture in captures {
+            capture.finish()
+        }
         snapshotCache.clear()
         if let archWV = webView as? ArchWebView {
             archWV.swipeSnapshotProvider = nil
@@ -513,6 +521,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func load(url: URL) {
+        (webView as? ArchWebView)?.clearBackgroundOpenGesture()
         captureCurrentPageSnapshotIfReady()
         runtime.blockedCount = 0
         runtime.loadError = nil
@@ -522,6 +531,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func reload(ignoringCache: Bool = false) {
+        (webView as? ArchWebView)?.clearBackgroundOpenGesture()
         let retryURL = runtime.loadError?.url ?? (webView.url == nil ? (runtime.url ?? initialRequestURL) : nil)
         runtime.loadError = nil
         WebKitSPI.ensureResumed(webView) { [weak self] in
@@ -548,6 +558,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func goBack() {
+        (webView as? ArchWebView)?.clearBackgroundOpenGesture()
         captureCurrentPageSnapshotIfReady()
         WebKitSPI.ensureResumed(webView) { [weak self] in
             self?.webView.goBack()
@@ -555,6 +566,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func goForward() {
+        (webView as? ArchWebView)?.clearBackgroundOpenGesture()
         captureCurrentPageSnapshotIfReady()
         WebKitSPI.ensureResumed(webView) { [weak self] in
             self?.webView.goForward()
