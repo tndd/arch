@@ -147,9 +147,14 @@ struct SidebarInteractionTests {
             pressure: 0.0
         ))
 
+        let feedback = try #require(target.feedback)
+        let before = feedback.releaseCount
         NSApp.sendEvent(downEvent)
+        #expect(feedback.contact != nil)
         try? await Task.sleep(for: .milliseconds(30))
         NSApp.sendEvent(upEvent)
+        #expect(feedback.contact == nil)
+        #expect(feedback.releaseCount == before + 1)
         try? await Task.sleep(for: .milliseconds(80))
 
         #expect(store.isCommandBarPresented == false)
@@ -436,8 +441,12 @@ struct SidebarInteractionTests {
         ))
 
         // Trigger mouseDown + initial mouseDragged directly on the view, then deliver follow-up drag & mouseUp via NSApp
+        let feedback = try #require(topFlowRow.feedback)
         topFlowRow.mouseDown(with: downEvent)
+        #expect(feedback.contact != nil)
         topFlowRow.mouseDragged(with: startDragEvent)
+        #expect(feedback.contact == nil)
+        #expect(feedback.releaseCount == 0)
         try? await Task.sleep(for: .milliseconds(30))
         NSApp.sendEvent(moveEvent)
         try? await Task.sleep(for: .milliseconds(30))
@@ -481,6 +490,8 @@ struct SidebarInteractionTests {
             .filter { $0.convert($0.bounds, to: nil).width > 150 }
             .sorted { $0.convert($0.bounds, to: nil).minY > $1.convert($1.bounds, to: nil).minY }
         let resolvedTile = try #require(settledTileViews.first ?? tileTarget)
+        #expect(resolvedTile.feedback != nil)
+        #expect(resolvedTile.feedback !== feedback)
         let tileRect = resolvedTile.convert(resolvedTile.bounds, to: nil)
         let flowRowToPromote = try #require((settledRows.count >= 2 ? settledRows : updatedRows).dropLast().last)
         let promoteStartRect = flowRowToPromote.convert(flowRowToPromote.bounds, to: nil)

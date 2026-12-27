@@ -186,6 +186,7 @@ internal final class SidebarDragHostNSView: NSView {
 
 internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
     let dragSession: SidebarDragSession
+    var feedback: TabFeedback? = nil
     let onClick: @MainActor (NSEvent.ModifierFlags) -> Void
     var onDoubleClick: (@MainActor () -> Void)? = nil
     let onStartDrag: @MainActor (_ itemFrameInSidebar: CGRect, _ cursorInSidebar: CGPoint) -> Bool
@@ -193,6 +194,7 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
     func makeNSView(context: Context) -> SidebarItemInteractionNSView {
         let view = SidebarItemInteractionNSView()
         view.dragSession = dragSession
+        view.feedback = feedback
         view.onClick = onClick
         view.onDoubleClick = onDoubleClick
         view.onStartDrag = onStartDrag
@@ -201,6 +203,7 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
 
     func updateNSView(_ nsView: SidebarItemInteractionNSView, context: Context) {
         nsView.dragSession = dragSession
+        nsView.feedback = feedback
         nsView.onClick = onClick
         nsView.onDoubleClick = onDoubleClick
         nsView.onStartDrag = onStartDrag
@@ -209,6 +212,7 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
 
 internal final class SidebarItemInteractionNSView: NSView {
     weak var dragSession: SidebarDragSession?
+    weak var feedback: TabFeedback?
     var onClick: (@MainActor (NSEvent.ModifierFlags) -> Void)?
     var onDoubleClick: (@MainActor () -> Void)?
     var onStartDrag: (@MainActor (_ itemFrameInSidebar: CGRect, _ cursorInSidebar: CGPoint) -> Bool)?
@@ -225,10 +229,14 @@ internal final class SidebarItemInteractionNSView: NSView {
         if event.modifierFlags.contains(.control) {
             mouseDownPoint = nil
             didStartDrag = false
+            feedback?.end(click: false)
             super.rightMouseDown(with: event)
             return
         }
-        mouseDownPoint = convert(event.locationInWindow, from: nil)
+        let point = convert(event.locationInWindow, from: nil)
+        mouseDownPoint = point
+        let y = point.y / max(bounds.height, 1)
+        feedback?.contact = UnitPoint(x: point.x / max(bounds.width, 1), y: isFlipped ? y : 1 - y)
         mouseDownModifiers = event.modifierFlags
         didStartDrag = false
     }
@@ -244,6 +252,7 @@ internal final class SidebarItemInteractionNSView: NSView {
         let cursorInSidebar = host.convert(event.locationInWindow, from: nil)
 
         if onStartDrag?(itemRectInSidebar, cursorInSidebar) == true {
+            feedback?.end(click: false)
             didStartDrag = true
             mouseDownPoint = nil
         }
@@ -262,8 +271,10 @@ internal final class SidebarItemInteractionNSView: NSView {
                !flags.contains(.shift),
                !flags.contains(.command),
                let onDoubleClick {
+                feedback?.end(click: false)
                 onDoubleClick()
             } else {
+                feedback?.end(click: true)
                 onClick?(modifiers)
             }
         }
@@ -272,6 +283,7 @@ internal final class SidebarItemInteractionNSView: NSView {
     override func rightMouseDown(with event: NSEvent) {
         mouseDownPoint = nil
         didStartDrag = false
+        feedback?.end(click: false)
         super.rightMouseDown(with: event)
     }
 }
