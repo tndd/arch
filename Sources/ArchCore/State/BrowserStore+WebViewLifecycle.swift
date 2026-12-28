@@ -73,7 +73,10 @@ extension BrowserStore {
         (managed.webView as? ArchWebView)?.onPowerTransition = { [weak self, id = managed.tabID] kind, detail in
             self?.logDiagnostic(kind, tabID: id, detail: detail)
         }
-        managed.onDidCommitNavigation = { [weak self] tabID, _ in
+        managed.onDidCommitNavigation = { [weak self] tabID, url in
+            if self?.responseTimingID == tabID {
+                self?.continueResponseTiming(on: tabID, url: url)
+            }
             if self?.backgroundVideoID == tabID { self?.endBackgroundVideo() }
             self?.handleTabDidCommitNavigation(tabID: tabID)
         }
@@ -100,9 +103,16 @@ extension BrowserStore {
                 detail: "\(milestone) +\(elapsedMs)ms \(detail)"
             )
         }
+        managed.onTransportEvent = { [weak self, id = managed.tabID] kind, detail in
+            guard let self else { return }
+            if kind == "responseTiming", self.responseTimingID != id { return }
+            self.logBehavior(kind, tabID: id, spaceID: self.spaceID(ofTab: id), detail: detail)
+        }
         managed.onClientError = { [weak self] tabID, url, detail in
             guard let self else { return }
-            self.logBehavior("pageClientError", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.host, detail: detail)
+            let enabled = url?.host.map { self.adBlockSettings.isActive(forHost: $0) } ?? false
+            self.logBehavior("pageClientError", tabID: tabID, spaceID: self.spaceID(ofTab: tabID),
+                             url: url?.host, detail: "\(detail) filterSetting=\(enabled)")
         }
         managed.onWebProcessTerminated = { [weak self] tabID, url in
             guard let self else { return }
@@ -163,6 +173,7 @@ extension BrowserStore {
     /// ("idleSleep", "manualSleepAll", "spaceSwitchSleep", "tabDeleted", …) and is
     /// recorded in the behavior log, so power decisions can be audited afterwards.
     internal func unloadWebView(for tabID: UUID, reason: String = "other") {
+        stopResponseTiming(for: tabID)
         pendingNavigationKindByTabID.removeValue(forKey: tabID)
         if loadedTabIDs.contains(tabID) {
             let tab = tabForLog(tabID)

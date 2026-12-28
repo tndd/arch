@@ -5,11 +5,23 @@ import Foundation
 // MARK: - WKNavigationDelegate
 
 extension ManagedWebTab: WKNavigationDelegate {
+    // WebKitが実際にロードを止めた通知のみ。Cookie遮断やCSS適用と区別する。
+    @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
+    func contentRuleAction(_ view: WKWebView, identifier: String, action: NSObject, url: URL) {
+        guard view === webView, latestExperimentalSettings.masterSPIEnabled, !WebKitSPI.isSafeModeActive,
+              WebKitSPI.getBool(on: action, selectorName: "blockedLoad", defaultValue: false) else { return }
+        blockedLoads += 1
+        guard blockedLoads <= 5 || blockedLoads.nonzeroBitCount == 1 else { return }
+        let scope = url.host == view.url?.host ? "sameHost" : "otherHost"
+        onTransportEvent?("resourceBlocked", "count=\(blockedLoads) \(scope)")
+    }
+
     public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
         runtime.isPlayingVideo = false
         onBackgroundVideoRemoved?()
+        blockedLoads = 0
         runtime.blockedCount = 0
         runtime.hasLoginInput = false
         recordInitialLoadMilestone("didStartProvisional", url: webView.url)
@@ -487,6 +499,10 @@ extension ManagedWebTab: WKScriptMessageHandler {
            let body = message.body as? [String: Any],
            let kind = body["kind"] as? String,
            let msg = body["message"] as? String {
+            if kind == "responseTiming" {
+                if message.frameInfo.isMainFrame { onTransportEvent?(kind, msg) }
+                return
+            }
             let vis = (body["visibility"] as? String) ?? ""
             let rs = (body["readyState"] as? String) ?? ""
             onClientError?(tabID, webView.url ?? runtime.url, "\(kind) vis=\(vis) ready=\(rs): \(msg)")

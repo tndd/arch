@@ -9,6 +9,7 @@ public struct LibraryDrawerView: View {
     @State internal var showArchivedSpaces: Bool = false
     @State internal var activityDayStamps: [String] = []
     @State internal var selectedActivityDay: String?
+    @State internal var diagnosticsOnly = false
     @State internal var activityEvents: [BehaviorLogEvent] = []
     @FocusState internal var isHistorySearchFocused: Bool
 

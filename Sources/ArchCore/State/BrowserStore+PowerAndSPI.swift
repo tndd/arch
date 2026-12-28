@@ -281,6 +281,7 @@ extension BrowserStore {
         scheduleSave()
 
         if previousBehaviorLog != powerSettings.behaviorLogEnabled {
+            if !powerSettings.behaviorLogEnabled { stopResponseTiming() }
             syncHangWatchdogState()
         }
 

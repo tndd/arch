@@ -338,6 +338,9 @@ public final class BrowserStore {
     /// through `logBehavior`, which honors `powerSettings.behaviorLogEnabled`.
     @ObservationIgnored
     internal let behaviorLogger: BehaviorLogger
+    internal var responseTimingID: UUID?
+    @ObservationIgnored internal var responseTimingOrigin: String?
+    @ObservationIgnored internal var responseTimingTask: Task<Void, Never>?
     /// Background watchdog that writes `mainThreadHang` / `mainThreadStall` events into
     /// `behaviorLogger` if the main thread blocks while the browser window is foregrounded (#97).
     @ObservationIgnored
@@ -751,11 +754,14 @@ public final class BrowserStore {
             hasVisibleMainWindow = true
         }
         logBehavior("appDidBecomeActive", tabID: activeTab?.id, spaceID: activeSpaceID)
+        recordDiagnosticBreadcrumb("activation.appearance")
         refreshSystemDarkMode()
+        recordDiagnosticBreadcrumb("activation.visibility")
         // While the last-window-close stop is in effect there is no window to show
         // the visible tab in, so activation alone must not resume it (`isBrowserForegroundVisible`
         // remains false while `stoppedTabsForWindowClose` is true).
         reconcileForegroundVisibility(reason: "appBecomeActive")
+        recordDiagnosticBreadcrumb("activation.window")
         for window in NSApp.windows where window.isVisible && !(window is NSPanel) {
             if window.ignoresMouseEvents {
                 window.ignoresMouseEvents = false
@@ -772,6 +778,7 @@ public final class BrowserStore {
             main.makeKey()
         }
         scheduleActivationVisibilityRecoveryIfNeeded()
+        recordDiagnosticBreadcrumb("activation.completed")
     }
 
     /// When switching back to a fullscreen Space, macOS often posts `appDidBecomeActive`
