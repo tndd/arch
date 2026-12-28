@@ -5,11 +5,23 @@ import Foundation
 // MARK: - WKNavigationDelegate
 
 extension ManagedWebTab: WKNavigationDelegate {
+    // WebKitが実際にロードを止めた通知のみ。Cookie遮断やCSS適用と区別する。
+    @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
+    func contentRuleAction(_ view: WKWebView, identifier: String, action: NSObject, url: URL) {
+        guard view === webView, latestExperimentalSettings.masterSPIEnabled, !WebKitSPI.isSafeModeActive,
+              WebKitSPI.getBool(on: action, selectorName: "blockedLoad", defaultValue: false) else { return }
+        blockedLoads += 1
+        guard blockedLoads <= 5 || blockedLoads.nonzeroBitCount == 1 else { return }
+        let scope = url.host == view.url?.host ? "sameHost" : "otherHost"
+        onTransportEvent?("resourceBlocked", "count=\(blockedLoads) \(scope)")
+    }
+
     public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
         runtime.isPlayingVideo = false
         onBackgroundVideoRemoved?()
+        blockedLoads = 0
         runtime.blockedCount = 0
         runtime.hasLoginInput = false
         recordInitialLoadMilestone("didStartProvisional", url: webView.url)
@@ -21,6 +33,8 @@ extension ManagedWebTab: WKNavigationDelegate {
         initialLoadRetryTask?.cancel()
         initialLoadRetryTask = nil
         runtime.loadError = nil
+        pendingMainRequest = nil
+        failedGET = nil
         recordInitialLoadMilestone("didCommit", url: webView.url)
         onDidCommitNavigation?(tabID, webView.url)
     }
@@ -98,7 +112,8 @@ extension ManagedWebTab: WKNavigationDelegate {
            !hasSettledInitialLoad,
            initialLoadTransientRetryCount < 1,
            Self.isTransientColdStartLoadError(error),
-           let retryURL = webView.url ?? initialRequestURL {
+           (pendingMainRequest?.httpMethod ?? "GET") == "GET",
+           let retryURL = pendingMainRequest?.url ?? initialRequestURL ?? webView.url {
             initialLoadTransientRetryCount += 1
             let nsError = error as NSError
             onDidFailLoadWithError?(tabID, retryURL, "autoRetry1 \(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
@@ -114,10 +129,16 @@ extension ManagedWebTab: WKNavigationDelegate {
 
         let nsError = error as NSError
         let failingURL = (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+            ?? pendingMainRequest?.url
             ?? webView.url
             ?? runtime.url
             ?? initialRequestURL
         if let loadError = TabLoadError.from(error, failingURL: failingURL) {
+            failedGET = nil
+            if isProvisional, pendingMainRequest?.httpMethod == "GET",
+               let url = pendingMainRequest?.url, Self.isWebNavigationURL(url) {
+                failedGET = url
+            }
             runtime.loadError = loadError
         }
         onDidFailLoadWithError?(tabID, failingURL, "\(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
@@ -182,6 +203,13 @@ extension ManagedWebTab: WKNavigationDelegate {
             }
         }
         if navigationAction.targetFrame?.isMainFrame == true {
+            let request = navigationAction.request
+            // ボディ・Cookieなどは再送用に保持しない。
+            pendingMainRequest = request.url.map { url in
+                var metadata = URLRequest(url: url)
+                metadata.httpMethod = request.httpMethod
+                return metadata
+            }
             captureCurrentPageSnapshotIfReady()
         }
         decisionHandler(.allow)
@@ -471,6 +499,10 @@ extension ManagedWebTab: WKScriptMessageHandler {
            let body = message.body as? [String: Any],
            let kind = body["kind"] as? String,
            let msg = body["message"] as? String {
+            if kind == "responseTiming" {
+                if message.frameInfo.isMainFrame { onTransportEvent?(kind, msg) }
+                return
+            }
             let vis = (body["visibility"] as? String) ?? ""
             let rs = (body["readyState"] as? String) ?? ""
             onClientError?(tabID, webView.url ?? runtime.url, "\(kind) vis=\(vis) ready=\(rs): \(msg)")

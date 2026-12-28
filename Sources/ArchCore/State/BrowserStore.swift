@@ -291,7 +291,6 @@ public final class BrowserStore {
     internal var videoMinimized = false
     internal var videoPinned = false
     internal var videoAspect: CGFloat = 16.0 / 9
-    @ObservationIgnored internal weak var videoSidebar: NSView?
     @ObservationIgnored internal weak var videoDock: NSView?
     @ObservationIgnored internal var videoPanel: VideoPanel?
     @ObservationIgnored internal var videoPanelTask: Task<Void, Never>?
@@ -339,6 +338,9 @@ public final class BrowserStore {
     /// through `logBehavior`, which honors `powerSettings.behaviorLogEnabled`.
     @ObservationIgnored
     internal let behaviorLogger: BehaviorLogger
+    internal var responseTimingID: UUID?
+    @ObservationIgnored internal var responseTimingOrigin: String?
+    @ObservationIgnored internal var responseTimingTask: Task<Void, Never>?
     /// Background watchdog that writes `mainThreadHang` / `mainThreadStall` events into
     /// `behaviorLogger` if the main thread blocks while the browser window is foregrounded (#97).
     @ObservationIgnored
@@ -553,9 +555,6 @@ public final class BrowserStore {
                 let kind = isOngoing ? "mainThreadHang" : "mainThreadStall"
                 logger.log(kind: kind, detail: "elapsedMs=\(elapsedMs) ongoing=\(isOngoing) crumb=\(crumb)")
             }
-            WebKitSPI.onDiagnosticEvent = { [weak self] kind, detail in
-                self?.logDiagnostic(kind, detail: detail)
-            }
             Task { @MainActor [weak self] in
                 self?.warmActiveWebsiteDataStores()
                 await self?.recompileAdBlocker(reloadActive: false)
@@ -755,11 +754,14 @@ public final class BrowserStore {
             hasVisibleMainWindow = true
         }
         logBehavior("appDidBecomeActive", tabID: activeTab?.id, spaceID: activeSpaceID)
+        recordDiagnosticBreadcrumb("activation.appearance")
         refreshSystemDarkMode()
+        recordDiagnosticBreadcrumb("activation.visibility")
         // While the last-window-close stop is in effect there is no window to show
         // the visible tab in, so activation alone must not resume it (`isBrowserForegroundVisible`
         // remains false while `stoppedTabsForWindowClose` is true).
         reconcileForegroundVisibility(reason: "appBecomeActive")
+        recordDiagnosticBreadcrumb("activation.window")
         for window in NSApp.windows where window.isVisible && !(window is NSPanel) {
             if window.ignoresMouseEvents {
                 window.ignoresMouseEvents = false
@@ -776,6 +778,7 @@ public final class BrowserStore {
             main.makeKey()
         }
         scheduleActivationVisibilityRecoveryIfNeeded()
+        recordDiagnosticBreadcrumb("activation.completed")
     }
 
     /// When switching back to a fullscreen Space, macOS often posts `appDidBecomeActive`

@@ -358,7 +358,7 @@ extension BrowserStore {
         logBehavior(
             kind,
             tabID: tabID ?? activeTab?.id,
-            spaceID: tabID.flatMap { spaceID(ofTab: $0) } ?? activeSpaceID,
+            spaceID: tabID == nil ? activeSpaceID : tabID.flatMap { spaceID(ofTab: $0) },
             url: url,
             detail: detail
         )

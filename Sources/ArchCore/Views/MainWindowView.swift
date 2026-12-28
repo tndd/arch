@@ -17,20 +17,20 @@ public struct MainWindowView: View {
             HStack(spacing: 0) {
                 if store.isSidebarVisible {
                     SidebarView(store: store)
-                        .background(VideoSidebarAnchor(store: store))
                         .onDisappear { store.refreshVideoPanel() }
+                        // 右の余白に重ね、リサイズ領域の6ptを片側だけに加算しない。
+                        .overlay(alignment: .trailing) {
+                            SidebarResizeHandleView(
+                                width: Binding(
+                                    get: { store.sidebarWidth },
+                                    set: { store.setSidebarWidth($0) }
+                                ),
+                                minWidth: 180,
+                                maxWidth: 380
+                            )
+                            .frame(width: 6)
+                        }
                         .transition(.move(edge: .leading).combined(with: .opacity))
-
-                    // Native AppKit resize divider (mouseDownCanMoveWindow = false)
-                    SidebarResizeHandleView(
-                        width: Binding(
-                            get: { store.sidebarWidth },
-                            set: { store.setSidebarWidth($0) }
-                        ),
-                        minWidth: 180,
-                        maxWidth: 380
-                    )
-                    .frame(width: 6)
                 }
 
                 // Isolated Web canvas: zero SwiftUI .clipShape / .shadow offscreen passes

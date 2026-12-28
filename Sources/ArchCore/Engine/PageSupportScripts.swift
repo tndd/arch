@@ -343,51 +343,83 @@ public enum PageSupportScripts {
     })();
     """
 
-    /// Lightweight event-driven diagnostic observer injected exclusively into `.defaultClient`
-    /// (zero `.page` footprint, zero polling) that reports timeout / abort / storage / fatal
-    /// client-side errors (capped at 5 per document) to `archDiag` for BehaviorLog diagnosis (#99).
+    /// 通常はイベント駆動のみ。URLとエラー本文は送らず、上限後は件数にまとめる。
     public static let clientErrorObserverJS: String = """
     (() => {
         if (window.__archDiagObserverInstalled) return;
         window.__archDiagObserverInstalled = true;
-        let reportedCount = 0;
-        const MAX_REPORTS = 5;
         const INTERESTING = /timeout|timed\\s*out|abort|network|indexeddb|websocket|failed to fetch|quota|chunkloaderror/i;
-
-        function emit(kind, message) {
-            if (reportedCount >= MAX_REPORTS) return;
-            const text = String(message || '').trim().slice(0, 220);
-            if (!text || !INTERESTING.test(text)) return;
-            reportedCount++;
+        let reported = 0, omitted = 0, images = 0, scripts = 0, timer;
+        function send(kind, message) {
             try {
                 window.webkit?.messageHandlers?.archDiag?.postMessage({
-                    kind: kind,
-                    message: text.match(INTERESTING)[0].toLowerCase(),
-                    visibility: document.visibilityState || '',
-                    readyState: document.readyState || ''
+                    kind, message, visibility: document.visibilityState, readyState: document.readyState
                 });
             } catch (_) {}
         }
-
-        // 本文・URL・入力値は収集しない。失敗したGitHubのREADME画像だけ一度再試行する。
+        function summary() {
+            clearTimeout(timer); timer = null;
+            if (omitted) send('summary', 'omitted='+omitted+' images='+images+' scripts='+scripts);
+        }
+        window.addEventListener('pagehide', summary);
+        function report(kind, message) {
+            if (kind === 'image') images++;
+            if (kind === 'script') scripts++;
+            if (reported++ < 12) return send(kind, message);
+            omitted++;
+            if (!timer && (omitted === 1 || (omitted & (omitted-1)) === 0))
+                timer = setTimeout(summary, 1000);
+        }
+        function emit(kind, message) {
+            const match = String(message || '').slice(0,220).match(INTERESTING);
+            if (match) report(kind, match[0].toLowerCase());
+        }
+        function failure(target, kind) {
+            const src = target.currentSrc || target.src;
+            if (!src || !/^https?:/.test(src)) return;
+            // 同じURLを再利用した時、過去の計測を今回の応答と断定しない。
+            const entries = performance.getEntriesByName(src,'resource');
+            const last = entries[entries.length-1];
+            const side = new URL(src).origin === location.origin ? 'same' : 'cross';
+            let result = navigator.onLine ? 'unknown' : 'offline';
+            if (last && last.responseEnd && Math.abs(performance.now()-last.responseEnd)<500) {
+                const code = last.responseStatus;
+                if (code > 0) result = 'http='+code+(code < 300 && kind==='image' ? ' decodePossible' : '');
+                result += ' durationMs='+Math.round(last.duration);
+            }
+            report(kind, side+' '+result);
+        }
         const retried = new WeakSet();
+        let retryReports = 0;
         document.addEventListener('error', e => {
             const target = e.target;
             if (target instanceof HTMLImageElement) {
-                emit('image', 'network');
+                failure(target,'image');
                 if (location.hostname !== 'github.com' || !target.closest('.markdown-body') ||
                     !target.src.startsWith('https://') || retried.has(target)) return;
                 retried.add(target);
                 const src = target.src;
                 setTimeout(() => {
                     if (target.isConnected && target.src === src && !target.naturalWidth) {
+                        if (retryReports++ < 4) {
+                            const id = retryReports;
+                            const finish = e => {
+                                target.removeEventListener('load',finish);
+                                target.removeEventListener('error',finish);
+                                send('imageRetry','id='+id+' '+(target.src !== src ? 'changed' : e.type));
+                            };
+                            target.addEventListener('load',finish);
+                            target.addEventListener('error',finish);
+                            send('imageRetry','id='+id+' start');
+                        }
                         target.loading = 'eager';
                         target.src = src;
                     }
                 }, 750);
-            } else if (target instanceof HTMLScriptElement) emit('script', 'network');
+            } else if (target instanceof HTMLScriptElement) failure(target,'script');
         }, true);
-        window.addEventListener('offline', () => emit('offline', 'network'));
+        document.addEventListener('securitypolicyviolation', () => report('policy','csp'));
+        window.addEventListener('offline', () => report('offline','offline'));
         if (location.hostname === 'chatgpt.com') {
             document.addEventListener('DOMContentLoaded', () => {
                 const style = document.createElement('style');

@@ -39,7 +39,11 @@ extension LibraryDrawerView {
     }
 
     internal var activityLibraryPanel: some View {
-        VStack(spacing: 0) {
+        let rows = diagnosticsOnly ? activityEvents.filter {
+            ["resourceResponse", "resourceBlocked", "responseTiming", "pageClientError", "tabLoadFailed",
+             "tabLoadTiming", "webProcessTerminated"].contains($0.kind) || $0.kind.hasPrefix("spi")
+        } : activityEvents
+        return VStack(spacing: 0) {
             // Top bar: day picker + refresh
             HStack(spacing: 8) {
                 Menu {
@@ -69,8 +73,26 @@ extension LibraryDrawerView {
 
                 Spacer()
 
-                if !activityEvents.isEmpty {
-                    Text("\(activityEvents.count) 件")
+                Toggle("通信のみ", isOn: $diagnosticsOnly)
+                    .toggleStyle(.button)
+                if store.responseTimingID != nil || store.canStartResponseTiming {
+                    Button {
+                        if store.responseTimingID == nil {
+                            store.startResponseTiming()
+                            closeDrawer()
+                        } else {
+                            store.stopResponseTiming()
+                            reloadActivity()
+                        }
+                    } label: {
+                        Label(store.responseTimingID == nil ? "通信を計測" : "計測を停止",
+                              systemImage: store.responseTimingID == nil ? "stopwatch" : "stop.circle")
+                    }
+                    .help("このタブの通信を最長2分計測します。Geminiでは応答と表示の時刻も記録します。本文は記録しません。")
+                }
+
+                if !rows.isEmpty {
+                    Text("\(rows.count) 件")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.5))
                 }
@@ -106,13 +128,13 @@ extension LibraryDrawerView {
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
-            } else if activityEvents.isEmpty {
+            } else if rows.isEmpty {
                 VStack(spacing: 8) {
                     Spacer()
                     Image(systemName: "waveform.path.ecg")
                         .font(.system(size: 28, weight: .light))
                         .foregroundStyle(.white.opacity(0.3))
-                    Text("この日の記録はありません")
+                    Text(diagnosticsOnly ? "この日の通信記録はありません" : "この日の記録はありません")
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.55))
                     Spacer()
@@ -121,7 +143,7 @@ extension LibraryDrawerView {
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(activityEvents.enumerated()), id: \.offset) { _, event in
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, event in
                             activityEventRow(event)
                         }
                     }

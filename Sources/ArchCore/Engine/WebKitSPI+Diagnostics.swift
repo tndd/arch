@@ -125,6 +125,7 @@ extension WebKitSPI {
     private enum VerifiedIMPCache {
         enum SignatureKind: Hashable {
             case setFeatureBool
+            case setObject
             case setBool
             case setUInt
             case getBool
@@ -229,6 +230,16 @@ extension WebKitSPI {
         performSafely("_setEnabled:forFeature:") {
             imp(prefs, sel, enabled, feature)
         }
+    }
+
+    @discardableResult
+    internal static func setResourceObserver(_ observer: NSObject?, on view: WKWebView) -> Bool {
+        let name = "_setResourceLoadDelegate:"
+        guard let (sel, imp) = resolveVerifiedIMP(on: view, selectorName: name, kind: .setObject,
+            validateEncoding: { $0.filter { !$0.isNumber } == "v@:@" }) else { return false }
+        typealias Setter = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
+        let setter = unsafeBitCast(imp, to: Setter.self)
+        return performSafely(name) { setter(view, sel, observer) }
     }
 
     internal static func setBool(_ value: Bool, on target: NSObject, selectorName: String) {

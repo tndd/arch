@@ -212,6 +212,9 @@ public final class ManagedWebTab: NSObject {
     public var onDidFailLoad: ((UUID) -> Void)?
     public var onDidFailLoadWithError: ((UUID, URL?, String) -> Void)?
     public var onInitialLoadMilestone: ((UUID, String, Int, URL?, String) -> Void)?
+    internal var resourceObserver: ResourceObserver?
+    internal var blockedLoads = 0
+    internal var onTransportEvent: ((String, String) -> Void)?
     public var onClientError: ((UUID, URL?, String) -> Void)?
     internal var lastProcessRecovery: ContinuousClock.Instant?
     public var onWebProcessTerminated: ((UUID, URL?) -> Void)?
@@ -241,7 +244,7 @@ public final class ManagedWebTab: NSObject {
     internal var reportedInitialMilestones: Set<String> = []
     internal var initialLoadTransientRetryCount: Int = 0
     internal var initialLoadRetryTask: Task<Void, Never>?
-    private var latestExperimentalSettings: ExperimentalEngineSettings
+    internal private(set) var latestExperimentalSettings: ExperimentalEngineSettings
     internal var cancelledLoadRecoveryTask: Task<Void, Never>?
     /// Answers open-panel (file chooser) requests in place of an NSOpenPanel.
     /// Production leaves this nil so a real panel is presented; tests set it to
@@ -466,6 +469,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func teardown() {
+        stopResourceObserver()
         observations.forEach { $0.invalidate() }
         observations.removeAll()
         if let powerStateObserver {
@@ -535,13 +539,19 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
+    // 確定前に失敗したGETでは、WebViewのURLが前のページを指すことがある。
+    internal var pendingMainRequest: URLRequest?
+    internal var failedGET: URL?
+
     public func reload(ignoringCache: Bool = false) {
         (webView as? ArchWebView)?.clearBackgroundOpenGesture()
-        let retryURL = runtime.loadError?.url ?? (webView.url == nil ? (runtime.url ?? initialRequestURL) : nil)
+        let retryURL = runtime.loadError != nil ? failedGET : nil
+        let initialURL = webView.url == nil && pendingMainRequest == nil
+            ? (runtime.loadError?.url ?? runtime.url ?? initialRequestURL) : nil
         runtime.loadError = nil
         WebKitSPI.ensureResumed(webView) { [weak self] in
             guard let self else { return }
-            if self.webView.url == nil, let retryURL {
+            if let retryURL = retryURL ?? initialURL {
                 var request = URLRequest(url: retryURL)
                 if ignoringCache {
                     request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -1172,6 +1182,7 @@ public final class ManagedWebTab: NSObject {
 
     /// Delegates experimental WebKit SPI preference updates to the isolated `WebKitSPI` module.
     public func applyExperimentalSettings(_ settings: ExperimentalEngineSettings) {
+        if !settings.masterSPIEnabled { stopResourceObserver() }
         latestExperimentalSettings = settings
         webView.isInspectable = settings.enableWebInspector
         if !Self.requiresHydrationGrace(for: settings) {

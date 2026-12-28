@@ -4,6 +4,7 @@ import SwiftUI
 public struct SidebarView: View {
     @Bindable public var store: BrowserStore
     public var isFloatingOverlay: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var tabFlightNamespace
     @State private var dragSession = SidebarDragSession()
 
@@ -66,6 +67,7 @@ public struct SidebarView: View {
             VStack(spacing: 8 * uiScale) {
                 // Isolated header observer (canGoBack/canGoForward/isLoading ticks stay local)
                 SidebarHeaderBarView(store: store, uiScale: uiScale, secondaryText: p.secondaryText)
+                    .padding(.leading, isFloatingOverlay && !store.isFullScreen ? -4 : 0)
 
                 // Isolated URL bar observer (blockedCount/translation/site control stays local)
                 SidebarURLBarView(
@@ -139,6 +141,8 @@ public struct SidebarView: View {
                             Spacer(minLength: 24)
                         }
                         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
+                        .animation(reduceMotion || dragSession.isDragging ? nil : .easeInOut(duration: 0.18),
+                                   value: store.activeTab?.id)
                         .frame(minHeight: scrollGeo.size.height, alignment: .top)
                         .contentShape(Rectangle())
                         .themedContextMenu(
@@ -161,8 +165,7 @@ public struct SidebarView: View {
             }
             // In floating windowed mode, compensate for the floating card's 4pt outer inset so
             // SidebarHeaderBarView aligns identically with native macOS traffic lights (x: 8, y: 6).
-            .padding(.leading, (isFloatingOverlay && !store.isFullScreen) ? 4 : 8)
-            .padding(.trailing, 8)
+            .padding(.horizontal, 8)
             .padding(.top, (isFloatingOverlay && !store.isFullScreen) ? 2 : 6)
             .padding(.bottom, 8)
             .frame(width: store.sidebarWidth)
@@ -495,6 +498,8 @@ public struct SidebarView: View {
             }
         }
         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
+        .animation(reduceMotion || dragSession.isDragging ? nil : .spring(response: 0.27, dampingFraction: 0.88),
+                   value: todayTabs.map(\.id))
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
     }
 

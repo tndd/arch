@@ -192,16 +192,17 @@ internal struct SidebarTabRowView: View {
             .padding(.leading, CGFloat(8 + indent * 14))
             .padding(.trailing, 7)
             .padding(.vertical, 6 * uiScale)
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(
-                        multiSelected
-                            ? palette.activeSurfaceFill.opacity(0.85)
-                            : (selected
-                                ? palette.activeSurfaceFill
-                                : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
-                    )
-            )
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(palette.activeSurfaceFill.opacity(multiSelected ? 0.85 : 1))
+                        .matchedGeometryEffect(id: "selectedRow", in: tabFlightNamespace)
+                } else {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(multiSelected ? palette.activeSurfaceFill.opacity(0.85)
+                            : (hovered ? palette.surfaceFill.opacity(0.7) : .clear))
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(
@@ -819,58 +820,29 @@ internal struct FolderTreeView: View {
                 )
                 let childFolders = store.activeSpace.childFolders(of: folder.id)
 
-                HStack(alignment: .top, spacing: 6) {
-                    // Left vertical guide bar delineating the folder's child scope (#88, #98)
-                    Capsule(style: .continuous)
-                        .fill(folderAccentColor.opacity(palette.isDarkTheme ? 0.80 : 0.88))
-                        .frame(width: 2.5)
-                        .padding(.vertical, 3)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        if childTabs.isEmpty && childFolders.isEmpty {
-                            Text(L10n.string("sidebar.emptyFolderHint"))
-                                .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .body))
-                                .foregroundStyle(palette.secondaryText.opacity(0.55))
-                                .padding(.leading, 6)
-                                .padding(.vertical, 3)
-                                .onGeometryChange(for: CGRect.self) { proxy in
-                                    proxy.frame(in: .named(SidebarDragSpace.name))
-                                } action: { frame in
-                                    dragSession.registerFolderTabsFrame(frame, for: folder.id)
-                                }
-                        } else {
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(childTabs) { tab in
-                                    SidebarTabRowView(
-                                        store: store,
-                                        dragSession: dragSession,
-                                        tab: tab,
-                                        section: .pinned(folderID: folder.id),
-                                        indentLevel: 0,
-                                        fontSize: fontSize,
-                                        rowIconSize: iconSize,
-                                        uiScale: uiScale,
-                                        sidebarWidth: sidebarWidth,
-                                        palette: palette,
-                                        tabFlightNamespace: tabFlightNamespace
-                                    )
-                                }
-                            }
-                            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
+                VStack(alignment: .leading, spacing: 4) {
+                    if childTabs.isEmpty && childFolders.isEmpty {
+                        Text(L10n.string("sidebar.emptyFolderHint"))
+                            .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .body))
+                            .foregroundStyle(palette.secondaryText.opacity(0.55))
+                            .padding(.leading, 6)
+                            .padding(.vertical, 3)
                             .onGeometryChange(for: CGRect.self) { proxy in
                                 proxy.frame(in: .named(SidebarDragSpace.name))
                             } action: { frame in
                                 dragSession.registerFolderTabsFrame(frame, for: folder.id)
                             }
-
-                            ForEach(childFolders) { sub in
-                                FolderTreeView(
+                    } else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(childTabs) { tab in
+                                SidebarTabRowView(
                                     store: store,
                                     dragSession: dragSession,
-                                    folder: sub,
-                                    depth: 0,
+                                    tab: tab,
+                                    section: .pinned(folderID: folder.id),
+                                    indentLevel: 0,
                                     fontSize: fontSize,
-                                    iconSize: iconSize,
+                                    rowIconSize: iconSize,
                                     uiScale: uiScale,
                                     sidebarWidth: sidebarWidth,
                                     palette: palette,
@@ -878,8 +850,37 @@ internal struct FolderTreeView: View {
                                 )
                             }
                         }
+                        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .named(SidebarDragSpace.name))
+                        } action: { frame in
+                            dragSession.registerFolderTabsFrame(frame, for: folder.id)
+                        }
+                        ForEach(childFolders) { sub in
+                            FolderTreeView(
+                                store: store,
+                                dragSession: dragSession,
+                                folder: sub,
+                                depth: 0,
+                                fontSize: fontSize,
+                                iconSize: iconSize,
+                                uiScale: uiScale,
+                                sidebarWidth: sidebarWidth,
+                                palette: palette,
+                                tabFlightNamespace: tabFlightNamespace
+                            )
+                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 8.5)
+                .overlay(alignment: .leading) {
+                    // 縦線をレイアウト計算に参加させず、子要素の実寸に合わせる。
+                    Capsule(style: .continuous)
+                        .fill(folderAccentColor.opacity(palette.isDarkTheme ? 0.80 : 0.88))
+                        .frame(width: 2.5)
+                        .padding(.vertical, 3)
+                        .allowsHitTesting(false)
                 }
                 .padding(.leading, CGFloat(10 + depth * 12))
             }
