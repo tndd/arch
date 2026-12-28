@@ -389,7 +389,8 @@ extension BrowserStore {
         if audible, managedTabs[tabID]?.runtime.isPlayingVideo == true {
             endBackgroundVideo()
             backgroundVideoID = tabID
-            controlBackgroundVideo(.float)
+            videoMinimized = UserDefaults.standard.object(forKey: "autoMiniPlayer") as? Bool == false
+            controlBackgroundVideo(.watch)
             scheduleVideoPanel(for: tabID)
         }
         if audible {

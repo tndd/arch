@@ -17,6 +17,8 @@ public struct MainWindowView: View {
             HStack(spacing: 0) {
                 if store.isSidebarVisible {
                     SidebarView(store: store)
+                        .background(VideoSidebarAnchor(store: store))
+                        .onDisappear { store.refreshVideoPanel() }
                         .transition(.move(edge: .leading).combined(with: .opacity))
 
                     // Native AppKit resize divider (mouseDownCanMoveWindow = false)
@@ -311,6 +313,7 @@ private struct WebCanvasSectionView: View {
                 ZStack {
                     WebViewContainer(
                         managedTab: displayed,
+                        deferAttachment: store.isFullScreenTransitionInProgress,
                         warmingTabs: warming,
                         cornerRadius: hasDRMBanner ? 0 : 8,
                         maxRetainedHiddenWebViews: store.effectiveMaxRetainedHiddenWebViews

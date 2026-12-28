@@ -209,7 +209,7 @@ public enum PageSupportScripts {
     """
 
     /// Event-driven zero-polling observer for `<audio>` / `<video>` playback state (#82).
-    /// Posts to `archMedia` in `.defaultClient` only on playback transitions (play/pause/ended/volumechange).
+    /// 再生状態の変化を通知し、小窓を追跡中だけ動画の位置と進捗も通知する。
     public static let mediaPlaybackObserverJS: String = """
     (() => {
         if (window.__archMediaObserverInstalled) return;
@@ -217,62 +217,103 @@ public enum PageSupportScripts {
         let lastAudible = null, lastVideo = null;
         const activeVideo = () => Array.from(document.querySelectorAll('video')).find(v =>
             !v.paused && !v.ended && !v.muted && v.volume > 0 && v.readyState >= 2 && v.videoWidth > 0);
-        let floating;
+        let floating, removalObserver;
+        function watchVideo(video) {
+            removalObserver?.disconnect();
+            floating = video;
+            // 動画の祖先だけを監視し、SPAでプレーヤーが取り除かれたら小窓を閉じる。
+            removalObserver = new MutationObserver(() => {
+                if (floating !== video) return;
+                if (!video.isConnected) {
+                    report(true);
+                } else if (video.parentElement !== parent || !ancestors.every(node => node.contains(video))) {
+                    watchVideo(video);
+                }
+            });
+            const parent = video.parentElement, ancestors = [];
+            for (let node = parent; node; node = node.parentElement) {
+                ancestors.push(node);
+                removalObserver.observe(node, {childList:true});
+            }
+        }
+        // ページのレイアウトは変更せず、表示領域と操作対象を同じ要素から取得する。
+        function measure() { sendGeometry(floating, false); }
+        function sendGeometry(v, zoomOrigin) {
+            if (!v?.isConnected) return;
+            let r = v.getBoundingClientRect();
+            if (zoomOrigin && (!r.width || !r.height)) r = v.closest('#movie_player')?.getBoundingClientRect() || r;
+            // 既定の中央寄せ・contain では、要素内の黒帯を除いた映像を切り抜く。
+            let {left, top, width, height} = r;
+            const style = getComputedStyle(v);
+            if (v.videoWidth && v.videoHeight && style.objectFit === 'contain' && style.objectPosition === '50% 50%') {
+                const scale = Math.min(width / v.videoWidth, height / v.videoHeight);
+                width = v.videoWidth * scale;
+                height = v.videoHeight * scale;
+                left += (r.width - width) / 2;
+                top += (r.height - height) / 2;
+            }
+            const blocked = (!zoomOrigin && v.disablePictureInPicture) || !!document.fullscreenElement ||
+                (v.webkitPresentationMode && v.webkitPresentationMode !== 'inline');
+            const duration = Number.isFinite(v.duration) ? v.duration : 0;
+            window.webkit?.messageHandlers?.archMedia?.postMessage({
+                bounds: [left, top, width, height, innerWidth, innerHeight],
+                zoomOrigin, blocked: !!blocked, progress: duration > 0 ? v.currentTime / duration : -1,
+                paused: v.paused || v.ended
+            });
+        }
+        let resizeObserver, listeners;
         window.__archVideoAction = action => {
             if (action === 'inline') {
-                document.getElementById('arch-mini-video-style')?.remove();
-                floating?.removeAttribute('data-arch-floating');
-                if (floating?.webkitPresentationMode === 'picture-in-picture')
-                    floating.webkitSetPresentationMode('inline');
-                floating = null;
+                removalObserver?.disconnect();
+                resizeObserver?.disconnect();
+                listeners?.abort();
+                removalObserver = resizeObserver = listeners = floating = null;
+                report();
                 return;
             }
-            const video = activeVideo();
-            if (!video) return;
-            if (action === 'panel') {
-                if (video.webkitPresentationMode === 'picture-in-picture' || video.disablePictureInPicture) return;
-                floating = video;
-                video.setAttribute('data-arch-floating','');
-                const style = document.createElement('style');
-                style.id = 'arch-mini-video-style';
-                style.textContent = 'html,body{overflow:hidden!important;background:black!important} body *{visibility:hidden!important} :has(> [data-arch-floating]),body *:has([data-arch-floating]){transform:none!important;contain:none!important;filter:none!important;clip-path:none!important;overflow:visible!important} video[data-arch-floating]{visibility:visible!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;object-fit:contain!important;z-index:2147483647!important;transform:none!important}';
-                document.head.append(style);
-                return 'panel';
-            }
-            if (action === 'float') {
-                if (video.webkitPresentationMode === 'inline' &&
-                    video.webkitSupportsPresentationMode?.('picture-in-picture') && !video.disablePictureInPicture) {
-                    video.webkitSetPresentationMode('picture-in-picture');
-                    floating = video;
+            const video = floating || activeVideo();
+            if (!video?.isConnected) return;
+            if (action === 'watch') {
+                if (!floating) {
+                    watchVideo(video);
+                    resizeObserver = new ResizeObserver(measure);
+                    resizeObserver.observe(video);
+                    listeners = new AbortController();
+                    const options = { signal: listeners.signal };
+                    for (const ev of ['timeupdate','play','pause','seeked','durationchange','webkitpresentationmodechanged'])
+                        video.addEventListener(ev, measure, options);
+                    document.addEventListener('fullscreenchange', measure, options);
+                    window.addEventListener('scroll', measure, {...options, capture:true});
                 }
-            } else if (action === 'pause') {
+                measure();
+                return 'watching';
+            }
+            if (action === 'pause') {
                 video.pause();
+            } else if (action === 'play') {
+                video.play().catch(() => report());
             } else if (Number.isFinite(video.duration)) {
-                video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + Number(action)));
+                const target = action.startsWith('seek:') ? video.duration * Number(action.slice(5))
+                    : video.currentTime + Number(action);
+                if (Number.isFinite(target)) video.currentTime = Math.max(0, Math.min(video.duration, target));
             }
         };
 
-        // 操作時の動画位置から全画面の位置へ拡大する。再生要素は移動しない。
-        let origin;
-        function rememberBounds() {
-            if (!lastVideo) return;
-            const video = activeVideo();
-            if (video && !document.fullscreenElement) origin = {video, bounds:video.getBoundingClientRect(), time:performance.now()};
+        // 全画面化後は要素の矩形が一時的にゼロになる。操作前の位置を画面座標で保存する。
+        function rememberBounds(event) {
+            if (document.fullscreenElement || window !== window.top) return;
+            const player = event.target?.closest?.('#movie_player, video, [data-player]');
+            const video = player?.matches('video') ? player : player?.querySelector('video') || activeVideo();
+            if (video?.videoWidth) sendGeometry(video, true);
         }
-        document.addEventListener('pointerdown', e => { if (e.isTrusted) rememberBounds(); }, true);
-        document.addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'Enter') rememberBounds(); }, true);
-        document.addEventListener('fullscreenchange', () => {
-            if (!origin || !document.fullscreenElement?.contains(origin.video) ||
-                performance.now() - origin.time > 2500 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            const {video, bounds} = origin;
-            origin = null;
-            const end = video.getBoundingClientRect();
-            if (!bounds.width || !bounds.height || !end.width || !end.height) return;
-            const x = bounds.left + bounds.width/2 - end.left - end.width/2;
-            const y = bounds.top + bounds.height/2 - end.top - end.height/2;
-            video.animate([{transform:'translate('+x+'px,'+y+'px) scale('+(bounds.width/end.width)+','+(bounds.height/end.height)+')'},
-                           {transform:'none'}], {duration:240, easing:'cubic-bezier(.2,.7,.2,1)'});
-        });
+        document.addEventListener('pointerdown', rememberBounds, true);
+        document.addEventListener('click', e => {
+            if (e.target?.closest?.('.ytp-fullscreen-button')) rememberBounds(e);
+        }, true);
+        document.addEventListener('keydown', e => {
+            if (e.key === 'f' || e.key === 'F' || e.key === 'Enter') rememberBounds(e);
+        }, true);
+
         function computeAudible() {
             const media = document.querySelectorAll('audio, video');
             for (const m of media) {
@@ -282,18 +323,22 @@ public enum PageSupportScripts {
             }
             return false;
         }
-        function report() {
+        function report(removed = false) {
             const audible = computeAudible();
-            const video = audible && !!activeVideo();
-            if (audible === lastAudible && video === lastVideo) return;
+            const video = floating ? floating.isConnected && !floating.paused && !floating.ended : audible && !!activeVideo();
+            if (!removed && audible === lastAudible && video === lastVideo) return;
             lastVideo = video;
             lastAudible = audible;
             try {
-                window.webkit?.messageHandlers?.archMedia?.postMessage({ playing: audible, video });
+                window.webkit?.messageHandlers?.archMedia?.postMessage({ playing: audible, video, removed });
             } catch (_) {}
         }
         for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {
-            document.addEventListener(ev, report, true);
+            document.addEventListener(ev, e => {
+                const removed = ev === 'emptied' && e.target === floating && !floating.currentSrc &&
+                    !floating.getAttribute('src') && !floating.srcObject && !floating.querySelector('source[src]');
+                report(removed);
+            }, true);
         }
     })();
     """

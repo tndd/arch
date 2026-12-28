@@ -9,6 +9,7 @@ extension ManagedWebTab: WKNavigationDelegate {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
         runtime.isPlayingVideo = false
+        onBackgroundVideoRemoved?()
         runtime.blockedCount = 0
         runtime.hasLoginInput = false
         recordInitialLoadMilestone("didStartProvisional", url: webView.url)
@@ -37,6 +38,7 @@ extension ManagedWebTab: WKNavigationDelegate {
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        onBackgroundVideoRemoved?()
         onWebProcessTerminated?(tabID, webView.url)
         let now = ContinuousClock.now
         if let lastProcessRecovery, now - lastProcessRecovery < .seconds(60) {
@@ -410,11 +412,22 @@ extension ManagedWebTab: WKScriptMessageHandler {
             return
         }
 
+        if message.name == "archMedia", message.frameInfo.isMainFrame,
+           let body = message.body as? [String: Any], let measurement = VideoMeasurement(body) {
+            if body["zoomOrigin"] as? Bool == true {
+                (webView as? ArchWebView)?.videoFullscreenZoom.remember(measurement, in: webView)
+                return
+            }
+            videoMeasurement = measurement
+            onVideoMeasurement?()
+            return
+        }
         if message.name == "archMedia",
            let body = message.body as? [String: Any],
            let playing = body["playing"] as? Bool {
             if message.frameInfo.isMainFrame {
                 runtime.isPlayingVideo = body["video"] as? Bool ?? false
+                if body["removed"] as? Bool == true { onBackgroundVideoRemoved?() }
             }
             refreshAudioPlaybackState(domHint: playing)
             return
