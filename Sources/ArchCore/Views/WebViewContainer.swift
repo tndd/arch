@@ -13,6 +13,8 @@ public final class OpaqueWebHostNSView: NSView {
     public var maxRetainedHiddenWebViewsLimit: Int = OpaqueWebHostNSView.maxRetainedHiddenWebViews
     private var recentWebViewOrder: [ObjectIdentifier] = []
 
+    var displayRevision = 0
+
     public var hostCornerRadius: CGFloat = 8 {
         didSet {
             guard abs(oldValue - hostCornerRadius) > 0.01 else { return }
@@ -221,10 +223,13 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
             nsView.hostCornerRadius = cornerRadius
         }
         nsView.maxRetainedHiddenWebViewsLimit = maxRetainedHiddenWebViews
-        nsView.displayWebView(
-            managedTab?.webView,
-            warmingWebViews: warmingTabs.map(\.webView)
-        )
+        // WebKitの再接続はSwiftUIのレイアウト処理後に行う。連続切替では最後の要求だけを採用する。
+        nsView.displayRevision &+= 1
+        let revision = nsView.displayRevision
+        DispatchQueue.main.async { [weak nsView] in
+            guard let nsView, nsView.displayRevision == revision else { return }
+            nsView.displayWebView(managedTab?.webView, warmingWebViews: warmingTabs.map(\.webView))
+        }
     }
 }
 
@@ -798,7 +803,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         /// Guard against macOS menu/popover/sheet dismissal leaving the browser window
         /// ignoring mouse events or stranded without key focus.
         private func restoreWindowInteractivityIfNeeded() {
-            guard let window = configuredWindow, window.isVisible else { return }
+            guard !isInFullScreenTransition, let window = configuredWindow, window.isVisible else { return }
             if window.ignoresMouseEvents {
                 window.ignoresMouseEvents = false
             }
