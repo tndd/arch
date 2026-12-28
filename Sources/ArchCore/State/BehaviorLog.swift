@@ -119,7 +119,7 @@ public final class BehaviorLogger: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         pruneOldFilesLocked()
         let fileURL = directory.appendingPathComponent("behavior-\(dayStamp).jsonl")
-        // Separate windows/processes can open the same daily file.
+        // 別ウィンドウ・別プロセスからの日次ログの追記位置を競合させない。
         let fd = Darwin.open(fileURL.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return }
         fileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -193,7 +193,7 @@ public final class MainThreadHangWatchdog: @unchecked Sendable {
         if !active {
             let existingTimer = timer
             timer = nil
-            // Keep an outstanding ping until its main-queue reply records recovery.
+            // 停止を報告済みならメインキューからの応答で復旧時間を記録する。
             if !reportedOngoingForCurrentPing { pendingPingStart = nil }
             lock.unlock()
             existingTimer?.cancel()

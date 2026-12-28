@@ -622,6 +622,17 @@ public final class BrowserStore {
         reconcileForegroundVisibility(reason: "screensDidSleep")
     }
 
+    public func handleSystemDidWake() {
+        logBehavior("systemDidWake", tabID: activeTab?.id, spaceID: activeSpaceID)
+        // 画面消灯中の復帰やロック中は既存の画面・セッション通知に任せる。
+        guard isUserSessionActive, isScreenAwake, !stoppedTabsForWindowClose,
+              !isFullScreenTransitionInProgress, let app = NSApp, app.isActive else { return }
+        isAppActive = true
+        hasVisibleMainWindow = Self.hasLiveVisibleBrowserWindow(in: app.windows, allowActiveKeyFallback: true)
+        reconcileForegroundVisibility(reason: "systemDidWake")
+        scheduleActivationVisibilityRecoveryIfNeeded()
+    }
+
     public func handleScreensDidWake() {
         guard !isScreenAwake else { return }
         isScreenAwake = true
@@ -662,7 +673,7 @@ public final class BrowserStore {
 
     /// Unified foreground/background power transition driven by app activation, display sleep,
     /// screen lock, window occlusion, and last-window-close state. Preserves the audible tab grace exemption.
-    // Keep the selected page responsive across activation, screen sleep and Space changes.
+    // アプリの切替・画面消灯・Space移動だけで選択タブを深い休眠に入れない。
     internal var inactiveWindowSettings: ExperimentalEngineSettings {
         var settings = effectiveExperimentalSettings
         settings.enableDeepPageSuspend = false

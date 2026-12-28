@@ -608,8 +608,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             isInFullScreenTransition = false
             onFullScreenTransitionChanged?(false)
             onDiagnostic?("fullScreenGuardExpired", "notificationMissing")
-            // The style mask changes at willEnter. It does not establish completion.
-            // Leave opacity and the buttons alone until AppKit actually finishes.
+            // styleMaskは開始時点で変わるため、完了通知を受け取るまで外観は変更しない。
             restoreWindowInteractivityIfNeeded()
             notifyWindowVisibility()
         }

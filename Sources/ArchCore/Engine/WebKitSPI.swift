@@ -359,6 +359,11 @@ public enum WebKitSPI {
             return
         }
 
+        if !settings.masterSPIEnabled || isSafeModeActive || !settings.enableDeepPageSuspend || isAudible {
+            let ctrl = suspendControllers.object(forKey: webView)
+            ctrl?.pendingSuspendTask?.cancel()
+            ctrl?.pendingSuspendTask = nil
+        }
         guard settings.masterSPIEnabled, !isSafeModeActive else { return }
         // Never freeze animations or deep-suspend a tab whose initial load is still in flight;
         // otherwise briefly switching tabs or apps while a heavy SPA boots halts its load.
@@ -566,7 +571,7 @@ public enum WebKitSPI {
                 }
 
                 if ctrl.isKnownSuspended {
-                    // Do not replay stale navigation after a subsequent user retry.
+                    // 次の再試行で古いナビゲーションを実行しない。
                     ctrl.orderedPendingActions.removeAll()
                     flushWaitersOnly(ctrl: ctrl)
                     onDiagnosticEvent?("spiResumeFailed", "deferredActionsHeld")

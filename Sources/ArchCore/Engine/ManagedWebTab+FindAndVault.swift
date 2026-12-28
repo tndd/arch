@@ -28,7 +28,7 @@ extension ManagedWebTab {
         let empty = PageFindResult(matchFound: false, currentIndex: 0, totalMatches: 0)
         guard let data = try? JSONEncoder().encode(trimmed),
               let literal = String(data: data, encoding: .utf8) else { return empty }
-        // Keep the ranges out of the page's DOM and preserve the user's selection.
+        // ページのDOMとユーザーの選択を変えずに強調表示する。
         let js = #"""
         (() => {
             const query = \#(literal), back = \#(backwards ? "true" : "false");

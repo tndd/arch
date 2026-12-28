@@ -675,6 +675,12 @@ struct ManagedWebTabTests {
         try? await Task.sleep(for: .milliseconds(550))
         #expect(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
 
+        // 休眠待ちの途中で音声が始まった場合は古い予約を取り消す。
+        managed.setBackgroundPowerState(true, settings: spi, isAudible: false, deepSuspendGrace: .milliseconds(70))
+        managed.setBackgroundPowerState(true, settings: spi, isAudible: true)
+        try? await Task.sleep(for: .milliseconds(160))
+        #expect(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
+
         // 4. Staying backgrounded past the grace window triggers Deep Page Suspend
         managed.setBackgroundPowerState(true, settings: spi, isAudible: false, deepSuspendGrace: .milliseconds(120))
         let suspendDeadline = Date().addingTimeInterval(2.0)
