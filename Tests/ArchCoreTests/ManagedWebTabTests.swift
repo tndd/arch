@@ -319,7 +319,7 @@ struct ManagedWebTabTests {
         var didFinish = false
         managed.onDidFinishLoad = { _, _ in didFinish = true }
         managed.webView.loadHTMLString(
-            "<html><body><p>Alpha beta ALPHA gamma alpha</p><script>const alpha = 'ignored';</script></body></html>",
+            "<html><body><p>Al<b>pha</b> beta ALPHA gamma alpha</p><div hidden><span>alpha</span></div><script>const alpha = 'ignored';</script></body></html>",
             baseURL: URL(string: "https://example.com/find")
         )
         let deadline = Date().addingTimeInterval(2.5)
@@ -328,13 +328,13 @@ struct ManagedWebTabTests {
         }
 
         let first = await managed.findInPage(query: "alpha", backwards: false)
-        #expect(first.matchFound == true && first.totalMatches == 3 && first.currentIndex >= 1)
+        #expect(first.matchFound == true && first.totalMatches == 3 && first.currentIndex == 1)
 
         let next = await managed.findInPage(query: "alpha", backwards: false)
-        #expect(next.matchFound == true && next.totalMatches == 3)
+        #expect(next.matchFound == true && next.totalMatches == 3 && next.currentIndex == 2)
 
         let prev = await managed.findInPage(query: "alpha", backwards: true)
-        #expect(prev.matchFound == true && prev.totalMatches == 3)
+        #expect(prev.matchFound == true && prev.totalMatches == 3 && prev.currentIndex == 1)
 
         let missing = await managed.findInPage(query: "zzzz_not_present", backwards: false)
         #expect(missing.matchFound == false && missing.totalMatches == 0 && missing.currentIndex == 0)
