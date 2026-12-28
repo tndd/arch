@@ -10,6 +10,8 @@ on:
       - "Tests/**"
       - "Resources/**"
       - "scripts/bundle_app.sh"
+      - "scripts/ci_build_cache.py"
+      - "scripts/run_ci_tests.sh"
       - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
@@ -20,6 +22,8 @@ on:
       - "Tests/**"
       - "Resources/**"
       - "scripts/bundle_app.sh"
+      - "scripts/ci_build_cache.py"
+      - "scripts/run_ci_tests.sh"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
 
@@ -33,6 +37,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Identify Swift toolchain and workspace
+        id: toolchain
+        run: |
+          fingerprint=$( { swift --version; xcodebuild -version; xcrun --show-sdk-version; xcrun --show-sdk-path; uname -m; pwd -P; echo "$ImageVersion"; } | shasum -a 256 | cut -d ' ' -f 1 )
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Cache SwiftPM dependencies
         uses: actions/cache@v4
         with:
@@ -43,15 +52,34 @@ jobs:
           key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: |
             ${{ runner.os }}-spm-
-      # AppKit のキーウィンドウやクリップボードを共有するため、スイート間の操作を直列化する。
+      - name: Cache SwiftPM build products
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/*-apple-macosx/debug
+            .build/build.db
+            .build/debug.yaml
+            .build/plugin-tools.yaml
+            .build/workspace-state.json
+            .build/ci-inputs.json
+          key: swift-debug-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('Package.swift', 'Package.resolved', 'scripts/ci_build_cache.py', '.github/workflows/ci.yml') }}-${{ hashFiles('Sources/**', 'Tests/**') }}
+          restore-keys: |
+            swift-debug-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('Package.swift', 'Package.resolved', 'scripts/ci_build_cache.py', '.github/workflows/ci.yml') }}-
+      - name: Restore unchanged input timestamps
+        run: python3 scripts/ci_build_cache.py restore
+      - name: Build tests
+        run: swift build --build-tests --disable-index-store
+      - name: Record build inputs
+        run: python3 scripts/ci_build_cache.py save
+      # AppKit の共有状態を操作するテストは直列で、独立したテストは専用グループ内で並列実行。
       - name: Test (fast PR suite)
         if: github.event_name == 'pull_request'
         env:
           ARCH_SKIP_SLOW_TESTS: "1"
-        run: swift test --no-parallel
+        run: ./scripts/run_ci_tests.sh
       - name: Test (full suite)
         if: github.event_name != 'pull_request'
-        run: swift test --no-parallel
+        run: ./scripts/run_ci_tests.sh
       - name: Release bundle
         if: github.event_name != 'pull_request'
         run: ./scripts/bundle_app.sh release
