@@ -868,14 +868,14 @@ extension BrowserStore {
     // MARK: - Navigation & DRM Handoff
 
     public func goBack() {
-        if let id = activeTab?.id {
+        if let id = activeTab?.id, activeManagedTab?.webView.canGoBack == true {
             pendingNavigationKindByTabID[id] = ("back", Date())
         }
         activeManagedTab?.goBack()
     }
 
     public func goForward() {
-        if let id = activeTab?.id {
+        if let id = activeTab?.id, activeManagedTab?.webView.canGoForward == true {
             pendingNavigationKindByTabID[id] = ("forward", Date())
         }
         activeManagedTab?.goForward()
@@ -894,6 +894,7 @@ extension BrowserStore {
     public func reloadOrStop() {
         guard let managed = activeManagedTab else { return }
         if managed.runtime.isLoading {
+            pendingNavigationKindByTabID.removeValue(forKey: managed.tabID)
             managed.stopLoading()
         } else {
             reloadActiveTab()
