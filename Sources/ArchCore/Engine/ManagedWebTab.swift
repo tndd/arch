@@ -1199,7 +1199,7 @@ public final class ManagedWebTab: NSObject {
         var effective = settings
         // 生成中の応答やWebSocketをタブ切替で中断しない。
         let host = webView.url?.host?.lowercased() ?? ""
-        let interactive = ["chatgpt.com", "gemini.google.com", "muse.ai"].contains {
+        let interactive = ["chatgpt.com", "gemini.google.com"].contains {
             host == $0 || host.hasSuffix("." + $0)
         }
         if interactive { effective.enableBackgroundAnimationFreeze = false }
