@@ -553,9 +553,6 @@ public final class BrowserStore {
                 let kind = isOngoing ? "mainThreadHang" : "mainThreadStall"
                 logger.log(kind: kind, detail: "elapsedMs=\(elapsedMs) ongoing=\(isOngoing) crumb=\(crumb)")
             }
-            WebKitSPI.onDiagnosticEvent = { [weak self] kind, detail in
-                self?.logDiagnostic(kind, detail: detail)
-            }
             Task { @MainActor [weak self] in
                 self?.warmActiveWebsiteDataStores()
                 await self?.recompileAdBlocker(reloadActive: false)

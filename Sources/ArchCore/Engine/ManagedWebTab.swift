@@ -535,13 +535,19 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
+    // 確定前に失敗したGETでは、WebViewのURLが前のページを指すことがある。
+    internal var pendingMainRequest: URLRequest?
+    internal var failedGET: URL?
+
     public func reload(ignoringCache: Bool = false) {
         (webView as? ArchWebView)?.clearBackgroundOpenGesture()
-        let retryURL = runtime.loadError?.url ?? (webView.url == nil ? (runtime.url ?? initialRequestURL) : nil)
+        let retryURL = runtime.loadError != nil ? failedGET : nil
+        let initialURL = webView.url == nil && pendingMainRequest == nil
+            ? (runtime.loadError?.url ?? runtime.url ?? initialRequestURL) : nil
         runtime.loadError = nil
         WebKitSPI.ensureResumed(webView) { [weak self] in
             guard let self else { return }
-            if self.webView.url == nil, let retryURL {
+            if let retryURL = retryURL ?? initialURL {
                 var request = URLRequest(url: retryURL)
                 if ignoringCache {
                     request.cachePolicy = .reloadIgnoringLocalCacheData

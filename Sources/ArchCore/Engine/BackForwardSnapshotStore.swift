@@ -145,6 +145,7 @@ public enum SwipeSnapshotLayerInjector {
 /// from `BackForwardSnapshotCache` during `.eventTracking` RunLoop frames (#16).
 @MainActor
 public final class ArchWebView: WKWebView {
+    var onPowerTransition: ((String, String) -> Void)?
     let videoFullscreenZoom = VideoFullscreenZoom()
     public var swipeSnapshotProvider: ((SwipeNavigationDirection) -> CGImage?)?
     public var onBecameVisibleInWindow: (() -> Void)?

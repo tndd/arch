@@ -21,6 +21,8 @@ extension ManagedWebTab: WKNavigationDelegate {
         initialLoadRetryTask?.cancel()
         initialLoadRetryTask = nil
         runtime.loadError = nil
+        pendingMainRequest = nil
+        failedGET = nil
         recordInitialLoadMilestone("didCommit", url: webView.url)
         onDidCommitNavigation?(tabID, webView.url)
     }
@@ -98,7 +100,8 @@ extension ManagedWebTab: WKNavigationDelegate {
            !hasSettledInitialLoad,
            initialLoadTransientRetryCount < 1,
            Self.isTransientColdStartLoadError(error),
-           let retryURL = webView.url ?? initialRequestURL {
+           (pendingMainRequest?.httpMethod ?? "GET") == "GET",
+           let retryURL = pendingMainRequest?.url ?? initialRequestURL ?? webView.url {
             initialLoadTransientRetryCount += 1
             let nsError = error as NSError
             onDidFailLoadWithError?(tabID, retryURL, "autoRetry1 \(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
@@ -114,10 +117,16 @@ extension ManagedWebTab: WKNavigationDelegate {
 
         let nsError = error as NSError
         let failingURL = (nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+            ?? pendingMainRequest?.url
             ?? webView.url
             ?? runtime.url
             ?? initialRequestURL
         if let loadError = TabLoadError.from(error, failingURL: failingURL) {
+            failedGET = nil
+            if isProvisional, pendingMainRequest?.httpMethod == "GET",
+               let url = pendingMainRequest?.url, Self.isWebNavigationURL(url) {
+                failedGET = url
+            }
             runtime.loadError = loadError
         }
         onDidFailLoadWithError?(tabID, failingURL, "\(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
@@ -182,6 +191,13 @@ extension ManagedWebTab: WKNavigationDelegate {
             }
         }
         if navigationAction.targetFrame?.isMainFrame == true {
+            let request = navigationAction.request
+            // ボディ・Cookieなどは再送用に保持しない。
+            pendingMainRequest = request.url.map { url in
+                var metadata = URLRequest(url: url)
+                metadata.httpMethod = request.httpMethod
+                return metadata
+            }
             captureCurrentPageSnapshotIfReady()
         }
         decisionHandler(.allow)

@@ -454,8 +454,7 @@ extension BrowserStore {
                 dismissTransientPopovers()
             }
             logBehavior("tabSlept", tabID: tabID, spaceID: activeSpaceID, url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
-            tabTranslationStates.removeValue(forKey: tabID)
-            tabDetectedLanguages.removeValue(forKey: tabID)
+            clearTabTranslation(for: tabID)
             sharedFavorites[fIdx].resetToPinnedHome()
 
             // Switch active focus BEFORE tearing down the old WKWebView so native fullscreen
@@ -494,8 +493,7 @@ extension BrowserStore {
                 dismissTransientPopovers()
             }
             logBehavior("tabSlept", tabID: tabID, spaceID: spaces[sIdx].id, url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
-            tabTranslationStates.removeValue(forKey: tabID)
-            tabDetectedLanguages.removeValue(forKey: tabID)
+            clearTabTranslation(for: tabID)
             spaces[sIdx].tabs[tIdx].resetToPinnedHome()
             if wasSpaceActive {
                 selectFallbackActiveTab(inSpaceAt: sIdx, excluding: tabID)
@@ -533,10 +531,7 @@ extension BrowserStore {
             }
             logBehavior("tabClosed", tabID: tabID, spaceID: activeSpaceID, url: closingTab.urlString, title: closingTab.title)
             sharedFavorites.remove(at: fIdx)
-            unloadWebView(for: tabID, reason: "tabDeleted")
-            clearTabPulseState(for: tabID)
-            tabTranslationStates.removeValue(forKey: tabID)
-            tabDetectedLanguages.removeValue(forKey: tabID)
+            releaseClosedTab(tabID, reason: "tabDeleted")
 
             for sIdx in spaces.indices where spaces[sIdx].activeTabID == tabID {
                 spaces[sIdx].activeTabID = orderedVisibleTabs(in: spaces[sIdx]).first?.id
@@ -559,10 +554,7 @@ extension BrowserStore {
             }
             logBehavior("tabClosed", tabID: tabID, spaceID: owningSpaceID, url: closingTab.urlString, title: closingTab.title)
             spaces[sIdx].tabs.remove(at: tIdx)
-            unloadWebView(for: tabID, reason: "tabDeleted")
-            clearTabPulseState(for: tabID)
-            tabTranslationStates.removeValue(forKey: tabID)
-            tabDetectedLanguages.removeValue(forKey: tabID)
+            releaseClosedTab(tabID, reason: "tabDeleted")
 
             if wasActive {
                 if spaces[sIdx].tabs.isEmpty {
@@ -834,6 +826,17 @@ extension BrowserStore {
         showToast(L10n.string(isFavorite ? "toast.returnedToTile" : "toast.returnedToStock"))
     }
 
+    private func clearTabTranslation(for id: UUID) {
+        tabTranslationStates.removeValue(forKey: id)
+        tabDetectedLanguages.removeValue(forKey: id)
+    }
+
+    private func releaseClosedTab(_ id: UUID, reason: String) {
+        unloadWebView(for: id, reason: reason)
+        clearTabPulseState(for: id)
+        clearTabTranslation(for: id)
+    }
+
     public func clearTodayTabs() {
         let sIdx = activeSpaceIndex
         let owningSpaceID = spaces[sIdx].id
@@ -849,10 +852,7 @@ extension BrowserStore {
         for id in toRemove {
             let tab = tabForLog(id)
             logBehavior("tabClosed", tabID: id, spaceID: owningSpaceID, url: tab?.urlString, title: tab?.title, detail: "clearToday")
-            unloadWebView(for: id, reason: "clearToday")
-            clearTabPulseState(for: id)
-            tabTranslationStates.removeValue(forKey: id)
-            tabDetectedLanguages.removeValue(forKey: id)
+            releaseClosedTab(id, reason: "clearToday")
         }
         spaces[sIdx].tabs.removeAll { !$0.isPinned && !$0.isFavorite }
         if let activeID = spaces[sIdx].activeTabID,
