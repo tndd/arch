@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "Package.swift"
+      - "Package.resolved"
       - "Sources/**"
       - "Tests/**"
       - "Resources/**"
@@ -14,6 +15,7 @@ on:
     branches: [main]
     paths:
       - "Package.swift"
+      - "Package.resolved"
       - "Sources/**"
       - "Tests/**"
       - "Resources/**"
@@ -37,7 +39,8 @@ jobs:
           path: |
             .build/checkouts
             .build/repositories
-          key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift') }}
+            .build/artifacts
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: |
             ${{ runner.os }}-spm-
       # AppKit のキーウィンドウやクリップボードを共有するため、スイート間の操作を直列化する。
