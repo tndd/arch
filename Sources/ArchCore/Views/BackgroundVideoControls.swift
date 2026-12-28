@@ -1,4 +1,34 @@
+import AppKit
 import SwiftUI
+
+@MainActor
+final class VideoPanel: NSPanel {
+    weak var store: BrowserStore?
+
+    init(tab: ManagedWebTab, store: BrowserStore) {
+        let visible = tab.webView.window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+        let rect = NSRect(x: visible.maxX - 384, y: visible.minY + 24, width: 360, height: 202.5)
+        super.init(contentRect: rect, styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        self.store = store
+        title = tab.runtime.title
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        contentAspectRatio = NSSize(width: 16, height: 9)
+        contentMinSize = NSSize(width: 240, height: 135)
+        let host = OpaqueWebHostNSView(cornerRadius: 0)
+        contentView = host
+        host.displayWebView(tab.webView)
+        orderFront(nil)
+    }
+
+    override func close() {
+        if store?.videoPanel === self { store?.endBackgroundVideo() }
+        super.close()
+    }
+}
 
 enum VideoAction: String {
     case float, inline, pause
@@ -13,7 +43,29 @@ extension BrowserStore {
         tab.evaluateClientScriptWhenResumed("window.__archVideoAction?.('\(action.rawValue)')")
     }
 
+    // macOSのWKWebViewではネイティブPiPが利用できない場合がある。
+    // 動画の再取得はせず、再生中のWebViewをそのまま移す。
+    func scheduleVideoPanel(for id: UUID) {
+        videoPanelTask?.cancel()
+        videoPanelTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, let self, self.backgroundVideoID == id,
+                  self.activeTab?.id != id, let tab = self.managedTabs[id],
+                  tab.runtime.isPlayingVideo else { return }
+            let mode = try? await tab.evaluateJSInClientWorld("window.__archVideoAction?.('panel')", wakeIfSuspended: false)
+            guard !Task.isCancelled, self.backgroundVideoID == id, mode == "panel" else { return }
+            self.videoPanel = VideoPanel(tab: tab, store: self)
+        }
+    }
+
     func endBackgroundVideo() {
+        videoPanelTask?.cancel()
+        videoPanelTask = nil
+        if let panel = videoPanel {
+            videoPanel = nil
+            panel.orderOut(nil)
+            panel.contentView?.subviews.forEach { $0.removeFromSuperview() }
+        }
         controlBackgroundVideo(.inline)
         backgroundVideoID = nil
     }

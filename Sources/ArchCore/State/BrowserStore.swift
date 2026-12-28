@@ -288,6 +288,8 @@ public final class BrowserStore {
     @ObservationIgnored
     internal var pendingTranslationJob: PendingTranslationJob?
     internal var backgroundVideoID: UUID?
+    @ObservationIgnored internal var videoPanel: VideoPanel?
+    @ObservationIgnored internal var videoPanelTask: Task<Void, Never>?
     @ObservationIgnored
     internal var managedTabs: [UUID: ManagedWebTab] = [:]
     /// Last time each tab was observed playing audio. Feeds the grace period in the unified
@@ -964,7 +966,7 @@ public final class BrowserStore {
         if contentReadyTabIDs.contains(tab.id) {
             return loadedActiveManagedTab
         }
-        if let heldID = heldDisplayTabID, heldID != tab.id,
+        if let heldID = heldDisplayTabID, heldID != tab.id, heldID != backgroundVideoID,
            loadedTabIDs.contains(heldID), let held = managedTabs[heldID] {
             return held
         }

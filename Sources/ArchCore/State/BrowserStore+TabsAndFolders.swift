@@ -390,6 +390,7 @@ extension BrowserStore {
             endBackgroundVideo()
             backgroundVideoID = tabID
             controlBackgroundVideo(.float)
+            scheduleVideoPanel(for: tabID)
         }
         if audible {
             silentBackgroundedTabIDs.remove(tabID)

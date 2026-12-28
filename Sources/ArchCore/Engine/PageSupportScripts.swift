@@ -220,6 +220,8 @@ public enum PageSupportScripts {
         let floating;
         window.__archVideoAction = action => {
             if (action === 'inline') {
+                document.getElementById('arch-mini-video-style')?.remove();
+                floating?.removeAttribute('data-arch-floating');
                 if (floating?.webkitPresentationMode === 'picture-in-picture')
                     floating.webkitSetPresentationMode('inline');
                 floating = null;
@@ -227,6 +229,16 @@ public enum PageSupportScripts {
             }
             const video = activeVideo();
             if (!video) return;
+            if (action === 'panel') {
+                if (video.webkitPresentationMode === 'picture-in-picture' || video.disablePictureInPicture) return;
+                floating = video;
+                video.setAttribute('data-arch-floating','');
+                const style = document.createElement('style');
+                style.id = 'arch-mini-video-style';
+                style.textContent = 'html,body{overflow:hidden!important;background:black!important} body *{visibility:hidden!important} :has(> [data-arch-floating]),body *:has([data-arch-floating]){transform:none!important;contain:none!important;filter:none!important;clip-path:none!important;overflow:visible!important} video[data-arch-floating]{visibility:visible!important;position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;object-fit:contain!important;z-index:2147483647!important;transform:none!important}';
+                document.head.append(style);
+                return 'panel';
+            }
             if (action === 'float') {
                 if (video.webkitPresentationMode === 'inline' &&
                     video.webkitSupportsPresentationMode?.('picture-in-picture') && !video.disablePictureInPicture) {

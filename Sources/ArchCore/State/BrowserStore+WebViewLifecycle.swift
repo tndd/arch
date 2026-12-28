@@ -70,6 +70,7 @@ extension BrowserStore {
             }
         }
         managed.onDidCommitNavigation = { [weak self] tabID, _ in
+            if self?.backgroundVideoID == tabID { self?.endBackgroundVideo() }
             self?.handleTabDidCommitNavigation(tabID: tabID)
         }
         managed.onDidFinishLoad = { [weak self] tabID, url in
@@ -108,6 +109,9 @@ extension BrowserStore {
         }
         managed.onAudioPlaybackStateChanged = { [weak self] tabID, isPlaying in
             self?.handleTabAudioStateChanged(tabID: tabID, isPlaying: isPlaying)
+            if self?.backgroundVideoID == tabID, self?.managedTabs[tabID]?.runtime.isPlayingVideo == false {
+                self?.endBackgroundVideo()
+            }
         }
         managed.onWebAuthnCreate = { [weak self] req in
             self?.handleWebAuthnCreate(req)
