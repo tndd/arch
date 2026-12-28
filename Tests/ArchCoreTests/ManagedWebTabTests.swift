@@ -751,8 +751,10 @@ struct ManagedWebTabTests {
         store.handleFullScreenTransitionChanged(inProgress: false)
         let panel = try #require(store.videoPanel)
         let dock = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 112.5))
-        store.videoDock = dock
         store.videoPinned = true
+        store.refreshVideoPanel()
+        #expect(!panel.isVisible && store.videoPinned)
+        store.videoDock = dock
         store.refreshVideoPanel()
         #expect(!panel.isVisible && panel.card.superview === dock)
         #expect(managed.webView.isDescendant(of: dock))

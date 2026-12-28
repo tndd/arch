@@ -45,14 +45,15 @@ extension BrowserStore {
             return
         }
         // SwiftUIが固定先を再構築する間も浮動ウィンドウへ戻さない。
-        if videoPinned && (!isSidebarVisible || videoDock?.window == nil) {
+        let wantsDock = videoPinned && isSidebarVisible
+        if wantsDock && videoDock == nil {
             videoPanel?.orderOut(nil)
             return
         }
         if videoPanel == nil {
             videoPanel = VideoPanel(tab: tab, store: self, crop: crop)
         }
-        videoPanel?.present(crop: crop, measurement: measurement, dock: videoPinned ? videoDock : nil)
+        videoPanel?.present(crop: crop, measurement: measurement, dock: wantsDock ? videoDock : nil)
     }
 
     func minimizeVideo() {
