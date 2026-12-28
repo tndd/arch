@@ -39,7 +39,17 @@ extension ManagedWebTab: WKNavigationDelegate {
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         onWebProcessTerminated?(tabID, webView.url)
         let now = ContinuousClock.now
-        if let lastProcessRecovery, now - lastProcessRecovery < .seconds(60) { return }
+        if let lastProcessRecovery, now - lastProcessRecovery < .seconds(60) {
+            runtime.loadError = TabLoadError(
+                url: webView.url ?? runtime.url, domain: WKError.errorDomain,
+                code: WKError.webContentProcessTerminated.rawValue,
+                title: "ページの処理が繰り返し停止しました",
+                message: "自動再読み込みを停止しました。再読み込みで復旧を試せます。",
+                technicalDetail: "WebContent process terminated twice within 60s",
+                iconName: "exclamationmark.triangle"
+            )
+            return
+        }
         lastProcessRecovery = now
         // Recover automatically when WebContent terminates so pages don't stay frozen and unclickable (#36).
         WebKitSPI.ensureResumed(webView) { [weak webView] in
