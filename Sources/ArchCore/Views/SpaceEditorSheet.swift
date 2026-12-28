@@ -132,7 +132,7 @@ public struct SpaceEditorSheet: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Slider(value: $sidebarThemeOpacity, in: 0.0...1.0, step: 0.05)
+                    AdjustmentButtons(value: $sidebarThemeOpacity, in: 0.0...1.0, step: 0.05)
                 }
                 .disabled(!isSidebarBlurEnabled)
             }

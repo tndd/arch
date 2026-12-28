@@ -234,7 +234,7 @@ public struct DarkModePopoverView: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            Slider(
+            AdjustmentButtons(
                 value: Binding(
                     get: { value },
                     set: { onChange($0) }
