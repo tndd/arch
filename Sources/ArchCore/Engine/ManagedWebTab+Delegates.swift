@@ -37,6 +37,7 @@ extension ManagedWebTab: WKNavigationDelegate {
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        onBackgroundVideoRemoved?()
         onWebProcessTerminated?(tabID, webView.url)
         let now = ContinuousClock.now
         if let lastProcessRecovery, now - lastProcessRecovery < .seconds(60) {
@@ -415,6 +416,7 @@ extension ManagedWebTab: WKScriptMessageHandler {
            let playing = body["playing"] as? Bool {
             if message.frameInfo.isMainFrame {
                 runtime.isPlayingVideo = body["video"] as? Bool ?? false
+                if body["removed"] as? Bool == true { onBackgroundVideoRemoved?() }
             }
             refreshAudioPlaybackState(domHint: playing)
             return

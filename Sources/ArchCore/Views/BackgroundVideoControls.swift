@@ -31,7 +31,7 @@ final class VideoPanel: NSPanel {
 }
 
 enum VideoAction: String {
-    case float, inline, pause
+    case float, inline, pause, play
     case back = "-10"
     case forward = "10"
 }
@@ -51,7 +51,7 @@ extension BrowserStore {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, let self, self.backgroundVideoID == id,
                   self.activeTab?.id != id, let tab = self.managedTabs[id],
-                  tab.runtime.isPlayingVideo else { return }
+                  !self.stoppedTabsForWindowClose else { return }
             let mode = try? await tab.evaluateJSInClientWorld("window.__archVideoAction?.('panel')", wakeIfSuspended: false)
             guard !Task.isCancelled, self.backgroundVideoID == id, mode == "panel" else { return }
             self.videoPanel = VideoPanel(tab: tab, store: self)
@@ -76,7 +76,7 @@ struct BackgroundVideoControls: View {
 
     var body: some View {
         if let id = store.backgroundVideoID, id != store.activeTab?.id,
-           let runtime = store.runtimeState(for: id), runtime.isPlayingVideo {
+           let runtime = store.runtimeState(for: id) {
             HStack(spacing: 6) {
                 Button { store.selectTab(id) } label: {
                     Text(runtime.title).lineLimit(1).font(.caption)
@@ -84,7 +84,11 @@ struct BackgroundVideoControls: View {
                 .help("動画のタブに戻る")
                 Spacer(minLength: 0)
                 control(.back, "gobackward.10", "10秒戻る")
-                control(.pause, "pause.fill", "一時停止")
+                if runtime.isPlayingVideo {
+                    control(.pause, "pause.fill", "一時停止")
+                } else {
+                    control(.play, "play.fill", "再生")
+                }
                 control(.forward, "goforward.10", "10秒進む")
             }
             .buttonStyle(.plain)
@@ -96,7 +100,6 @@ struct BackgroundVideoControls: View {
     private func control(_ action: VideoAction, _ symbol: String, _ label: String) -> some View {
         Button {
             store.controlBackgroundVideo(action)
-            if action == .pause { store.endBackgroundVideo() }
         } label: {
             Image(systemName: symbol).frame(width: 22, height: 24)
         }

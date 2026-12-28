@@ -714,16 +714,20 @@ struct ManagedWebTabTests {
             const v = document.querySelector('video');
             for (const [k,value] of Object.entries({paused:false,readyState:4,videoWidth:640,duration:60,currentTime:55,
                 webkitPresentationMode:'inline',webkitSupportsPresentationMode:()=>true,
-                webkitSetPresentationMode:mode=>v.webkitPresentationMode=mode,pause:()=>v.paused=true}))
+                webkitSetPresentationMode:mode=>v.webkitPresentationMode=mode,play:async()=>v.paused=false,pause:()=>v.paused=true}))
                 Object.defineProperty(v,k,{value,writable:true});
             const act = window.__archVideoAction;
             act('float');
             const mode = v.webkitPresentationMode;
-            act('10'); act('-10'); act('pause'); act('inline');
-            return [mode,v.currentTime,v.paused,v.webkitPresentationMode].join(',');
+            act('pause'); act('10'); act('-10');
+            const paused = v.paused;
+            act('play');
+            const resumed = !v.paused;
+            act('inline');
+            return [mode,v.currentTime,paused,resumed,v.webkitPresentationMode].join(',');
         })()
         """)
-        #expect(result == "picture-in-picture,50,true,inline")
+        #expect(result == "picture-in-picture,50,true,true,inline")
     }
 
     @MainActor

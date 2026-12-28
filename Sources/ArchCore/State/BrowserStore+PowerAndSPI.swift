@@ -221,7 +221,7 @@ extension BrowserStore {
         let currentID = activeTab?.id
         for (tabID, managed) in managedTabs {
             managed.applyExperimentalSettings(effective)
-            if tabID != currentID || !isBrowserForegroundVisible {
+            if tabID != backgroundVideoID && (tabID != currentID || !isBrowserForegroundVisible) {
                 managed.setBackgroundPowerState(true, settings: tabID == currentID ? inactiveWindowSettings : effective, isAudible: isAudibleTab(tabID))
             }
         }
@@ -240,7 +240,7 @@ extension BrowserStore {
 
         var frozenCount = 0
         for (tabID, managed) in managedTabs where tabID != currentID {
-            guard !stagedAnimationFrozenTabIDs.contains(tabID),
+            guard tabID != backgroundVideoID, !stagedAnimationFrozenTabIDs.contains(tabID),
                   managed.hasSettledInitialLoad,
                   !isAudibleTab(tabID, now: now),
                   let tab = tab(withID: tabID),
@@ -304,7 +304,7 @@ extension BrowserStore {
             sampleAudibleTabs()
             let currentID = activeTab?.id
             for (tabID, managed) in managedTabs {
-                if tabID == currentID {
+                if tabID == currentID || tabID == backgroundVideoID {
                     managed.setMediaPlaybackSuspended(false)
                 } else if powerSettings.pauseMediaInBackgroundTabs && isAudibleTab(tabID) {
                     // Never cut off an audible tab (background YouTube/music), including one
@@ -323,7 +323,7 @@ extension BrowserStore {
         sampleAudibleTabs()
         let currentID = activeTab?.id
         let targets = loadedTabIDs.filter { tabID in
-            tabID != currentID && !isAudibleTab(tabID)
+            tabID != currentID && tabID != backgroundVideoID && !isAudibleTab(tabID)
         }
         for tabID in targets {
             unloadWebView(for: tabID, reason: "manualSleepAll")
@@ -367,7 +367,7 @@ extension BrowserStore {
         }
 
         var sleptCount = 0
-        for tabID in candidates {
+        for tabID in candidates where tabID != backgroundVideoID {
             if respectPlayingMedia,
                let managed = managedTabs[tabID] {
                 // A page already frozen by Deep Page Suspend is in the deepest power state and its
@@ -391,7 +391,7 @@ extension BrowserStore {
             }
             // Re-check active tab after async suspension point
             guard !Task.isCancelled, !stoppedTabsForWindowClose,
-                  activeTab?.id != tabID, loadedTabIDs.contains(tabID),
+                  activeTab?.id != tabID, backgroundVideoID != tabID, loadedTabIDs.contains(tabID),
                   let latest = tabForLog(tabID),
                   !(latest.isFavorite && powerSettings.excludeFavoritesFromIdleSleep),
                   now.timeIntervalSince(latest.lastAccessedAt) >= Double(max(1, powerSettings.idleSleepMinutes)) * 60
@@ -520,7 +520,7 @@ extension BrowserStore {
         for tab in space.tabs where tab.id != preservingTabID && loadedTabIDs.contains(tab.id) {
             // Audible tabs (e.g. YouTube in a hidden Space), including tabs inside the grace
             // period after their last observed sound, are kept loaded and audible.
-            if isAudibleTab(tab.id) {
+            if tab.id == backgroundVideoID || isAudibleTab(tab.id) {
                 logBehavior("powerDecision", tabID: tab.id, spaceID: spaceID, detail: "spaceSwitchKeptAudible")
                 continue
             }

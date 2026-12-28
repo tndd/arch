@@ -217,9 +217,29 @@ public enum PageSupportScripts {
         let lastAudible = null, lastVideo = null;
         const activeVideo = () => Array.from(document.querySelectorAll('video')).find(v =>
             !v.paused && !v.ended && !v.muted && v.volume > 0 && v.readyState >= 2 && v.videoWidth > 0);
-        let floating;
+        let floating, removalObserver;
+        function watchVideo(video) {
+            removalObserver?.disconnect();
+            floating = video;
+            // 動画の祖先だけを監視し、SPAでプレーヤーが取り除かれたら小窓を閉じる。
+            removalObserver = new MutationObserver(() => {
+                if (floating !== video) return;
+                if (!video.isConnected) {
+                    report(true);
+                } else if (video.parentElement !== parent || !ancestors.every(node => node.contains(video))) {
+                    watchVideo(video);
+                }
+            });
+            const parent = video.parentElement, ancestors = [];
+            for (let node = parent; node; node = node.parentElement) {
+                ancestors.push(node);
+                removalObserver.observe(node, {childList:true});
+            }
+        }
         window.__archVideoAction = action => {
             if (action === 'inline') {
+                removalObserver?.disconnect();
+                removalObserver = null;
                 document.getElementById('arch-mini-video-style')?.remove();
                 floating?.removeAttribute('data-arch-floating');
                 if (floating?.webkitPresentationMode === 'picture-in-picture')
@@ -227,11 +247,12 @@ public enum PageSupportScripts {
                 floating = null;
                 return;
             }
-            const video = activeVideo();
-            if (!video) return;
+            // 一時停止中も同じ動画を操作する。別の自動再生動画へ切り替えない。
+            const video = floating || activeVideo();
+            if (!video?.isConnected) return;
             if (action === 'panel') {
                 if (video.webkitPresentationMode === 'picture-in-picture' || video.disablePictureInPicture) return;
-                floating = video;
+                if (!floating) watchVideo(video);
                 video.setAttribute('data-arch-floating','');
                 const style = document.createElement('style');
                 style.id = 'arch-mini-video-style';
@@ -240,13 +261,15 @@ public enum PageSupportScripts {
                 return 'panel';
             }
             if (action === 'float') {
+                watchVideo(video);
                 if (video.webkitPresentationMode === 'inline' &&
                     video.webkitSupportsPresentationMode?.('picture-in-picture') && !video.disablePictureInPicture) {
                     video.webkitSetPresentationMode('picture-in-picture');
-                    floating = video;
                 }
             } else if (action === 'pause') {
                 video.pause();
+            } else if (action === 'play') {
+                video.play().catch(() => report());
             } else if (Number.isFinite(video.duration)) {
                 video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + Number(action)));
             }
@@ -282,18 +305,22 @@ public enum PageSupportScripts {
             }
             return false;
         }
-        function report() {
+        function report(removed = false) {
             const audible = computeAudible();
-            const video = audible && !!activeVideo();
-            if (audible === lastAudible && video === lastVideo) return;
+            const video = floating ? floating.isConnected && !floating.paused && !floating.ended : audible && !!activeVideo();
+            if (!removed && audible === lastAudible && video === lastVideo) return;
             lastVideo = video;
             lastAudible = audible;
             try {
-                window.webkit?.messageHandlers?.archMedia?.postMessage({ playing: audible, video });
+                window.webkit?.messageHandlers?.archMedia?.postMessage({ playing: audible, video, removed });
             } catch (_) {}
         }
         for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {
-            document.addEventListener(ev, report, true);
+            document.addEventListener(ev, e => {
+                const removed = ev === 'emptied' && e.target === floating && !floating.currentSrc &&
+                    !floating.getAttribute('src') && !floating.srcObject && !floating.querySelector('source[src]');
+                report(removed);
+            }, true);
         }
     })();
     """

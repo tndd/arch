@@ -109,9 +109,11 @@ extension BrowserStore {
         }
         managed.onAudioPlaybackStateChanged = { [weak self] tabID, isPlaying in
             self?.handleTabAudioStateChanged(tabID: tabID, isPlaying: isPlaying)
-            if self?.backgroundVideoID == tabID, self?.managedTabs[tabID]?.runtime.isPlayingVideo == false {
-                self?.endBackgroundVideo()
-            }
+        }
+        managed.onBackgroundVideoRemoved = { [weak self, weak managed] in
+            guard let self, let managed, self.backgroundVideoID == managed.tabID,
+                  self.managedTabs[managed.tabID] === managed else { return }
+            self.endBackgroundVideo()
         }
         managed.onWebAuthnCreate = { [weak self] req in
             self?.handleWebAuthnCreate(req)
