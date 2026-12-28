@@ -60,6 +60,9 @@ func realVideoWindowTransitions() async throws {
         try await Task.sleep(for: .seconds(2))
         // WebKit が仮の変換を登録した直後ではなく、そのフレームの補正後に読む。
         var scales: [CGFloat] = []
+        var exitScales: [CGFloat] = []
+        var entryTransform: CATransform3D?
+        var exitTransform: CATransform3D?
         let sampler = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue,
                                                           true, 2_100_000) { _, _ in
             MainActor.assumeIsolated {
@@ -67,13 +70,20 @@ func realVideoWindowTransitions() async throws {
                       let animation = layer.animation(forKey: "fullscreen") as? CABasicAnimation,
                       animation.keyPath == "transform", animation.speed > 0,
                       let value = layer.presentation()?.transform.m11 else { return }
-                scales.append(value)
+                if let from = animation.fromValue as? NSValue, animation.toValue == nil {
+                    scales.append(value)
+                    entryTransform = from.caTransform3DValue
+                } else if let to = animation.toValue as? NSValue, animation.fromValue == nil {
+                    exitScales.append(value)
+                    exitTransform = to.caTransform3DValue
+                }
             }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), sampler, .commonModes)
         defer { CFRunLoopObserverInvalidate(sampler) }
         // DOM の click() は使わず、プレイヤー上でポインタを動かして右下の実ボタンを押す。
         func mouse(_ type: NSEvent.EventType, at local: NSPoint) throws {
+            let window = try #require(web.window)
             let point = web.convert(local, to: nil)
             let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -148,9 +158,42 @@ func realVideoWindowTransitions() async throws {
         }
         try #require(web.fullscreenState == .inFullscreen)
         try await Task.sleep(for: .seconds(3))
-        _ = try await managed.evaluateJSInClientWorld("document.exitFullscreen();'exit'")
+        try mouse(.mouseMoved, at: NSPoint(x: web.bounds.midX, y: web.bounds.midY))
+        try await Task.sleep(for: .milliseconds(300))
+        let exitPosition = try await managed.evaluateJSInClientWorld("""
+            (() => {
+                const button = document.querySelector('#movie_player .ytp-fullscreen-button');
+                if (!button) return '';
+                const r = button.getBoundingClientRect();
+                button.addEventListener('click', e => window.__qaVideoExit = e.isTrusted, true);
+                return [r.x+r.width/2,r.y+r.height/2].join(',');
+            })()
+            """)
+        let exitXY = (exitPosition ?? "").split(separator: ",").compactMap { Double($0) }
+        try #require(exitXY.count == 2)
+        let exitTarget = NSPoint(x: exitXY[0], y: exitXY[1])
+        try mouse(.mouseMoved, at: exitTarget)
+        try await Task.sleep(for: .milliseconds(300))
+        try mouse(.leftMouseDown, at: exitTarget)
+        try await Task.sleep(for: .milliseconds(120))
+        try mouse(.leftMouseUp, at: exitTarget)
         try await Task.sleep(for: .milliseconds(1500))
+        let trustedExit = try await managed.evaluateJSInClientWorld("String(window.__qaVideoExit)")
+        try #require(trustedExit == "true")
         try #require(web.fullscreenState == .notInFullscreen)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            print("全画面の縮小率", exitScales.count, exitScales.first ?? 0, exitScales.last ?? 0)
+            #expect(exitScales.count > 2)
+            #expect(zip(exitScales, exitScales.dropFirst()).allSatisfy { $0 >= $1 - 0.001 })
+            #expect((exitScales.first ?? 0) > 0.97 && (exitScales.last ?? 1) < 0.9)
+            let entry = try #require(entryTransform)
+            let exit = try #require(exitTransform)
+            print("動画への復帰位置", entry.m41, entry.m42, exit.m41, exit.m42)
+            #expect(abs(entry.m11 - exit.m11) < 0.001)
+            // 全画面ウィンドウのアンカー・フレームに生じる数ポイントの丸めを許容する。
+            #expect(abs(entry.m41 - exit.m41) < 3)
+            #expect(abs(entry.m42 - exit.m42) < 3)
+        }
     }
     let originalSize = managed.webView.frame.size
     store.backgroundVideoID = tab.id
