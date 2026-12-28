@@ -218,12 +218,21 @@ func realVideoWindowTransitions() async throws {
     let dock = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 124))
     host.addSubview(dock)
     store.videoPinned = true
+    // 固定ボタンの直後、SwiftUIが固定先を挿入するまでの空白期間。
+    store.refreshVideoPanel()
+    #expect(!panel.isVisible)
     store.videoDock = dock
     store.refreshVideoPanel()
     store.controlBackgroundVideo(.play)
     try await Task.sleep(for: .seconds(1))
     #expect(managed.webView.isDescendant(of: dock))
     #expect((managed.videoMeasurement?.progress ?? 0) > middle.progress)
+    dock.removeFromSuperview()
+    store.refreshVideoPanel()
+    #expect(!panel.isVisible && store.videoPinned)
+    host.addSubview(dock)
+    store.refreshVideoPanel()
+    #expect(!panel.isVisible && managed.webView.isDescendant(of: dock))
     store.minimizeVideo()
     try await Task.sleep(for: .milliseconds(500))
     #expect(managed.runtime.isPlayingVideo)
