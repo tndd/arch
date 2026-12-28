@@ -1197,7 +1197,13 @@ public final class ManagedWebTab: NSObject {
     ) {
         latestExperimentalSettings = settings
         var effective = settings
-        if !allowDeepPageSuspend {
+        // 生成中の応答やWebSocketをタブ切替で中断しない。
+        let host = webView.url?.host?.lowercased() ?? ""
+        let interactive = ["chatgpt.com", "gemini.google.com", "muse.ai"].contains {
+            host == $0 || host.hasSuffix("." + $0)
+        }
+        if interactive { effective.enableBackgroundAnimationFreeze = false }
+        if interactive || !allowDeepPageSuspend {
             effective.enableDeepPageSuspend = false
         }
         WebKitSPI.setBackgroundState(

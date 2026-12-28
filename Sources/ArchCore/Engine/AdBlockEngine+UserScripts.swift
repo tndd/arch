@@ -27,6 +27,11 @@ extension AdBlockEngine {
 
         let disabledJSON = encodeJSON(settings.normalizedDisabledDomains)
         let selectorsJSON = encodeJSON(compiled.cosmeticSelectors)
+        let exemptions = globalCosmeticExemptDomains.map { String($0.dropFirst()) }
+        let custom = parseCustomFilters(settings.customFilters).compactMap { rule -> String? in
+            if case .globalCosmetic(let selector) = rule { return selector }
+            return nil
+        }
         let domainSelectorsJSON = encodeJSON(compiled.domainCosmeticSelectors)
         let channelJSON = encodeJSON(eventChannel)
 
@@ -70,7 +75,8 @@ extension AdBlockEngine {
             // =================================================================
             const globalSelectors = \(selectorsJSON);
             const domainMap = \(domainSelectorsJSON);
-            let candidateSelectors = globalSelectors.slice();
+            const exempt = \(encodeJSON(exemptions)).some(d => host === d || host.endsWith('.' + d));
+            let candidateSelectors = exempt ? \(encodeJSON(custom)) : globalSelectors.slice();
             // O(label depth) host suffix lookup instead of scanning all ~690 entries in domainMap.
             let probe = host;
             while (probe) {

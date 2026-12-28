@@ -194,6 +194,9 @@ struct AdBlockEngineTests {
         )
         #expect(!clientScript.contains("subtree: true"))
         #expect(clientScript.contains("CSS.supports"))
+        #expect(clientScript.contains("chatgpt.com"))
+        #expect(clientScript.contains("gemini.google.com"))
+        #expect(clientScript.contains("exempt ?") && clientScript.contains(".custom-banner"))
         #expect(clientScript.contains("subtree: false"))
     }
 

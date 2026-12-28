@@ -94,7 +94,7 @@ extension BrowserStore {
         }
         managed.onClientError = { [weak self] tabID, url, detail in
             guard let self else { return }
-            self.logBehavior("pageClientError", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString, detail: detail)
+            self.logBehavior("pageClientError", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.host, detail: detail)
         }
         managed.onWebProcessTerminated = { [weak self] tabID, url in
             guard let self else { return }

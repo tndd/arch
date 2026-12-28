@@ -50,7 +50,7 @@ internal enum ParsedCustomFilter: Equatable {
 }
 
 public enum AdBlockEngine {
-    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v8"
+    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v9"
 
     /// Bundled EasyPrivacy rules known to break authentication / initialization flows on
     /// web apps (e.g. Muse auth events) without blocking user-facing ads.

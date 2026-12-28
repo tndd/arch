@@ -257,13 +257,39 @@ public enum PageSupportScripts {
             try {
                 window.webkit?.messageHandlers?.archDiag?.postMessage({
                     kind: kind,
-                    message: text,
+                    message: text.match(INTERESTING)[0].toLowerCase(),
                     visibility: document.visibilityState || '',
                     readyState: document.readyState || ''
                 });
             } catch (_) {}
         }
 
+        // 本文・URL・入力値は収集しない。失敗したGitHubのREADME画像だけ一度再試行する。
+        const retried = new WeakSet();
+        document.addEventListener('error', e => {
+            const target = e.target;
+            if (target instanceof HTMLImageElement) {
+                emit('image', 'network');
+                if (location.hostname !== 'github.com' || !target.closest('.markdown-body') ||
+                    !target.src.startsWith('https://') || retried.has(target)) return;
+                retried.add(target);
+                const src = target.src;
+                setTimeout(() => {
+                    if (target.isConnected && target.src === src && !target.naturalWidth) {
+                        target.loading = 'eager';
+                        target.src = src;
+                    }
+                }, 750);
+            } else if (target instanceof HTMLScriptElement) emit('script', 'network');
+        }, true);
+        window.addEventListener('offline', () => emit('offline', 'network'));
+        if (location.hostname === 'chatgpt.com') {
+            document.addEventListener('DOMContentLoaded', () => {
+                const style = document.createElement('style');
+                style.textContent = '#prompt-textarea[contenteditable=true]{max-height: min(35vh, 15rem) !important; overflow-y:auto !important; min-height:1.5em} #prompt-textarea[contenteditable=true] p {margin-block:0 !important}';
+                document.head?.append(style);
+            }, {once:true});
+        }
         window.addEventListener('unhandledrejection', (e) => {
             const reason = e && e.reason;
             const msg = reason && (reason.message || reason.name || String(reason));
