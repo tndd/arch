@@ -705,10 +705,11 @@ struct ManagedWebTabTests {
         let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
         var ready = false
         managed.onDidFinishLoad = { _, _ in ready = true }
-        managed.webView.loadHTMLString("<video></video>", baseURL: URL(string: "https://example.com/"))
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 960, height: 600)
+        managed.webView.loadHTMLString("<video width='640' height='360'></video>", baseURL: URL(string: "https://example.com/"))
         for _ in 0..<100 where !ready { try await Task.sleep(for: .milliseconds(30)) }
         try #require(ready)
-        // 実際のWKWebViewでネイティブの小窓呼び出し境界だけを置き換える。
+        // 再生状態のみ模擬し、DOMの寸法・通知と表示先は実際のWebKit/AppKitで確認する。
         let result = try await managed.evaluateJSInClientWorld("""
         (() => {
             const v = document.querySelector('video');
@@ -717,9 +718,9 @@ struct ManagedWebTabTests {
                 webkitSetPresentationMode:mode=>v.webkitPresentationMode=mode,play:async()=>v.paused=false,pause:()=>v.paused=true}))
                 Object.defineProperty(v,k,{value,writable:true});
             const act = window.__archVideoAction;
-            act('float');
+            act('watch');
             const mode = v.webkitPresentationMode;
-            act('pause'); act('10'); act('-10');
+            act('pause'); act('15'); act('-15');
             const paused = v.paused;
             act('play');
             const resumed = !v.paused;
@@ -727,25 +728,43 @@ struct ManagedWebTabTests {
             return [mode,v.currentTime,paused,resumed,v.webkitPresentationMode].join(',');
         })()
         """)
-        #expect(result == "picture-in-picture,50,true,true,inline")
+        #expect(result == "inline,45,true,true,inline")
 
         // 一時停止で操作欄を破棄しない。DOMからの削除は一時停止中でも拾う。
+        store.handleFullScreenTransitionChanged(inProgress: true)
         store.backgroundVideoID = tab.id
         let state = try await managed.evaluateJSInClientWorld("""
         (() => {
             const v = document.querySelector('video');
             v.webkitSupportsPresentationMode = () => false;
-            window.__archVideoAction('float');
+            window.__archVideoAction('watch');
             window.__archVideoAction('pause');
             v.dispatchEvent(new Event('pause'));
-            return window.__archVideoAction('panel');
+            window.__archVideoAction('seek:0.25');
+            return [v.currentTime, v.getBoundingClientRect().width, v.style.position].join(',');
         })()
         """)
-        #expect(state == "panel")
+        #expect(state == "15,640,")
         #expect(store.backgroundVideoID == tab.id)
         #expect(!managed.runtime.isPlayingVideo)
-        let panel = VideoPanel(tab: managed, store: store)
-        store.videoPanel = panel
+        #expect(store.videoPanel == nil)
+        store.handleFullScreenTransitionChanged(inProgress: false)
+        let panel = try #require(store.videoPanel)
+        let dock = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 112.5))
+        store.videoDock = dock
+        store.videoPinned = true
+        store.refreshVideoPanel()
+        #expect(!panel.isVisible && panel.card.superview === dock)
+        #expect(managed.webView.isDescendant(of: dock))
+        #expect(managed.webView.frame.size == NSSize(width: 960, height: 600))
+        store.isSidebarVisible = false
+        store.refreshVideoPanel()
+        #expect(panel.isVisible && panel.card.window === panel)
+        store.minimizeVideo()
+        #expect(!panel.isVisible && store.backgroundVideoID == tab.id)
+        store.videoMinimized = false
+        store.refreshVideoPanel()
+        #expect(panel.isVisible)
         #expect(!panel.styleMask.contains(.titled))
         #expect(panel.standardWindowButton(.closeButton) == nil)
         #expect(panel.contentView?.bounds.size == panel.frame.size)

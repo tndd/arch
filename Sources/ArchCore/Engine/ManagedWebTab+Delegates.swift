@@ -9,6 +9,7 @@ extension ManagedWebTab: WKNavigationDelegate {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
         runtime.isPlayingVideo = false
+        onBackgroundVideoRemoved?()
         runtime.blockedCount = 0
         runtime.hasLoginInput = false
         recordInitialLoadMilestone("didStartProvisional", url: webView.url)
@@ -411,6 +412,12 @@ extension ManagedWebTab: WKScriptMessageHandler {
             return
         }
 
+        if message.name == "archMedia", message.frameInfo.isMainFrame,
+           let body = message.body as? [String: Any], let measurement = VideoMeasurement(body) {
+            videoMeasurement = measurement
+            onVideoMeasurement?()
+            return
+        }
         if message.name == "archMedia",
            let body = message.body as? [String: Any],
            let playing = body["playing"] as? Bool {

@@ -110,6 +110,11 @@ extension BrowserStore {
         managed.onAudioPlaybackStateChanged = { [weak self] tabID, isPlaying in
             self?.handleTabAudioStateChanged(tabID: tabID, isPlaying: isPlaying)
         }
+        managed.onVideoMeasurement = { [weak self, weak managed] in
+            guard let self, let managed, self.backgroundVideoID == managed.tabID,
+                  self.managedTabs[managed.tabID] === managed else { return }
+            self.refreshVideoPanel()
+        }
         managed.onBackgroundVideoRemoved = { [weak self, weak managed] in
             guard let self, let managed, self.backgroundVideoID == managed.tabID,
                   self.managedTabs[managed.tabID] === managed else { return }

@@ -288,6 +288,11 @@ public final class BrowserStore {
     @ObservationIgnored
     internal var pendingTranslationJob: PendingTranslationJob?
     internal var backgroundVideoID: UUID?
+    internal var videoMinimized = false
+    internal var videoPinned = false
+    internal var videoAspect: CGFloat = 16.0 / 9
+    @ObservationIgnored internal weak var videoSidebar: NSView?
+    @ObservationIgnored internal weak var videoDock: NSView?
     @ObservationIgnored internal var videoPanel: VideoPanel?
     @ObservationIgnored internal var videoPanelTask: Task<Void, Never>?
     @ObservationIgnored
@@ -667,6 +672,7 @@ public final class BrowserStore {
 
     public func handleFullScreenTransitionChanged(inProgress: Bool) {
         isFullScreenTransitionInProgress = inProgress
+        if !inProgress { refreshVideoPanel() }
         syncHangWatchdogState()
     }
 
@@ -1008,7 +1014,7 @@ public final class BrowserStore {
         if !prewarmingFavoriteTabIDs.isEmpty {
             for tab in sharedFavorites {
                 guard prewarmingFavoriteTabIDs.contains(tab.id),
-                      tab.id != displayedID,
+                      tab.id != displayedID, tab.id != backgroundVideoID,
                       !seen.contains(tab.id),
                       loadedTabIDs.contains(tab.id),
                       let managed = managedTabs[tab.id] else {

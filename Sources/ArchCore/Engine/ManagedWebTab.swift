@@ -253,6 +253,8 @@ public final class ManagedWebTab: NSObject {
     /// Injectable hook for HTTP Basic/Digest auth challenges (used by tests; production presents an NSAlert sheet, #80).
     public var httpAuthPresenter: (@MainActor (_ host: String, _ realm: String?, _ previousFailureCount: Int) async -> HTTPAuthCredentials?)?
     public var onFaviconChanged: ((UUID, String) -> Void)?
+    internal var videoMeasurement: VideoMeasurement?
+    internal var onVideoMeasurement: (() -> Void)?
     internal var onBackgroundVideoRemoved: (() -> Void)?
     public var onAudioPlaybackStateChanged: ((UUID, Bool) -> Void)?
     public var onWebAuthnCreate: ((WebAuthnCreateRequest) -> Void)?
