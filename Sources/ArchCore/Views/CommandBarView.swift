@@ -22,6 +22,7 @@ private enum CommandSuggestion: Identifiable {
 public struct CommandBarView: View {
     @Bindable public var store: BrowserStore
     @State private var query: String = ""
+    @State private var keyboardPointer = NSEvent.mouseLocation
     @State private var selectedIndex: Int = 0
     @State private var remoteSuggestions: [String] = []
     @State private var suggestTask: Task<Void, Never>?
@@ -91,11 +92,10 @@ public struct CommandBarView: View {
             return items
 
         case .search(let primaryQuery, let extraSuggestions):
-            var items: [CommandSuggestion] = []
+            var items: [CommandSuggestion] = [.searchWeb(query: primaryQuery)]
             if targetFolderID == nil {
                 items.append(contentsOf: matchedLocalSuggestions(for: primaryQuery, maxTabs: 3, maxHistory: 2))
             }
-            items.append(.searchWeb(query: primaryQuery))
             let remainingSlots = max(0, 7 - items.count)
             for suggestion in extraSuggestions.prefix(remainingSlots) {
                 items.append(.searchWeb(query: suggestion))
@@ -268,6 +268,7 @@ public struct CommandBarView: View {
                         executeSelected()
                     }
                     .onChange(of: query) { _, newValue in
+                        keyboardPointer = NSEvent.mouseLocation
                         selectedIndex = 0
                         scheduleSuggestionFetch(for: newValue)
                     }
@@ -298,8 +299,8 @@ public struct CommandBarView: View {
                                 selectedIndex = index
                                 executeSelected()
                             }
-                            .onHover { hovering in
-                                if hovering {
+                            .onContinuousHover { phase in
+                                if case .active = phase, NSEvent.mouseLocation != keyboardPointer {
                                     selectedIndex = index
                                 }
                             }
@@ -354,12 +355,14 @@ public struct CommandBarView: View {
         }
         .onKeyPress(.upArrow) {
             if !suggestions.isEmpty {
+                keyboardPointer = NSEvent.mouseLocation
                 selectedIndex = (selectedIndex - 1 + suggestions.count) % suggestions.count
             }
             return .handled
         }
         .onKeyPress(.downArrow) {
             if !suggestions.isEmpty {
+                keyboardPointer = NSEvent.mouseLocation
                 selectedIndex = (selectedIndex + 1) % suggestions.count
             }
             return .handled
