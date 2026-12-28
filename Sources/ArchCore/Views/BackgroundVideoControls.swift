@@ -8,10 +8,12 @@ final class VideoPanel: NSPanel {
     init(tab: ManagedWebTab, store: BrowserStore) {
         let visible = tab.webView.window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
         let rect = NSRect(x: visible.maxX - 384, y: visible.minY + 24, width: 360, height: 202.5)
-        super.init(contentRect: rect, styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+        super.init(contentRect: rect, styleMask: [.borderless, .resizable, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         self.store = store
-        title = tab.runtime.title
+        setAccessibilityLabel(tab.runtime.title)
+        hasShadow = true
+        backgroundColor = .black
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         level = .floating
@@ -19,15 +21,62 @@ final class VideoPanel: NSPanel {
         contentAspectRatio = NSSize(width: 16, height: 9)
         contentMinSize = NSSize(width: 240, height: 135)
         let host = OpaqueWebHostNSView(cornerRadius: 0)
-        contentView = host
+        let surface = VideoPanelSurface(frame: NSRect(origin: .zero, size: rect.size))
+        contentView = surface
+        host.frame = surface.bounds
+        host.autoresizingMask = [.width, .height]
+        surface.addSubview(host, positioned: .below, relativeTo: nil)
         host.displayWebView(tab.webView)
         orderFront(nil)
     }
 
     override func close() {
-        if store?.videoPanel === self { store?.endBackgroundVideo() }
+        if store?.videoPanel === self {
+            store?.controlBackgroundVideo(.pause)
+            store?.endBackgroundVideo()
+        }
         super.close()
     }
+}
+
+// 動画の上をドラッグ可能にし、ポインタがある間だけ右上に閉じる操作を出す。
+private final class VideoPanelSurface: NSView {
+    private let dismiss = NSButton()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        dismiss.frame = NSRect(x: frame.width - 34, y: frame.height - 34, width: 26, height: 26)
+        dismiss.autoresizingMask = [.minXMargin, .minYMargin]
+        dismiss.isBordered = false
+        dismiss.title = ""
+        dismiss.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "小窓を閉じる")
+        dismiss.contentTintColor = .white
+        dismiss.wantsLayer = true
+        dismiss.layer?.cornerRadius = 13
+        dismiss.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.65).cgColor
+        dismiss.target = self
+        dismiss.action = #selector(closePanel)
+        dismiss.isHidden = true
+        addSubview(dismiss)
+        addTrackingArea(NSTrackingArea(rect: .zero,
+            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self, userInfo: nil))
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func mouseEntered(with event: NSEvent) { dismiss.isHidden = false }
+    override func mouseExited(with event: NSEvent) { dismiss.isHidden = true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        return !dismiss.isHidden && dismiss.frame.contains(local) ? dismiss : self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+
+    @objc private func closePanel() { window?.close() }
 }
 
 enum VideoAction: String {
@@ -64,7 +113,7 @@ extension BrowserStore {
         if let panel = videoPanel {
             videoPanel = nil
             panel.orderOut(nil)
-            panel.contentView?.subviews.forEach { $0.removeFromSuperview() }
+            panel.contentView = nil
         }
         controlBackgroundVideo(.inline)
         backgroundVideoID = nil

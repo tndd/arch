@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import WebKit
-import ArchCore
+@testable import ArchCore
 
 // 旧 ArchCheck §11g / §18 / §19(後半) / §20 からの移行。
 // 対応表:
@@ -728,6 +728,31 @@ struct ManagedWebTabTests {
         })()
         """)
         #expect(result == "picture-in-picture,50,true,true,inline")
+
+        // 一時停止で操作欄を破棄しない。DOMからの削除は一時停止中でも拾う。
+        store.backgroundVideoID = tab.id
+        let state = try await managed.evaluateJSInClientWorld("""
+        (() => {
+            const v = document.querySelector('video');
+            v.webkitSupportsPresentationMode = () => false;
+            window.__archVideoAction('float');
+            window.__archVideoAction('pause');
+            v.dispatchEvent(new Event('pause'));
+            return window.__archVideoAction('panel');
+        })()
+        """)
+        #expect(state == "panel")
+        #expect(store.backgroundVideoID == tab.id)
+        #expect(!managed.runtime.isPlayingVideo)
+        let panel = VideoPanel(tab: managed, store: store)
+        store.videoPanel = panel
+        #expect(!panel.styleMask.contains(.titled))
+        #expect(panel.standardWindowButton(.closeButton) == nil)
+        #expect(panel.contentView?.bounds.size == panel.frame.size)
+        _ = try await managed.evaluateJSInClientWorld("document.querySelector('video').remove(); 'done'")
+        for _ in 0..<50 where store.backgroundVideoID != nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(store.backgroundVideoID == nil && store.videoPanel == nil)
+        #expect(!panel.isVisible)
     }
 
     @MainActor
