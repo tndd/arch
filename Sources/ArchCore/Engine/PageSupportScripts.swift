@@ -214,7 +214,53 @@ public enum PageSupportScripts {
     (() => {
         if (window.__archMediaObserverInstalled) return;
         window.__archMediaObserverInstalled = true;
-        let lastAudible = null;
+        let lastAudible = null, lastVideo = null;
+        const activeVideo = () => Array.from(document.querySelectorAll('video')).find(v =>
+            !v.paused && !v.ended && !v.muted && v.volume > 0 && v.readyState >= 2 && v.videoWidth > 0);
+        let floating;
+        window.__archVideoAction = action => {
+            if (action === 'inline') {
+                if (floating?.webkitPresentationMode === 'picture-in-picture')
+                    floating.webkitSetPresentationMode('inline');
+                floating = null;
+                return;
+            }
+            const video = activeVideo();
+            if (!video) return;
+            if (action === 'float') {
+                if (video.webkitPresentationMode === 'inline' &&
+                    video.webkitSupportsPresentationMode?.('picture-in-picture') && !video.disablePictureInPicture) {
+                    video.webkitSetPresentationMode('picture-in-picture');
+                    floating = video;
+                }
+            } else if (action === 'pause') {
+                video.pause();
+            } else if (Number.isFinite(video.duration)) {
+                video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + Number(action)));
+            }
+        };
+
+        // 操作時の動画位置から全画面の位置へ拡大する。再生要素は移動しない。
+        let origin;
+        function rememberBounds() {
+            if (!lastVideo) return;
+            const video = activeVideo();
+            if (video && !document.fullscreenElement) origin = {video, bounds:video.getBoundingClientRect(), time:performance.now()};
+        }
+        document.addEventListener('pointerdown', e => { if (e.isTrusted) rememberBounds(); }, true);
+        document.addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'Enter') rememberBounds(); }, true);
+        document.addEventListener('fullscreenchange', () => {
+            if (!origin || !document.fullscreenElement?.contains(origin.video) ||
+                performance.now() - origin.time > 2500 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            const {video, bounds} = origin;
+            origin = null;
+            const end = video.getBoundingClientRect();
+            if (!bounds.width || !bounds.height || !end.width || !end.height) return;
+            const x = bounds.left + bounds.width/2 - end.left - end.width/2;
+            const y = bounds.top + bounds.height/2 - end.top - end.height/2;
+            video.animate([{transform:'translate('+x+'px,'+y+'px) scale('+(bounds.width/end.width)+','+(bounds.height/end.height)+')'},
+                           {transform:'none'}], {duration:240, easing:'cubic-bezier(.2,.7,.2,1)'});
+        });
         function computeAudible() {
             const media = document.querySelectorAll('audio, video');
             for (const m of media) {
@@ -226,10 +272,12 @@ public enum PageSupportScripts {
         }
         function report() {
             const audible = computeAudible();
-            if (audible === lastAudible) return;
+            const video = audible && !!activeVideo();
+            if (audible === lastAudible && video === lastVideo) return;
+            lastVideo = video;
             lastAudible = audible;
             try {
-                window.webkit?.messageHandlers?.archMedia?.postMessage({ playing: audible });
+                window.webkit?.messageHandlers?.archMedia?.postMessage({ playing: audible, video });
             } catch (_) {}
         }
         for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {

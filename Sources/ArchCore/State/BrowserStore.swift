@@ -287,6 +287,7 @@ public final class BrowserStore {
 
     @ObservationIgnored
     internal var pendingTranslationJob: PendingTranslationJob?
+    internal var backgroundVideoID: UUID?
     @ObservationIgnored
     internal var managedTabs: [UUID: ManagedWebTab] = [:]
     /// Last time each tab was observed playing audio. Feeds the grace period in the unified
@@ -837,6 +838,7 @@ public final class BrowserStore {
         activationVisibilityRecoveryTask?.cancel()
         activationVisibilityRecoveryTask = nil
         cancelFavoritePrewarm()
+        endBackgroundVideo()
         stoppedTabsForWindowClose = true
         lastForegroundVisible = false
         stopIdleSleepMonitor()

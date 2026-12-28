@@ -157,6 +157,7 @@ public final class TabRuntimeState {
     public var loadError: TabLoadError? = nil
     /// True when this tab is currently playing audio (updated event-driven + on low-frequency samples, #82).
     public var isPlayingAudio: Bool = false
+    public var isPlayingVideo = false
     /// True when the user has muted this tab (#82).
     public var isMuted: Bool = false
 

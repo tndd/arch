@@ -8,6 +8,7 @@ extension ManagedWebTab: WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
+        runtime.isPlayingVideo = false
         runtime.blockedCount = 0
         runtime.hasLoginInput = false
         recordInitialLoadMilestone("didStartProvisional", url: webView.url)
@@ -402,6 +403,9 @@ extension ManagedWebTab: WKScriptMessageHandler {
         if message.name == "archMedia",
            let body = message.body as? [String: Any],
            let playing = body["playing"] as? Bool {
+            if message.frameInfo.isMainFrame {
+                runtime.isPlayingVideo = body["video"] as? Bool ?? false
+            }
             refreshAudioPlaybackState(domHint: playing)
             return
         }

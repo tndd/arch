@@ -164,6 +164,7 @@ extension BrowserStore {
             suspendBackgroundedTab(previousActiveTabID, at: now)
         }
 
+        if backgroundVideoID == tabID { endBackgroundVideo() }
         activeSpaceID = targetID
         spaces[sIdx].activeTabID = tabID
         var selectedTab: BrowserTab?
@@ -385,6 +386,11 @@ extension BrowserStore {
         // mistaken for a completed silent backgrounding; the silent branch records that the
         // full backgrounding writes have been applied.
         let audible = isAudibleTab(tabID, now: date)
+        if audible, managedTabs[tabID]?.runtime.isPlayingVideo == true {
+            endBackgroundVideo()
+            backgroundVideoID = tabID
+            controlBackgroundVideo(.float)
+        }
         if audible {
             silentBackgroundedTabIDs.remove(tabID)
         } else {

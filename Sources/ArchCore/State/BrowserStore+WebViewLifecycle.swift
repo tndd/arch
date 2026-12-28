@@ -149,6 +149,7 @@ extension BrowserStore {
             let tab = tabForLog(tabID)
             logBehavior("tabWebViewDetached", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title, detail: reason)
         }
+        if backgroundVideoID == tabID { endBackgroundVideo() }
         if let managed = managedTabs.removeValue(forKey: tabID) {
             managed.teardown()
         }

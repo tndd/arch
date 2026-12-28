@@ -689,6 +689,38 @@ struct ManagedWebTabTests {
     }
 
     @MainActor
+    @Test("バックグラウンド動画は同じ再生要素を操作し、タブ復帰時に小窓を閉じる")
+    func videoActions() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Video", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        var ready = false
+        managed.onDidFinishLoad = { _, _ in ready = true }
+        managed.webView.loadHTMLString("<video></video>", baseURL: URL(string: "https://example.com/"))
+        for _ in 0..<100 where !ready { try await Task.sleep(for: .milliseconds(30)) }
+        try #require(ready)
+        // 実際のWKWebViewでネイティブの小窓呼び出し境界だけを置き換える。
+        let result = try await managed.evaluateJSInClientWorld("""
+        (() => {
+            const v = document.querySelector('video');
+            for (const [k,value] of Object.entries({paused:false,readyState:4,videoWidth:640,duration:60,currentTime:55,
+                webkitPresentationMode:'inline',webkitSupportsPresentationMode:()=>true,
+                webkitSetPresentationMode:mode=>v.webkitPresentationMode=mode,pause:()=>v.paused=true}))
+                Object.defineProperty(v,k,{value,writable:true});
+            const act = window.__archVideoAction;
+            act('float');
+            const mode = v.webkitPresentationMode;
+            act('10'); act('-10'); act('pause'); act('inline');
+            return [mode,v.currentTime,v.paused,v.webkitPresentationMode].join(',');
+        })()
+        """)
+        #expect(result == "picture-in-picture,50,true,inline")
+    }
+
+    @MainActor
     @Test("Popup window classification distinguishes OAuth popups from normal target=_blank links (#68)")
     func popupWindowClassification() {
         #expect(PopupWebViewController.shouldOpenInPopupWindow(
