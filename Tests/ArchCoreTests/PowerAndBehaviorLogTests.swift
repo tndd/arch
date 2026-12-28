@@ -24,6 +24,22 @@ struct PowerAndBehaviorLogTests {
         #expect(events.count == 40)
     }
 
+    @MainActor @Test func abortedFullscreenRestoresWindowControls() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let coordinator = WindowChromeConfigurator().makeCoordinator()
+        coordinator.configureIfNeeded(window: window, isWindowTranslucent: true)
+        let close = try #require(window.standardWindowButton(.closeButton))
+        coordinator.handleFullScreenTransitionWillBegin(enteringFullScreen: true)
+        window.ignoresMouseEvents = true
+        close.isEnabled = false
+        coordinator.recoverMissingFullScreenNotification()
+        #expect(!window.ignoresMouseEvents && close.isEnabled)
+        #expect(!coordinator.isInFullScreenTransition)
+        coordinator.handleFullScreenTransitionDidEnd()
+        #expect(!coordinator.isInFullScreenTransition)
+    }
+
     @MainActor @Test func missingFullscreenNotificationIsNotSuccess() {
         var events: [String] = []
         let coordinator = WindowChromeConfigurator(onDiagnostic: { kind, _ in events.append(kind) }).makeCoordinator()

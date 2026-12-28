@@ -311,6 +311,7 @@ private struct WebCanvasSectionView: View {
                 ZStack {
                     WebViewContainer(
                         managedTab: displayed,
+                        deferAttachment: store.isFullScreenTransitionInProgress,
                         warmingTabs: warming,
                         cornerRadius: hasDRMBanner ? 0 : 8,
                         maxRetainedHiddenWebViews: store.effectiveMaxRetainedHiddenWebViews

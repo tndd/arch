@@ -324,7 +324,6 @@ public final class BrowserStore {
     public var isBrowserForegroundVisible: Bool {
         isAppActive && !stoppedTabsForWindowClose && isScreenAwake && isUserSessionActive && hasVisibleMainWindow
     }
-    @ObservationIgnored
     internal var isFullScreenTransitionInProgress: Bool = false
     /// Multi-step post-activation visibility check that rescues fullscreen windows when macOS
     /// delivers `appDidBecomeActive` before the Space slide updates `occlusionState` (#97).

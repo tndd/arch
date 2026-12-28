@@ -187,18 +187,21 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
     public let managedTab: ManagedWebTab?
     public let tabID: UUID?
     public let warmingTabs: [ManagedWebTab]
+    public var deferAttachment = false
     public let warmingTabIDs: [UUID]
     public let cornerRadius: CGFloat
     public let maxRetainedHiddenWebViews: Int
 
     public init(
         managedTab: ManagedWebTab?,
+        deferAttachment: Bool = false,
         warmingTabs: [ManagedWebTab] = [],
         cornerRadius: CGFloat = 8,
         maxRetainedHiddenWebViews: Int = OpaqueWebHostNSView.maxRetainedHiddenWebViews
     ) {
         self.managedTab = managedTab
         self.tabID = managedTab?.tabID
+        self.deferAttachment = deferAttachment
         self.warmingTabs = warmingTabs
         self.warmingTabIDs = warmingTabs.map(\.tabID)
         self.cornerRadius = cornerRadius
@@ -207,6 +210,7 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
 
     public nonisolated static func == (lhs: WebViewContainer, rhs: WebViewContainer) -> Bool {
         lhs.tabID == rhs.tabID
+            && lhs.deferAttachment == rhs.deferAttachment
             && lhs.warmingTabIDs == rhs.warmingTabIDs
             && abs(lhs.cornerRadius - rhs.cornerRadius) < 0.01
             && lhs.maxRetainedHiddenWebViews == rhs.maxRetainedHiddenWebViews
@@ -225,6 +229,7 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
         nsView.maxRetainedHiddenWebViewsLimit = maxRetainedHiddenWebViews
         // WebKitの再接続はSwiftUIのレイアウト処理後に行う。連続切替では最後の要求だけを採用する。
         nsView.displayRevision &+= 1
+        guard !deferAttachment else { return }
         let revision = nsView.displayRevision
         DispatchQueue.main.async { [weak nsView] in
             guard let nsView, nsView.displayRevision == revision else { return }
@@ -382,6 +387,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         /// changes and window-chrome mutations mid-transition never freeze/suspend the window (#97).
         internal private(set) var isInFullScreenTransition = false
         /// Tracks the last reported fullscreen state so we only notify SwiftUI on transitions.
+        private var transitionRevision = 0
         private var lastReportedFullScreen = false
         /// Debounce window occlusion->hidden transitions so fullscreen Space switch animations
         /// never freeze/suspend the active tab mid-transition (#62).
@@ -509,8 +515,13 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                     object: window,
                     queue: .main
                 ) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        self?.handleFullScreenTransitionDidEnd()
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        let revision = self.transitionRevision
+                        Task { @MainActor [weak self] in
+                            guard let self, revision == self.transitionRevision else { return }
+                            self.handleFullScreenTransitionDidEnd()
+                        }
                     }
                 }
                 fullScreenObservers.append(token)
@@ -573,6 +584,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         }
 
         internal func handleFullScreenTransitionWillBegin(enteringFullScreen: Bool = false) {
+            transitionRevision &+= 1
             isInFullScreenTransition = true
             onFullScreenTransitionChanged?(true)
             let isOpaque = configuredWindow?.isOpaque ?? true
@@ -605,12 +617,30 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
 
         internal func recoverMissingFullScreenNotification() {
             guard isInFullScreenTransition else { return }
+            fullScreenTransitionGuardTask?.cancel()
+            fullScreenTransitionGuardTask = nil
             isInFullScreenTransition = false
             onFullScreenTransitionChanged?(false)
-            onDiagnostic?("fullScreenGuardExpired", "notificationMissing")
-            // styleMaskは開始時点で変わるため、完了通知を受け取るまで外観は変更しない。
+            guard let window = configuredWindow else {
+                onDiagnostic?("fullScreenGuardExpired", "notificationMissing")
+                return
+            }
+            // 中断した遷移ではボタンと背面効果が操作不能のまま残り得る。
+            // styleMask だけで成功とは判定せず、遅れて届く完了通知も受け付ける。
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                .compactMap { window.standardWindowButton($0) }
+            let disabled = buttons.filter { !$0.isEnabled }
+            onDiagnostic?("fullScreenGuardExpired",
+                "styleFS=\(window.styleMask.contains(.fullScreen)) visible=\(window.isVisible) ignoresMouse=\(window.ignoresMouseEvents) disabled=\(disabled.count) sheet=\(window.attachedSheet != nil)")
+            if window.attachedSheet == nil {
+                window.ignoresMouseEvents = false
+                for button in disabled { button.isEnabled = true }
+                updateStandardWindowButtonsVisibility(hidden: !lastReportedFullScreen && shouldHideStandardWindowButtons)
+            }
+            Self.setBehindWindowVibrancySuspended(lastReportedFullScreen || !desiredWindowTranslucent, in: window.contentView)
             restoreWindowInteractivityIfNeeded()
             notifyWindowVisibility()
+            scheduleMultiStepVisibilitySettleCheck(delaysMs: [200, 600, 1200])
         }
 
         internal func handleFullScreenTransitionDidEnd() {
