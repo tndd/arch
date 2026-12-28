@@ -37,6 +37,9 @@ extension ManagedWebTab: WKNavigationDelegate {
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         onWebProcessTerminated?(tabID, webView.url)
+        let now = ContinuousClock.now
+        if let lastProcessRecovery, now - lastProcessRecovery < .seconds(60) { return }
+        lastProcessRecovery = now
         // Recover automatically when WebContent terminates so pages don't stay frozen and unclickable (#36).
         WebKitSPI.ensureResumed(webView) { [weak webView] in
             webView?.reload()

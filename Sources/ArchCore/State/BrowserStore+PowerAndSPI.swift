@@ -222,7 +222,7 @@ extension BrowserStore {
         for (tabID, managed) in managedTabs {
             managed.applyExperimentalSettings(effective)
             if tabID != currentID || !isBrowserForegroundVisible {
-                managed.setBackgroundPowerState(true, settings: effective, isAudible: isAudibleTab(tabID))
+                managed.setBackgroundPowerState(true, settings: tabID == currentID ? inactiveWindowSettings : effective, isAudible: isAudibleTab(tabID))
             }
         }
     }
@@ -263,7 +263,7 @@ extension BrowserStore {
         if powerSettings.pauseMediaInBackgroundTabs {
             managed.setMediaPlaybackSuspended(true)
         }
-        managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings)
+        managed.setBackgroundPowerState(true, settings: inactiveWindowSettings)
         silentBackgroundedTabIDs.insert(tabID)
     }
 
@@ -390,7 +390,12 @@ extension BrowserStore {
                 }
             }
             // Re-check active tab after async suspension point
-            guard activeTab?.id != tabID, loadedTabIDs.contains(tabID) else { continue }
+            guard !Task.isCancelled, !stoppedTabsForWindowClose,
+                  activeTab?.id != tabID, loadedTabIDs.contains(tabID),
+                  let latest = tabForLog(tabID),
+                  !(latest.isFavorite && powerSettings.excludeFavoritesFromIdleSleep),
+                  now.timeIntervalSince(latest.lastAccessedAt) >= Double(max(1, powerSettings.idleSleepMinutes)) * 60
+            else { continue }
             unloadWebView(for: tabID, reason: "idleSleep")
             sleptCount += 1
         }

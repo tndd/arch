@@ -212,6 +212,7 @@ public final class ManagedWebTab: NSObject {
     public var onDidFailLoadWithError: ((UUID, URL?, String) -> Void)?
     public var onInitialLoadMilestone: ((UUID, String, Int, URL?, String) -> Void)?
     public var onClientError: ((UUID, URL?, String) -> Void)?
+    internal var lastProcessRecovery: ContinuousClock.Instant?
     public var onWebProcessTerminated: ((UUID, URL?) -> Void)?
     public var onDownloadCreated: ((WKDownload, URL?) -> Void)?
     /// True once the tab's first navigation has settled (finished or failed) or if the tab had
@@ -982,7 +983,7 @@ public final class ManagedWebTab: NSObject {
             if !wakeIfSuspended {
                 return nil
             }
-            await WebKitSPI.ensureResumedAsync(webView)
+            guard await WebKitSPI.resumePage(webView) else { return nil }
         }
         return try await withCheckedThrowingContinuation { continuation in
             let dispatched = WebKitSPI.performSafely("evaluateJSInClientWorld") {
@@ -1004,7 +1005,7 @@ public final class ManagedWebTab: NSObject {
     /// Evaluates JavaScript asynchronously in the `.page` content world (used for stealth diagnostics).
     public func evaluateJSInPageWorld(_ script: String) async throws -> String? {
         if WebKitSPI.isSuspendedOrSuspending(webView) {
-            await WebKitSPI.ensureResumedAsync(webView)
+            guard await WebKitSPI.resumePage(webView) else { return nil }
         }
         return try await withCheckedThrowingContinuation { continuation in
             let dispatched = WebKitSPI.performSafely("evaluateJSInPageWorld") {

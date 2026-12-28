@@ -477,7 +477,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 object: window,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.handleFullScreenTransitionWillBegin(enteringFullScreen: true)
                 }
             }
@@ -488,7 +488,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 object: window,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.handleFullScreenTransitionWillBegin(enteringFullScreen: false)
                 }
             }
@@ -594,9 +594,19 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             fullScreenTransitionGuardTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(2500))
                 guard !Task.isCancelled, let self, self.isInFullScreenTransition else { return }
-                self.onDiagnostic?("fullScreenGuardExpired", "recoveringTransitionState")
-                self.handleFullScreenTransitionDidEnd()
+                self.recoverMissingFullScreenNotification()
             }
+        }
+
+        internal func recoverMissingFullScreenNotification() {
+            guard isInFullScreenTransition else { return }
+            isInFullScreenTransition = false
+            onFullScreenTransitionChanged?(false)
+            onDiagnostic?("fullScreenGuardExpired", "notificationMissing")
+            // The style mask changes at willEnter. It does not establish completion.
+            // Leave opacity and the buttons alone until AppKit actually finishes.
+            restoreWindowInteractivityIfNeeded()
+            notifyWindowVisibility()
         }
 
         internal func handleFullScreenTransitionDidEnd() {
@@ -743,7 +753,8 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 return
             }
 
-            let anyBrowserWindowVisible = BrowserStore.hasLiveVisibleBrowserWindow(in: NSApp.windows)
+            guard let application = NSApp else { return }
+            let anyBrowserWindowVisible = BrowserStore.hasLiveVisibleBrowserWindow(in: application.windows)
             if anyBrowserWindowVisible {
                 occlusionDebounceTask?.cancel()
                 occlusionDebounceTask = nil

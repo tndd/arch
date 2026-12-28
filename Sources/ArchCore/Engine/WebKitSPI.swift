@@ -35,8 +35,8 @@ private final class PageSuspendController {
     }
 }
 
-@MainActor
-internal final class OneShotBoolContinuation {
+internal final class OneShotBoolContinuation: @unchecked Sendable {
+    private let lock = NSLock()
     private var continuation: CheckedContinuation<Bool, Never>?
 
     init(_ continuation: CheckedContinuation<Bool, Never>) {
@@ -44,9 +44,11 @@ internal final class OneShotBoolContinuation {
     }
 
     func resume(returning value: Bool) {
-        guard let cont = continuation else { return }
-        continuation = nil
-        cont.resume(returning: value)
+        let cont = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        cont?.resume(returning: value)
     }
 }
 
@@ -553,7 +555,7 @@ public enum WebKitSPI {
                 }
 
                 let ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
-                ctrl.isKnownSuspended = getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
+                ctrl.isKnownSuspended = !ok || getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
                 ctrl.isTransitioning = false
                 onDiagnosticEvent?("spiResumeEnd", "ok=\(ok) isSuspended=\(ctrl.isKnownSuspended)")
                 notifyTransitionWaiters(ctrl: ctrl)
@@ -563,6 +565,13 @@ public enum WebKitSPI {
                     return
                 }
 
+                if ctrl.isKnownSuspended {
+                    // Do not replay stale navigation after a subsequent user retry.
+                    ctrl.orderedPendingActions.removeAll()
+                    flushWaitersOnly(ctrl: ctrl)
+                    onDiagnosticEvent?("spiResumeFailed", "deferredActionsHeld")
+                    return
+                }
                 if ctrl.desiredState == .suspended {
                     driveTransition(for: webView)
                 } else {

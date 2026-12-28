@@ -659,6 +659,13 @@ public final class BrowserStore {
 
     /// Unified foreground/background power transition driven by app activation, display sleep,
     /// screen lock, window occlusion, and last-window-close state. Preserves the audible tab grace exemption.
+    // Keep the selected page responsive across activation, screen sleep and Space changes.
+    internal var inactiveWindowSettings: ExperimentalEngineSettings {
+        var settings = effectiveExperimentalSettings
+        settings.enableDeepPageSuspend = false
+        return settings
+    }
+
     internal func reconcileForegroundVisibility(reason: String) {
         let nowVisible = isBrowserForegroundVisible
         let previousVisible = lastForegroundVisible
@@ -679,7 +686,7 @@ public final class BrowserStore {
             }
             // Same grace-aware handoff as tab switching: Deep Page Suspend must not re-decide
             // audibility on an instant snapshot after the store already granted the exemption.
-            managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: audible)
+            managed.setBackgroundPowerState(true, settings: inactiveWindowSettings, isAudible: audible)
         } else {
             syncHangWatchdogState()
             if !previousVisible {
