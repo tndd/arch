@@ -6,10 +6,8 @@ import Foundation
 extension ManagedWebTab {
     public func clearFindInPage() {
         WebKitSPI.performSafely("clearFindInPage") {
-            let config = WKFindConfiguration()
-            webView.find("", configuration: config) { _ in }
             webView.evaluateJavaScript(
-                "try { window.getSelection()?.removeAllRanges(); } catch (_) {}",
+                "CSS.highlights?.delete('arch-hit'); CSS.highlights?.delete('arch-current'); window.__archFind = null; document.getElementById('arch-find-style')?.remove()",
                 in: nil,
                 in: .defaultClient,
                 completionHandler: nil
@@ -27,79 +25,74 @@ extension ManagedWebTab {
             clearFindInPage()
             return PageFindResult(matchFound: false, currentIndex: 0, totalMatches: 0)
         }
-        if WebKitSPI.isSuspendedOrSuspending(webView) {
-            await WebKitSPI.ensureResumedAsync(webView)
-        }
-
-        let config = WKFindConfiguration()
-        config.backwards = backwards
-        config.caseSensitive = false
-        config.wraps = true
-
-        let matchFound: Bool = await withCheckedContinuation { continuation in
-            let dispatched = WebKitSPI.performSafely("findInPage") {
-                webView.find(trimmed, configuration: config) { result in
-                    continuation.resume(returning: result.matchFound)
-                }
-            }
-            if !dispatched {
-                continuation.resume(returning: false)
-            }
-        }
-
-        let counts = await countPageFindMatches(query: trimmed)
-        let total = matchFound ? max(counts.total, 1) : counts.total
-        let current: Int
-        if !matchFound || total == 0 {
-            current = 0
-        } else if counts.current > 0 {
-            current = min(counts.current, total)
-        } else {
-            current = 1
-        }
-        return PageFindResult(matchFound: matchFound, currentIndex: current, totalMatches: total)
-    }
-
-    private func countPageFindMatches(query: String) async -> (current: Int, total: Int) {
-        guard let encoded = try? JSONEncoder().encode(query),
-              let literal = String(data: encoded, encoding: .utf8) else {
-            return (0, 0)
-        }
-        let js = """
+        let empty = PageFindResult(matchFound: false, currentIndex: 0, totalMatches: 0)
+        guard let data = try? JSONEncoder().encode(trimmed),
+              let literal = String(data: data, encoding: .utf8) else { return empty }
+        // ページのDOMとユーザーの選択を変えずに強調表示する。
+        let js = #"""
         (() => {
-            const needle = (\(literal)).toLowerCase();
-            if (!needle || !document.body) return JSON.stringify({ current: 0, total: 0 });
-            const sel = window.getSelection();
-            const selRange = (sel && sel.rangeCount > 0) ? sel.getRangeAt(0) : null;
-            const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA']);
+            const query = \#(literal), back = \#(backwards ? "true" : "false");
+            if (!document.body) return;
+            const hits = [], groups = [];
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-            let total = 0;
-            let current = 0;
-            let node;
+            let node, last;
             while ((node = walker.nextNode())) {
-                const parent = node.parentElement;
-                if (!parent || skipTags.has(parent.tagName)) continue;
-                if (parent.offsetParent === null && parent !== document.body && getComputedStyle(parent).display === 'none') continue;
-                const text = (node.nodeValue || '').toLowerCase();
-                if (!text) continue;
-                let pos = 0;
-                while ((pos = text.indexOf(needle, pos)) !== -1) {
-                    total++;
-                    if (current === 0 && selRange && selRange.startContainer === node && pos === selRange.startOffset) {
-                        current = total;
-                    }
-                    pos += needle.length;
+                const el = node.parentElement;
+                if (!el || el.closest('script,style,template,noscript,textarea,select') ||
+                    !el.checkVisibility({visibilityProperty:true,opacityProperty:true})) continue;
+                let block = el;
+                while (block.parentElement && ['inline','contents'].includes(getComputedStyle(block).display))
+                    block = block.parentElement;
+                if (last !== block) groups.push({text:'', nodes:[]});
+                last = block;
+                const group = groups[groups.length - 1];
+                group.nodes.push({node, start:group.text.length});
+                group.text += node.data;
+            }
+            const pattern = new RegExp(query.replace(/[.*+?^{}()|[\]\\$]/g,'\\$&'), 'giu');
+            for (const group of groups) {
+                let i = 0;
+                const nodes = group.nodes;
+                for (const match of group.text.matchAll(pattern)) {
+                    const end = match.index + match[0].length;
+                    while (nodes[i+1]?.start <= match.index) i++;
+                    const r = new Range();
+                    r.setStart(nodes[i].node, match.index - nodes[i].start);
+                    while (nodes[i+1]?.start < end) i++;
+                    r.setEnd(nodes[i].node, end - nodes[i].start);
+                    if (r.getClientRects().length) hits.push(r);
                 }
             }
-            return JSON.stringify({ current, total });
-        })();
-        """
-        guard let raw = try? await evaluateJSInClientWorld(js, wakeIfSuspended: false),
-              let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Int] else {
-            return (0, 0)
-        }
-        return (obj["current"] ?? 0, obj["total"] ?? 0)
+            let style = document.getElementById('arch-find-style');
+            if (!style) {
+                style = document.createElement('style');
+                style.id = 'arch-find-style';
+                style.textContent = '::highlight(arch-hit){background:#ffe053;color:#171204}::highlight(arch-current){background:#cc3700;color:white;text-decoration:underline}';
+                document.head.append(style);
+            }
+            const total = hits.length, old = window.__archFind;
+            const index = total === 0 ? -1 : old?.query === query ?
+                (old.index + total + (back ? -1 : 1)) % total : back ? total - 1 : 0;
+            window.__archFind = {query,index};
+            const all = new Highlight();
+            for (const r of hits) all.add(r);
+            CSS.highlights.set('arch-hit', all);
+            CSS.highlights.delete('arch-current');
+            if (total) {
+                const hit = hits[index], active = new Highlight(hit);
+                active.priority = 1;
+                CSS.highlights.set('arch-current', active);
+                hit.startContainer.parentElement.scrollIntoView({block:'nearest',inline:'nearest'});
+                const rect = hit.getBoundingClientRect();
+                if (rect.top < 0 || rect.bottom > innerHeight) window.scrollBy(0, rect.top - innerHeight/2);
+            }
+            return JSON.stringify({current:index+1,total});
+        })()
+        """#
+        guard let raw = try? await evaluateJSInClientWorld(js),
+              let obj = try? JSONDecoder().decode([String:Int].self, from: Data(raw.utf8)),
+              let current = obj["current"], let total = obj["total"] else { return empty }
+        return PageFindResult(matchFound: total > 0, currentIndex: current, totalMatches: total)
     }
 
     public func resolveWebAuthnRequest(requestId: String, resultJSON: String) {

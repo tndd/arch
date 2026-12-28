@@ -156,6 +156,7 @@ public struct SidebarView: View {
                     }
                 }
 
+                BackgroundVideoControls(store: store)
                 bottomArcBar(palette: p)
             }
             // In floating windowed mode, compensate for the floating card's 4pt outer inset so

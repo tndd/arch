@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// One line of the behavior log ("strong history"). Timestamps are recorded twice —
 /// ISO 8601 with the local timezone offset for humans, and UNIX epoch seconds for
@@ -118,12 +119,10 @@ public final class BehaviorLogger: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         pruneOldFilesLocked()
         let fileURL = directory.appendingPathComponent("behavior-\(dayStamp).jsonl")
-        if !FileManager.default.fileExists(atPath: fileURL.path) {
-            FileManager.default.createFile(atPath: fileURL.path, contents: nil)
-        }
-        guard let handle = try? FileHandle(forWritingTo: fileURL) else { return }
-        _ = handle.seekToEndOfFile()
-        fileHandle = handle
+        // 別ウィンドウ・別プロセスからの日次ログの追記位置を競合させない。
+        let fd = Darwin.open(fileURL.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        fileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         openDayStamp = dayStamp
     }
 
@@ -194,8 +193,8 @@ public final class MainThreadHangWatchdog: @unchecked Sendable {
         if !active {
             let existingTimer = timer
             timer = nil
-            pendingPingStart = nil
-            reportedOngoingForCurrentPing = false
+            // 停止を報告済みならメインキューからの応答で復旧時間を記録する。
+            if !reportedOngoingForCurrentPing { pendingPingStart = nil }
             lock.unlock()
             existingTimer?.cancel()
             return

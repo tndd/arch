@@ -287,6 +287,9 @@ public final class BrowserStore {
 
     @ObservationIgnored
     internal var pendingTranslationJob: PendingTranslationJob?
+    internal var backgroundVideoID: UUID?
+    @ObservationIgnored internal var videoPanel: VideoPanel?
+    @ObservationIgnored internal var videoPanelTask: Task<Void, Never>?
     @ObservationIgnored
     internal var managedTabs: [UUID: ManagedWebTab] = [:]
     /// Last time each tab was observed playing audio. Feeds the grace period in the unified
@@ -619,6 +622,17 @@ public final class BrowserStore {
         reconcileForegroundVisibility(reason: "screensDidSleep")
     }
 
+    public func handleSystemDidWake() {
+        logBehavior("systemDidWake", tabID: activeTab?.id, spaceID: activeSpaceID)
+        // 画面消灯中の復帰やロック中は既存の画面・セッション通知に任せる。
+        guard isUserSessionActive, isScreenAwake, !stoppedTabsForWindowClose,
+              !isFullScreenTransitionInProgress, let app = NSApp, app.isActive else { return }
+        isAppActive = true
+        hasVisibleMainWindow = Self.hasLiveVisibleBrowserWindow(in: app.windows, allowActiveKeyFallback: true)
+        reconcileForegroundVisibility(reason: "systemDidWake")
+        scheduleActivationVisibilityRecoveryIfNeeded()
+    }
+
     public func handleScreensDidWake() {
         guard !isScreenAwake else { return }
         isScreenAwake = true
@@ -659,6 +673,13 @@ public final class BrowserStore {
 
     /// Unified foreground/background power transition driven by app activation, display sleep,
     /// screen lock, window occlusion, and last-window-close state. Preserves the audible tab grace exemption.
+    // アプリの切替・画面消灯・Space移動だけで選択タブを深い休眠に入れない。
+    internal var inactiveWindowSettings: ExperimentalEngineSettings {
+        var settings = effectiveExperimentalSettings
+        settings.enableDeepPageSuspend = false
+        return settings
+    }
+
     internal func reconcileForegroundVisibility(reason: String) {
         let nowVisible = isBrowserForegroundVisible
         let previousVisible = lastForegroundVisible
@@ -679,7 +700,7 @@ public final class BrowserStore {
             }
             // Same grace-aware handoff as tab switching: Deep Page Suspend must not re-decide
             // audibility on an instant snapshot after the store already granted the exemption.
-            managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: audible)
+            managed.setBackgroundPowerState(true, settings: inactiveWindowSettings, isAudible: audible)
         } else {
             syncHangWatchdogState()
             if !previousVisible {
@@ -830,6 +851,7 @@ public final class BrowserStore {
         activationVisibilityRecoveryTask?.cancel()
         activationVisibilityRecoveryTask = nil
         cancelFavoritePrewarm()
+        endBackgroundVideo()
         stoppedTabsForWindowClose = true
         lastForegroundVisible = false
         stopIdleSleepMonitor()
@@ -955,7 +977,7 @@ public final class BrowserStore {
         if contentReadyTabIDs.contains(tab.id) {
             return loadedActiveManagedTab
         }
-        if let heldID = heldDisplayTabID, heldID != tab.id,
+        if let heldID = heldDisplayTabID, heldID != tab.id, heldID != backgroundVideoID,
            loadedTabIDs.contains(heldID), let held = managedTabs[heldID] {
             return held
         }

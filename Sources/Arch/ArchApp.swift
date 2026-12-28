@@ -8,6 +8,7 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var onWillResignActive: (() -> Void)?
     var onDidBecomeActive: (() -> Void)?
     var onWillSleep: (() -> Void)?
+    var onSystemDidWake: (() -> Void)?
     var onScreensDidSleep: (() -> Void)?
     var onScreensDidWake: (() -> Void)?
     var onSessionDidResignActive: (() -> Void)?
@@ -51,6 +52,9 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workspaceObservers = [
             wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in self?.onWillSleep?() }
+            },
+            wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.onSystemDidWake?() }
             },
             wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor [weak self] in self?.onScreensDidSleep?() }
@@ -263,6 +267,9 @@ struct ArchApp: App {
                     }
                     appDelegate.onWillSleep = { [store] in
                         store.handleSystemWillSleep()
+                    }
+                    appDelegate.onSystemDidWake = { [store] in
+                        store.handleSystemDidWake()
                     }
                     appDelegate.onScreensDidSleep = { [store] in
                         store.handleScreensDidSleep()

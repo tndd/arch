@@ -444,6 +444,9 @@ internal struct FavoriteTileCardView: View {
         .onChange(of: host) { _, _ in
             refreshAccentColor()
         }
+        .onChange(of: palette.isDarkTheme) { _, _ in
+            refreshAccentColor()
+        }
         .onChange(of: iconURL) { _, _ in
             refreshAccentColor()
         }

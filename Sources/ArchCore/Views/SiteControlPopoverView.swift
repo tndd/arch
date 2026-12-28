@@ -123,9 +123,9 @@ public struct SiteControlPopoverView: View {
                     } label: {
                         Image(systemName: "link")
                             .font(.system(size: 12, weight: .medium))
-                            .frame(width: 26, height: 24)
+                            .frame(width: 16, height: 16)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PanelButtonStyle())
                     .controlSize(.small)
                     .disabled(store.activeURLString.isEmpty)
                     .help("Copy URL (⌘⇧C)")
@@ -135,9 +135,9 @@ public struct SiteControlPopoverView: View {
                     } label: {
                         Image(systemName: "safari")
                             .font(.system(size: 12, weight: .medium))
-                            .frame(width: 26, height: 24)
+                            .frame(width: 16, height: 16)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PanelButtonStyle())
                     .controlSize(.small)
                     .disabled(store.activeURL == nil)
                     .help("Open in Safari (⌘⇧O)")
@@ -154,9 +154,9 @@ public struct SiteControlPopoverView: View {
                     store.zoomOutActiveTab()
                 } label: {
                     Image(systemName: "minus")
-                        .frame(width: 22, height: 18)
+                        .frame(width: 16, height: 16)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(PanelButtonStyle())
                 .controlSize(.mini)
                 .help("Zoom Out (⌘-)")
 
@@ -164,7 +164,7 @@ public struct SiteControlPopoverView: View {
                     store.resetZoomActiveTab()
                 }
                 .font(.caption.monospacedDigit())
-                .buttonStyle(.borderless)
+                .buttonStyle(PanelButtonStyle())
                 .frame(minWidth: 42)
                 .help("Reset Zoom (⌘0)")
 
@@ -172,9 +172,9 @@ public struct SiteControlPopoverView: View {
                     store.zoomInActiveTab()
                 } label: {
                     Image(systemName: "plus")
-                        .frame(width: 22, height: 18)
+                        .frame(width: 16, height: 16)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(PanelButtonStyle())
                 .controlSize(.mini)
                 .help("Zoom In (⌘+)")
             }
@@ -313,7 +313,7 @@ public struct SiteControlPopoverView: View {
                     Label("Touch ID", systemImage: "touchid")
                         .font(.caption)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PanelButtonStyle(prominent: true))
                 .controlSize(.mini)
                 .disabled(store.isBitwardenBusy)
             }
@@ -376,13 +376,13 @@ public struct SiteControlPopoverView: View {
                 Button("Original") {
                     store.restoreOriginalActiveTab()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(PanelButtonStyle())
                 .controlSize(.small)
             } else {
                 Button("Translate") {
                     store.requestPageTranslation()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PanelButtonStyle(prominent: true))
                 .controlSize(.small)
                 .disabled(store.activeURL == nil)
             }

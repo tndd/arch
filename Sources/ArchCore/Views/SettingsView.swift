@@ -359,13 +359,13 @@ public struct SettingsView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Slider(
+                    AdjustmentButtons(
                         value: Binding(
                             get: { store.appearanceSettings.sidebarFontSize },
                             set: { val in store.updateAppearance { $0.sidebarFontSize = val } }
                         ),
                         in: 11.0...20.0,
-                        step: 0.5
+                        step: 1
                     )
                 }
 
@@ -377,7 +377,7 @@ public struct SettingsView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Slider(
+                    AdjustmentButtons(
                         value: Binding(
                             get: { store.appearanceSettings.uiScale },
                             set: { val in store.updateAppearance { $0.uiScale = val } }
@@ -423,7 +423,7 @@ public struct SettingsView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Slider(
+                    AdjustmentButtons(
                         value: Binding(
                             get: { store.appearanceSettings.defaultPageZoom },
                             set: { val in store.updateAppearance { $0.defaultPageZoom = val } }
@@ -453,7 +453,7 @@ public struct SettingsView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Slider(
+                    AdjustmentButtons(
                         value: Binding(
                             get: { store.appearanceSettings.bezelThickness },
                             set: { val in store.updateAppearance { $0.bezelThickness = val } }

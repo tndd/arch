@@ -157,6 +157,7 @@ public final class TabRuntimeState {
     public var loadError: TabLoadError? = nil
     /// True when this tab is currently playing audio (updated event-driven + on low-frequency samples, #82).
     public var isPlayingAudio: Bool = false
+    public var isPlayingVideo = false
     /// True when the user has muted this tab (#82).
     public var isMuted: Bool = false
 
@@ -212,6 +213,7 @@ public final class ManagedWebTab: NSObject {
     public var onDidFailLoadWithError: ((UUID, URL?, String) -> Void)?
     public var onInitialLoadMilestone: ((UUID, String, Int, URL?, String) -> Void)?
     public var onClientError: ((UUID, URL?, String) -> Void)?
+    internal var lastProcessRecovery: ContinuousClock.Instant?
     public var onWebProcessTerminated: ((UUID, URL?) -> Void)?
     public var onDownloadCreated: ((WKDownload, URL?) -> Void)?
     /// True once the tab's first navigation has settled (finished or failed) or if the tab had
@@ -982,7 +984,7 @@ public final class ManagedWebTab: NSObject {
             if !wakeIfSuspended {
                 return nil
             }
-            await WebKitSPI.ensureResumedAsync(webView)
+            guard await WebKitSPI.resumePage(webView) else { return nil }
         }
         return try await withCheckedThrowingContinuation { continuation in
             let dispatched = WebKitSPI.performSafely("evaluateJSInClientWorld") {
@@ -1004,7 +1006,7 @@ public final class ManagedWebTab: NSObject {
     /// Evaluates JavaScript asynchronously in the `.page` content world (used for stealth diagnostics).
     public func evaluateJSInPageWorld(_ script: String) async throws -> String? {
         if WebKitSPI.isSuspendedOrSuspending(webView) {
-            await WebKitSPI.ensureResumedAsync(webView)
+            guard await WebKitSPI.resumePage(webView) else { return nil }
         }
         return try await withCheckedThrowingContinuation { continuation in
             let dispatched = WebKitSPI.performSafely("evaluateJSInPageWorld") {
@@ -1196,7 +1198,13 @@ public final class ManagedWebTab: NSObject {
     ) {
         latestExperimentalSettings = settings
         var effective = settings
-        if !allowDeepPageSuspend {
+        // 生成中の応答やWebSocketをタブ切替で中断しない。
+        let host = webView.url?.host?.lowercased() ?? ""
+        let interactive = ["chatgpt.com", "gemini.google.com"].contains {
+            host == $0 || host.hasSuffix("." + $0)
+        }
+        if interactive { effective.enableBackgroundAnimationFreeze = false }
+        if interactive || !allowDeepPageSuspend {
             effective.enableDeepPageSuspend = false
         }
         WebKitSPI.setBackgroundState(

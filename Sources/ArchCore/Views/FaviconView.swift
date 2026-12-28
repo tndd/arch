@@ -9,6 +9,10 @@ public struct FaviconView: View {
     public let isDarkBackground: Bool
 
     @State private var image: NSImage?
+    @State private var imageKey: LoadKey?
+    private var loadKey: LoadKey {
+        LoadKey(host: host, iconURL: iconURL, isDark: isDarkBackground, nonce: refreshNonce)
+    }
     @State private var refreshNonce: Int = 0
 
     public init(
@@ -42,7 +46,7 @@ public struct FaviconView: View {
                 return cached
             }
         }
-        return image
+        return imageKey == loadKey ? image : nil
     }
 
     public var body: some View {
@@ -60,17 +64,17 @@ public struct FaviconView: View {
                     .background(.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: size * 0.26))
             }
         }
-        .task(id: LoadKey(host: host, iconURL: iconURL, isDark: isDarkBackground, nonce: refreshNonce)) {
+        .task(id: loadKey) {
+            let key = loadKey
             let resolvedHost = host ?? ""
             guard !resolvedHost.isEmpty || iconURL != nil else {
                 image = nil
                 return
             }
-            if let cached = FaviconCache.shared.cachedImage(forHost: resolvedHost, iconURL: iconURL, isDarkBackground: isDarkBackground) {
-                image = cached
-            } else {
-                image = await FaviconCache.shared.loadImage(forHost: resolvedHost, iconURL: iconURL, isDarkBackground: isDarkBackground)
-            }
+            let loaded = await FaviconCache.shared.loadImage(forHost: resolvedHost, iconURL: iconURL, isDarkBackground: isDarkBackground)
+            guard !Task.isCancelled, key == loadKey else { return }
+            imageKey = key
+            image = loaded
         }
         .onReceive(NotificationCenter.default.publisher(for: .archFaviconDidUpdate)) { notification in
             if let updatedHost = notification.object as? String,

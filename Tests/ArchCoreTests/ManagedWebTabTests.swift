@@ -319,7 +319,7 @@ struct ManagedWebTabTests {
         var didFinish = false
         managed.onDidFinishLoad = { _, _ in didFinish = true }
         managed.webView.loadHTMLString(
-            "<html><body><p>Alpha beta ALPHA gamma alpha</p><script>const alpha = 'ignored';</script></body></html>",
+            "<html><body><p>Al<b>pha</b> beta ALPHA gamma alpha</p><div hidden><span>alpha</span></div><script>const alpha = 'ignored';</script></body></html>",
             baseURL: URL(string: "https://example.com/find")
         )
         let deadline = Date().addingTimeInterval(2.5)
@@ -328,13 +328,13 @@ struct ManagedWebTabTests {
         }
 
         let first = await managed.findInPage(query: "alpha", backwards: false)
-        #expect(first.matchFound == true && first.totalMatches == 3 && first.currentIndex >= 1)
+        #expect(first.matchFound == true && first.totalMatches == 3 && first.currentIndex == 1)
 
         let next = await managed.findInPage(query: "alpha", backwards: false)
-        #expect(next.matchFound == true && next.totalMatches == 3)
+        #expect(next.matchFound == true && next.totalMatches == 3 && next.currentIndex == 2)
 
         let prev = await managed.findInPage(query: "alpha", backwards: true)
-        #expect(prev.matchFound == true && prev.totalMatches == 3)
+        #expect(prev.matchFound == true && prev.totalMatches == 3 && prev.currentIndex == 1)
 
         let missing = await managed.findInPage(query: "zzzz_not_present", backwards: false)
         #expect(missing.matchFound == false && missing.totalMatches == 0 && missing.currentIndex == 0)
@@ -675,6 +675,12 @@ struct ManagedWebTabTests {
         try? await Task.sleep(for: .milliseconds(550))
         #expect(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
 
+        // 休眠待ちの途中で音声が始まった場合は古い予約を取り消す。
+        managed.setBackgroundPowerState(true, settings: spi, isAudible: false, deepSuspendGrace: .milliseconds(70))
+        managed.setBackgroundPowerState(true, settings: spi, isAudible: true)
+        try? await Task.sleep(for: .milliseconds(160))
+        #expect(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
+
         // 4. Staying backgrounded past the grace window triggers Deep Page Suspend
         managed.setBackgroundPowerState(true, settings: spi, isAudible: false, deepSuspendGrace: .milliseconds(120))
         let suspendDeadline = Date().addingTimeInterval(2.0)
@@ -686,6 +692,38 @@ struct ManagedWebTabTests {
         // Clean resume
         managed.setBackgroundPowerState(false, settings: spi)
         _ = await WebKitSPI.resumePage(managed.webView)
+    }
+
+    @MainActor
+    @Test("バックグラウンド動画は同じ再生要素を操作し、タブ復帰時に小窓を閉じる")
+    func videoActions() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Video", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        var ready = false
+        managed.onDidFinishLoad = { _, _ in ready = true }
+        managed.webView.loadHTMLString("<video></video>", baseURL: URL(string: "https://example.com/"))
+        for _ in 0..<100 where !ready { try await Task.sleep(for: .milliseconds(30)) }
+        try #require(ready)
+        // 実際のWKWebViewでネイティブの小窓呼び出し境界だけを置き換える。
+        let result = try await managed.evaluateJSInClientWorld("""
+        (() => {
+            const v = document.querySelector('video');
+            for (const [k,value] of Object.entries({paused:false,readyState:4,videoWidth:640,duration:60,currentTime:55,
+                webkitPresentationMode:'inline',webkitSupportsPresentationMode:()=>true,
+                webkitSetPresentationMode:mode=>v.webkitPresentationMode=mode,pause:()=>v.paused=true}))
+                Object.defineProperty(v,k,{value,writable:true});
+            const act = window.__archVideoAction;
+            act('float');
+            const mode = v.webkitPresentationMode;
+            act('10'); act('-10'); act('pause'); act('inline');
+            return [mode,v.currentTime,v.paused,v.webkitPresentationMode].join(',');
+        })()
+        """)
+        #expect(result == "picture-in-picture,50,true,inline")
     }
 
     @MainActor

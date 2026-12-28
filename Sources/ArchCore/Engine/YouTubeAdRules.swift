@@ -25,6 +25,9 @@ internal enum YouTubeAdRules {
     /// Renderer keys inside `ytInitialData`, `/browse`, `/search`, and `/next` responses that represent ad slots.
     static let feedAdRendererKeys: [String] = [
         "adSlotRenderer",
+        "inFeedAdLayoutViewModel",
+        "promotedVideoViewModel",
+        "adSlotViewModel",
         "inFeedAdLayoutRenderer",
         "displayAdRenderer",
         "promotedSparklesWebRenderer",
@@ -47,6 +50,14 @@ internal enum YouTubeAdRules {
     static let feedAdChildSelectors: [String] = [
         "ytd-ad-slot-renderer",
         "ad-slot-renderer",
+        "ad-slot-view-model",
+        "yt-ad-slot-view-model",
+        "yt-feed-ad-metadata-view-model",
+        "yt-ad-badge-view-model",
+        "ad-badge-view-model",
+        ".ytBadgeShapeAd",
+        ".yt-badge-shape--ad",
+        "ytd-rich-item-renderer a[href*='googleadservices.com/pagead/aclk']",
         ".ytwAdSlotRendererHost",
         ".ytwFeedAdMetadataViewModelHost",
         ".ytwAdBadgeViewModelHost",

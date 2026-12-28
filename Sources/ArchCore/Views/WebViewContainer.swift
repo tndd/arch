@@ -13,6 +13,8 @@ public final class OpaqueWebHostNSView: NSView {
     public var maxRetainedHiddenWebViewsLimit: Int = OpaqueWebHostNSView.maxRetainedHiddenWebViews
     private var recentWebViewOrder: [ObjectIdentifier] = []
 
+    var displayRevision = 0
+
     public var hostCornerRadius: CGFloat = 8 {
         didSet {
             guard abs(oldValue - hostCornerRadius) > 0.01 else { return }
@@ -221,10 +223,13 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
             nsView.hostCornerRadius = cornerRadius
         }
         nsView.maxRetainedHiddenWebViewsLimit = maxRetainedHiddenWebViews
-        nsView.displayWebView(
-            managedTab?.webView,
-            warmingWebViews: warmingTabs.map(\.webView)
-        )
+        // WebKitの再接続はSwiftUIのレイアウト処理後に行う。連続切替では最後の要求だけを採用する。
+        nsView.displayRevision &+= 1
+        let revision = nsView.displayRevision
+        DispatchQueue.main.async { [weak nsView] in
+            guard let nsView, nsView.displayRevision == revision else { return }
+            nsView.displayWebView(managedTab?.webView, warmingWebViews: warmingTabs.map(\.webView))
+        }
     }
 }
 
@@ -477,7 +482,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 object: window,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.handleFullScreenTransitionWillBegin(enteringFullScreen: true)
                 }
             }
@@ -488,7 +493,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 object: window,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.handleFullScreenTransitionWillBegin(enteringFullScreen: false)
                 }
             }
@@ -594,9 +599,18 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             fullScreenTransitionGuardTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(2500))
                 guard !Task.isCancelled, let self, self.isInFullScreenTransition else { return }
-                self.onDiagnostic?("fullScreenGuardExpired", "recoveringTransitionState")
-                self.handleFullScreenTransitionDidEnd()
+                self.recoverMissingFullScreenNotification()
             }
+        }
+
+        internal func recoverMissingFullScreenNotification() {
+            guard isInFullScreenTransition else { return }
+            isInFullScreenTransition = false
+            onFullScreenTransitionChanged?(false)
+            onDiagnostic?("fullScreenGuardExpired", "notificationMissing")
+            // styleMaskは開始時点で変わるため、完了通知を受け取るまで外観は変更しない。
+            restoreWindowInteractivityIfNeeded()
+            notifyWindowVisibility()
         }
 
         internal func handleFullScreenTransitionDidEnd() {
@@ -743,7 +757,8 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 return
             }
 
-            let anyBrowserWindowVisible = BrowserStore.hasLiveVisibleBrowserWindow(in: NSApp.windows)
+            guard let application = NSApp else { return }
+            let anyBrowserWindowVisible = BrowserStore.hasLiveVisibleBrowserWindow(in: application.windows)
             if anyBrowserWindowVisible {
                 occlusionDebounceTask?.cancel()
                 occlusionDebounceTask = nil
@@ -787,7 +802,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         /// Guard against macOS menu/popover/sheet dismissal leaving the browser window
         /// ignoring mouse events or stranded without key focus.
         private func restoreWindowInteractivityIfNeeded() {
-            guard let window = configuredWindow, window.isVisible else { return }
+            guard !isInFullScreenTransition, let window = configuredWindow, window.isVisible else { return }
             if window.ignoresMouseEvents {
                 window.ignoresMouseEvents = false
             }

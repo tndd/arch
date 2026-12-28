@@ -956,7 +956,7 @@ internal struct FolderTreeView: View {
                                 .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                                .foregroundStyle(labelColor)
+                                .foregroundStyle(palette.primaryText)
                         }
                     }
                     .padding(.leading, 10)

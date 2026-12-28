@@ -4,6 +4,7 @@ import SwiftUI
 // MARK: - Theme Model
 
 public struct ThemedContextMenuTheme: Equatable, Sendable {
+    private var tintOpacity = 0.70
     public let isDark: Bool
     public let primaryColor: RGBAColor
     public let secondaryColor: RGBAColor
@@ -18,11 +19,13 @@ public struct ThemedContextMenuTheme: Equatable, Sendable {
     public static func from(store: BrowserStore) -> ThemedContextMenuTheme {
         let isSystemDark = store.isSystemDarkMode
         let space = store.activeSpace
-        return ThemedContextMenuTheme(
+        var theme = ThemedContextMenuTheme(
             isDark: space.effectiveIsDark(isSystemDarkMode: isSystemDark),
             primaryColor: space.effectivePrimaryColor(isSystemDarkMode: isSystemDark),
             secondaryColor: space.effectiveSecondaryColor(isSystemDarkMode: isSystemDark)
         )
+        theme.tintOpacity = space.isSidebarBlurEnabled ? min(0.92, max(0.36, space.sidebarThemeOpacity + 0.08)) : 0.96
+        return theme
     }
 
     public var primaryNSColor: NSColor {
@@ -42,7 +45,7 @@ public struct ThemedContextMenuTheme: Equatable, Sendable {
                 blue: primaryColor.blue * 0.28 + 0.11
             )
             return Color(nsColor: NSColor(base).blended(withFraction: 0.55, of: NSColor(tinted)) ?? NSColor(base))
-                .opacity(0.90)
+                .opacity(tintOpacity)
         } else {
             let base = Color(red: 0.97, green: 0.97, blue: 0.985)
             let tinted = Color(
@@ -51,7 +54,7 @@ public struct ThemedContextMenuTheme: Equatable, Sendable {
                 blue: primaryColor.blue * 0.14 + 0.86
             )
             return Color(nsColor: NSColor(base).blended(withFraction: 0.45, of: NSColor(tinted)) ?? NSColor(base))
-                .opacity(0.92)
+                .opacity(tintOpacity)
         }
     }
 
@@ -64,7 +67,7 @@ public struct ThemedContextMenuTheme: Equatable, Sendable {
                 blue: secondaryColor.blue * 0.26 + 0.10
             )
             return Color(nsColor: NSColor(base).blended(withFraction: 0.55, of: NSColor(tinted)) ?? NSColor(base))
-                .opacity(0.93)
+                .opacity(tintOpacity)
         } else {
             let base = Color(red: 0.94, green: 0.94, blue: 0.965)
             let tinted = Color(
@@ -73,7 +76,7 @@ public struct ThemedContextMenuTheme: Equatable, Sendable {
                 blue: secondaryColor.blue * 0.14 + 0.86
             )
             return Color(nsColor: NSColor(base).blended(withFraction: 0.45, of: NSColor(tinted)) ?? NSColor(base))
-                .opacity(0.95)
+                .opacity(tintOpacity)
         }
     }
 

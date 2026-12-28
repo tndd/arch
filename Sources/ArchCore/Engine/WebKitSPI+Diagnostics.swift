@@ -353,7 +353,7 @@ extension WebKitSPI {
 
         return await withCheckedContinuation { continuation in
             let box = OneShotBoolContinuation(continuation)
-            let timeoutTask = Task { @MainActor in
+            let timeoutTask = Task.detached(priority: .utility) {
                 try? await Task.sleep(for: .seconds(timeoutSeconds))
                 guard !Task.isCancelled else { return }
                 box.resume(returning: false)

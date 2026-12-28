@@ -11,6 +11,28 @@ import Testing
 //   "BehaviorLogReader lists days and parses events newest-first, skipping corrupt lines"       -> behaviorLogReaderParses()
 @Suite("PowerAndBehaviorLog", .serialized)
 struct PowerAndBehaviorLogTests {
+    @Test func simultaneousLogHandlesAppendWholeEvents() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writers = [BehaviorLogger(directory: dir), BehaviorLogger(directory: dir)]
+        for index in 0..<40 { writers[index % 2].log(kind: "event-\(index)") }
+        writers.forEach { $0.close() }
+        let url = try #require(FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).first)
+        let events = try Data(contentsOf: url).split(separator: 10).map {
+            try JSONDecoder().decode(BehaviorLogEvent.self, from: Data($0))
+        }
+        #expect(events.count == 40)
+    }
+
+    @MainActor @Test func missingFullscreenNotificationIsNotSuccess() {
+        var events: [String] = []
+        let coordinator = WindowChromeConfigurator(onDiagnostic: { kind, _ in events.append(kind) }).makeCoordinator()
+        coordinator.handleFullScreenTransitionWillBegin(enteringFullScreen: true)
+        coordinator.recoverMissingFullScreenNotification()
+        #expect(!coordinator.isInFullScreenTransition)
+        #expect(events == ["fullScreenWillEnter", "fullScreenGuardExpired"])
+    }
+
 
     @MainActor
     @Test("PowerSettings persists and auto-sleeps idle background tabs without affecting active tab")

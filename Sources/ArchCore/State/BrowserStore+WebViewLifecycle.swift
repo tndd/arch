@@ -70,6 +70,7 @@ extension BrowserStore {
             }
         }
         managed.onDidCommitNavigation = { [weak self] tabID, _ in
+            if self?.backgroundVideoID == tabID { self?.endBackgroundVideo() }
             self?.handleTabDidCommitNavigation(tabID: tabID)
         }
         managed.onDidFinishLoad = { [weak self] tabID, url in
@@ -94,7 +95,7 @@ extension BrowserStore {
         }
         managed.onClientError = { [weak self] tabID, url, detail in
             guard let self else { return }
-            self.logBehavior("pageClientError", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.absoluteString, detail: detail)
+            self.logBehavior("pageClientError", tabID: tabID, spaceID: self.spaceID(ofTab: tabID), url: url?.host, detail: detail)
         }
         managed.onWebProcessTerminated = { [weak self] tabID, url in
             guard let self else { return }
@@ -108,6 +109,9 @@ extension BrowserStore {
         }
         managed.onAudioPlaybackStateChanged = { [weak self] tabID, isPlaying in
             self?.handleTabAudioStateChanged(tabID: tabID, isPlaying: isPlaying)
+            if self?.backgroundVideoID == tabID, self?.managedTabs[tabID]?.runtime.isPlayingVideo == false {
+                self?.endBackgroundVideo()
+            }
         }
         managed.onWebAuthnCreate = { [weak self] req in
             self?.handleWebAuthnCreate(req)
@@ -149,6 +153,7 @@ extension BrowserStore {
             let tab = tabForLog(tabID)
             logBehavior("tabWebViewDetached", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title, detail: reason)
         }
+        if backgroundVideoID == tabID { endBackgroundVideo() }
         if let managed = managedTabs.removeValue(forKey: tabID) {
             managed.teardown()
         }
