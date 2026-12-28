@@ -414,6 +414,10 @@ extension ManagedWebTab: WKScriptMessageHandler {
 
         if message.name == "archMedia", message.frameInfo.isMainFrame,
            let body = message.body as? [String: Any], let measurement = VideoMeasurement(body) {
+            if body["zoomOrigin"] as? Bool == true {
+                (webView as? ArchWebView)?.videoFullscreenZoom.remember(measurement, in: webView)
+                return
+            }
             videoMeasurement = measurement
             onVideoMeasurement?()
             return

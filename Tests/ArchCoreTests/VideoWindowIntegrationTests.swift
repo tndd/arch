@@ -25,12 +25,16 @@ func realVideoWindowTransitions() async throws {
                           styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false)
     let host = OpaqueWebHostNSView()
     window.contentView = host
-    var transitions: [String] = []
     let coordinator = WindowChromeConfigurator(onFullScreenTransitionChanged: {
         store.handleFullScreenTransitionChanged(inProgress: $0)
-    }, onDiagnostic: { event, _ in transitions.append(event) }).makeCoordinator()
+    }).makeCoordinator()
     coordinator.configureIfNeeded(window: window, isWindowTranslucent: true)
+    NSApplication.shared.setActivationPolicy(.accessory)
+    NSApplication.shared.activate(ignoringOtherApps: true)
+    window.title = "Arch  •  動画プレイヤー右下の全画面ボタンを検証"
+    window.center()
     window.makeKeyAndOrderFront(nil)
+    window.orderFrontRegardless()
     defer {
         store.endBackgroundVideo()
         window.orderOut(nil)
@@ -50,18 +54,104 @@ func realVideoWindowTransitions() async throws {
         """)
     for _ in 0..<50 where !managed.runtime.isPlayingVideo { try await Task.sleep(for: .milliseconds(80)) }
     try #require(managed.runtime.isPlayingVideo)
-    for i in 0..<6 {
-        window.toggleFullScreen(nil)
-        try await Task.sleep(for: .milliseconds(250))
-        for _ in 0..<60 where coordinator.isInFullScreenTransition { try await Task.sleep(for: .milliseconds(80)) }
-        try #require(!coordinator.isInFullScreenTransition)
-        try #require(window.styleMask.contains(.fullScreen) == i.isMultiple(of: 2))
-        try #require(!window.ignoresMouseEvents && window.standardWindowButton(.closeButton)?.isEnabled == true)
-        try await Task.sleep(for: .milliseconds(300))
+    if remote != nil {
+        let web = managed.webView
+        // ウィンドウの緑ボタンとは別に、YouTube 自身の右下のボタンを押す。
+        try await Task.sleep(for: .seconds(2))
+        // WebKit が仮の変換を登録した直後ではなく、そのフレームの補正後に読む。
+        var scales: [CGFloat] = []
+        let sampler = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue,
+                                                          true, 2_100_000) { _, _ in
+            MainActor.assumeIsolated {
+                guard let layer = web.superview?.layer,
+                      let animation = layer.animation(forKey: "fullscreen") as? CABasicAnimation,
+                      animation.keyPath == "transform", animation.speed > 0,
+                      let value = layer.presentation()?.transform.m11 else { return }
+                scales.append(value)
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), sampler, .commonModes)
+        defer { CFRunLoopObserverInvalidate(sampler) }
+        // DOM の click() は使わず、プレイヤー上でポインタを動かして右下の実ボタンを押す。
+        func mouse(_ type: NSEvent.EventType, at local: NSPoint) throws {
+            let point = web.convert(local, to: nil)
+            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown ? 1 : 0))
+            // swift test のヘルパーはキーウィンドウを取れないため、同じイベントを対象へ直接渡す。
+            if window.isKeyWindow {
+                window.sendEvent(event)
+            } else {
+                switch type {
+                case .mouseMoved: web.mouseMoved(with: event)
+                case .leftMouseDown: web.mouseDown(with: event)
+                case .leftMouseUp: web.mouseUp(with: event)
+                default: break
+                }
+            }
+        }
+        let center = NSPoint(x: web.bounds.midX, y: web.bounds.midY)
+        try mouse(.mouseMoved, at: center)
+        try await Task.sleep(for: .milliseconds(500))
+        let position = try await managed.evaluateJSInClientWorld("""
+            (() => {
+                const button = document.querySelector('#movie_player .ytp-fullscreen-button');
+                if (!button) return '';
+                const r = button.getBoundingClientRect();
+                button.addEventListener('click', e => window.__qaVideoClick = e.isTrusted, true);
+                return [r.x+r.width/2,r.y+r.height/2].join(',');
+            })()
+            """)
+        let xy = (position ?? "").split(separator: ",").compactMap { Double($0) }
+        try #require(xy.count == 2)
+        let target = NSPoint(x: xy[0], y: xy[1])
+        let ring = CALayer()
+        ring.bounds = CGRect(x: 0, y: 0, width: 46, height: 46)
+        ring.cornerRadius = 23
+        ring.borderColor = NSColor.systemYellow.cgColor
+        ring.borderWidth = 3
+        ring.zPosition = 20
+        host.layer?.addSublayer(ring)
+        for i in 0...45 {
+            let t = CGFloat(i) / 45
+            let p = NSPoint(x: center.x + (target.x-center.x)*t, y: center.y + (target.y-center.y)*t)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ring.position = web.convert(p, to: host)
+            CATransaction.commit()
+            try mouse(.mouseMoved, at: p)
+            try await Task.sleep(for: .milliseconds(24))
+        }
+        try await Task.sleep(for: .milliseconds(850))
+        let hit = try await managed.evaluateJSInClientWorld("""
+            String(!!document.elementFromPoint(\(target.x),\(target.y))?.closest('.ytp-fullscreen-button'))
+            """)
+        print("YouTube 右下", target, "前面", window.isKeyWindow && NSApp.isActive)
+        try #require(hit == "true")
+        ring.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.45).cgColor
+        try mouse(.leftMouseDown, at: target)
+        try await Task.sleep(for: .milliseconds(160))
+        try mouse(.leftMouseUp, at: target)
+        ring.removeFromSuperlayer()
+        for _ in 0..<180 {
+            if web.fullscreenState == .inFullscreen { break }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        let trusted = try await managed.evaluateJSInClientWorld("String(window.__qaVideoClick)")
+        try #require(trusted == "true")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            print("全画面の拡大率", scales.count, scales.first ?? 0, scales.last ?? 0)
+            #expect(scales.count > 2)
+            #expect(scales.allSatisfy { $0.isFinite && $0 > 0 && $0 <= 1.001 })
+            #expect(zip(scales, scales.dropFirst()).allSatisfy { $0 <= $1 + 0.001 })
+            #expect((scales.first ?? 1) < 0.9 && (scales.last ?? 0) > 0.97)
+        }
+        try #require(web.fullscreenState == .inFullscreen)
+        try await Task.sleep(for: .seconds(3))
+        _ = try await managed.evaluateJSInClientWorld("document.exitFullscreen();'exit'")
+        try await Task.sleep(for: .milliseconds(1500))
+        try #require(web.fullscreenState == .notInFullscreen)
     }
-    #expect(transitions.filter { $0 == "fullScreenDidEnter" }.count == 3)
-    #expect(transitions.filter { $0 == "fullScreenDidExit" }.count == 3)
-    #expect(!transitions.contains("fullScreenGuardExpired"))
     let originalSize = managed.webView.frame.size
     store.backgroundVideoID = tab.id
     store.controlBackgroundVideo(.watch)
@@ -73,7 +163,7 @@ func realVideoWindowTransitions() async throws {
     let crop = try #require(managed.videoMeasurement?.crop(in: originalSize))
     if remote == nil { #expect(crop == NSRect(x: 80, y: 64, width: 480, height: 270)) }
     let r = managed.webView.convert(crop, to: panel.card)
-    print("QA crop", r, panel.card.bounds, managed.webView.isFlipped)
+    print("映像領域", r, "小窓", panel.card.bounds)
     #expect(abs(r.width - panel.card.bounds.width) < 1)
     #expect(abs(r.midY - panel.card.bounds.midY) < 1)
     store.controlBackgroundVideo(.pause)

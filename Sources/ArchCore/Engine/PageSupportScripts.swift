@@ -237,10 +237,11 @@ public enum PageSupportScripts {
             }
         }
         // ページのレイアウトは変更せず、表示領域と操作対象を同じ要素から取得する。
-        function measure() {
-            const v = floating;
+        function measure() { sendGeometry(floating, false); }
+        function sendGeometry(v, zoomOrigin) {
             if (!v?.isConnected) return;
-            const r = v.getBoundingClientRect();
+            let r = v.getBoundingClientRect();
+            if (zoomOrigin && (!r.width || !r.height)) r = v.closest('#movie_player')?.getBoundingClientRect() || r;
             // 既定の中央寄せ・contain では、要素内の黒帯を除いた映像を切り抜く。
             let {left, top, width, height} = r;
             const style = getComputedStyle(v);
@@ -251,12 +252,12 @@ public enum PageSupportScripts {
                 left += (r.width - width) / 2;
                 top += (r.height - height) / 2;
             }
-            const blocked = v.disablePictureInPicture || !!document.fullscreenElement ||
+            const blocked = (!zoomOrigin && v.disablePictureInPicture) || !!document.fullscreenElement ||
                 (v.webkitPresentationMode && v.webkitPresentationMode !== 'inline');
             const duration = Number.isFinite(v.duration) ? v.duration : 0;
             window.webkit?.messageHandlers?.archMedia?.postMessage({
                 bounds: [left, top, width, height, innerWidth, innerHeight],
-                blocked: !!blocked, progress: duration > 0 ? v.currentTime / duration : -1,
+                zoomOrigin, blocked: !!blocked, progress: duration > 0 ? v.currentTime / duration : -1,
                 paused: v.paused || v.ended
             });
         }
@@ -298,27 +299,21 @@ public enum PageSupportScripts {
             }
         };
 
-        // 操作時の動画位置から全画面の位置へ拡大する。再生要素は移動しない。
-        let origin;
-        function rememberBounds() {
-            if (!lastVideo) return;
-            const video = activeVideo();
-            if (video && !document.fullscreenElement) origin = {video, bounds:video.getBoundingClientRect(), time:performance.now()};
+        // 全画面化後は要素の矩形が一時的にゼロになる。操作前の位置を画面座標で保存する。
+        function rememberBounds(event) {
+            if (document.fullscreenElement || window !== window.top) return;
+            const player = event.target?.closest?.('#movie_player, video, [data-player]');
+            const video = player?.matches('video') ? player : player?.querySelector('video') || activeVideo();
+            if (video?.videoWidth) sendGeometry(video, true);
         }
-        document.addEventListener('pointerdown', e => { if (e.isTrusted) rememberBounds(); }, true);
-        document.addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'Enter') rememberBounds(); }, true);
-        document.addEventListener('fullscreenchange', () => {
-            if (!origin || !document.fullscreenElement?.contains(origin.video) ||
-                performance.now() - origin.time > 2500 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            const {video, bounds} = origin;
-            origin = null;
-            const end = video.getBoundingClientRect();
-            if (!bounds.width || !bounds.height || !end.width || !end.height) return;
-            const x = bounds.left + bounds.width/2 - end.left - end.width/2;
-            const y = bounds.top + bounds.height/2 - end.top - end.height/2;
-            video.animate([{transform:'translate('+x+'px,'+y+'px) scale('+(bounds.width/end.width)+','+(bounds.height/end.height)+')'},
-                           {transform:'none'}], {duration:240, easing:'cubic-bezier(.2,.7,.2,1)'});
-        });
+        document.addEventListener('pointerdown', rememberBounds, true);
+        document.addEventListener('click', e => {
+            if (e.target?.closest?.('.ytp-fullscreen-button')) rememberBounds(e);
+        }, true);
+        document.addEventListener('keydown', e => {
+            if (e.key === 'f' || e.key === 'F' || e.key === 'Enter') rememberBounds(e);
+        }, true);
+
         function computeAudible() {
             const media = document.querySelectorAll('audio, video');
             for (const m of media) {
