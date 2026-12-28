@@ -44,10 +44,15 @@ extension BrowserStore {
             videoPanel?.card.isHidden = true
             return
         }
+        // SwiftUIが固定先を再構築する間も浮動ウィンドウへ戻さない。
+        if videoPinned && (!isSidebarVisible || videoDock?.window == nil) {
+            videoPanel?.orderOut(nil)
+            return
+        }
         if videoPanel == nil {
             videoPanel = VideoPanel(tab: tab, store: self, crop: crop)
         }
-        videoPanel?.present(crop: crop, measurement: measurement, dock: videoPinned && isSidebarVisible ? videoDock : nil)
+        videoPanel?.present(crop: crop, measurement: measurement, dock: videoPinned ? videoDock : nil)
     }
 
     func minimizeVideo() {
@@ -82,11 +87,21 @@ extension BrowserStore {
     }
 }
 
+private final class VideoDockHost: NSView {
+    weak var store: BrowserStore?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        store?.videoDock = self
+        DispatchQueue.main.async { [weak self] in self?.store?.refreshVideoPanel() }
+    }
+}
+
 private struct VideoDock: NSViewRepresentable {
     let store: BrowserStore
     func makeNSView(context: Context) -> NSView {
-        let dock = NSView()
-        store.videoDock = dock
+        let dock = VideoDockHost()
+        dock.store = store
         return dock
     }
 
@@ -147,14 +162,4 @@ struct BackgroundVideoControls: View {
         .help(label)
         .accessibilityLabel(label)
     }
-}
-
-struct VideoSidebarAnchor: NSViewRepresentable {
-    let store: BrowserStore
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        store.videoSidebar = view
-        return view
-    }
-    func updateNSView(_ nsView: NSView, context: Context) {}
 }

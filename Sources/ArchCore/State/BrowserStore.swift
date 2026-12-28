@@ -291,7 +291,6 @@ public final class BrowserStore {
     internal var videoMinimized = false
     internal var videoPinned = false
     internal var videoAspect: CGFloat = 16.0 / 9
-    @ObservationIgnored internal weak var videoSidebar: NSView?
     @ObservationIgnored internal weak var videoDock: NSView?
     @ObservationIgnored internal var videoPanel: VideoPanel?
     @ObservationIgnored internal var videoPanelTask: Task<Void, Never>?

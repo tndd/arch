@@ -227,25 +227,13 @@ final class VideoCard: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start, let panel = store?.videoPanel else { return }
+        guard !docked, let start, let panel = store?.videoPanel else { return }
         let p = NSEvent.mouseLocation
-        if docked {
-            guard hypot(p.x-start.x, p.y-start.y) > 8 else { return }
-            togglePin()
-            original = NSPoint(x: start.x-panel.frame.width/2, y: start.y-panel.frame.height/2)
-        }
         panel.setFrameOrigin(NSPoint(x: original.x+p.x-start.x, y: original.y+p.y-start.y))
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { start = nil }
-        guard let start, !docked, let store, store.isSidebarVisible,
-              let sidebar = store.videoSidebar, let window = sidebar.window else { return }
-        let point = NSEvent.mouseLocation
-        if hypot(point.x-start.x, point.y-start.y) > 8,
-           window.convertToScreen(sidebar.convert(sidebar.bounds, to: nil)).contains(point) {
-            togglePin()
-        }
+        start = nil
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
