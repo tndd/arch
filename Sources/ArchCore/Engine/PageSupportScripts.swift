@@ -241,11 +241,21 @@ public enum PageSupportScripts {
             const v = floating;
             if (!v?.isConnected) return;
             const r = v.getBoundingClientRect();
+            // 既定の中央寄せ・contain では、要素内の黒帯を除いた映像を切り抜く。
+            let {left, top, width, height} = r;
+            const style = getComputedStyle(v);
+            if (v.videoWidth && v.videoHeight && style.objectFit === 'contain' && style.objectPosition === '50% 50%') {
+                const scale = Math.min(width / v.videoWidth, height / v.videoHeight);
+                width = v.videoWidth * scale;
+                height = v.videoHeight * scale;
+                left += (r.width - width) / 2;
+                top += (r.height - height) / 2;
+            }
             const blocked = v.disablePictureInPicture || !!document.fullscreenElement ||
                 (v.webkitPresentationMode && v.webkitPresentationMode !== 'inline');
             const duration = Number.isFinite(v.duration) ? v.duration : 0;
             window.webkit?.messageHandlers?.archMedia?.postMessage({
-                bounds: [r.left, r.top, r.width, r.height, innerWidth, innerHeight],
+                bounds: [left, top, width, height, innerWidth, innerHeight],
                 blocked: !!blocked, progress: duration > 0 ? v.currentTime / duration : -1,
                 paused: v.paused || v.ended
             });

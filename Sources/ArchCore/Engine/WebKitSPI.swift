@@ -615,7 +615,8 @@ public enum WebKitSPI {
                 }
 
                 // 休眠中のページを全画面リサイズ時の描画同期に巻き込まない。
-                if webView.isHidden, webView.superview is OpaqueWebHostNSView {
+                if webView.isHidden, let host = webView.superview as? OpaqueWebHostNSView,
+                   !host.attachmentDeferred, webView.fullscreenState == .notInFullscreen {
                     webView.removeFromSuperview()
                 }
                 let ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_suspendPage:")

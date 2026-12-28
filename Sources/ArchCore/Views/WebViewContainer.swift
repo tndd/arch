@@ -14,6 +14,7 @@ public final class OpaqueWebHostNSView: NSView {
     private var recentWebViewOrder: [ObjectIdentifier] = []
 
     var displayRevision = 0
+    var attachmentDeferred = false
 
     public var hostCornerRadius: CGFloat = 8 {
         didSet {
@@ -228,6 +229,7 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
         }
         nsView.maxRetainedHiddenWebViewsLimit = maxRetainedHiddenWebViews
         // WebKitの再接続はSwiftUIのレイアウト処理後に行う。連続切替では最後の要求だけを採用する。
+        nsView.attachmentDeferred = deferAttachment
         nsView.displayRevision &+= 1
         guard !deferAttachment else { return }
         let revision = nsView.displayRevision

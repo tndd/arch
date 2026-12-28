@@ -36,7 +36,8 @@ extension BrowserStore {
     func refreshVideoPanel() {
         guard !isFullScreenTransitionInProgress, !stoppedTabsForWindowClose,
               let id = backgroundVideoID, activeTab?.id != id, let tab = managedTabs[id],
-              videoPanelTask == nil, !videoMinimized, !WebKitSPI.isSuspendedOrSuspending(tab.webView),
+              videoPanelTask == nil, !videoMinimized, tab.webView.fullscreenState == .notInFullscreen,
+              !WebKitSPI.isSuspendedOrSuspending(tab.webView),
               let measurement = tab.videoMeasurement else { return }
         guard let crop = measurement.crop(in: tab.webView.frame.size) else {
             videoPanel?.orderOut(nil)
