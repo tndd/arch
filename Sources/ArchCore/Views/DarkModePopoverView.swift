@@ -3,6 +3,7 @@ import SwiftUI
 public struct DarkModePopoverView: View {
     @Bindable public var store: BrowserStore
     public let embeddedInSettings: Bool
+    public let embeddedInControlCenter: Bool
     @State private var scope: Scope = .site
     @State private var showCustomCSS: Bool = false
 
@@ -12,9 +13,14 @@ public struct DarkModePopoverView: View {
         var id: String { rawValue }
     }
 
-    public init(store: BrowserStore, embeddedInSettings: Bool = false) {
+    public init(
+        store: BrowserStore,
+        embeddedInSettings: Bool = false,
+        embeddedInControlCenter: Bool = false
+    ) {
         self.store = store
         self.embeddedInSettings = embeddedInSettings
+        self.embeddedInControlCenter = embeddedInControlCenter
     }
 
     private var activeHost: String? {
@@ -58,79 +64,81 @@ public struct DarkModePopoverView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let isFlexibleWidth = embeddedInSettings || embeddedInControlCenter
+        let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label(
-                        "強制ダークモード",
-                        systemImage: currentConfig.activation == .auto
+                HStack(spacing: 8) {
+                    Image(
+                        systemName: currentConfig.activation == .auto
                             ? "circle.lefthalf.filled"
                             : (isVisuallyActive ? "moon.fill" : "moon")
                     )
-                    .font(.headline)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(isVisuallyActive ? .yellow : .secondary)
+                    Text("強制ダークモード")
+                        .font(.system(size: 13.5, weight: .semibold))
                     Spacer()
                 }
 
-                Picker("動作モード", selection: Binding(
-                    get: { currentConfig.activation },
-                    set: { value in mutateCurrent { $0.activation = value } }
-                )) {
-                    ForEach(DarkModeActivation.allCases) { mode in
-                        Text(mode.localizedTitle).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                PanelSegmentedControl(
+                    options: DarkModeActivation.allCases,
+                    selection: Binding(
+                        get: { currentConfig.activation },
+                        set: { value in mutateCurrent { $0.activation = value } }
+                    ),
+                    title: \.localizedTitle
+                )
 
                 Text(activationSummary)
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
 
             if let host = activeHost {
                 VStack(alignment: .leading, spacing: 6) {
-                    Picker("適用範囲", selection: $scope) {
-                        Text(host).tag(Scope.site)
-                        Text("全体（デフォルト）").tag(Scope.global)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    PanelSegmentedControl(
+                        options: Scope.allCases,
+                        selection: $scope,
+                        title: { $0 == .site ? host : "全体（デフォルト）" }
+                    )
 
                     if scope == .site && store.darkModeSettings.hasOverride(forHost: host) {
                         HStack {
                             Text("このサイト専用の設定を使用中")
-                                .font(.caption2)
+                                .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                             Spacer()
                             Button("全体設定に戻す") {
                                 store.resetDarkModeOverrideForCurrentSite()
                             }
-                            .font(.caption2)
-                            .buttonStyle(.link)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .buttonStyle(.plain)
                         }
                     }
                 }
             }
 
-            Divider()
-
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("変換方式")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12, weight: .medium))
                     Spacer()
-                    Picker("変換方式", selection: Binding(
-                        get: { currentConfig.strategy },
-                        set: { value in mutateCurrent { $0.strategy = value } }
-                    )) {
-                        ForEach(DarkModeStrategy.allCases) { strategy in
-                            Text(strategy.localizedTitle).tag(strategy)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 180)
+                    PanelSegmentedControl(
+                        options: DarkModeStrategy.allCases,
+                        selection: Binding(
+                            get: { currentConfig.strategy },
+                            set: { value in mutateCurrent { $0.strategy = value } }
+                        ),
+                        title: \.localizedTitle,
+                        compact: true
+                    )
+                    .frame(width: 184)
                 }
+
+                Divider().opacity(0.5)
 
                 sliderRow(
                     title: "明るさ",
@@ -168,11 +176,14 @@ public struct DarkModePopoverView: View {
                     mutateCurrent { $0.grayscale = newValue }
                 }
             }
+            .padding(11)
+            .background(Color.primary.opacity(0.045), in: cardShape)
+            .overlay(cardShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             .disabled(!currentConfig.isEnabled)
-            .opacity(currentConfig.isEnabled ? 1.0 : 0.5)
+            .opacity(currentConfig.isEnabled ? 1.0 : 0.48)
 
             HStack {
-                Button("スライダーをリセット") {
+                Button("値をリセット") {
                     mutateCurrent {
                         $0.brightness = 100
                         $0.contrast = 100
@@ -180,39 +191,41 @@ public struct DarkModePopoverView: View {
                         $0.grayscale = 0
                     }
                 }
-                .font(.caption)
-                .buttonStyle(.borderless)
+                .buttonStyle(PanelButtonStyle(compact: true))
 
                 Spacer()
 
                 Button(showCustomCSS ? "カスタム CSS を閉じる" : "カスタム CSS…") {
                     showCustomCSS.toggle()
                 }
-                .font(.caption)
-                .buttonStyle(.link)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .buttonStyle(.plain)
             }
 
             if showCustomCSS {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("ダークモード有効時に即座に適用されます：")
-                        .font(.caption2)
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                     TextEditor(text: Binding(
                         get: { currentConfig.customCSS },
                         set: { newValue in mutateCurrent { $0.customCSS = newValue } }
                     ))
                     .font(.system(size: 11, design: .monospaced))
-                    .frame(height: embeddedInSettings ? 110 : 80)
+                    .frame(height: embeddedInSettings ? 110 : 84)
+                    .padding(4)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
                     )
                 }
             }
         }
-        .padding(embeddedInSettings ? 0 : 16)
-        .frame(width: embeddedInSettings ? nil : 310)
-        .frame(maxWidth: embeddedInSettings ? .infinity : nil, alignment: .leading)
+        .padding(embeddedInSettings ? 0 : 14)
+        .frame(width: isFlexibleWidth ? nil : 330)
+        .frame(maxWidth: isFlexibleWidth ? .infinity : nil, alignment: .leading)
         .onAppear {
             scope = (!embeddedInSettings && activeHost != nil) ? .site : .global
         }
@@ -225,15 +238,14 @@ public struct DarkModePopoverView: View {
         unit: String,
         onChange: @escaping (Double) -> Void
     ) -> some View {
-        VStack(spacing: 3) {
-            HStack {
-                Text(title)
-                    .font(.caption)
-                Spacer()
-                Text("\(Int(value.rounded()))\(unit)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 12))
+            Spacer()
+            Text("\(Int(value.rounded()))\(unit)")
+                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 38, alignment: .trailing)
             AdjustmentButtons(
                 value: Binding(
                     get: { value },
@@ -242,7 +254,6 @@ public struct DarkModePopoverView: View {
                 in: range,
                 step: 1
             )
-            .controlSize(.small)
         }
     }
 }
