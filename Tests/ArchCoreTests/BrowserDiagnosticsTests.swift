@@ -56,7 +56,21 @@ struct BrowserDiagnosticsTests {
         #expect(body as? String == "private answer")
         for _ in 0..<30 where events.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(events.map { String($0.prefix(while: { $0 != " " })) } == ["startFetch","fetchReady","firstRead","complete"])
+        #expect(events.first?.contains("kind=streamgen") == true)
         #expect(!events.joined().contains("private") && !events.joined().contains("secret"))
+
+        // Gemini 現行 GraphQL (executeSubscription) と Oxygen WebChannel (geminiweb-pa.clients6.google.com) も捕捉し、秘密情報は漏らさない (#110)
+        events.removeAll()
+        _ = try await web.callAsyncJavaScript("""
+        await fetch('/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeSubscription?secret=xyz');
+        await fetch('https://geminiweb-pa.clients6.google.com/channel?secret=abc');
+        return true
+        """, arguments: [:], in: nil, contentWorld: .page)
+        for _ in 0..<30 where events.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(events.contains { $0.hasPrefix("startFetch ") && $0.contains("kind=gqlsub") })
+        #expect(events.contains { $0.hasPrefix("startFetch ") && $0.contains("kind=webchannel") })
+        #expect(!events.joined().contains("secret"))
+
         let restored = try await web.evaluateJavaScript("""
         window[Symbol.for('Arch.ResponseTiming')]();
         window.fetch===window.savedFetch && XMLHttpRequest.prototype.send===window.savedXHR
@@ -215,6 +229,42 @@ struct BrowserDiagnosticsTests {
         #expect(before > 35 && before < 160)
         #expect(abs(after-before)<1)
         #expect(store.activeSpace.tabs(inFolder:folder.id).map(\.id) == [child.id])
+    }
+
+    @Test func resourceObserverRecordsTTFBAndHostWithoutLeakingPath() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        final class FakeLoadInfo: NSObject {
+            @objc let resourceLoadID: NSNumber
+            init(_ id: UInt64) { self.resourceLoadID = NSNumber(value: id) }
+        }
+        let store = makeStore()
+        let tab = ManagedWebTab(tab: BrowserTab(title: "A", urlString: ""), space: store.activeSpace,
+                                configuration: TabEngineConfiguration(), autoStartLoad: false)
+        defer { tab.teardown() }
+        try await load(tab)
+        let observer = ResourceObserver()
+        observer.tab = tab
+        var native: [String] = []
+        tab.onTransportEvent = { _, value in native.append(value) }
+
+        let url = URL(string: "https://geminiweb-pa.clients6.google.com/channel/secret?prompt=private")!
+        let info = FakeLoadInfo(42)
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        observer.sent(tab.webView, info: info, request: URLRequest(url: url))
+        try await Task.sleep(for: .milliseconds(25))
+        observer.receivedResponse(tab.webView, info: info, response: response)
+        try await Task.sleep(for: .milliseconds(25))
+        observer.completed(tab.webView, info: info, error: nil, response: response)
+
+        if !WebKitSPI.isSafeModeActive {
+            let line = try #require(native.first)
+            #expect(line.contains("otherHost"))
+            #expect(line.contains("host=geminiweb-pa.clients6.google.com"))
+            #expect(line.contains("ttfbMs="))
+            #expect(line.contains("durationMs="))
+            #expect(!line.contains("secret") && !line.contains("private") && !line.contains("channel"))
+        }
     }
 
     @Test func dnsPrefetchingFeatureIsProbedAndApplied() {
