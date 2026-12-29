@@ -20,6 +20,7 @@ extension ManagedWebTab: WKNavigationDelegate {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
         runtime.isPlayingVideo = false
+        runtime.isVideoPausedByVisibility = false
         onBackgroundVideoRemoved?()
         blockedLoads = 0
         runtime.blockedCount = 0
@@ -35,6 +36,19 @@ extension ManagedWebTab: WKNavigationDelegate {
         runtime.loadError = nil
         pendingMainRequest = nil
         failedGET = nil
+        let committedHost = webView.url?.host?.lowercased()
+        if let committedHost,
+           let previousHost = lastCommittedHost,
+           previousHost != committedHost,
+           hasSettledInitialLoad,
+           crossHostProtectionResetCount < 2,
+           let startedAt = initialLoadStartedAt,
+           ContinuousClock.now - startedAt < .seconds(20) {
+            resetInitialLoadProtectionForCrossHostTransition()
+        }
+        if let committedHost {
+            lastCommittedHost = committedHost
+        }
         recordInitialLoadMilestone("didCommit", url: webView.url)
         onDidCommitNavigation?(tabID, webView.url)
     }
@@ -455,6 +469,7 @@ extension ManagedWebTab: WKScriptMessageHandler {
            let playing = body["playing"] as? Bool {
             if message.frameInfo.isMainFrame {
                 runtime.isPlayingVideo = body["video"] as? Bool ?? false
+                runtime.isVideoPausedByVisibility = body["hiddenPaused"] as? Bool ?? false
                 if body["removed"] as? Bool == true { onBackgroundVideoRemoved?() }
             }
             refreshAudioPlaybackState(domHint: playing)

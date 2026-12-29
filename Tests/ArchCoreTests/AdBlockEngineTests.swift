@@ -1,6 +1,7 @@
 import Foundation
 import Testing
-import ArchCore
+@preconcurrency import WebKit
+@testable import ArchCore
 
 // 旧 ArchCheck §2 "AdBlock Rules & Custom Filters" と §3 "WKContentRuleList compilation" からの移行。
 // 対応表:
@@ -264,6 +265,16 @@ struct AdBlockEngineTests {
         }
         #expect(museAuthBlocks.isEmpty)
 
+        // Gemini の同一オリジン疎通確認 (/generate_204?) が誤遮断されないこと (#110)
+        let gemini204Blocks = rules.filter { rule in
+            guard let trigger = rule["trigger"] as? [String: Any],
+                  let filter = trigger["url-filter"] as? String,
+                  filter == "/generate_204\\?" else { return false }
+            let unless = trigger["unless-domain"] as? [String] ?? []
+            return !unless.contains("*gemini.google.com")
+        }
+        #expect(gemini204Blocks.isEmpty)
+
         let globalCSSRules = rules.filter { rule in
             guard let action = rule["action"] as? [String: Any],
                   action["type"] as? String == "css-display-none",
@@ -314,5 +325,48 @@ struct AdBlockEngineTests {
         #expect(firstLists.map(\.identifier) == secondLists.map(\.identifier))
         #expect(secondCompiled.ruleCount == firstCompiled.ruleCount)
         #expect(secondCompiled.contentRuleListJSONChunks.isEmpty)
+    }
+
+    @MainActor
+    @Test("Stale compiled AdBlock rule lists are pruned while keeping active and unrelated lists (#129)")
+    func prunesStaleCompiledRuleListsSafely() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-rule-store-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = try #require(WKContentRuleListStore(url: tempDir))
+        let minimalJSON = #"[{"trigger":{"url-filter":"example\\.invalid"},"action":{"type":"block"}}]"#
+
+        func compileDummy(_ id: String) async throws {
+            let compiled: WKContentRuleList? = await withCheckedContinuation { continuation in
+                store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: minimalJSON) { list, _ in
+                    continuation.resume(returning: list)
+                }
+            }
+            try #require(compiled != nil)
+        }
+
+        let keepID = "\(AdBlockEngine.ruleListIdentifier).0.activehash"
+        let staleOldVersionID = "dev.arch.adblocker.rules.v7.0.oldhash"
+        let staleSameVersionID = "\(AdBlockEngine.ruleListIdentifier).0.stalehash"
+        let unrelatedID = "com.example.other.rules.v1"
+
+        try await compileDummy(keepID)
+        try await compileDummy(staleOldVersionID)
+        try await compileDummy(staleSameVersionID)
+        try await compileDummy(unrelatedID)
+
+        let removed = await AdBlockEngine.pruneStaleCompiledRuleLists(
+            in: store,
+            keepingIdentifiers: [keepID]
+        )
+        #expect(removed == 2)
+
+        let remaining: [String] = await withCheckedContinuation { continuation in
+            store.getAvailableContentRuleListIdentifiers { ids in
+                continuation.resume(returning: ids ?? [])
+            }
+        }
+        #expect(Set(remaining) == Set([keepID, unrelatedID]))
     }
 }

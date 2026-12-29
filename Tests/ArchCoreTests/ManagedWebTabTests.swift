@@ -1366,6 +1366,55 @@ struct ManagedWebTabTests {
 
         managed.teardown()
     }
+
+    @MainActor
+    @Test("Cross-host SSO bounce after initial didFinish resets initial-load protection for target SPA (#130)")
+    func crossHostBounceResetsInitialLoadProtection() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-muse-bounce-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        var exp = ExperimentalEngineSettings()
+        exp.masterSPIEnabled = true
+        exp.enableEscalatingTimerThrottling = true
+        exp.enableDeepPageSuspend = true
+        let tab = BrowserTab(title: "Muse", urlString: "https://muse.ai/")
+        let managed = ManagedWebTab(
+            tab: tab,
+            space: store.activeSpace,
+            configuration: TabEngineConfiguration(experimentalSettings: exp),
+            autoStartLoad: false
+        )
+        defer { managed.teardown() }
+        managed.hydrationGraceDelay = .seconds(5)
+        managed.initialLoadStartedAt = ContinuousClock.now
+
+        // 1. 中間リダイレクト先 (facebook.com) が didCommit → didFinish して一旦 settled になる
+        var firstFinished = false
+        managed.onDidFinishLoad = { _, _ in firstFinished = true }
+        managed.webView.loadHTMLString("<html><body>redirect</body></html>", baseURL: URL(string: "https://www.facebook.com/aymh/redirect-cycle")!)
+        let d1 = Date().addingTimeInterval(2.5)
+        while !firstFinished && Date() < d1 { try? await Task.sleep(for: .milliseconds(25)) }
+        #expect(managed.hasSettledInitialLoad == true)
+        #expect(managed.lastCommittedHost == "www.facebook.com")
+
+        // 2. 本遷移先 (muse.ai) が didCommit した瞬間に初期ロード保護がリセットされ、didFinish で再度完了する
+        var sawResetAtCommit = false
+        var secondFinished = false
+        managed.onDidCommitNavigation = { _, _ in
+            sawResetAtCommit = !managed.hasSettledInitialLoad
+        }
+        managed.onDidFinishLoad = { _, _ in secondFinished = true }
+        managed.webView.loadHTMLString("<html><body>muse app</body></html>", baseURL: URL(string: "https://muse.ai/?aymh_complete=1")!)
+        let d2 = Date().addingTimeInterval(2.5)
+        while !secondFinished && Date() < d2 { try? await Task.sleep(for: .milliseconds(25)) }
+        #expect(sawResetAtCommit)
+        #expect(managed.hasSettledInitialLoad == true)
+        #expect(managed.lastCommittedHost == "muse.ai")
+        #expect(managed.crossHostProtectionResetCount == 1)
+    }
 }
 
 private final class DummyAuthChallengeSender: NSObject, URLAuthenticationChallengeSender {

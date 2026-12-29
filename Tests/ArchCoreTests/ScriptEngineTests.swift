@@ -91,5 +91,10 @@ struct ScriptEngineTests {
         let faviconJS = PageSupportScripts.faviconExtractorJS
         #expect(faviconJS.contains("isIconLinkNode"))
         #expect(faviconJS.contains("schedulePickIcon"))
+
+        let errorDiagJS = PageSupportScripts.clientErrorObserverJS
+        #expect(errorDiagJS.contains("RETRY_DELAYS_MS = [2500, 6000]"))
+        #expect(errorDiagJS.contains("visibilitychange"))
+        #expect(errorDiagJS.contains("attempt="))
     }
 }

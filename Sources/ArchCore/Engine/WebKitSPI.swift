@@ -66,6 +66,8 @@ public enum WebKitSPI {
     /// Weak-keyed per-WKWebView serialized state controllers preventing `_suspendPage:` / `_resumePage:` races
     /// and deferring/queuing WKWebView operations that would otherwise trigger `THROW_IF_SUSPENDED`.
     private static let suspendControllers = NSMapTable<WKWebView, PageSuspendController>.weakToStrongObjects()
+    /// テストで `_resumePage:` 等のタイムアウト・失敗経路を再現するための差し替えフック（本番は nil）。
+    internal static var boolCompletionOverrideForTesting: ((WKWebView, String) async -> Bool)?
 
     /// Optional diagnostic hook invoked on suspend/resume transitions for BehaviorLog (#97, #99).
     private static func report(_ view: WKWebView, _ kind: String, _ detail: String) {
@@ -162,6 +164,8 @@ public enum WebKitSPI {
             // native `navigate` event guard inside sandboxed preview iframes (e.g. Muse HTML
             // previews, #4) work on macOS 15 WebKit where it defaults to false.
             setFeatureEnabled(true, key: "NavigationAPIEnabled", on: config.preferences)
+            // macOS 15 WebKit では既定 false の DNS プリフェッチを有効化し、外部CDN等の初動名前解決を短縮する (#129)。
+            setFeatureEnabled(true, key: "DNSPrefetchingEnabled", on: config.preferences)
         }
         if settings.masterSPIEnabled && !isSafeModeActive {
             applyPreferences(config.preferences, settings: settings, isInitialLoadSettled: isInitialLoadSettled)
@@ -561,10 +565,19 @@ public enum WebKitSPI {
                     return
                 }
 
-                let ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
-                ctrl.isKnownSuspended = !ok || getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
+                let ok: Bool
+                if let override = boolCompletionOverrideForTesting {
+                    ok = await override(webView, "_resumePage:")
+                } else {
+                    ok = await callBoolCompletionSPIAsync(on: webView, selectorName: "_resumePage:")
+                }
+                let rawAfter = getBool(on: webView, selectorName: "_isSuspended", defaultValue: false)
+                // _resumePage: がタイムアウトまたは拒否された際、WebKit 側が非休眠（rawAfter == false）なら
+                // isKnownSuspended を永続ロックせず解除して、タブ操作不能・再試行ループを防ぐ (#122)。
+                let recoveredFromTimeout = !ok && !rawAfter
+                ctrl.isKnownSuspended = rawAfter
                 ctrl.isTransitioning = false
-                report(webView, "spiResumeEnd", "ok=\(ok) isSuspended=\(ctrl.isKnownSuspended)")
+                report(webView, "spiResumeEnd", "ok=\(ok) rawAfter=\(rawAfter) isSuspended=\(ctrl.isKnownSuspended) recovered=\(recoveredFromTimeout)")
                 notifyTransitionWaiters(ctrl: ctrl)
 
                 guard !ctrl.isTornDown else {
@@ -572,11 +585,16 @@ public enum WebKitSPI {
                     return
                 }
 
-                if ctrl.isKnownSuspended {
-                    // 次の再試行で古いナビゲーションを実行しない。
+                if !ok {
+                    // タイムアウト・失敗時は古いナビゲーション要求を再生しない。
                     ctrl.orderedPendingActions.removeAll()
-                    flushWaitersOnly(ctrl: ctrl)
-                    report(webView, "spiResumeFailed", "deferredActionsHeld")
+                    if ctrl.isKnownSuspended {
+                        flushWaitersOnly(ctrl: ctrl)
+                        report(webView, "spiResumeFailed", "deferredActionsHeld rawAfter=true")
+                        return
+                    }
+                    report(webView, "spiResumeFailed", "unlockedAfterTimeout rawAfter=false")
+                    flushResumedState(ctrl: ctrl)
                     return
                 }
                 if ctrl.desiredState == .suspended {
