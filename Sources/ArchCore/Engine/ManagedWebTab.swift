@@ -248,6 +248,8 @@ public final class ManagedWebTab: NSObject {
     internal var reportedInitialMilestones: Set<String> = []
     internal var initialLoadTransientRetryCount: Int = 0
     internal var initialLoadRetryTask: Task<Void, Never>?
+    internal var transientHTTP503RetryCount: Int = 0
+    internal var transientHTTP503RetryTask: Task<Void, Never>?
     internal private(set) var latestExperimentalSettings: ExperimentalEngineSettings
     internal var cancelledLoadRecoveryTask: Task<Void, Never>?
     /// Answers open-panel (file chooser) requests in place of an NSOpenPanel.
@@ -515,6 +517,10 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archNWStream", contentWorld: .defaultClient)
         geminiWebChannelBridge?.invalidate()
         geminiWebChannelBridge = nil
+        initialLoadRetryTask?.cancel()
+        initialLoadRetryTask = nil
+        transientHTTP503RetryTask?.cancel()
+        transientHTTP503RetryTask = nil
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = nil
         lastSnapshotCapture = nil
@@ -664,6 +670,10 @@ public final class ManagedWebTab: NSObject {
     internal func scheduleSettledSnapshotCapture() {
         // Under Low Power Mode skip speculative post-load GPU snapshots; navigation-time capture still runs.
         guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        initialLoadRetryTask?.cancel()
+        initialLoadRetryTask = nil
+        transientHTTP503RetryTask?.cancel()
+        transientHTTP503RetryTask = nil
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(380))

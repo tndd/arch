@@ -553,4 +553,79 @@ struct BrowserDiagnosticsTests {
         #expect(!clientErrors.contains { $0.contains("csp") })
         #expect(clientErrors.contains { $0.contains("scriptRetry") && $0.contains("load") })
     }
+
+    @Test("ManagedWebTab automatically retries main-frame GET HTTP 503 proxy timeout (x-fb-error-from: fwdproxy) without committing error text (#130)")
+    func mainFrameProxy503AutoRetriesCleanly() async throws {
+        final class HitCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            var mainHits = 0
+            func record() -> Int {
+                lock.lock(); defer { lock.unlock() }
+                mainHits += 1
+                return mainHits
+            }
+        }
+        let hits = HitCounter()
+        let serverQueue = DispatchQueue(label: "arch.test.muse-main-503")
+        let listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: serverQueue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, _ in
+                let count = hits.record()
+                let response: String
+                if count == 1 {
+                    let body = "AsyncSocketException: timed out to start connect, type = Timed out"
+                    response = "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nx-fb-error-from: fwdproxy\r\nproxy-status: destination_unavailable\r\nCache-Control: no-cache\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                } else {
+                    let body = "<!doctype html><html><body><h1 id='ok'>Muse Ready</h1></body></html>"
+                    response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                }
+                conn.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                    conn.cancel()
+                })
+            }
+        }
+        let port: UInt16 = try await withCheckedThrowingContinuation { cont in
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if let p = listener.port?.rawValue {
+                        listener.stateUpdateHandler = nil
+                        cont.resume(returning: p)
+                    }
+                case .failed(let err):
+                    listener.stateUpdateHandler = nil
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: serverQueue)
+        }
+        defer { listener.cancel() }
+
+        let store = makeStore()
+        let tab = ManagedWebTab(tab: BrowserTab(title: "Muse503", urlString: ""), space: store.activeSpace,
+                                configuration: TabEngineConfiguration(), autoStartLoad: false)
+        defer { tab.teardown() }
+
+        var finished = false
+        var failNotes: [String] = []
+        tab.onDidFinishLoad = { _, url in
+            if url?.host == "127.0.0.1" { finished = true }
+        }
+        tab.onDidFailLoadWithError = { _, _, msg in failNotes.append(msg) }
+
+        tab.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
+        for _ in 0..<80 where !finished {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(finished)
+        let text = try await tab.webView.evaluateJavaScript("document.body.innerText") as? String
+        #expect(hits.mainHits == 2)
+        #expect(text?.contains("Muse Ready") == true)
+        #expect(text?.contains("AsyncSocketException") != true)
+        #expect(tab.runtime.loadError == nil)
+        #expect(failNotes.contains { $0.contains("autoRetry1 HTTP 503") })
+    }
 }
