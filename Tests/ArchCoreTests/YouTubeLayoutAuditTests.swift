@@ -13,29 +13,42 @@ import ArchCore
 @Suite(
     "YouTubeLayoutAudit",
     .serialized,
-    .enabled(if: ProcessInfo.processInfo.environment["ARCH_SKIP_SLOW_TESTS"] != "1")
+    .enabled(if: TestTiers.isHeavyEnabled)
 )
 struct YouTubeLayoutAuditTests {
+    // 同じ WKWebView + AdBlock コンパイルの検証を 3 テストで重複実行せず 1 回だけ走らせる。
+    @MainActor
+    private static var cachedHollowCardResult: (detectorOK: Bool, collapsesOK: Bool, prunedOK: Bool)?
+
+    @MainActor
+    private static func hollowCardResult() async -> (detectorOK: Bool, collapsesOK: Bool, prunedOK: Bool) {
+        if let cached = cachedHollowCardResult {
+            return cached
+        }
+        let result = await YouTubeAuditHelpers.runYouTubeHollowCardRegressionSuite()
+        cachedHollowCardResult = result
+        return result
+    }
 
     @MainActor
     @Test("YouTubeLayoutAudit detector catches hollow HighlightBorder/ytwAdSlot placeholder boxes & column holes")
     func detectorCatchesHollowCards() async {
-        let (detectorOK, _, _) = await YouTubeAuditHelpers.runYouTubeHollowCardRegressionSuite()
-        #expect(detectorOK)
+        let result = await Self.hollowCardResult()
+        #expect(result.detectorOK)
     }
 
     @MainActor
     @Test("AdBlockEngine collapses 2026 Wiz (.ytwAdSlotRendererHost / HighlightBorder) & Polymer ad cards without gaps")
     func collapsesAdCardsWithoutGaps() async {
-        let (_, collapsesOK, _) = await YouTubeAuditHelpers.runYouTubeHollowCardRegressionSuite()
-        #expect(collapsesOK)
+        let result = await Self.hollowCardResult()
+        #expect(result.collapsesOK)
     }
 
     @MainActor
     @Test("AdBlockEngine strips feed adSlotRenderer/statementBannerRenderer items from ytInitialData & JSON.parse")
     func stripsFeedAdsFromJSON() async {
-        let (_, _, prunedOK) = await YouTubeAuditHelpers.runYouTubeHollowCardRegressionSuite()
-        #expect(prunedOK)
+        let result = await Self.hollowCardResult()
+        #expect(result.prunedOK)
     }
 
     @MainActor
@@ -48,7 +61,7 @@ struct YouTubeLayoutAuditTests {
     @MainActor
     @Test(
         "Live YouTube search & rich-grid pages pass YouTubeLayoutAudit with zero hollow cards or ad leaks",
-        .enabled(if: ProcessInfo.processInfo.environment["ARCH_RUN_LIVE_YOUTUBE"] != nil)
+        .enabled(if: TestTiers.isLiveYouTubeEnabled)
     )
     func liveYouTubeAudit() async {
         let ok = await YouTubeAuditHelpers.runLiveYouTubeAudit()
