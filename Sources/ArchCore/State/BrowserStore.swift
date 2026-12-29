@@ -626,14 +626,20 @@ public final class BrowserStore {
     }
 
     public func handleSystemDidWake() {
-        logBehavior("systemDidWake", tabID: activeTab?.id, spaceID: activeSpaceID)
-        // 画面消灯中の復帰やロック中は既存の画面・セッション通知に任せる。
-        guard isUserSessionActive, isScreenAwake, !stoppedTabsForWindowClose,
-              !isFullScreenTransitionInProgress, let app = NSApp, app.isActive else { return }
-        isAppActive = true
-        hasVisibleMainWindow = Self.hasLiveVisibleBrowserWindow(in: app.windows, allowActiveKeyFallback: true)
-        reconcileForegroundVisibility(reason: "systemDidWake")
-        scheduleActivationVisibilityRecoveryIfNeeded()
+        recordDiagnosticBreadcrumb("systemDidWake")
+        logBehavior("systemDidWake", tabID: activeTab?.id, spaceID: activeSpaceID,
+                    detail: "screen=\(isScreenAwake) session=\(isUserSessionActive) active=\(NSApp?.isActive ?? false)")
+        // クラムシェル復帰では didWake が screensDidWake より先着することがあるため、
+        // 画面・セッション復帰後まで取りこぼさないよう再確認タスクも予約する (#122)。
+        guard !stoppedTabsForWindowClose, !isFullScreenTransitionInProgress, let app = NSApp else { return }
+        if app.isActive {
+            isAppActive = true
+            if isUserSessionActive && isScreenAwake {
+                hasVisibleMainWindow = Self.hasLiveVisibleBrowserWindow(in: app.windows, allowActiveKeyFallback: true)
+                reconcileForegroundVisibility(reason: "systemDidWake")
+            }
+            scheduleActivationVisibilityRecoveryIfNeeded()
+        }
     }
 
     public func handleScreensDidWake() {
@@ -717,9 +723,19 @@ public final class BrowserStore {
     /// the normal path (applicationWillTerminate → saveImmediately), so nothing stays resident
     /// across sleep / DarkWake cycles and tabs restore on next launch.
     public func handleSystemWillSleep() {
+        recordDiagnosticBreadcrumb("systemWillSleep")
         logBehavior("systemWillSleep", detail: powerSettings.quitOnSystemSleep ? "willQuit" : "settingOff")
-        guard powerSettings.quitOnSystemSleep else { return }
+        activationVisibilityRecoveryTask?.cancel()
+        activationVisibilityRecoveryTask = nil
+        cancelFavoritePrewarm()
+        guard powerSettings.quitOnSystemSleep else {
+            // 終了しない設定の場合も、スリープ前に状態を書き出し保留タスクを整理して復帰時の不整合を抑える (#122)。
+            saveImmediately()
+            return
+        }
         terminationDetail = "sleepQuit"
+        saveImmediately()
+        behaviorLogger.close()
         NSApp.terminate(nil)
     }
 
