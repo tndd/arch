@@ -41,7 +41,7 @@ enum ResponseDiagnostics {
         try {
           const url = new URL(value instanceof Request ? value.url : value,location.href);
           return /(^|\.)google\.com$/.test(url.hostname) &&
-            /\/(?:StreamGenerate|[^/]*:streamGenerate)$/.test(url.pathname) ? url.href : null;
+            /\/(?:StreamGenerate|[^/]*:(?:streamGenerate|generateContent))$/.test(url.pathname) ? url.href : null;
         } catch { return null; }
       }
       function begin(kind,url) {
@@ -157,24 +157,41 @@ enum ResponseDiagnostics {
 }
 
 // 詳細診断中だけネイティブの応答を参照する。ページのResource Timingに
-// responseStatusがない環境でも、再リクエストせずにHTTPエラーを把握できる。
+// responseStatusがない環境でも、再リクエストせずにHTTPエラーと所要時間・ホスト区分を把握できる。
 @MainActor
 final class ResourceObserver: NSObject {
     weak var tab: ManagedWebTab?
     private var successes = 0
     private var failures = 0
+    private var requestStartedAt: [UInt64: ContinuousClock.Instant] = [:]
+
+    @objc(webView:resourceLoad:didSendRequest:)
+    func sent(_ web: WKWebView, info: NSObject, request: URLRequest) {
+        guard let tab, tab.webView === web, !WebKitSPI.isSafeModeActive else { return }
+        if let rid = Self.resourceLoadID(from: info) {
+            if requestStartedAt.count > 512 { requestStartedAt.removeAll(keepingCapacity: true) }
+            requestStartedAt[rid] = ContinuousClock.now
+        }
+    }
 
     @objc(webView:resourceLoad:didCompleteWithError:response:)
     func completed(_ web: WKWebView, info: NSObject, error: NSError?, response: URLResponse?) {
         guard let tab, tab.webView === web, !WebKitSPI.isSafeModeActive else { return }
+        let rid = Self.resourceLoadID(from: info)
+        let startedAt = rid.flatMap { requestStartedAt.removeValue(forKey: $0) }
+        let durationMs: Int? = startedAt.map { start in
+            let comps = (ContinuousClock.now - start).components
+            return max(0, Int(comps.seconds * 1000) + Int(comps.attoseconds / 1_000_000_000_000_000))
+        }
         let http = response as? HTTPURLResponse
         let mime = response?.mimeType ?? ""
         let kind = mime.hasPrefix("image/") ? "image" : mime.contains("javascript") ? "script" : "other"
-        guard error != nil || (http?.statusCode ?? 0) >= 400 || kind != "other" else { return }
         let failed = error != nil || (http?.statusCode ?? 0) >= 400
+        let slow = (durationMs ?? 0) >= 2000
+        guard failed || slow || kind != "other" else { return }
         if failed { failures += 1 } else { successes += 1 }
         let count = failed ? failures : successes
-        guard count <= (failed ? 32 : 8) || count.nonzeroBitCount == 1 else { return }
+        guard slow || count <= (failed ? 32 : 8) || count.nonzeroBitCount == 1 else { return }
         let failure: String
         if let error {
             switch (error.domain, error.code) {
@@ -186,8 +203,27 @@ final class ResourceObserver: NSObject {
             }
         } else { failure = "none" }
         let status = http.map { String($0.statusCode) } ?? "unknown"
+        let resourceHost = response?.url?.host
+            ?? (error?.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host
+        let pageHost = web.url?.host
+        let scope: String = {
+            guard let resourceHost else { return "unknownHost" }
+            if let pageHost, resourceHost.caseInsensitiveCompare(pageHost) == .orderedSame {
+                return "sameHost"
+            }
+            return "otherHost"
+        }()
+        let durText = durationMs.map { " durationMs=\($0)" } ?? ""
         tab.onTransportEvent?("resourceResponse",
-            "\(kind) http=\(status) error=\(failure) code=\(error?.code ?? 0) failures=\(failures) ok=\(successes)")
+            "\(kind) \(scope) http=\(status) error=\(failure) code=\(error?.code ?? 0)\(durText) failures=\(failures) ok=\(successes)")
+    }
+
+    private static func resourceLoadID(from info: NSObject) -> UInt64? {
+        let sel = NSSelectorFromString("resourceLoadID")
+        guard info.responds(to: sel), let num = info.value(forKey: "resourceLoadID") as? NSNumber else {
+            return nil
+        }
+        return num.uint64Value
     }
 }
 
@@ -221,7 +257,9 @@ extension BrowserStore {
             && !WebKitSPI.isSuspendedOrSuspending(web)
     }
 
-    func startResponseTiming() {
+    /// 現在のタブで最長2分間の通信診断を開始する。
+    /// `bypassFilterForTab` を true にすると永続設定を変更せず当該タブのみ一時的に AdBlock ルールを外して比較計測し、終了時に自動復元する (#137)。
+    func startResponseTiming(bypassFilterForTab: Bool = false) {
         guard canStartResponseTiming, responseTimingID == nil, let tab = loadedActiveManagedTab else { return }
         let id = tab.tabID
         let native = tab.startResourceObserver()
@@ -229,10 +267,23 @@ extension BrowserStore {
             showToast("この環境では詳細な通信計測を利用できません")
             return
         }
+        if bypassFilterForTab {
+            var bypassedConfig = makeTabEngineConfiguration()
+            bypassedConfig.contentRuleLists = []
+            bypassedConfig.adBlockSettings.isEnabled = false
+            tab.updateContentRules(configuration: bypassedConfig, scriptTemplates: nil)
+            responseTimingFilterBypassedTabID = id
+        }
+        let configuredFilterActive = tab.webView.url?.host.map { adBlockSettings.isActive(forHost: $0) } ?? adBlockSettings.isEnabled
+        let effectiveFilterActive = bypassFilterForTab ? false : configuredFilterActive
         responseTimingID = id
         responseTimingOrigin = timingOrigin(tab.webView.url)
-        logDiagnostic("responseTiming", tabID: id, detail: "started native=\(native)")
-        showToast("通信計測を開始しました（最長2分）")
+        logDiagnostic(
+            "responseTiming",
+            tabID: id,
+            detail: "started native=\(native) filterActive=\(effectiveFilterActive) diagnosticBypass=\(bypassFilterForTab)"
+        )
+        showToast(bypassFilterForTab ? "通信計測を開始しました（フィルター一時無効・最長2分）" : "通信計測を開始しました（最長2分）")
         responseTimingTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(120))
             if !Task.isCancelled { self?.stopResponseTiming(for: id) }
@@ -263,9 +314,16 @@ extension BrowserStore {
         responseTimingTask = nil
         responseTimingID = nil
         responseTimingOrigin = nil
-        logDiagnostic("responseTiming", tabID: target, detail: "stopped")
+        let restoredBypass = (responseTimingFilterBypassedTabID == target)
+        if restoredBypass {
+            responseTimingFilterBypassedTabID = nil
+        }
+        logDiagnostic("responseTiming", tabID: target, detail: restoredBypass ? "stopped filterRestored=true" : "stopped")
         guard let tab = managedTabs[target] else { return }
         tab.stopResourceObserver()
+        if restoredBypass {
+            tab.updateContentRules(configuration: makeTabEngineConfiguration(), scriptTemplates: tabScriptTemplates)
+        }
         let web = tab.webView
         guard web.url?.host == "gemini.google.com" else { return }
         WebKitSPI.performOrDeferUntilResumed(web, key: "stopTiming") { [weak web] in

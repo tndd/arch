@@ -86,9 +86,34 @@ struct BrowserDiagnosticsTests {
         observer.completed(tab.webView,info:NSObject(),error:URLError(.timedOut) as NSError,response:nil)
         if !WebKitSPI.isSafeModeActive {
             #expect(native.first?.contains("http=404") == true)
+            #expect(native.first?.contains("otherHost") == true)
             #expect(native.last?.contains("error=timeout") == true)
             #expect(!native.joined().contains("private"))
         }
+    }
+
+    @Test func diagnosticFilterBypassTemporarilyClearsAndRestoresRules() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = makeStore()
+        let a = store.openTab(url: URL(string: "about:blank")!)
+        let tab = store.ensureManagedTab(for: a, in: store.activeSpace)
+        try await load(tab)
+
+        store.startResponseTiming(bypassFilterForTab: true)
+        #expect(store.responseTimingID == a.id)
+        #expect(store.responseTimingFilterBypassedTabID == a.id)
+        #expect(store.adBlockSettings.isEnabled == true)
+
+        store.stopResponseTiming()
+        #expect(store.responseTimingID == nil)
+        #expect(store.responseTimingFilterBypassedTabID == nil)
+        #expect(store.adBlockSettings.isEnabled == true)
+
+        let events = BehaviorLogReader.availableDayStamps(in: store.behaviorLogDirectory)
+            .flatMap { BehaviorLogReader.events(in: store.behaviorLogDirectory, dayStamp: $0) }
+        #expect(events.contains { $0.kind == "responseTiming" && ($0.detail?.contains("diagnosticBypass=true") == true) })
+        #expect(events.contains { $0.kind == "responseTiming" && ($0.detail?.contains("filterRestored=true") == true) })
+        store.closeTab(a.id)
     }
 
     @Test func detailSessionStopsWhenLoggingIsDisabled() async throws {

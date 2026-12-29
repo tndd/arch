@@ -339,6 +339,8 @@ public final class BrowserStore {
     @ObservationIgnored
     internal let behaviorLogger: BehaviorLogger
     internal var responseTimingID: UUID?
+    /// 通信診断でフィルター比較のために一時的に AdBlock ルールを外しているタブ ID (#137)。
+    internal var responseTimingFilterBypassedTabID: UUID?
     @ObservationIgnored internal var responseTimingOrigin: String?
     @ObservationIgnored internal var responseTimingTask: Task<Void, Never>?
     /// Background watchdog that writes `mainThreadHang` / `mainThreadStall` events into

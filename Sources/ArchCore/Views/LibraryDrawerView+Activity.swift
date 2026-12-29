@@ -73,22 +73,65 @@ extension LibraryDrawerView {
 
                 Spacer()
 
-                Toggle("通信のみ", isOn: $diagnosticsOnly)
-                    .toggleStyle(.button)
-                if store.responseTimingID != nil || store.canStartResponseTiming {
+                Button {
+                    diagnosticsOnly.toggle()
+                } label: {
+                    Text("通信のみ")
+                        .font(.system(size: 11.5, weight: diagnosticsOnly ? .semibold : .medium))
+                        .foregroundStyle(diagnosticsOnly ? Color.white : Color.white.opacity(0.78))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(
+                            diagnosticsOnly ? Color.accentColor.opacity(0.85) : Color.white.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                if store.responseTimingID != nil {
                     Button {
-                        if store.responseTimingID == nil {
-                            store.startResponseTiming()
+                        store.stopResponseTiming()
+                        reloadActivity()
+                    } label: {
+                        Label("計測を停止", systemImage: "stop.circle")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .background(Color.red.opacity(0.78), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("実行中の通信計測を停止します。一時無効にしたフィルターも自動で元に戻ります。")
+                } else if store.canStartResponseTiming {
+                    Menu {
+                        Button("フィルター有効で計測（通常設定）") {
+                            store.startResponseTiming(bypassFilterForTab: false)
                             closeDrawer()
-                        } else {
-                            store.stopResponseTiming()
-                            reloadActivity()
+                        }
+                        Button("フィルター一時無効で比較計測（再読み込み）") {
+                            store.startResponseTiming(bypassFilterForTab: true)
+                            store.reloadActiveTab()
+                            closeDrawer()
                         }
                     } label: {
-                        Label(store.responseTimingID == nil ? "通信を計測" : "計測を停止",
-                              systemImage: store.responseTimingID == nil ? "stopwatch" : "stop.circle")
+                        HStack(spacing: 5) {
+                            Image(systemName: "stopwatch")
+                                .font(.system(size: 11.5))
+                            Text("通信を計測")
+                                .font(.system(size: 11.5, weight: .medium))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                                .opacity(0.75)
+                        }
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .help("このタブの通信を最長2分計測します。Geminiでは応答と表示の時刻も記録します。本文は記録しません。")
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("このタブの通信を最長2分計測します。フィルター一時無効での比較計測にも対応します。本文は記録しません。")
                 }
 
                 if !rows.isEmpty {
