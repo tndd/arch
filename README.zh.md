@@ -83,21 +83,24 @@ open dist/Arch.app
 
 ## 测试
 
-运行 Swift 单元测试与集成测试（含实时 WebKit `WKContentRuleList` 编译校验）：
+日常验证推荐使用本地验证脚本（`./scripts/verify.sh`）。三层测试划分与 GitHub Actions（仅 `main` push 触发）的分工说明见 [docs/local-ci-guide.md](docs/local-ci-guide.md)（日语）。
+
+```bash
+# 日常验证（Pure 并行 + Integration 串行 + Python 测试）
+./scripts/verify.sh
+
+# 仅运行 Pure 单元测试（最快反馈）
+./scripts/verify.sh --unit
+
+# 完整验证（含 15 万条内置 AdBlock 规则与 YouTube 布局审计）
+./scripts/verify.sh --full
+```
+
+直接运行 SwiftPM / pytest：
 
 ```bash
 swift test
-```
-
-跳过较耗时的测试（`AdBlockEngine` / `YouTubeLayoutAudit`）以加快执行速度：
-
-```bash
 ARCH_SKIP_SLOW_TESTS=1 swift test
-```
-
-运行 Python 脚本测试：
-
-```bash
 uv run pytest
 ```
 

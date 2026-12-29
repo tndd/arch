@@ -1,5 +1,7 @@
 name: CI
 
+# 日常のビルド・テスト検証はローカル（./scripts/verify.sh）で行い、
+# macOS ランナーのキュー待ちを避けるため GitHub Actions は main への push と手動実行に限定する。
 on:
   push:
     branches: [main]
@@ -13,19 +15,21 @@ on:
       - "scripts/ci_build_cache.py"
       - "scripts/run_ci_tests.sh"
       - ".github/workflows/ci.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "Package.swift"
-      - "Package.resolved"
-      - "Sources/**"
-      - "Tests/**"
-      - "Resources/**"
-      - "scripts/bundle_app.sh"
-      - "scripts/ci_build_cache.py"
-      - "scripts/run_ci_tests.sh"
-      - ".github/workflows/ci.yml"
   workflow_dispatch:
+    inputs:
+      test_mode:
+        description: "実行するテストスイート（full または fast）"
+        required: false
+        default: "full"
+        type: choice
+        options:
+          - full
+          - fast
+      build_release_bundle:
+        description: "Release バンドル（scripts/bundle_app.sh release）を実行する"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -71,15 +75,13 @@ jobs:
         run: swift build --build-tests --disable-index-store
       - name: Record build inputs
         run: python3 scripts/ci_build_cache.py save
-      # AppKit の共有状態を操作するテストは直列で、独立したテストは専用グループ内で並列実行。
-      - name: Test (fast PR suite)
-        if: github.event_name == 'pull_request'
-        env:
-          ARCH_SKIP_SLOW_TESTS: "1"
-        run: ./scripts/run_ci_tests.sh
+      # AppKit の共有状態を操作するテストは直列で、純粋なテストスイートは並列実行。
+      - name: Test (fast suite)
+        if: github.event_name == 'workflow_dispatch' && inputs.test_mode == 'fast'
+        run: ./scripts/run_ci_tests.sh --fast
       - name: Test (full suite)
-        if: github.event_name != 'pull_request'
-        run: ./scripts/run_ci_tests.sh
+        if: github.event_name != 'workflow_dispatch' || inputs.test_mode != 'fast'
+        run: ./scripts/run_ci_tests.sh --full
       - name: Release bundle
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'workflow_dispatch' || inputs.build_release_bundle
         run: ./scripts/bundle_app.sh release
