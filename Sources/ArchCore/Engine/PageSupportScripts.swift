@@ -483,6 +483,11 @@ public enum PageSupportScripts {
         const retryPending = new WeakSet();
         const RETRY_DELAYS_MS = [2500, 6000];
         let retryReports = 0;
+        const scriptRetryAttempts = new Map();
+        const scriptRetryPending = new Set();
+        const SCRIPT_RETRY_DELAYS_MS = [250, 1200];
+        let scriptRetrySeq = 0;
+        let scriptRetryReports = 0;
         function scheduleImageRetry(target, src, attempt) {
             const delay = RETRY_DELAYS_MS[attempt - 1] || 6000;
             const runRetry = () => {
@@ -519,6 +524,74 @@ public enum PageSupportScripts {
                 runRetry();
             }, delay);
         }
+        function isRetryableImmutableScript(target) {
+            if (!target || target.noModule) return false;
+            if (!target.async && !target.hasAttribute('async')) return false;
+            if (navigator.onLine === false) return false;
+            const src = target.src;
+            if (!src || !/^https?:/.test(src)) return false;
+            let url;
+            try { url = new URL(src, location.href); } catch (_) { return false; }
+            if (url.origin !== location.origin) return false;
+            if (!url.pathname.startsWith('/_next/static/')) return false;
+            const entries = performance.getEntriesByName(src, 'resource');
+            const last = entries[entries.length - 1];
+            if (last && last.responseEnd && Math.abs(performance.now() - last.responseEnd) < 500) {
+                const code = last.responseStatus;
+                if (code >= 400 && code < 500 && code !== 408 && code !== 429) return false;
+            }
+            return true;
+        }
+        function scheduleScriptRetry(target) {
+            if (!isRetryableImmutableScript(target)) return;
+            const src = target.src;
+            const attempts = scriptRetryAttempts.get(src) || 0;
+            if (attempts >= SCRIPT_RETRY_DELAYS_MS.length || scriptRetryPending.has(src)) return;
+            const nextAttempt = attempts + 1;
+            scriptRetryAttempts.set(src, nextAttempt);
+            scriptRetryPending.add(src);
+            const stagger = ((scriptRetrySeq++) % 6) * 80;
+            const delay = (SCRIPT_RETRY_DELAYS_MS[nextAttempt - 1] || 1200) + stagger;
+            let nonce = target.nonce || target.getAttribute('nonce') || '';
+            if (!nonce) {
+                const sibling = document.querySelector('script[nonce]');
+                if (sibling) nonce = sibling.nonce || sibling.getAttribute('nonce') || '';
+            }
+            const attrs = {
+                type: target.type || '',
+                crossOrigin: target.crossOrigin,
+                integrity: target.integrity || '',
+                referrerPolicy: target.referrerPolicy || '',
+                fetchPriority: target.fetchPriority || ''
+            };
+            const parent = target.parentNode;
+            setTimeout(() => {
+                scriptRetryPending.delete(src);
+                const mount = (parent && parent.isConnected) ? parent : (document.head || document.documentElement);
+                if (!mount) return;
+                const next = document.createElement('script');
+                next.src = src;
+                next.async = true;
+                if (nonce) next.nonce = nonce;
+                if (attrs.type) next.type = attrs.type;
+                if (attrs.crossOrigin !== null) next.crossOrigin = attrs.crossOrigin;
+                if (attrs.integrity) next.integrity = attrs.integrity;
+                if (attrs.referrerPolicy) next.referrerPolicy = attrs.referrerPolicy;
+                if (attrs.fetchPriority) next.fetchPriority = attrs.fetchPriority;
+                if (scriptRetryReports++ < 12) {
+                    const id = scriptRetryReports;
+                    const finish = ev => {
+                        next.removeEventListener('load', finish);
+                        next.removeEventListener('error', finish);
+                        send('scriptRetry', 'id=' + id + ' attempt=' + nextAttempt + ' ' + ev.type);
+                    };
+                    next.addEventListener('load', finish);
+                    next.addEventListener('error', finish);
+                    send('scriptRetry', 'id=' + id + ' attempt=' + nextAttempt + ' start');
+                }
+                mount.appendChild(next);
+            }, delay);
+        }
         document.addEventListener('error', e => {
             const target = e.target;
             if (target instanceof HTMLImageElement) {
@@ -531,7 +604,10 @@ public enum PageSupportScripts {
                 retryAttempts.set(target, nextAttempt);
                 retryPending.add(target);
                 scheduleImageRetry(target, target.src, nextAttempt);
-            } else if (target instanceof HTMLScriptElement) failure(target,'script');
+            } else if (target instanceof HTMLScriptElement) {
+                failure(target,'script');
+                scheduleScriptRetry(target);
+            }
         }, true);
         document.addEventListener('securitypolicyviolation', () => report('policy','csp'));
         window.addEventListener('offline', () => report('offline','offline'));

@@ -454,4 +454,103 @@ struct BrowserDiagnosticsTests {
             #expect(headersMs >= 0 && headersMs < 350)
         }
     }
+
+    @Test("clientErrorObserverJS retries failed same-origin async /_next/static/ scripts preserving nonce under strict-dynamic CSP (#130)")
+    func nextStaticImmutableScriptRetriesAfter503UnderStrictDynamicCSP() async throws {
+        final class HitCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            var okChunkHits = 0
+            var otherScriptHits = 0
+            func recordOkChunk() -> Int {
+                lock.lock(); defer { lock.unlock() }
+                okChunkHits += 1
+                return okChunkHits
+            }
+            func recordOtherScript() -> Int {
+                lock.lock(); defer { lock.unlock() }
+                otherScriptHits += 1
+                return otherScriptHits
+            }
+        }
+        let hits = HitCounter()
+        let serverQueue = DispatchQueue(label: "arch.test.muse-script-retry")
+        let listener = try NWListener(using: .tcp, on: .any)
+        let html = """
+        <!doctype html><html><head>
+        <script src="/_next/static/immutable/chunks/muse-chunk.js" async nonce="testnonce123"></script>
+        <script src="/other/regular-script.js" async nonce="testnonce123"></script>
+        </head><body>ok</body></html>
+        """
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: serverQueue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+                let req = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+                let firstLine = req.split(separator: "\r\n").first.map(String.init) ?? ""
+                let response: String
+                if firstLine.contains("muse-chunk.js") {
+                    let count = hits.recordOkChunk()
+                    if count == 1 {
+                        let body = "<html><body>timed out</body></html>"
+                        response = "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html\r\nCache-Control: no-cache\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                    } else {
+                        let body = "window.__museChunkLoaded = true;"
+                        response = "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nCache-Control: public,max-age=31536000,immutable\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                    }
+                } else if firstLine.contains("regular-script.js") {
+                    _ = hits.recordOtherScript()
+                    let body = "server error"
+                    response = "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nCache-Control: no-cache\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                } else {
+                    response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: script-src 'self' 'nonce-testnonce123' 'strict-dynamic'\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
+                }
+                conn.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                    conn.cancel()
+                })
+            }
+        }
+        let port: UInt16 = try await withCheckedThrowingContinuation { cont in
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if let p = listener.port?.rawValue {
+                        listener.stateUpdateHandler = nil
+                        cont.resume(returning: p)
+                    }
+                case .failed(let err):
+                    listener.stateUpdateHandler = nil
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: serverQueue)
+        }
+        defer { listener.cancel() }
+
+        let store = makeStore()
+        let tab = ManagedWebTab(tab: BrowserTab(title: "MuseRetry", urlString: ""), space: store.activeSpace,
+                                configuration: TabEngineConfiguration(), autoStartLoad: false)
+        defer { tab.teardown() }
+
+        var clientErrors: [String] = []
+        tab.onClientError = { _, _, detail in clientErrors.append(detail) }
+
+        tab.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
+        var loaded = false
+        for _ in 0..<80 {
+            if let val = try? await tab.webView.evaluateJavaScript("Boolean(window.__museChunkLoaded)") as? Bool, val {
+                loaded = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .milliseconds(400))
+
+        #expect(loaded)
+        #expect(hits.okChunkHits == 2)
+        // Non-/_next/static/ scripts must never be retried
+        #expect(hits.otherScriptHits == 1)
+        #expect(!clientErrors.contains { $0.contains("csp") })
+        #expect(clientErrors.contains { $0.contains("scriptRetry") && $0.contains("load") })
+    }
 }
