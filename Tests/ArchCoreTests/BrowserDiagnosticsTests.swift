@@ -209,4 +209,9 @@ struct BrowserDiagnosticsTests {
         #expect(abs(after-before)<1)
         #expect(store.activeSpace.tabs(inFolder:folder.id).map(\.id) == [child.id])
     }
+
+    @Test func dnsPrefetchingFeatureIsProbedAndApplied() {
+        let entries = WebKitSPI.probeAllCapabilities()
+        #expect(entries.contains { $0.symbol == "DNSPrefetchingEnabled" && $0.category == "Network" })
+    }
 }

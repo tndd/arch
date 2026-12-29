@@ -56,6 +56,57 @@ extension AdBlockEngine {
         try? data.write(to: url, options: .atomic)
     }
 
+    internal static let ruleListIdentifierPrefix = "dev.arch.adblocker.rules"
+
+    private static func pruneObsoleteManifestFiles(keeping activeManifestURL: URL) {
+        let dir = activeManifestURL.deletingLastPathComponent()
+        let keepName = activeManifestURL.lastPathComponent
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: nil
+        ) else { return }
+        for file in files {
+            let name = file.lastPathComponent
+            if name.hasPrefix("adblock-manifest-\(ruleListIdentifierPrefix)"),
+               name.hasSuffix(".json"),
+               name != keepName {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+    }
+
+    /// 現行設定で使われていない旧バージョン・旧ハッシュのコンパイル済みルールを
+    /// WebKit ストアから削除し、ディスク肥大化とルックアップ負荷を抑える (#129)。
+    @MainActor
+    @discardableResult
+    internal static func pruneStaleCompiledRuleLists(
+        in store: WKContentRuleListStore,
+        keepingIdentifiers: Set<String>
+    ) async -> Int {
+        guard !keepingIdentifiers.isEmpty else { return 0 }
+        let available: [String] = await withCheckedContinuation { continuation in
+            store.getAvailableContentRuleListIdentifiers { identifiers in
+                continuation.resume(returning: identifiers ?? [])
+            }
+        }
+        let stale = available.filter { id in
+            id.hasPrefix(ruleListIdentifierPrefix) && !keepingIdentifiers.contains(id)
+        }
+        guard !stale.isEmpty else { return 0 }
+        var removedCount = 0
+        for id in stale {
+            let removed: Bool = await withCheckedContinuation { continuation in
+                store.removeContentRuleList(forIdentifier: id) { error in
+                    continuation.resume(returning: error == nil)
+                }
+            }
+            if removed {
+                removedCount += 1
+            }
+        }
+        return removedCount
+    }
+
     /// Builds the rules and compiles them into WebKit content rule
     /// lists. The rule build (~145k bundled rules) runs in a detached
     /// task so it never blocks the caller's thread — on the launch path
@@ -84,6 +135,7 @@ extension AdBlockEngine {
         }
 
         let resolvedManifestURL = manifestCacheURL ?? defaultManifestCacheURL()
+        let shouldPruneProductionStore = preferFastManifestCache && manifestCacheURL == nil
         let fingerprint = settingsFingerprint(for: settings)
 
         if preferFastManifestCache,
@@ -91,6 +143,17 @@ extension AdBlockEngine {
                loadManifest(at: resolvedManifestURL, expectedFingerprint: fingerprint)
            }).value {
             if let fastLists = await lookUpAllCachedLists(store: store, identifiers: manifest.listIdentifiers) {
+                if shouldPruneProductionStore {
+                    let keeping = Set(manifest.listIdentifiers)
+                    Task(priority: .utility) { @MainActor in
+                        if let defaultStore = WKContentRuleListStore.default() {
+                            _ = await pruneStaleCompiledRuleLists(in: defaultStore, keepingIdentifiers: keeping)
+                        }
+                    }
+                    Task.detached(priority: .utility) {
+                        pruneObsoleteManifestFiles(keeping: resolvedManifestURL)
+                    }
+                }
                 let fastCompiled = CompiledAdBlockRules(
                     contentRuleListJSONChunks: [],
                     cosmeticSelectors: manifest.cosmeticSelectors,
@@ -132,6 +195,17 @@ extension AdBlockEngine {
                 )
                 Task.detached(priority: .utility) {
                     saveManifest(manifest, to: resolvedManifestURL)
+                    if shouldPruneProductionStore {
+                        pruneObsoleteManifestFiles(keeping: resolvedManifestURL)
+                    }
+                }
+                if shouldPruneProductionStore {
+                    let keeping = Set(identifiers)
+                    Task(priority: .utility) { @MainActor in
+                        if let defaultStore = WKContentRuleListStore.default() {
+                            _ = await pruneStaleCompiledRuleLists(in: defaultStore, keepingIdentifiers: keeping)
+                        }
+                    }
                 }
             }
         }

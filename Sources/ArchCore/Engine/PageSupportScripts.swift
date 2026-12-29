@@ -463,33 +463,58 @@ public enum PageSupportScripts {
             }
             report(kind, side+' '+result);
         }
-        const retried = new WeakSet();
+        const retryAttempts = new WeakMap();
+        const retryPending = new WeakSet();
+        const RETRY_DELAYS_MS = [2500, 6000];
         let retryReports = 0;
+        function scheduleImageRetry(target, src, attempt) {
+            const delay = RETRY_DELAYS_MS[attempt - 1] || 6000;
+            const runRetry = () => {
+                retryPending.delete(target);
+                if (!target.isConnected || target.src !== src || target.naturalWidth) return;
+                if (retryReports++ < 8) {
+                    const id = retryReports;
+                    const finish = ev => {
+                        target.removeEventListener('load', finish);
+                        target.removeEventListener('error', finish);
+                        send('imageRetry', 'id=' + id + ' attempt=' + attempt + ' ' + (target.src !== src ? 'changed' : ev.type));
+                    };
+                    target.addEventListener('load', finish);
+                    target.addEventListener('error', finish);
+                    send('imageRetry', 'id=' + id + ' attempt=' + attempt + ' start');
+                }
+                target.loading = 'eager';
+                target.src = src;
+            };
+            setTimeout(() => {
+                if (!target.isConnected || target.src !== src || target.naturalWidth) {
+                    retryPending.delete(target);
+                    return;
+                }
+                if (document.hidden) {
+                    const onVisible = () => {
+                        if (document.hidden) return;
+                        document.removeEventListener('visibilitychange', onVisible);
+                        runRetry();
+                    };
+                    document.addEventListener('visibilitychange', onVisible);
+                    return;
+                }
+                runRetry();
+            }, delay);
+        }
         document.addEventListener('error', e => {
             const target = e.target;
             if (target instanceof HTMLImageElement) {
                 failure(target,'image');
                 if (location.hostname !== 'github.com' || !target.closest('.markdown-body') ||
-                    !target.src.startsWith('https://') || retried.has(target)) return;
-                retried.add(target);
-                const src = target.src;
-                setTimeout(() => {
-                    if (target.isConnected && target.src === src && !target.naturalWidth) {
-                        if (retryReports++ < 4) {
-                            const id = retryReports;
-                            const finish = e => {
-                                target.removeEventListener('load',finish);
-                                target.removeEventListener('error',finish);
-                                send('imageRetry','id='+id+' '+(target.src !== src ? 'changed' : e.type));
-                            };
-                            target.addEventListener('load',finish);
-                            target.addEventListener('error',finish);
-                            send('imageRetry','id='+id+' start');
-                        }
-                        target.loading = 'eager';
-                        target.src = src;
-                    }
-                }, 750);
+                    !target.src.startsWith('https://')) return;
+                const attempts = retryAttempts.get(target) || 0;
+                if (attempts >= RETRY_DELAYS_MS.length || retryPending.has(target)) return;
+                const nextAttempt = attempts + 1;
+                retryAttempts.set(target, nextAttempt);
+                retryPending.add(target);
+                scheduleImageRetry(target, target.src, nextAttempt);
             } else if (target instanceof HTMLScriptElement) failure(target,'script');
         }, true);
         document.addEventListener('securitypolicyviolation', () => report('policy','csp'));

@@ -164,6 +164,8 @@ public enum WebKitSPI {
             // native `navigate` event guard inside sandboxed preview iframes (e.g. Muse HTML
             // previews, #4) work on macOS 15 WebKit where it defaults to false.
             setFeatureEnabled(true, key: "NavigationAPIEnabled", on: config.preferences)
+            // macOS 15 WebKit では既定 false の DNS プリフェッチを有効化し、外部CDN等の初動名前解決を短縮する (#129)。
+            setFeatureEnabled(true, key: "DNSPrefetchingEnabled", on: config.preferences)
         }
         if settings.masterSPIEnabled && !isSafeModeActive {
             applyPreferences(config.preferences, settings: settings, isInitialLoadSettled: isInitialLoadSettled)
