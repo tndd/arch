@@ -52,7 +52,6 @@ enum ResponseDiagnostics {
           if (/\/(?:StreamGenerate|[^/]*:(?:streamGenerate|generateContent))$/.test(p)) return {url:url.href,kind:'streamGen'};
           if (/\/executeSubscription$/.test(p)) return {url:url.href,kind:'gqlSub'};
           if (/\/executeQuery$/.test(p)) return {url:url.href,kind:'gqlQuery'};
-          if (/\/batchexecute$/.test(p)) return {url:url.href,kind:'batch'};
           if (host === 'geminiweb-pa.clients6.google.com') return {url:url.href,kind:'webchannel'};
           if (host === 'waa-pa.clients6.google.com') return {url:url.href,kind:'waa'};
           if (/(^|\.)clients6\.google\.com$/.test(host) && (p.includes('/$rpc/') || p.includes('channel') || p.includes('bind') || url.search.includes('TYPE=xmlhttp')))
@@ -116,8 +115,13 @@ enum ResponseDiagnostics {
           const call=begin('startXHR',matched), ctl=new AbortController();
           const listen=(type,cb)=>this.addEventListener(type,cb,{signal:ctl.signal});
           listeners.signal.addEventListener('abort',()=>ctl.abort(),{once:true});
+          let progCount = 0;
           listen('readystatechange',()=>{if(this.readyState===2)send('xhrReady',call.id,performance.now(),this.status,call.routeKind)});
-          this.addEventListener('progress',()=>send('firstProgress',call.id,performance.now(),0,call.routeKind),{once:true,signal:ctl.signal});
+          listen('progress',()=>{
+            progCount++;
+            if(progCount===1 || (call.routeKind==='webchannel' && (progCount<=6 || (progCount&(progCount-1))===0)))
+              send('firstProgress',call.id,performance.now(),Math.min(999,progCount),call.routeKind);
+          });
           for(const [event,kind] of [['abort','aborted'],['timeout','timeout'],['error','failed'],['load','complete']])
             listen(event,()=>send(this.status>=400?'httpError':kind,call.id,performance.now(),this.status,call.routeKind));
           listen('loadend',()=>ctl.abort());

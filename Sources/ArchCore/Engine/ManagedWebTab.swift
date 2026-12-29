@@ -279,6 +279,9 @@ public final class ManagedWebTab: NSObject {
     /// Per-tab random token for `.page` <-> `.defaultClient` CustomEvent channels
     /// so zero `window.webkit.messageHandlers` or `window.__arch*` globals are ever exposed to websites.
     private let bridgeChannelToken: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    /// Gemini WebChannel (`geminiweb-pa.clients6.google.com`) を `NWLoader` (`usesClassicLoadingMode = false`) で
+    /// ストリーミング中継するためのタブ単位ブリッジ (#110)。
+    internal var geminiWebChannelBridge: GeminiWebChannelBridge?
 
     public convenience init(
         tab: BrowserTab,
@@ -384,6 +387,14 @@ public final class ManagedWebTab: NSObject {
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archWebAuthn")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archAutofill")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archDiag")
+        controller.add(weakHandler, contentWorld: .defaultClient, name: "archNWStream")
+
+        let nwBridge = GeminiWebChannelBridge(webView: archWebView)
+        nwBridge.onDiagnosticEvent = { [weak self] detail in
+            guard let self, self.resourceObserver != nil else { return }
+            self.onTransportEvent?("responseTiming", detail)
+        }
+        self.geminiWebChannelBridge = nwBridge
 
         updateUserScripts(configuration: engineConfig, scriptTemplates: scriptTemplates)
 
@@ -502,6 +513,9 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archWebAuthn", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAutofill", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archDiag", contentWorld: .defaultClient)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "archNWStream", contentWorld: .defaultClient)
+        geminiWebChannelBridge?.invalidate()
+        geminiWebChannelBridge = nil
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = nil
         lastSnapshotCapture = nil
@@ -909,6 +923,20 @@ public final class ManagedWebTab: NSObject {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true,
             in: .defaultClient
+        ))
+
+        // 4b. Gemini WebChannel NWLoader bridge (#110): activates only on https://gemini.google.com
+        controller.addUserScript(WKUserScript(
+            source: GeminiWebChannelBridge.clientRelayScriptSource(channelToken: bridgeChannelToken),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true,
+            in: .defaultClient
+        ))
+        controller.addUserScript(WKUserScript(
+            source: GeminiWebChannelBridge.pageWorldXHRShimSource(channelToken: bridgeChannelToken),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true,
+            in: .page
         ))
 
         // 5. Bitwarden Autofill / Save (isolated .defaultClient) + stealth WebAuthn shim (.page when enabled)
