@@ -58,6 +58,11 @@ public enum AdBlockEngine {
         "muse\\.ai/api/auth/caa-events"
     ]
 
+    /// 特定サイトの同一オリジン疎通確認などを誤遮断しないよう、同梱ネットワークルールへ付与する unless-domain 例外 (#110)。
+    public static let bundledNetworkRuleUnlessDomainOverrides: [String: [String]] = [
+        "/generate_204\\?": ["*gemini.google.com"]
+    ]
+
     /// Heavy SPA / productivity web apps exempted from the 13k+ global `css-display-none`
     /// stylesheet injection so WebKit skips matching thousands of generic ad selectors on
     /// every DOM mutation (YouTube is also excluded for anti-adblock bait protection).
@@ -296,10 +301,21 @@ public enum AdBlockEngine {
             var exceptions: [[String: Any]] = []
             for original in BundledAdBlockLists.networkRules(name) {
                 var rule = original
-                if let trigger = rule["trigger"] as? [String: Any],
-                   let urlFilter = trigger["url-filter"] as? String,
-                   excludedBundledNetworkURLFilterSubstrings.contains(where: { urlFilter.contains($0) }) {
-                    continue
+                if var trigger = rule["trigger"] as? [String: Any],
+                   let urlFilter = trigger["url-filter"] as? String {
+                    if excludedBundledNetworkURLFilterSubstrings.contains(where: { urlFilter.contains($0) }) {
+                        continue
+                    }
+                    if trigger["if-domain"] == nil,
+                       let extraExemptions = bundledNetworkRuleUnlessDomainOverrides[urlFilter],
+                       !extraExemptions.isEmpty {
+                        var excluded = trigger["unless-domain"] as? [String] ?? []
+                        for d in extraExemptions where !excluded.contains(d) {
+                            excluded.append(d)
+                        }
+                        trigger["unless-domain"] = excluded
+                        rule["trigger"] = trigger
+                    }
                 }
                 if !unlessDomains.isEmpty,
                    var trigger = rule["trigger"] as? [String: Any] {

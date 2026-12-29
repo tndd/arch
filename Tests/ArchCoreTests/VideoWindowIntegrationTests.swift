@@ -1,7 +1,328 @@
 import AppKit
+@preconcurrency import AVFoundation
+import CoreMedia
 import Testing
 import WebKit
 @testable import ArchCore
+
+private func makeSyntheticMP4(at url: URL, includeAudioTrack: Bool, durationSeconds: Double = 3.0) async throws {
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    let width = 160
+    let height = 90
+    let fps: Int32 = 15
+    let videoSettings: [String: Any] = [
+        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoWidthKey: width,
+        AVVideoHeightKey: height
+    ]
+    nonisolated(unsafe) let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+    videoInput.expectsMediaDataInRealTime = false
+    nonisolated(unsafe) let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+        assetWriterInput: videoInput,
+        sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height
+        ]
+    )
+    writer.add(videoInput)
+
+    nonisolated(unsafe) var audioInput: AVAssetWriterInput?
+    if includeAudioTrack {
+        let audioSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 44_100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 64_000
+        ]
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+        input.expectsMediaDataInRealTime = false
+        writer.add(input)
+        audioInput = input
+    }
+
+    writer.startWriting()
+    writer.startSession(atSourceTime: .zero)
+
+    let totalFrames = Int(durationSeconds * Double(fps))
+    let sampleRate: Double = 44_100
+    let samplesPerBuffer = 1024
+    let totalSamples = Int(durationSeconds * sampleRate)
+    var audioFormat: CMAudioFormatDescription?
+    if audioInput != nil {
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: sampleRate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 2,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 2,
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        CMAudioFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
+            asbd: &asbd,
+            layoutSize: 0,
+            layout: nil,
+            magicCookieSize: 0,
+            magicCookie: nil,
+            extensions: nil,
+            formatDescriptionOut: &audioFormat
+        )
+    }
+
+    let group = DispatchGroup()
+    group.enter()
+    nonisolated(unsafe) var frame = 0
+    nonisolated(unsafe) var videoFinished = false
+    nonisolated(unsafe) let boxVideoInput = videoInput
+    nonisolated(unsafe) let boxAdaptor = adaptor
+    videoInput.requestMediaDataWhenReady(on: DispatchQueue(label: "dev.arch.test.mp4.video")) {
+        while boxVideoInput.isReadyForMoreMediaData && frame < totalFrames {
+            var pixelBuffer: CVPixelBuffer?
+            CVPixelBufferCreate(
+                kCFAllocatorDefault,
+                width,
+                height,
+                kCVPixelFormatType_32BGRA,
+                nil,
+                &pixelBuffer
+            )
+            if let buffer = pixelBuffer {
+                CVPixelBufferLockBaseAddress(buffer, [])
+                if let base = CVPixelBufferGetBaseAddress(buffer) {
+                    let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+                    memset(base, Int32((frame * 5) % 255), bytesPerRow * height)
+                }
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+                boxAdaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps))
+            }
+            frame += 1
+        }
+        if frame >= totalFrames && !videoFinished {
+            videoFinished = true
+            boxVideoInput.markAsFinished()
+            group.leave()
+        }
+    }
+
+    if let audioInput, let audioFormat {
+        group.enter()
+        nonisolated(unsafe) var sampleIndex = 0
+        nonisolated(unsafe) var audioFinished = false
+        nonisolated(unsafe) let boxAudioInput = audioInput
+        let fmt = audioFormat
+        audioInput.requestMediaDataWhenReady(on: DispatchQueue(label: "dev.arch.test.mp4.audio")) {
+            while boxAudioInput.isReadyForMoreMediaData && sampleIndex < totalSamples {
+                let count = min(samplesPerBuffer, totalSamples - sampleIndex)
+                let byteCount = count * 2
+                var blockBuffer: CMBlockBuffer?
+                CMBlockBufferCreateWithMemoryBlock(
+                    allocator: kCFAllocatorDefault,
+                    memoryBlock: nil,
+                    blockLength: byteCount,
+                    blockAllocator: kCFAllocatorDefault,
+                    customBlockSource: nil,
+                    offsetToData: 0,
+                    dataLength: byteCount,
+                    flags: 0,
+                    blockBufferOut: &blockBuffer
+                )
+                if let block = blockBuffer {
+                    var samples = [Int16](repeating: 0, count: count)
+                    for i in 0..<count {
+                        let t = Double(sampleIndex + i) / sampleRate
+                        samples[i] = Int16(sin(2.0 * .pi * 440.0 * t) * 4000.0)
+                    }
+                    samples.withUnsafeBytes { raw in
+                        _ = CMBlockBufferReplaceDataBytes(
+                            with: raw.baseAddress!,
+                            blockBuffer: block,
+                            offsetIntoDestination: 0,
+                            dataLength: byteCount
+                        )
+                    }
+                    var sampleBuffer: CMSampleBuffer?
+                    CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+                        allocator: kCFAllocatorDefault,
+                        dataBuffer: block,
+                        formatDescription: fmt,
+                        sampleCount: count,
+                        presentationTimeStamp: CMTime(value: CMTimeValue(sampleIndex), timescale: Int32(sampleRate)),
+                        packetDescriptions: nil,
+                        sampleBufferOut: &sampleBuffer
+                    )
+                    if let sampleBuffer {
+                        boxAudioInput.append(sampleBuffer)
+                    }
+                }
+                sampleIndex += count
+            }
+            if sampleIndex >= totalSamples && !audioFinished {
+                audioFinished = true
+                boxAudioInput.markAsFinished()
+                group.leave()
+            }
+        }
+    }
+
+    await withCheckedContinuation { continuation in
+        group.notify(queue: .global()) {
+            continuation.resume()
+        }
+    }
+    await writer.finishWriting()
+    try #require(writer.status == .completed, "AVAssetWriter failed: \(String(describing: writer.error))")
+}
+
+@MainActor
+@Suite(.serialized)
+struct MiniPlayerVisibilityTests {
+    @Test func videoWithAudioTrackContinuesPlayingWhenMinimized() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mp4 = dir.appendingPathComponent("with-audio.mp4")
+        try await makeSyntheticMP4(at: mp4, includeAudioTrack: true, durationSeconds: 4.0)
+        let html = dir.appendingPathComponent("index.html")
+        try """
+        <body style="margin:0">
+        <video style="width:320px;height:180px" autoplay loop src="with-audio.mp4"></video>
+        </body>
+        """.write(to: html, atomically: true, encoding: .utf8)
+
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "AudioVideo", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 640, height: 420),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+        let host = OpaqueWebHostNSView()
+        host.frame = container.bounds
+        container.addSubview(host)
+        window.contentView = container
+        NSApplication.shared.setActivationPolicy(.accessory)
+        window.orderFrontRegardless()
+        defer {
+            store.endBackgroundVideo()
+            window.orderOut(nil)
+        }
+        host.displayWebView(managed.webView)
+        managed.webView.loadFileURL(html, allowingReadAccessTo: dir)
+        for _ in 0..<100 where managed.webView.isLoading { try await Task.sleep(for: .milliseconds(40)) }
+        _ = try await managed.evaluateJSInClientWorld("""
+            (() => { const v = document.querySelector('video'); if (v) { v.volume = 0.001; v.muted = false; v.play().catch(()=>{}); } return 'ok'; })()
+            """)
+        for _ in 0..<50 where !managed.runtime.isPlayingVideo { try await Task.sleep(for: .milliseconds(60)) }
+        try #require(managed.runtime.isPlayingVideo)
+
+        store.backgroundVideoID = tab.id
+        store.controlBackgroundVideo(.watch)
+        store.videoPinned = true
+        let dock = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 124))
+        container.addSubview(dock)
+        store.videoDock = dock
+        store.refreshVideoPanel()
+        host.displayWebView(nil)
+        try await Task.sleep(for: .milliseconds(300))
+
+        store.minimizeVideo()
+        try await Task.sleep(for: .milliseconds(500))
+        let pausedWhileMinimized = try await managed.evaluateJSInClientWorld("String(document.querySelector('video')?.paused)")
+        #expect(pausedWhileMinimized == "false")
+        #expect(managed.runtime.isPlayingVideo)
+        #expect(!managed.runtime.isVideoPausedByVisibility)
+    }
+
+    @Test func videoWithoutAudioTrackDistinguishesVisibilityPauseFromUserPause() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mp4 = dir.appendingPathComponent("video-only.mp4")
+        try await makeSyntheticMP4(at: mp4, includeAudioTrack: false, durationSeconds: 4.0)
+        let html = dir.appendingPathComponent("index.html")
+        try """
+        <body style="margin:0">
+        <video style="width:320px;height:180px" autoplay loop src="video-only.mp4"></video>
+        </body>
+        """.write(to: html, atomically: true, encoding: .utf8)
+
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "SilentVideo", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 640, height: 420),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+        let host = OpaqueWebHostNSView()
+        host.frame = container.bounds
+        container.addSubview(host)
+        window.contentView = container
+        NSApplication.shared.setActivationPolicy(.accessory)
+        window.orderFrontRegardless()
+        defer {
+            store.endBackgroundVideo()
+            window.orderOut(nil)
+        }
+        host.displayWebView(managed.webView)
+        managed.webView.loadFileURL(html, allowingReadAccessTo: dir)
+        for _ in 0..<100 where managed.webView.isLoading { try await Task.sleep(for: .milliseconds(40)) }
+        _ = try await managed.evaluateJSInClientWorld("""
+            (() => { const v = document.querySelector('video'); if (v) { v.volume = 0.01; v.muted = false; v.play().catch(()=>{}); } return 'ok'; })()
+            """)
+        for _ in 0..<50 where !managed.runtime.isPlayingVideo { try await Task.sleep(for: .milliseconds(60)) }
+        try #require(managed.runtime.isPlayingVideo)
+
+        store.backgroundVideoID = tab.id
+        store.controlBackgroundVideo(.watch)
+        store.videoPinned = true
+        let dock = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 124))
+        container.addSubview(dock)
+        store.videoDock = dock
+        store.refreshVideoPanel()
+        host.displayWebView(nil)
+        try await Task.sleep(for: .milliseconds(350))
+        try #require(managed.webView.isDescendant(of: dock))
+
+        // 1. 再生中に最小化 → 非表示による WebKit 自動一時停止を許容（強制再生しない）し、再表示で自動復帰。
+        store.minimizeVideo()
+        try await Task.sleep(for: .milliseconds(500))
+        let hiddenState = try await managed.evaluateJSInClientWorld("String(document.hidden)+','+String(document.querySelector('video')?.paused)")
+        #expect(hiddenState?.hasPrefix("true,") == true)
+        if hiddenState == "true,true" {
+            #expect(managed.runtime.isVideoPausedByVisibility)
+        }
+
+        store.videoMinimized = false
+        store.refreshVideoPanel()
+        for _ in 0..<40 where !managed.runtime.isPlayingVideo { try await Task.sleep(for: .milliseconds(50)) }
+        let resumedPaused = try await managed.evaluateJSInClientWorld("String(document.querySelector('video')?.paused)")
+        #expect(resumedPaused == "false")
+        #expect(managed.runtime.isPlayingVideo)
+        #expect(!managed.runtime.isVideoPausedByVisibility)
+
+        // 2. ユーザーが明示的に一時停止してから最小化 → 再表示しても停止を維持する。
+        store.controlBackgroundVideo(.pause)
+        for _ in 0..<30 where managed.runtime.isPlayingVideo || managed.runtime.isVideoPausedByVisibility { try await Task.sleep(for: .milliseconds(40)) }
+        #expect(!managed.runtime.isPlayingVideo)
+        #expect(!managed.runtime.isVideoPausedByVisibility)
+
+        store.minimizeVideo()
+        try await Task.sleep(for: .milliseconds(300))
+        store.videoMinimized = false
+        store.refreshVideoPanel()
+        try await Task.sleep(for: .milliseconds(400))
+        let stayedPaused = try await managed.evaluateJSInClientWorld("String(document.querySelector('video')?.paused)")
+        #expect(stayedPaused == "true")
+        #expect(!managed.runtime.isPlayingVideo)
+        #expect(!managed.runtime.isVideoPausedByVisibility)
+    }
+}
 
 // 実際のSpaceを切り替えるため、手元で動画ファイルを指定した場合だけ実行する。
 @MainActor
@@ -233,9 +554,28 @@ func realVideoWindowTransitions() async throws {
     host.addSubview(dock)
     store.refreshVideoPanel()
     #expect(!panel.isVisible && managed.webView.isDescendant(of: dock))
+    let hasAudioTrack: Bool
+    if remote != nil {
+        hasAudioTrack = true
+    } else {
+        let asset = AVURLAsset(url: dir.appendingPathComponent("test.mp4"))
+        let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+        hasAudioTrack = !audioTracks.isEmpty
+    }
     store.minimizeVideo()
     try await Task.sleep(for: .milliseconds(500))
-    #expect(managed.runtime.isPlayingVideo)
+    if hasAudioTrack {
+        #expect(managed.runtime.isPlayingVideo)
+    } else {
+        let paused = try await managed.evaluateJSInClientWorld("String(document.querySelector('video')?.paused)")
+        if paused == "true" {
+            #expect(managed.runtime.isVideoPausedByVisibility)
+        }
+        store.videoMinimized = false
+        store.refreshVideoPanel()
+        for _ in 0..<40 where !managed.runtime.isPlayingVideo { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(managed.runtime.isPlayingVideo)
+    }
     store.endBackgroundVideo()
     host.displayWebView(managed.webView)
     #expect(managed.webView.superview === host)

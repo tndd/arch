@@ -102,6 +102,7 @@ extension WebKitSPI {
         probeFeature("ForceWebGLUsesLowPower", category: "GPU", note: "Force low-power GPU for WebGL")
         probeFeature("PreferPageRenderingUpdatesNear60FPSEnabled", category: "Display", note: "60fps cap vs ProMotion 120Hz")
         probeFeature("NavigationAPIEnabled", category: "Compat", note: "Enable window.navigation API for sandboxed HTML previews (#4)")
+        probeFeature("DNSPrefetchingEnabled", category: "Network", note: "Enable DNS prefetching for external CDN/link hosts (#129)")
 
         // Debug HUDs & Telemetry
         probeMethod(WKPreferences.self, "_setResourceUsageOverlayVisible:", category: "HUD", note: "WebKit live CPU/RAM/FPS overlay")

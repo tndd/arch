@@ -670,4 +670,74 @@ struct PowerAndBehaviorLogTests {
         #expect(transitionStates == [true, false])
         #expect(window.isOpaque == true)
     }
+
+    @MainActor
+    @Test("_resumePage: タイムアウト後に WebKit が非休眠なら永続ロックを解除し古いナビゲーションを再生しない (#122)")
+    func resumeTimeoutUnlocksWhenWebKitReportsNotSuspended() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-resume-timeout-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer {
+            WebKitSPI.boolCompletionOverrideForTesting = nil
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        let tab = store.openTab(url: URL(string: "https://example.com")!, activate: true)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        managed.webView.loadHTMLString("<html><body>SleepWake</body></html>", baseURL: URL(string: "https://example.com"))
+        let deadline = Date().addingTimeInterval(2.5)
+        while !finished && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+
+        let suspended = await WebKitSPI.suspendPage(managed.webView)
+        #expect(suspended)
+
+        var staleActionRan = false
+        var deferredActionRan = false
+        WebKitSPI.performOrDeferUntilResumed(managed.webView, key: "zoom") {
+            deferredActionRan = true
+        }
+        // _resumePage: がタイムアウト (false) を返した状況を模擬
+        WebKitSPI.boolCompletionOverrideForTesting = { _, selector in
+            if selector == "_resumePage:" { return false }
+            return true
+        }
+        WebKitSPI.ensureResumed(managed.webView) {
+            staleActionRan = true
+        }
+        await WebKitSPI.ensureResumedAsync(managed.webView)
+
+        #expect(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
+        #expect(!staleActionRan)
+        #expect(deferredActionRan)
+    }
+
+    @MainActor
+    @Test("スリープ前保存と画面復帰より先着した systemDidWake の整合性を保つ (#122)")
+    func sleepAndEarlyDidWakeKeepVisibilityConsistent() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-sleep-wake-\(UUID().uuidString)", isDirectory: true)
+        let tempURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
+        store.updatePowerSettings { $0.quitOnSystemSleep = false }
+        let tab = store.openTab(url: URL(string: "https://example.com")!, activate: true)
+        _ = store.ensureManagedTab(for: tab, in: store.activeSpace)
+
+        store.handleScreensDidSleep()
+        store.handleSystemWillSleep()
+        #expect(FileManager.default.fileExists(atPath: tempURL.path))
+        #expect(!store.isBrowserForegroundVisible)
+
+        // クラムシェル復帰で didWake が screensDidWake より先着しても、画面復帰で正常に前景復帰する
+        store.handleSystemDidWake()
+        #expect(!store.isBrowserForegroundVisible)
+        store.handleScreensDidWake()
+        #expect(store.isBrowserForegroundVisible)
+    }
 }

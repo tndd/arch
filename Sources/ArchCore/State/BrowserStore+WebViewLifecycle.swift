@@ -205,13 +205,21 @@ extension BrowserStore {
         silentBackgroundedTabIDs.remove(id)
         stagedAnimationFrozenTabIDs.remove(id)
         touchLastAccessed(tabID: id, at: Date())
+        recordDiagnosticBreadcrumb("resumeTab.powerState")
         managedTabs[id]?.setBackgroundPowerState(false, settings: effectiveExperimentalSettings)
-        managedTabs[id]?.setMediaPlaybackSuspended(false)
-        let hasActiveChromeTextInput = isCommandBarPresented
-            || isFindBarPresented
-            || inlineRenamingTabID != nil
-            || inlineRenamingFolderID != nil
-        managedTabs[id]?.restoreCaretAndInputReadinessIfNeeded(allowFirstResponderRestore: !hasActiveChromeTextInput)
+        // 長時間休止・スリープ復帰直後の AppKit アクティブ化トランザクション内で
+        // WebKit 同期 IPC（media 再開・firstResponder・JS 評価）を一斉投入しないよう次ターンへ分散する (#122)。
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.activeTab?.id == id, self.isBrowserForegroundVisible else { return }
+            self.recordDiagnosticBreadcrumb("resumeTab.mediaAndCaret")
+            self.managedTabs[id]?.setMediaPlaybackSuspended(false)
+            let hasActiveChromeTextInput = self.isCommandBarPresented
+                || self.isFindBarPresented
+                || self.inlineRenamingTabID != nil
+                || self.inlineRenamingFolderID != nil
+            self.managedTabs[id]?.restoreCaretAndInputReadinessIfNeeded(allowFirstResponderRestore: !hasActiveChromeTextInput)
+            self.recordDiagnosticBreadcrumb("resumeTab.completed")
+        }
     }
 
     internal func updateTabMetadata(tabID: UUID, title: String?, urlString: String?) {

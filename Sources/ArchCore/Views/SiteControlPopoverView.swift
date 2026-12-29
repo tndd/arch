@@ -3,6 +3,7 @@ import SwiftUI
 public struct SiteControlPopoverView: View {
     @Bindable public var store: BrowserStore
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredTab: SiteControlTab?
 
     public init(store: BrowserStore) {
         self.store = store
@@ -27,11 +28,11 @@ public struct SiteControlPopoverView: View {
     private var darkModeStatusSubtitle: String {
         switch effectiveDarkConfig.activation {
         case .off:
-            return "Off"
+            return "オフ"
         case .auto:
-            return store.isSystemDarkMode ? "Auto • Active (System Dark)" : "Auto • Paused (System Light)"
+            return store.isSystemDarkMode ? "自動・有効（システム: ダーク）" : "自動・待機中（システム: ライト）"
         case .on:
-            return "Always On"
+            return "常にオン"
         }
     }
 
@@ -40,12 +41,43 @@ public struct SiteControlPopoverView: View {
         return store.runtimeState(for: tab.id)?.blockedCount ?? 0
     }
 
+    private var connectionSubtitle: String {
+        if store.activeURLString.isEmpty {
+            return "ページを開いていません"
+        }
+        return store.activeURLString.hasPrefix("https://") ? "安全な接続（HTTPS）" : "標準接続"
+    }
+
+    private static func localizedLanguageLabel(for code: String) -> String {
+        switch code {
+        case "ja": return "日本語"
+        case "en": return "英語"
+        case "zh-Hans": return "中国語（簡体）"
+        case "zh-Hant": return "中国語（繁体）"
+        case "ko": return "韓国語"
+        case "fr": return "フランス語"
+        case "de": return "ドイツ語"
+        case "es": return "スペイン語"
+        case "it": return "イタリア語"
+        case "pt": return "ポルトガル語"
+        default:
+            return PageTranslationEngine.languageDisplayName(for: code)
+        }
+    }
+
+    private static var languageMenuOptions: [(value: String, title: String)] {
+        TranslationLanguageOption.supportedTargets.map { ($0.code, localizedLanguageLabel(for: $0.code)) }
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
-            // Icon + Label Segmented Tab Bar
+            // 上部セグメントタブバー
+            let barShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
             HStack(spacing: 3) {
                 ForEach(SiteControlTab.allCases) { tab in
                     let isSelected = store.siteControlActiveTab == tab
+                    let isHovered = hoveredTab == tab
+                    let pillShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
                     Button {
                         withAnimation(.easeInOut(duration: 0.14)) {
                             store.siteControlActiveTab = tab
@@ -63,21 +95,28 @@ public struct SiteControlPopoverView: View {
                         .padding(.vertical, 5.5)
                         .padding(.horizontal, 4)
                         .background(
-                            isSelected ? Color.primary.opacity(0.12) : .clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            isSelected
+                                ? Color.primary.opacity(0.14)
+                                : (isHovered ? Color.primary.opacity(0.06) : Color.clear),
+                            in: pillShape
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(pillShape)
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
+                    }
                 }
             }
             .padding(3)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .padding(.horizontal, 12)
-            .padding(.top, 11)
-            .padding(.bottom, 8)
+            .background(Color.primary.opacity(0.06), in: barShape)
+            .overlay(barShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
 
             Divider()
+                .opacity(0.6)
 
             switch store.siteControlActiveTab {
             case .overview:
@@ -85,249 +124,302 @@ public struct SiteControlPopoverView: View {
             case .passwords:
                 BitwardenPopoverView(store: store, embeddedInControlCenter: true)
             case .adBlock:
-                AdBlockPopoverView(store: store)
+                AdBlockPopoverView(store: store, embeddedInControlCenter: true)
             case .darkMode:
-                DarkModePopoverView(store: store)
+                DarkModePopoverView(store: store, embeddedInControlCenter: true)
             }
         }
         .foregroundStyle(.primary)
-        .frame(width: 392)
+        .frame(width: 396)
     }
 
     private var overviewContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Site Header with compact Copy URL / Open in Safari icon actions on the trailing edge
+            // サイトヘッダー＋クイック操作
             HStack(spacing: 10) {
-                FaviconView(
-                    host: activeHost,
-                    iconURL: store.activeTab?.faviconURL,
-                    fallbackText: store.activeTab?.displayTitle ?? "A",
-                    size: 20,
-                    isDarkBackground: colorScheme == .dark
-                )
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
+                    FaviconView(
+                        host: activeHost,
+                        iconURL: store.activeTab?.faviconURL,
+                        fallbackText: store.activeTab?.displayTitle ?? "A",
+                        size: 18,
+                        isDarkBackground: colorScheme == .dark
+                    )
+                }
+                .frame(width: 30, height: 30)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(activeHost ?? "No Active Site")
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(activeHost ?? "開いているサイトなし")
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                    Text(store.activeURLString.hasPrefix("https://") ? "Secure connection (HTTPS)" : (store.activeURLString.isEmpty ? "Open a webpage" : "Standard connection"))
-                        .font(.caption2)
+                        .truncationMode(.middle)
+                    Text(connectionSubtitle)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
                 Spacer(minLength: 6)
 
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Button {
                         store.copyCurrentURL()
                     } label: {
                         Image(systemName: "link")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 16, height: 16)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(width: 14, height: 14)
                     }
-                    .buttonStyle(PanelButtonStyle())
-                    .controlSize(.small)
+                    .buttonStyle(PanelButtonStyle(compact: true))
                     .disabled(store.activeURLString.isEmpty)
-                    .help("Copy URL (⌘⇧C)")
+                    .help("URL をコピー (⌘⇧C)")
 
                     Button {
                         store.openCurrentInSafari()
                     } label: {
                         Image(systemName: "safari")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 16, height: 16)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(width: 14, height: 14)
                     }
-                    .buttonStyle(PanelButtonStyle())
-                    .controlSize(.small)
+                    .buttonStyle(PanelButtonStyle(compact: true))
                     .disabled(store.activeURL == nil)
-                    .help("Open in Safari (⌘⇧O)")
+                    .help("Safari で開く (⌘⇧O)")
                 }
             }
 
-            // Page Zoom Quick Control
+            // ページ拡大率（一体型コントロール）
+            let surfaceShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             HStack(spacing: 8) {
-                Text("Page Zoom")
-                    .font(.caption)
+                HStack(spacing: 7) {
+                    Image(systemName: "textformat.size")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                    Text("ページ拡大率")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 4) {
+                    Button {
+                        store.zoomOutActiveTab()
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(PanelButtonStyle(compact: true))
+                    .help("縮小 (⌘-)")
+
+                    Button {
+                        store.resetZoomActiveTab()
+                    } label: {
+                        Text("\(Int((store.activePageZoom * 100).rounded()))%")
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .frame(minWidth: 40)
+                    }
+                    .buttonStyle(PanelButtonStyle(compact: true))
+                    .help("標準サイズに戻す (⌘0)")
+
+                    Button {
+                        store.zoomInActiveTab()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(PanelButtonStyle(compact: true))
+                    .help("拡大 (⌘+)")
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(Color.primary.opacity(0.045), in: surfaceShape)
+            .overlay(surfaceShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+
+            // サイト機能グループ（全行でアイコン・右コントロール・シェブロン列を厳密に統一）
+            VStack(alignment: .leading, spacing: 6) {
+                Text("サイト機能")
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    store.zoomOutActiveTab()
-                } label: {
-                    Image(systemName: "minus")
-                        .frame(width: 16, height: 16)
-                }
-                .buttonStyle(PanelButtonStyle())
-                .controlSize(.mini)
-                .help("Zoom Out (⌘-)")
+                    .padding(.leading, 2)
 
-                Button("\(Int((store.activePageZoom * 100).rounded()))%") {
-                    store.resetZoomActiveTab()
-                }
-                .font(.caption.monospacedDigit())
-                .buttonStyle(PanelButtonStyle())
-                .frame(minWidth: 42)
-                .help("Reset Zoom (⌘0)")
+                VStack(spacing: 0) {
+                    adBlockControlRow
 
-                Button {
-                    store.zoomInActiveTab()
-                } label: {
-                    Image(systemName: "plus")
-                        .frame(width: 16, height: 16)
-                }
-                .buttonStyle(PanelButtonStyle())
-                .controlSize(.mini)
-                .help("Zoom In (⌘+)")
-            }
+                    rowDivider
 
-            Divider()
+                    darkModeControlRow
 
-            Text("EXTENSIONS")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            // Ad Blocker Extension Row
-            HStack(spacing: 10) {
-                Image(systemName: isAdBlockActive ? "shield.lefthalf.filled" : "shield.slash")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(isAdBlockActive ? .green : .secondary)
-                    .frame(width: 26, height: 26)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Arch Ad Blocker")
-                        .font(.system(size: 12.5, weight: .medium))
-                    Text(isAdBlockActive ? "Active • \(blockedOnPage) blocked on page" : "Paused on this site")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Toggle("", isOn: Binding(
-                    get: { isAdBlockActive },
-                    set: { _ in store.toggleAdBlockForCurrentSite() }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-
-                Button {
-                    store.siteControlActiveTab = .adBlock
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.plain)
-                .help("Configure Ad Blocker")
-            }
-
-            // Forced Dark Mode Extension Row
-            HStack(spacing: 10) {
-                Image(systemName: effectiveDarkConfig.activation == .auto ? "circle.lefthalf.filled" : (isDarkModeActive ? "moon.fill" : "moon"))
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(isDarkModeActive ? .yellow : .secondary)
-                    .frame(width: 26, height: 26)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Forced Dark Mode")
-                        .font(.system(size: 12.5, weight: .medium))
-                    Text(darkModeStatusSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                Picker("", selection: Binding(
-                    get: { effectiveDarkConfig.activation },
-                    set: { mode in
-                        store.setDarkModeActivationForCurrentContext(mode)
+                    if store.bitwardenSettings.isEnabled {
+                        rowDivider
+                        bitwardenControlRow
                     }
-                )) {
-                    ForEach(DarkModeActivation.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
+
+                    rowDivider
+
+                    translationControlRow
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.mini)
-                .frame(width: 124)
-
-                Button {
-                    store.siteControlActiveTab = .darkMode
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.plain)
-                .help("Adjust Dark Mode sliders")
+                .background(Color.primary.opacity(0.045), in: surfaceShape)
+                .overlay(surfaceShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
-
-            // Bitwarden Passwords & Passkeys Row
-            if store.bitwardenSettings.isEnabled {
-                bitwardenControlRow
-            }
-
-            // Local On-Device Page Translation Row
-            translationControlRow
         }
         .padding(14)
     }
 
+    private var rowDivider: some View {
+        Divider()
+            .opacity(0.5)
+            .padding(.leading, 48)
+    }
+
+    private func extensionRow<Control: View>(
+        icon: String,
+        iconColor: Color,
+        iconTintActive: Bool,
+        title: String,
+        subtitle: String,
+        chevronHelp: String,
+        onChevron: @escaping () -> Void,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(iconTintActive ? iconColor : .secondary)
+                .frame(width: 28, height: 28)
+                .background(
+                    iconTintActive ? iconColor.opacity(0.15) : Color.primary.opacity(0.07),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .layoutPriority(0)
+
+            Spacer(minLength: 6)
+
+            HStack(spacing: 6) {
+                control()
+
+                Button(action: onChevron) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(chevronHelp)
+            }
+            .layoutPriority(1)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+    }
+
+    private var adBlockControlRow: some View {
+        extensionRow(
+            icon: isAdBlockActive ? "shield.lefthalf.filled" : "shield.slash",
+            iconColor: .green,
+            iconTintActive: isAdBlockActive,
+            title: "Arch 広告ブロック",
+            subtitle: isAdBlockActive ? "有効・\(blockedOnPage) 件ブロック" : "このサイトで一時停止中",
+            chevronHelp: "広告ブロックの詳細設定",
+            onChevron: {
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    store.siteControlActiveTab = .adBlock
+                }
+            }
+        ) {
+            PanelToggleSwitch(
+                isOn: Binding(
+                    get: { isAdBlockActive },
+                    set: { _ in store.toggleAdBlockForCurrentSite() }
+                ),
+                tint: .green,
+                accessibilityLabel: "広告ブロック"
+            )
+        }
+    }
+
+    private var darkModeControlRow: some View {
+        extensionRow(
+            icon: effectiveDarkConfig.activation == .auto
+                ? "circle.lefthalf.filled"
+                : (isDarkModeActive ? "moon.fill" : "moon"),
+            iconColor: .yellow,
+            iconTintActive: isDarkModeActive,
+            title: "強制ダークモード",
+            subtitle: darkModeStatusSubtitle,
+            chevronHelp: "ダークモードの詳細調整",
+            onChevron: {
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    store.siteControlActiveTab = .darkMode
+                }
+            }
+        ) {
+            PanelSegmentedControl(
+                options: DarkModeActivation.allCases,
+                selection: Binding(
+                    get: { effectiveDarkConfig.activation },
+                    set: { mode in store.setDarkModeActivationForCurrentContext(mode) }
+                ),
+                title: \.localizedTitle,
+                compact: true
+            )
+            .frame(width: 120)
+        }
+    }
+
     private var bitwardenControlRow: some View {
         let matchedCount = store.matchingBitwardenItemsForActiveSite.count
-
-        return HStack(spacing: 10) {
-            Image(systemName: store.isBitwardenUnlocked ? "key.fill" : "key")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(store.isBitwardenUnlocked ? Color.accentColor : .secondary)
-                .frame(width: 26, height: 26)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Bitwarden Vault")
-                    .font(.system(size: 12.5, weight: .medium))
-                Text(
-                    store.isBitwardenUnlocked
-                        ? (matchedCount > 0 ? "\(matchedCount) login\(matchedCount == 1 ? "" : "s") for this site" : "Unlocked • \(store.bitwardenItems.count) items")
-                        : (store.hasStoredBitwardenKeychainSession ? "Locked • Touch ID ready" : "Locked")
-                )
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+        let subtitle: String = {
+            if store.isBitwardenUnlocked {
+                return matchedCount > 0 ? "このサイトに \(matchedCount) 件一致" : "解錠中・全 \(store.bitwardenItems.count) 件"
             }
+            return store.hasStoredBitwardenKeychainSession ? "ロック中・Touch ID 対応" : "ロック中"
+        }()
 
-            Spacer()
-
+        return extensionRow(
+            icon: store.isBitwardenUnlocked ? "key.fill" : "key",
+            iconColor: Color.accentColor,
+            iconTintActive: store.isBitwardenUnlocked,
+            title: "Bitwarden",
+            subtitle: subtitle,
+            chevronHelp: "パスワードとパスキーを開く",
+            onChevron: {
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    store.siteControlActiveTab = .passwords
+                }
+            }
+        ) {
             if !store.isBitwardenUnlocked && store.hasStoredBitwardenKeychainSession {
                 Button {
                     Task {
                         await store.unlockBitwardenWithTouchID(reopenSiteControlOnPasswords: true)
                     }
                 } label: {
-                    Label("Touch ID", systemImage: "touchid")
-                        .font(.caption)
+                    HStack(spacing: 4) {
+                        Image(systemName: "touchid")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text("Touch ID")
+                    }
                 }
-                .buttonStyle(PanelButtonStyle(prominent: true))
-                .controlSize(.mini)
+                .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
                 .disabled(store.isBitwardenBusy)
             }
-
-            Button {
-                store.siteControlActiveTab = .passwords
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain)
-            .help("Open Passwords & Passkeys")
         }
     }
 
@@ -343,48 +435,66 @@ public struct SiteControlPopoverView: View {
             default: return false
             }
         }()
-
-        return HStack(spacing: 10) {
-            Image(systemName: "translate")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(isTranslated ? .blue : .secondary)
-                .frame(width: 26, height: 26)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Local Translate")
-                    .font(.system(size: 12.5, weight: .medium))
-                Picker("", selection: Binding(
-                    get: { store.translationSettings.targetLanguage },
-                    set: { code in store.updateTranslationSettings { $0.targetLanguage = code } }
-                )) {
-                    ForEach(TranslationLanguageOption.supportedTargets) { lang in
-                        Text(lang.displayName).tag(lang.code)
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.mini)
-                .frame(maxWidth: 140, alignment: .leading)
+        let targetCode = store.translationSettings.targetLanguage
+        let targetLabel = Self.localizedLanguageLabel(for: targetCode)
+        let subtitle: String = {
+            switch status {
+            case .idle:
+                return "オンデバイス翻訳"
+            case .extracting:
+                return "ページを解析中…"
+            case .translating(let done, let total, _, _):
+                return "翻訳中… (\(done)/\(total))"
+            case .translated:
+                return "\(targetLabel)に翻訳済み"
+            case .failed:
+                return "翻訳に失敗しました"
             }
+        }()
 
-            Spacer()
+        return extensionRow(
+            icon: "translate",
+            iconColor: .blue,
+            iconTintActive: isTranslated,
+            title: "ページ翻訳",
+            subtitle: subtitle,
+            chevronHelp: "翻訳の詳細オプションを開く",
+            onChevron: {
+                store.isSiteControlPresented = false
+                DispatchQueue.main.async {
+                    store.isTranslationPopoverPresented = true
+                }
+            }
+        ) {
+            HStack(spacing: 5) {
+                PanelDropdownMenuButton(
+                    title: targetLabel,
+                    options: Self.languageMenuOptions,
+                    selection: Binding(
+                        get: { store.translationSettings.targetLanguage },
+                        set: { code in store.updateTranslationSettings { $0.targetLanguage = code } }
+                    ),
+                    helpText: "翻訳先の言語を選択"
+                )
 
-            if isBusy {
-                ProgressView()
-                    .controlSize(.small)
-            } else if isTranslated {
-                Button("Original") {
-                    store.restoreOriginalActiveTab()
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 48, height: 26)
+                } else if isTranslated {
+                    Button("原文") {
+                        store.restoreOriginalActiveTab()
+                    }
+                    .buttonStyle(PanelButtonStyle(compact: true))
+                    .help("原文に戻す")
+                } else {
+                    Button("翻訳") {
+                        store.requestPageTranslation()
+                    }
+                    .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
+                    .disabled(store.activeURL == nil)
+                    .help("このページを翻訳 (⌘⌥T)")
                 }
-                .buttonStyle(PanelButtonStyle())
-                .controlSize(.small)
-            } else {
-                Button("Translate") {
-                    store.requestPageTranslation()
-                }
-                .buttonStyle(PanelButtonStyle(prominent: true))
-                .controlSize(.small)
-                .disabled(store.activeURL == nil)
             }
         }
     }

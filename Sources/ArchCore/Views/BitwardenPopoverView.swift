@@ -105,7 +105,7 @@ public struct BitwardenPopoverView: View {
                     NSPasteboard.general.setString("brew install bitwarden-cli && bw login", forType: .string)
                     store.showToast("Copied install command")
                 }
-                .controlSize(.mini)
+                .buttonStyle(PanelButtonStyle(compact: true))
             }
             .padding(7)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
@@ -128,11 +128,11 @@ public struct BitwardenPopoverView: View {
                     NSPasteboard.general.setString("bw login", forType: .string)
                     store.showToast("Copied `bw login`")
                 }
-                .controlSize(.mini)
+                .buttonStyle(PanelButtonStyle(compact: true))
                 Button("再確認") {
                     Task { await store.refreshBitwardenStatus() }
                 }
-                .controlSize(.mini)
+                .buttonStyle(PanelButtonStyle(compact: true))
             }
             .padding(7)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
@@ -168,8 +168,7 @@ public struct BitwardenPopoverView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(PanelButtonStyle(prominent: true))
                 .disabled(store.isBitwardenBusy)
 
                 DisclosureGroup("マスターパスワードで手動入力", isExpanded: $showManualPasswordField) {
@@ -207,8 +206,7 @@ public struct BitwardenPopoverView: View {
                 Button("アンロック") {
                     submitUnlock()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
                 .disabled(masterPassword.isEmpty || store.isBitwardenBusy)
             }
         }
@@ -344,8 +342,7 @@ public struct BitwardenPopoverView: View {
                 Button("入力") {
                     store.autofillBitwardenItem(item)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.mini)
+                .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
             }
 
             if let code = totpCode {

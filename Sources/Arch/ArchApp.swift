@@ -49,24 +49,26 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         let wsCenter = NSWorkspace.shared.notificationCenter
+        // queue: .main で配送されるため同期実行し、特に willSleepNotification が
+        // 非同期 Task の実行前に powerd へスリープ許可を返してしまう取りこぼしを防ぐ (#122)。
         workspaceObservers = [
             wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.onWillSleep?() }
+                MainActor.assumeIsolated { self?.onWillSleep?() }
             },
             wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.onSystemDidWake?() }
+                MainActor.assumeIsolated { self?.onSystemDidWake?() }
             },
             wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.onScreensDidSleep?() }
+                MainActor.assumeIsolated { self?.onScreensDidSleep?() }
             },
             wsCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.onScreensDidWake?() }
+                MainActor.assumeIsolated { self?.onScreensDidWake?() }
             },
             wsCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.onSessionDidResignActive?() }
+                MainActor.assumeIsolated { self?.onSessionDidResignActive?() }
             },
             wsCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.onSessionDidBecomeActive?() }
+                MainActor.assumeIsolated { self?.onSessionDidBecomeActive?() }
             }
         ]
 
