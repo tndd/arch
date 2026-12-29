@@ -83,21 +83,24 @@ open dist/Arch.app
 
 ## テスト
 
-Swift のユニットテスト・結合テスト（WebKit の `WKContentRuleList` コンパイル検証を含む）:
+日常の検証はローカル検証スクリプト（`./scripts/verify.sh`）を使用します。テストの 3 層構成や GitHub Actions（`main` push 限定）との役割分担は [docs/local-ci-guide.md](docs/local-ci-guide.md) を参照してください。
+
+```bash
+# 日常検証（Pure 並列 + Integration 直列 + Python テスト）
+./scripts/verify.sh
+
+# Pure ユニットテストのみを高速実行
+./scripts/verify.sh --unit
+
+# 重いテスト（同梱 15 万件 AdBlock / YouTube レイアウト監査）も含む完全検証
+./scripts/verify.sh --full
+```
+
+SwiftPM や pytest を直接実行する場合:
 
 ```bash
 swift test
-```
-
-重いテスト（AdBlockEngine / YouTubeLayoutAudit）をスキップして高速実行する場合:
-
-```bash
 ARCH_SKIP_SLOW_TESTS=1 swift test
-```
-
-Python スクリプトのテスト:
-
-```bash
 uv run pytest
 ```
 
