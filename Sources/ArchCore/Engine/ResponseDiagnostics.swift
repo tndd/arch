@@ -9,8 +9,8 @@ enum ResponseDiagnostics {
       window.__archRemoveBridge?.();
       let count = 0;
       const receive = e => {
-        if (count >= 100 || typeof e.detail !== 'string' || e.detail.length > 90) return;
-        if (!/^(submit|startFetch|startXHR|fetchReady|xhrReady|firstRead|firstProgress|responseStart|responseEnd|answerFrame|complete|aborted|timeout|failed|httpError|limit) id=\d{1,3} ms=\d{1,7} status=\d{1,3}$/.test(e.detail)) return;
+        if (count >= 160 || typeof e.detail !== 'string' || e.detail.length > 140) return;
+        if (!/^(submit|startFetch|startXHR|fetchReady|xhrReady|firstRead|firstProgress|responseStart|responseEnd|answerFrame|complete|aborted|timeout|failed|httpError|limit) id=\d{1,3} ms=\d{1,7} status=\d{1,3}(?: kind=[a-z0-9_-]{1,20})?(?: proto=[a-z0-9./_-]{1,12})?$/.test(e.detail)) return;
         count++;
         window.webkit.messageHandlers.archDiag.postMessage({kind:'responseTiming',message:e.detail});
       };
@@ -31,24 +31,40 @@ enum ResponseDiagnostics {
       const start = performance.now(), until = start + 120000;
       let active = true, n = 0, count = 0, pending = 0, lastSubmit = -1000;
       const calls = [], undo = [], listeners = new AbortController();
-      function send(kind,id,when=performance.now(),status=0) {
-        if (!active || performance.now() >= until || count >= 100) return;
-        if (++count === 100) kind = 'limit';
+      function cleanToken(v, maxLen) {
+        return String(v || '').toLowerCase().replace(/[^a-z0-9./_-]/g, '').slice(0, maxLen);
+      }
+      function send(kind,id,when=performance.now(),status=0,routeKind='',proto='') {
+        if (!active || performance.now() >= until || count >= 160) return;
+        if (++count === 160) kind = 'limit';
         const ms = Math.max(0,Math.round(when-start));
-        document.dispatchEvent(new CustomEvent('__archTiming',{detail:kind+' id='+id+' ms='+ms+' status='+status}));
+        const k = cleanToken(routeKind, 20);
+        const p = cleanToken(proto, 12);
+        const extra = (k ? ' kind='+k : '') + (p ? ' proto='+p : '');
+        document.dispatchEvent(new CustomEvent('__archTiming',{detail:kind+' id='+id+' ms='+ms+' status='+status+extra}));
       }
       function route(value) {
         try {
           const url = new URL(value instanceof Request ? value.url : value,location.href);
-          return /(^|\.)google\.com$/.test(url.hostname) &&
-            /\/(?:StreamGenerate|[^/]*:(?:streamGenerate|generateContent))$/.test(url.pathname) ? url.href : null;
+          const host = url.hostname.toLowerCase();
+          if (!/(^|\.)google\.com$/.test(host) && !/(^|\.)googleapis\.com$/.test(host)) return null;
+          const p = url.pathname;
+          if (/\/(?:StreamGenerate|[^/]*:(?:streamGenerate|generateContent))$/.test(p)) return {url:url.href,kind:'streamGen'};
+          if (/\/executeSubscription$/.test(p)) return {url:url.href,kind:'gqlSub'};
+          if (/\/executeQuery$/.test(p)) return {url:url.href,kind:'gqlQuery'};
+          if (host === 'geminiweb-pa.clients6.google.com') return {url:url.href,kind:'webchannel'};
+          if (host === 'waa-pa.clients6.google.com') return {url:url.href,kind:'waa'};
+          if (/(^|\.)clients6\.google\.com$/.test(host) && (p.includes('/$rpc/') || p.includes('channel') || p.includes('bind') || url.search.includes('TYPE=xmlhttp')))
+            return {url:url.href,kind:'webchannel'};
+          return null;
         } catch { return null; }
       }
-      function begin(kind,url) {
-        const call = {id:++n,url,time:performance.now()};
-        calls.push(call); pending=call.id;
-        send(kind,call.id);
-        return call.id;
+      function begin(kind,matched) {
+        const call = {id:++n,url:matched.url,routeKind:matched.kind,time:performance.now()};
+        calls.push(call);
+        if (matched.kind === 'streamGen' || matched.kind === 'gqlSub' || matched.kind === 'webchannel') pending = call.id;
+        send(kind,call.id,performance.now(),0,matched.kind);
+        return call;
       }
       function patch(obj,name,wrap) {
         const old = Object.getOwnPropertyDescriptor(obj,name), replacement=wrap(obj[name]);
@@ -57,7 +73,7 @@ enum ResponseDiagnostics {
           undo.push(()=>{if(obj[name]===replacement) old ? Object.defineProperty(obj,name,old) : delete obj[name]});
         } catch {}
       }
-      function observeReader(body,id) {
+      function observeReader(body,call) {
         if (!body) return;
         // アプリ側が読むストリームだけを観測。clone、先読み、内容の保存は行わない。
         patch(body,'getReader',original=>function(...args) {
@@ -67,26 +83,26 @@ enum ResponseDiagnostics {
             const p=read.apply(this,params);
             if (!active || done) return p;
             return p.then(item=>{
-              if (item.done) { if (!done) send('complete',id); done=true; }
-              else if (first) { first=false; send('firstRead',id); }
+              if (item.done) { if (!done) send('complete',call.id,performance.now(),0,call.routeKind); done=true; }
+              else if (first) { first=false; send('firstRead',call.id,performance.now(),0,call.routeKind); }
               return item;
-            },err=>{send(err?.name==='AbortError'?'aborted':'failed',id);throw err});
+            },err=>{send(err?.name==='AbortError'?'aborted':'failed',call.id,performance.now(),0,call.routeKind);throw err});
           });
           return reader;
         });
       }
       patch(window,'fetch',original=>function(...args) {
-        const url=active && n<30 && route(args[0]);
-        if (!url) return original.apply(this,args);
-        const id=begin('startFetch',url);
+        const matched=active && n<60 && route(args[0]);
+        if (!matched) return original.apply(this,args);
+        const call=begin('startFetch',matched);
         return original.apply(this,args).then(response=>{
           if (active) {
-            send('fetchReady',id,performance.now(),response.status);
-            if (!response.ok) send('httpError',id,performance.now(),response.status);
-            observeReader(response.body,id);
+            send('fetchReady',call.id,performance.now(),response.status,call.routeKind);
+            if (!response.ok) send('httpError',call.id,performance.now(),response.status,call.routeKind);
+            observeReader(response.body,call);
           }
           return response;
-        },err=>{send(err?.name==='AbortError'?'aborted':err?.name==='TimeoutError'?'timeout':'failed',id);throw err});
+        },err=>{send(err?.name==='AbortError'?'aborted':err?.name==='TimeoutError'?'timeout':'failed',call.id,performance.now(),0,call.routeKind);throw err});
       });
       const urls=new WeakMap();
       patch(XMLHttpRequest.prototype,'open',original=>function(...args){
@@ -94,26 +110,43 @@ enum ResponseDiagnostics {
         return original.apply(this,args);
       });
       patch(XMLHttpRequest.prototype,'send',original=>function(...args){
-        const url=urls.get(this);
-        if (active && url && n<30) {
-          const id=begin('startXHR',url), ctl=new AbortController();
+        const matched=urls.get(this);
+        if (active && matched && n<60) {
+          const call=begin('startXHR',matched), ctl=new AbortController();
           const listen=(type,cb)=>this.addEventListener(type,cb,{signal:ctl.signal});
           listeners.signal.addEventListener('abort',()=>ctl.abort(),{once:true});
-          listen('readystatechange',()=>{if(this.readyState===2)send('xhrReady',id,performance.now(),this.status)});
-          this.addEventListener('progress',()=>send('firstProgress',id),{once:true,signal:ctl.signal});
+          let progCount = 0;
+          listen('readystatechange',()=>{if(this.readyState===2)send('xhrReady',call.id,performance.now(),this.status,call.routeKind)});
+          listen('progress',()=>{
+            progCount++;
+            if(progCount===1 || (call.routeKind==='webchannel' && (progCount<=6 || (progCount&(progCount-1))===0)))
+              send('firstProgress',call.id,performance.now(),Math.min(999,progCount),call.routeKind);
+          });
           for(const [event,kind] of [['abort','aborted'],['timeout','timeout'],['error','failed'],['load','complete']])
-            listen(event,()=>send(this.status>=400?'httpError':kind,id,performance.now(),this.status));
+            listen(event,()=>send(this.status>=400?'httpError':kind,call.id,performance.now(),this.status,call.routeKind));
           listen('loadend',()=>ctl.abort());
         }
         return original.apply(this,args);
       });
       const timings=new PerformanceObserver(list=>{
         for(const r of list.getEntries()) {
+          const proto = r.nextHopProtocol || '';
+          const status = Number.isFinite(r.responseStatus) ? r.responseStatus : 0;
           const item=calls.find(c=>!c.seen && c.url===r.name && r.startTime>=c.time-2);
-          if(!item) continue;
-          item.seen=true;
-          if(r.responseStart>0)send('responseStart',item.id,r.responseStart);
-          if(r.responseEnd>0)send('responseEnd',item.id,r.responseEnd);
+          if(item) {
+            item.seen=true;
+            if(r.responseStart>0)send('responseStart',item.id,r.responseStart,status,item.routeKind,proto);
+            if(r.responseEnd>0)send('responseEnd',item.id,r.responseEnd,status,item.routeKind,proto);
+            continue;
+          }
+          // ページ起動時に fetch がキャッシュされていてフックを通らなかった通信も Resource Timing から捕捉する (#110)。
+          if(r.startTime >= start - 5000 && n < 60) {
+            const matched = route(r.name);
+            if(!matched) continue;
+            const id = ++n;
+            if(r.responseStart>0)send('responseStart',id,r.responseStart,status,matched.kind,proto);
+            if(r.responseEnd>0)send('responseEnd',id,r.responseEnd,status,matched.kind,proto);
+          }
         }
       });
       timings.observe({type:'resource'});
@@ -157,20 +190,46 @@ enum ResponseDiagnostics {
 }
 
 // 詳細診断中だけネイティブの応答を参照する。ページのResource Timingに
-// responseStatusがない環境でも、再リクエストせずにHTTPエラーと所要時間・ホスト区分を把握できる。
+// responseStatusがない環境でも、再リクエストせずにHTTPエラー・TTFB・所要時間・ホスト名を把握できる。
 @MainActor
 final class ResourceObserver: NSObject {
     weak var tab: ManagedWebTab?
     private var successes = 0
     private var failures = 0
     private var requestStartedAt: [UInt64: ContinuousClock.Instant] = [:]
+    private var requestTTFBMs: [UInt64: Int] = [:]
+    private var requestHost: [UInt64: String] = [:]
+
+    private static func elapsedMs(since start: ContinuousClock.Instant) -> Int {
+        let comps = (ContinuousClock.now - start).components
+        return max(0, Int(comps.seconds * 1000) + Int(comps.attoseconds / 1_000_000_000_000_000))
+    }
 
     @objc(webView:resourceLoad:didSendRequest:)
     func sent(_ web: WKWebView, info: NSObject, request: URLRequest) {
         guard let tab, tab.webView === web, !WebKitSPI.isSafeModeActive else { return }
         if let rid = Self.resourceLoadID(from: info) {
-            if requestStartedAt.count > 512 { requestStartedAt.removeAll(keepingCapacity: true) }
+            if requestStartedAt.count > 512 {
+                requestStartedAt.removeAll(keepingCapacity: true)
+                requestTTFBMs.removeAll(keepingCapacity: true)
+                requestHost.removeAll(keepingCapacity: true)
+            }
             requestStartedAt[rid] = ContinuousClock.now
+            if let host = request.url?.host {
+                requestHost[rid] = host
+            }
+        }
+    }
+
+    @objc(webView:resourceLoad:didReceiveResponse:)
+    func receivedResponse(_ web: WKWebView, info: NSObject, response: URLResponse) {
+        guard let tab, tab.webView === web, !WebKitSPI.isSafeModeActive else { return }
+        guard let rid = Self.resourceLoadID(from: info), let startedAt = requestStartedAt[rid] else { return }
+        if requestTTFBMs[rid] == nil {
+            requestTTFBMs[rid] = Self.elapsedMs(since: startedAt)
+        }
+        if requestHost[rid] == nil, let host = response.url?.host {
+            requestHost[rid] = host
         }
     }
 
@@ -179,19 +238,34 @@ final class ResourceObserver: NSObject {
         guard let tab, tab.webView === web, !WebKitSPI.isSafeModeActive else { return }
         let rid = Self.resourceLoadID(from: info)
         let startedAt = rid.flatMap { requestStartedAt.removeValue(forKey: $0) }
-        let durationMs: Int? = startedAt.map { start in
-            let comps = (ContinuousClock.now - start).components
-            return max(0, Int(comps.seconds * 1000) + Int(comps.attoseconds / 1_000_000_000_000_000))
-        }
+        let ttfbMs = rid.flatMap { requestTTFBMs.removeValue(forKey: $0) }
+        let fallbackHost = rid.flatMap { requestHost.removeValue(forKey: $0) }
+        let durationMs = startedAt.map(Self.elapsedMs(since:))
         let http = response as? HTTPURLResponse
         let mime = response?.mimeType ?? ""
         let kind = mime.hasPrefix("image/") ? "image" : mime.contains("javascript") ? "script" : "other"
+        let resourceHost = response?.url?.host
+            ?? (error?.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host
+            ?? fallbackHost
+        let pageHost = web.url?.host
+        let scope: String = {
+            guard let resourceHost else { return "unknownHost" }
+            if let pageHost, resourceHost.caseInsensitiveCompare(pageHost) == .orderedSame {
+                return "sameHost"
+            }
+            return "otherHost"
+        }()
+        let lowerHost = resourceHost?.lowercased()
+        let isTrackedHost = scope == "sameHost"
+            || (lowerHost?.hasSuffix(".clients6.google.com") == true)
+            || (lowerHost == "gemini.google.com")
         let failed = error != nil || (http?.statusCode ?? 0) >= 400
         let slow = (durationMs ?? 0) >= 2000
-        guard failed || slow || kind != "other" else { return }
+        guard failed || slow || isTrackedHost || kind != "other" else { return }
         if failed { failures += 1 } else { successes += 1 }
         let count = failed ? failures : successes
-        guard slow || count <= (failed ? 32 : 8) || count.nonzeroBitCount == 1 else { return }
+        let limit = failed ? 32 : (isTrackedHost ? 48 : 8)
+        guard slow || count <= limit || count.nonzeroBitCount == 1 else { return }
         let failure: String
         if let error {
             switch (error.domain, error.code) {
@@ -203,19 +277,11 @@ final class ResourceObserver: NSObject {
             }
         } else { failure = "none" }
         let status = http.map { String($0.statusCode) } ?? "unknown"
-        let resourceHost = response?.url?.host
-            ?? (error?.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host
-        let pageHost = web.url?.host
-        let scope: String = {
-            guard let resourceHost else { return "unknownHost" }
-            if let pageHost, resourceHost.caseInsensitiveCompare(pageHost) == .orderedSame {
-                return "sameHost"
-            }
-            return "otherHost"
-        }()
+        let hostText = lowerHost.map { " host=\($0)" } ?? ""
+        let ttfbText = ttfbMs.map { " ttfbMs=\($0)" } ?? ""
         let durText = durationMs.map { " durationMs=\($0)" } ?? ""
         tab.onTransportEvent?("resourceResponse",
-            "\(kind) \(scope) http=\(status) error=\(failure) code=\(error?.code ?? 0)\(durText) failures=\(failures) ok=\(successes)")
+            "\(kind) \(scope)\(hostText) http=\(status) error=\(failure) code=\(error?.code ?? 0)\(ttfbText)\(durText) failures=\(failures) ok=\(successes)")
     }
 
     private static func resourceLoadID(from info: NSObject) -> UInt64? {

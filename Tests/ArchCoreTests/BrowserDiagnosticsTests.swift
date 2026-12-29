@@ -1,4 +1,5 @@
 import AppKit
+import Network
 import SwiftUI
 import Testing
 import WebKit
@@ -56,7 +57,21 @@ struct BrowserDiagnosticsTests {
         #expect(body as? String == "private answer")
         for _ in 0..<30 where events.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(events.map { String($0.prefix(while: { $0 != " " })) } == ["startFetch","fetchReady","firstRead","complete"])
+        #expect(events.first?.contains("kind=streamgen") == true)
         #expect(!events.joined().contains("private") && !events.joined().contains("secret"))
+
+        // Gemini 現行 GraphQL (executeSubscription) と Oxygen WebChannel (geminiweb-pa.clients6.google.com) も捕捉し、秘密情報は漏らさない (#110)
+        events.removeAll()
+        _ = try await web.callAsyncJavaScript("""
+        await fetch('/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeSubscription?secret=xyz');
+        await fetch('https://geminiweb-pa.clients6.google.com/channel?secret=abc');
+        return true
+        """, arguments: [:], in: nil, contentWorld: .page)
+        for _ in 0..<30 where events.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(events.contains { $0.hasPrefix("startFetch ") && $0.contains("kind=gqlsub") })
+        #expect(events.contains { $0.hasPrefix("startFetch ") && $0.contains("kind=webchannel") })
+        #expect(!events.joined().contains("secret"))
+
         let restored = try await web.evaluateJavaScript("""
         window[Symbol.for('Arch.ResponseTiming')]();
         window.fetch===window.savedFetch && XMLHttpRequest.prototype.send===window.savedXHR
@@ -217,8 +232,226 @@ struct BrowserDiagnosticsTests {
         #expect(store.activeSpace.tabs(inFolder:folder.id).map(\.id) == [child.id])
     }
 
+    @Test func resourceObserverRecordsTTFBAndHostWithoutLeakingPath() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        final class FakeLoadInfo: NSObject {
+            @objc let resourceLoadID: NSNumber
+            init(_ id: UInt64) { self.resourceLoadID = NSNumber(value: id) }
+        }
+        let store = makeStore()
+        let tab = ManagedWebTab(tab: BrowserTab(title: "A", urlString: ""), space: store.activeSpace,
+                                configuration: TabEngineConfiguration(), autoStartLoad: false)
+        defer { tab.teardown() }
+        try await load(tab)
+        let observer = ResourceObserver()
+        observer.tab = tab
+        var native: [String] = []
+        tab.onTransportEvent = { _, value in native.append(value) }
+
+        let url = URL(string: "https://geminiweb-pa.clients6.google.com/channel/secret?prompt=private")!
+        let info = FakeLoadInfo(42)
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        observer.sent(tab.webView, info: info, request: URLRequest(url: url))
+        try await Task.sleep(for: .milliseconds(25))
+        observer.receivedResponse(tab.webView, info: info, response: response)
+        try await Task.sleep(for: .milliseconds(25))
+        observer.completed(tab.webView, info: info, error: nil, response: response)
+
+        if !WebKitSPI.isSafeModeActive {
+            let line = try #require(native.first)
+            #expect(line.contains("otherHost"))
+            #expect(line.contains("host=geminiweb-pa.clients6.google.com"))
+            #expect(line.contains("ttfbMs="))
+            #expect(line.contains("durationMs="))
+            #expect(!line.contains("secret") && !line.contains("private") && !line.contains("channel"))
+        }
+    }
+
     @Test func dnsPrefetchingFeatureIsProbedAndApplied() {
         let entries = WebKitSPI.probeAllCapabilities()
         #expect(entries.contains { $0.symbol == "DNSPrefetchingEnabled" && $0.category == "Network" })
+    }
+
+    @Test func utf8StreamDecoderHandlesSplitMultibyteCharacters() {
+        let original = "こんにちは世界🚀Arch!"
+        let bytes = Array(original.utf8)
+        // 1バイトずつ細切れにしても文字化けゼロで復元できること
+        var decoder = UTF8StreamDecoder()
+        var decoded = ""
+        for b in bytes {
+            decoded += decoder.decode(chunk: Data([b]))
+        }
+        decoded += decoder.flush()
+        #expect(decoded == original)
+    }
+
+    @Test func geminiWebChannelBridgeCookieMatchingRespectsScope() throws {
+        let now = Date()
+        let url = URL(string: "https://geminiweb-pa.clients6.google.com/v1/channel")!
+        let makeCookie: (String, String, String, Bool, Date?) -> HTTPCookie = { name, domain, path, secure, exp in
+            var props: [HTTPCookiePropertyKey: Any] = [
+                .name: name, .value: "v", .domain: domain, .path: path
+            ]
+            if secure { props[.secure] = "TRUE" }
+            if let exp { props[.expires] = exp }
+            return HTTPCookie(properties: props)!
+        }
+        let cookies = [
+            makeCookie("dotGoogle", ".google.com", "/", true, now.addingTimeInterval(3600)),
+            makeCookie("exactHost", "geminiweb-pa.clients6.google.com", "/v1", true, nil),
+            makeCookie("wrongSubdomain", "gemini.google.com", "/", true, nil),
+            makeCookie("expired", ".google.com", "/", true, now.addingTimeInterval(-10)),
+            makeCookie("wrongPath", ".google.com", "/other", true, nil),
+        ]
+        let matched = GeminiWebChannelBridge.matchingCookies(from: cookies, for: url, now: now)
+        #expect(Set(matched.map(\.name)) == Set(["dotGoogle", "exactHost"]))
+    }
+
+    @Test func geminiWebChannelBridgeStreamsHeadersBeforeBodyAndDecodesSplitUTF8() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. ヘッダ即送 → 450ms 後に日本語＋絵文字の途中バイト分割チャンクを送るローカル HTTP サーバー
+        let listener = try NWListener(using: .tcp, on: .any)
+        let serverQueue = DispatchQueue(label: "test.arch.nwstream")
+        let fullMessage = "こんにちは世界🚀"
+        let fullBytes = Array(fullMessage.utf8)
+        let splitIndex = 4 // 「こ」(3B) + 「ん」の先頭1Bで意図的に分断する
+        let part1 = Data(fullBytes[..<splitIndex])
+        let part2 = Data(fullBytes[splitIndex...])
+
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: serverQueue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                guard let data, let req = String(data: data, encoding: .utf8) else { return }
+                if req.hasPrefix("GET / ") {
+                    let html = "<!doctype html><html><body>nw-test</body></html>"
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
+                    conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in conn.cancel() })
+                    return
+                }
+                let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nX-Test-Session: sid-123\r\nSet-Cookie: hidden=secret; Path=/\r\nTransfer-Encoding: chunked\r\n\r\n"
+                conn.send(content: Data(headers.utf8), completion: .contentProcessed { _ in
+                    serverQueue.asyncAfter(deadline: .now() + .milliseconds(450)) {
+                        var c1 = Data(String(format: "%x\r\n", part1.count).utf8)
+                        c1.append(part1)
+                        c1.append(Data("\r\n".utf8))
+                        conn.send(content: c1, completion: .contentProcessed { _ in
+                            serverQueue.asyncAfter(deadline: .now() + .milliseconds(120)) {
+                                var c2 = Data(String(format: "%x\r\n", part2.count).utf8)
+                                c2.append(part2)
+                                c2.append(Data("\r\n0\r\n\r\n".utf8))
+                                conn.send(content: c2, completion: .contentProcessed { _ in conn.cancel() })
+                            }
+                        })
+                    }
+                })
+            }
+        }
+        let port: UInt16 = try await withCheckedThrowingContinuation { cont in
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if let p = listener.port?.rawValue {
+                        listener.stateUpdateHandler = nil
+                        cont.resume(returning: p)
+                    }
+                case .failed(let err):
+                    listener.stateUpdateHandler = nil
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: serverQueue)
+        }
+        defer { listener.cancel() }
+
+        let store = makeStore()
+        let tab = ManagedWebTab(tab: BrowserTab(title: "NW", urlString: ""), space: store.activeSpace,
+                                configuration: TabEngineConfiguration(), autoStartLoad: false)
+        defer { tab.teardown() }
+
+        let bridge = try #require(tab.geminiWebChannelBridge)
+        bridge.allowHTTPForTesting = true
+        bridge.allowedHostsForTesting = ["127.0.0.1"]
+        var bridgeEvents: [String] = []
+        bridge.onDiagnosticEvent = { bridgeEvents.append($0) }
+
+        let testToken = "testnwtoken"
+        let ucc = tab.webView.configuration.userContentController
+        ucc.addUserScript(WKUserScript(
+            source: GeminiWebChannelBridge.clientRelayScriptSource(channelToken: testToken, allowAnyOriginForTesting: true),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true,
+            in: .defaultClient
+        ))
+        ucc.addUserScript(WKUserScript(
+            source: GeminiWebChannelBridge.pageWorldXHRShimSource(
+                channelToken: testToken,
+                targetHosts: ["127.0.0.1"],
+                allowAnyOriginForTesting: true
+            ),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true,
+            in: .page
+        ))
+
+        var finished = false
+        tab.onDidFinishLoad = { _, url in
+            if url?.host == "127.0.0.1" { finished = true }
+        }
+        tab.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
+        for _ in 0..<150 where !finished { try await Task.sleep(for: .milliseconds(30)) }
+        try #require(finished)
+
+        let rawResult = try await tab.webView.callAsyncJavaScript("""
+        return await new Promise((resolve, reject) => {
+            const t0 = performance.now();
+            let headersMs = -1;
+            let progressCount = 0;
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', '/stream');
+            xhr.setRequestHeader('X-Custom', 'val');
+            xhr.onreadystatechange = () => {
+                if (xhr.readyState === 2 && headersMs < 0) {
+                    headersMs = Math.round(performance.now() - t0);
+                }
+            };
+            xhr.onprogress = () => { progressCount++; };
+            xhr.onload = () => {
+                resolve({
+                    headersMs,
+                    totalMs: Math.round(performance.now() - t0),
+                    status: xhr.status,
+                    sessionHeader: xhr.getResponseHeader('X-Test-Session'),
+                    cookieHeader: xhr.getResponseHeader('Set-Cookie'),
+                    text: xhr.responseText,
+                    progressCount,
+                    webkitHidden: typeof window.webkit === 'undefined'
+                });
+            };
+            xhr.onerror = () => reject(new Error('xhr error'));
+            xhr.send();
+        });
+        """, arguments: [:], in: nil, contentWorld: .page)
+
+        let dict = try #require(rawResult as? [String: Any])
+        let headersMs = try #require(dict["headersMs"] as? Int)
+        let totalMs = try #require(dict["totalMs"] as? Int)
+        #expect(dict["status"] as? Int == 200)
+        #expect(dict["sessionHeader"] as? String == "sid-123")
+        #expect(dict["cookieHeader"] == nil || dict["cookieHeader"] is NSNull)
+        #expect(dict["text"] as? String == fullMessage)
+        #expect((dict["progressCount"] as? Int ?? 0) >= 2)
+        #expect(dict["webkitHidden"] as? Bool == true)
+        #expect(totalMs >= 450)
+        #expect(bridgeEvents.contains { $0.hasPrefix("nwStreamStart ") })
+        #expect(bridgeEvents.contains { $0.hasPrefix("nwStreamHeaders ") })
+        #expect(bridgeEvents.contains { $0.hasPrefix("nwStreamEnd ") && $0.contains("ok=true") })
+        // macOS 15.4+ の NWLoader (usesClassicLoadingMode = false) ではボディ到着(450ms)より前にヘッダが到達する (#110)
+        if #available(macOS 15.4, *) {
+            #expect(headersMs >= 0 && headersMs < 350)
+        }
     }
 }

@@ -31,6 +31,7 @@ extension ManagedWebTab: WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
+        geminiWebChannelBridge?.cancelAll()
         initialLoadRetryTask?.cancel()
         initialLoadRetryTask = nil
         runtime.loadError = nil
@@ -507,6 +508,12 @@ extension ManagedWebTab: WKScriptMessageHandler {
                 )
                 onWebAuthnGet?(req)
             }
+            return
+        }
+
+        if message.name == "archNWStream",
+           let body = message.body as? [String: Any] {
+            geminiWebChannelBridge?.handleScriptMessage(body, isMainFrame: message.frameInfo.isMainFrame)
             return
         }
 
