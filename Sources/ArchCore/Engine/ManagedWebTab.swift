@@ -391,8 +391,7 @@ public final class ManagedWebTab: NSObject {
 
         let nwBridge = GeminiWebChannelBridge(webView: archWebView)
         nwBridge.onDiagnosticEvent = { [weak self] detail in
-            guard let self, self.resourceObserver != nil else { return }
-            self.onTransportEvent?("responseTiming", detail)
+            self?.onTransportEvent?("responseTiming", detail)
         }
         self.geminiWebChannelBridge = nwBridge
 

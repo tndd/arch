@@ -446,6 +446,7 @@ struct BrowserDiagnosticsTests {
         #expect((dict["progressCount"] as? Int ?? 0) >= 2)
         #expect(dict["webkitHidden"] as? Bool == true)
         #expect(totalMs >= 450)
+        #expect(bridgeEvents.contains { $0.hasPrefix("nwStreamStart ") })
         #expect(bridgeEvents.contains { $0.hasPrefix("nwStreamHeaders ") })
         #expect(bridgeEvents.contains { $0.hasPrefix("nwStreamEnd ") && $0.contains("ok=true") })
         // macOS 15.4+ の NWLoader (usesClassicLoadingMode = false) ではボディ到着(450ms)より前にヘッダが到達する (#110)

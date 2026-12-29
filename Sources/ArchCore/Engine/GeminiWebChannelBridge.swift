@@ -231,6 +231,11 @@ internal final class GeminiWebChannelBridge {
         case "abort":
             guard let id = body["id"] as? String else { return }
             abortStream(requestID: id)
+        case "bypass":
+            let method = Self.cleanToken(body["method"] as? String ?? "unknown", maxLen: 12)
+            let rt = Self.cleanToken(body["rt"] as? String ?? "empty", maxLen: 16)
+            let bodyType = Self.cleanToken(body["bodyType"] as? String ?? "none", maxLen: 20)
+            onDiagnosticEvent?("nwStreamBypass method=\(method) rt=\(rt) body=\(bodyType)")
         case "start":
             guard let id = body["id"] as? String,
                   let method = body["method"] as? String,
@@ -302,9 +307,11 @@ internal final class GeminiWebChannelBridge {
         Task { @MainActor [weak self] in
             guard let self, !self.isInvalidated, self.pendingStartIDs.contains(requestID) else { return }
             var cookieHeader: String?
+            var matchedCookieCount = 0
             if withCredentials {
                 let allCookies = await cookieStore.allCookies()
                 let matched = Self.matchingCookies(from: allCookies, for: url, now: Date())
+                matchedCookieCount = matched.count
                 if !matched.isEmpty {
                     cookieHeader = HTTPCookie.requestHeaderFields(with: matched)["Cookie"]
                 }
@@ -359,6 +366,16 @@ internal final class GeminiWebChannelBridge {
             }
             self.streamsByRequestID[requestID] = stream
             self.requestIDByTaskID[task.taskIdentifier] = requestID
+            let classicFlag: Int = {
+                if self.session.configuration.responds(to: NSSelectorFromString("usesClassicLoadingMode")),
+                   let val = self.session.configuration.value(forKey: "usesClassicLoadingMode") as? Bool {
+                    return val ? 1 : 0
+                }
+                return -1
+            }()
+            self.onDiagnosticEvent?(
+                "nwStreamStart id=\(requestID) method=\(Self.cleanToken(method, maxLen: 12)) wc=\(withCredentials ? 1 : 0) cookies=\(matchedCookieCount) bodyBytes=\(request.httpBody?.count ?? 0) classic=\(classicFlag)"
+            )
             task.resume()
         }
     }
@@ -437,8 +454,9 @@ internal final class GeminiWebChannelBridge {
             "headers": jsHeaders,
             "rawHeaders": rawHeaders
         ])
+        let ce = Self.cleanToken(jsHeaders["content-encoding"] ?? "none", maxLen: 16)
         onDiagnosticEvent?(
-            "nwStreamHeaders id=\(requestID) status=\(status) ttfbMs=\(ttfb)"
+            "nwStreamHeaders id=\(requestID) status=\(status) ttfbMs=\(ttfb) ce=\(ce)"
         )
     }
 
@@ -541,6 +559,13 @@ internal final class GeminiWebChannelBridge {
     private static func elapsedMs(since start: ContinuousClock.Instant) -> Int {
         let comps = (ContinuousClock.now - start).components
         return max(0, Int(comps.seconds * 1000) + Int(comps.attoseconds / 1_000_000_000_000_000))
+    }
+
+    private static func cleanToken(_ value: String, maxLen: Int) -> String {
+        let filtered = value.lowercased().filter { ch in
+            ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_" || ch == ".")
+        }
+        return filtered.isEmpty ? "none" : String(filtered.prefix(maxLen))
     }
 
     internal static func matchingCookies(from cookies: [HTTPCookie], for url: URL, now: Date) -> [HTTPCookie] {
@@ -736,6 +761,12 @@ internal final class GeminiWebChannelBridge {
                 const rt = this.responseType;
                 const bodySupported = body === undefined || body === null || typeof body === 'string' || (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams);
                 if (!st || !st.eligibleURL || !st.async || (rt !== '' && rt !== 'text') || !bodySupported) {
+                    if (st && st.eligibleURL) {
+                        const bodyType = body === undefined ? 'undefined'
+                            : body === null ? 'null'
+                            : (body && body.constructor && body.constructor.name) ? String(body.constructor.name) : typeof body;
+                        post({ op: 'bypass', method: st.method, rt: String(rt || 'empty'), bodyType });
+                    }
                     return origSend.apply(this, arguments);
                 }
                 const id = String(++seq);
