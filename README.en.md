@@ -83,21 +83,24 @@ Set `ARCH_CODESIGN_IDENTITY` to sign with a specific certificate (otherwise ad-h
 
 ## Tests
 
-Run Swift unit and integration tests (including live WebKit `WKContentRuleList` compilation):
+Use the local verification script (`./scripts/verify.sh`) for day-to-day checks. See [docs/local-ci-guide.md](docs/local-ci-guide.md) (Japanese) for the three-tier test layout and CI workflow split (`main` push only on GitHub Actions).
+
+```bash
+# Default local check (Pure parallel + Integration serial + Python tests)
+./scripts/verify.sh
+
+# Pure unit tests only (fastest loop)
+./scripts/verify.sh --unit
+
+# Full suite including heavy bundled AdBlock & YouTube layout audit tests
+./scripts/verify.sh --full
+```
+
+Direct SwiftPM / pytest invocations:
 
 ```bash
 swift test
-```
-
-Skip heavier tests (`AdBlockEngine` / `YouTubeLayoutAudit`) for faster iteration:
-
-```bash
 ARCH_SKIP_SLOW_TESTS=1 swift test
-```
-
-Run Python script tests:
-
-```bash
 uv run pytest
 ```
 

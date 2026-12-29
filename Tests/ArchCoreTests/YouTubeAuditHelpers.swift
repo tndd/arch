@@ -209,7 +209,10 @@ enum YouTubeAuditHelpers {
         }
 
         // Part 2: Positive verification — run full BrowserStore + ManagedWebTab + WKContentRuleList + youtubePageUserScriptSource
+        // トラッカー・アノイアンスの同梱リスト（約 10 万件）は YouTube レイアウト検証に不要なため無効化してコンパイルを軽量化する。
         let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.adBlockSettings.blockTrackers = false
+        store.adBlockSettings.blockAnnoyances = false
         await store.recompileAdBlocker(reloadActive: false)
         let tab = BrowserTab(title: "YT Layout Test", urlString: "")
         store.spaces[store.activeSpaceIndex].tabs.append(tab)
@@ -280,6 +283,8 @@ enum YouTubeAuditHelpers {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.adBlockSettings.blockTrackers = false
+        store.adBlockSettings.blockAnnoyances = false
         store.adBlockSettings.disabledDomains = ["paused.example"]
         store.adBlockSettings.customFilters = """
         ||ads.tracker.test^$third-party

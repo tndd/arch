@@ -326,7 +326,7 @@ struct MiniPlayerVisibilityTests {
 
 // 実際のSpaceを切り替えるため、手元で動画ファイルを指定した場合だけ実行する。
 @MainActor
-@Test(.enabled(if: ProcessInfo.processInfo.environment["ARCH_VIDEO_QA"] != nil))
+@Test(.enabled(if: TestTiers.isVideoQAEnabled))
 func realVideoWindowTransitions() async throws {
     let source = try #require(ProcessInfo.processInfo.environment["ARCH_VIDEO_QA"])
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
