@@ -479,13 +479,21 @@ struct BrowserDiagnosticsTests {
         <!doctype html><html><head>
         <script src="/_next/static/immutable/chunks/muse-chunk.js" async nonce="testnonce123"></script>
         <script src="/other/regular-script.js" async nonce="testnonce123"></script>
-        </head><body>ok</body></html>
+        </head><body><img src="/slow-hold.png"></body></html>
         """
         listener.newConnectionHandler = { conn in
             conn.start(queue: serverQueue)
             conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
                 let req = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
                 let firstLine = req.split(separator: "\r\n").first.map(String.init) ?? ""
+                if firstLine.contains("slow-hold.png") {
+                    // Hold document in readyState === 'interactive' for 1.2s so MemoryCache failed-resource bug is tested!
+                    serverQueue.asyncAfter(deadline: .now() + .milliseconds(1200)) {
+                        let resp = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in conn.cancel() })
+                    }
+                    return
+                }
                 let response: String
                 if firstLine.contains("muse-chunk.js") {
                     let count = hits.recordOkChunk()
@@ -493,7 +501,7 @@ struct BrowserDiagnosticsTests {
                         let body = "<html><body>timed out</body></html>"
                         response = "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html\r\nCache-Control: no-cache\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
                     } else {
-                        let body = "window.__museChunkLoaded = true;"
+                        let body = "window.__museChunkLoaded = document.currentScript && document.currentScript.getAttribute('src');"
                         response = "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nCache-Control: public,max-age=31536000,immutable\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
                     }
                 } else if firstLine.contains("regular-script.js") {
@@ -536,22 +544,26 @@ struct BrowserDiagnosticsTests {
         tab.onClientError = { _, _, detail in clientErrors.append(detail) }
 
         tab.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
-        var loaded = false
+        var loadedSrc: String?
+        var loadedWhileInteractive = false
         for _ in 0..<80 {
-            if let val = try? await tab.webView.evaluateJavaScript("Boolean(window.__museChunkLoaded)") as? Bool, val {
-                loaded = true
+            if let val = try? await tab.webView.evaluateJavaScript("window.__museChunkLoaded") as? String, !val.isEmpty {
+                loadedSrc = val
+                let rs = try? await tab.webView.evaluateJavaScript("document.readyState") as? String
+                loadedWhileInteractive = (rs == "interactive")
                 break
             }
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(30))
         }
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleep(for: .milliseconds(300))
 
-        #expect(loaded)
+        #expect(loadedSrc == "/_next/static/immutable/chunks/muse-chunk.js")
+        #expect(loadedWhileInteractive)
         #expect(hits.okChunkHits == 2)
         // Non-/_next/static/ scripts must never be retried
         #expect(hits.otherScriptHits == 1)
         #expect(!clientErrors.contains { $0.contains("csp") })
-        #expect(clientErrors.contains { $0.contains("scriptRetry") && $0.contains("load") })
+        #expect(clientErrors.contains { $0.contains("scriptRetry") && $0.contains("attempt=1 load") })
     }
 
     @Test("ManagedWebTab automatically retries main-frame GET HTTP 503 proxy timeout (x-fb-error-from: fwdproxy) without committing error text (#130)")

@@ -438,7 +438,7 @@ public enum PageSupportScripts {
     (() => {
         if (window.__archDiagObserverInstalled) return;
         window.__archDiagObserverInstalled = true;
-        const INTERESTING = /timeout|timed\\s*out|abort|network|indexeddb|websocket|failed to fetch|quota|chunkloaderror/i;
+        const INTERESTING = /timeout|timed\\s*out|abort|network|indexeddb|websocket|failed to fetch|quota|chunkloaderror|loading chunk|failed to load|dynamically imported/i;
         let reported = 0, omitted = 0, images = 0, scripts = 0, timer;
         function send(kind, message) {
             try {
@@ -485,7 +485,7 @@ public enum PageSupportScripts {
         let retryReports = 0;
         const scriptRetryAttempts = new Map();
         const scriptRetryPending = new Set();
-        const SCRIPT_RETRY_DELAYS_MS = [250, 1200];
+        const SCRIPT_RETRY_DELAYS_MS = [60, 700];
         let scriptRetrySeq = 0;
         let scriptRetryReports = 0;
         function scheduleImageRetry(target, src, attempt) {
@@ -545,13 +545,14 @@ public enum PageSupportScripts {
         function scheduleScriptRetry(target) {
             if (!isRetryableImmutableScript(target)) return;
             const src = target.src;
+            const rawSrcAttr = target.getAttribute('src') || src;
             const attempts = scriptRetryAttempts.get(src) || 0;
             if (attempts >= SCRIPT_RETRY_DELAYS_MS.length || scriptRetryPending.has(src)) return;
             const nextAttempt = attempts + 1;
             scriptRetryAttempts.set(src, nextAttempt);
             scriptRetryPending.add(src);
-            const stagger = ((scriptRetrySeq++) % 6) * 80;
-            const delay = (SCRIPT_RETRY_DELAYS_MS[nextAttempt - 1] || 1200) + stagger;
+            const stagger = ((scriptRetrySeq++) % 6) * 50;
+            const delay = (SCRIPT_RETRY_DELAYS_MS[nextAttempt - 1] || 700) + stagger;
             let nonce = target.nonce || target.getAttribute('nonce') || '';
             if (!nonce) {
                 const sibling = document.querySelector('script[nonce]');
@@ -566,30 +567,55 @@ public enum PageSupportScripts {
             };
             const parent = target.parentNode;
             setTimeout(() => {
-                scriptRetryPending.delete(src);
-                const mount = (parent && parent.isConnected) ? parent : (document.head || document.documentElement);
-                if (!mount) return;
-                const next = document.createElement('script');
-                next.src = src;
-                next.async = true;
-                if (nonce) next.nonce = nonce;
-                if (attrs.type) next.type = attrs.type;
-                if (attrs.crossOrigin !== null) next.crossOrigin = attrs.crossOrigin;
-                if (attrs.integrity) next.integrity = attrs.integrity;
-                if (attrs.referrerPolicy) next.referrerPolicy = attrs.referrerPolicy;
-                if (attrs.fetchPriority) next.fetchPriority = attrs.fetchPriority;
-                if (scriptRetryReports++ < 12) {
-                    const id = scriptRetryReports;
-                    const finish = ev => {
-                        next.removeEventListener('load', finish);
-                        next.removeEventListener('error', finish);
-                        send('scriptRetry', 'id=' + id + ' attempt=' + nextAttempt + ' ' + ev.type);
-                    };
-                    next.addEventListener('load', finish);
-                    next.addEventListener('error', finish);
-                    send('scriptRetry', 'id=' + id + ' attempt=' + nextAttempt + ' start');
-                }
-                mount.appendChild(next);
+                const reportId = scriptRetryReports < 16 ? ++scriptRetryReports : 0;
+                if (reportId) send('scriptRetry', 'id=' + reportId + ' attempt=' + nextAttempt + ' start');
+                // readyState=interactive 中は WebKit の MemoryCache が失敗 URL を記憶しており
+                // そのまま <script> を再挿入すると 2ms で即失敗する。
+                // cache:'reload' で再取得してキャッシュを 200 OK で修復してから同一 src 属性の <script> を挿入する (#130)。
+                fetch(src, { cache: 'reload', credentials: 'same-origin' })
+                    .then(resp => {
+                        if (!resp.ok) {
+                            const status = resp.status || 0;
+                            scriptRetryPending.delete(src);
+                            if (reportId) send('scriptRetry', 'id=' + reportId + ' attempt=' + nextAttempt + ' http=' + status);
+                            // 5xx / 408 / 429 なら次の試行へ進める（404 等は打ち切り）
+                            if ((status >= 500 || status === 408 || status === 429) && nextAttempt < SCRIPT_RETRY_DELAYS_MS.length) {
+                                scheduleScriptRetry(target);
+                            }
+                            return;
+                        }
+                        return resp.arrayBuffer().then(() => {
+                            scriptRetryPending.delete(src);
+                            const mount = (parent && parent.isConnected) ? parent : (document.head || document.documentElement);
+                            if (!mount) return;
+                            const next = document.createElement('script');
+                            next.setAttribute('src', rawSrcAttr);
+                            next.async = true;
+                            if (nonce) next.nonce = nonce;
+                            if (attrs.type) next.type = attrs.type;
+                            if (attrs.crossOrigin !== null) next.crossOrigin = attrs.crossOrigin;
+                            if (attrs.integrity) next.integrity = attrs.integrity;
+                            if (attrs.referrerPolicy) next.referrerPolicy = attrs.referrerPolicy;
+                            if (attrs.fetchPriority) next.fetchPriority = attrs.fetchPriority;
+                            if (reportId) {
+                                const finish = ev => {
+                                    next.removeEventListener('load', finish);
+                                    next.removeEventListener('error', finish);
+                                    send('scriptRetry', 'id=' + reportId + ' attempt=' + nextAttempt + ' ' + ev.type);
+                                };
+                                next.addEventListener('load', finish);
+                                next.addEventListener('error', finish);
+                            }
+                            mount.appendChild(next);
+                        });
+                    })
+                    .catch(() => {
+                        scriptRetryPending.delete(src);
+                        if (reportId) send('scriptRetry', 'id=' + reportId + ' attempt=' + nextAttempt + ' fetchError');
+                        if (nextAttempt < SCRIPT_RETRY_DELAYS_MS.length) {
+                            scheduleScriptRetry(target);
+                        }
+                    });
             }, delay);
         }
         document.addEventListener('error', e => {
