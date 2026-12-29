@@ -243,6 +243,8 @@ public final class ManagedWebTab: NSObject {
     internal var initialRequestURL: URL?
     public private(set) var didStartInitialLoad: Bool = false
     internal var initialLoadStartedAt: ContinuousClock.Instant?
+    internal var lastCommittedHost: String?
+    internal var crossHostProtectionResetCount: Int = 0
     internal var reportedInitialMilestones: Set<String> = []
     internal var initialLoadTransientRetryCount: Int = 0
     internal var initialLoadRetryTask: Task<Void, Never>?
@@ -1182,6 +1184,22 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
+    /// 認証リダイレクト（例: facebook.com/aymh/redirect-cycle → muse.ai）のように
+    /// 中間ページの didFinish 直後に別ホストの本ページへ遷移した際、本体ロードとハイドレーションの
+    /// 完了までタイマースロットリングや休眠を抑止し直す (#130)。
+    internal func resetInitialLoadProtectionForCrossHostTransition() {
+        suspendPolicyPromotionTask?.cancel()
+        suspendPolicyPromotionTask = nil
+        hasSettledInitialLoad = false
+        hasCompletedHydrationGrace = !Self.requiresHydrationGrace(for: latestExperimentalSettings)
+        crossHostProtectionResetCount += 1
+        WebKitSPI.applyLivePreferences(
+            to: webView,
+            settings: latestExperimentalSettings,
+            isInitialLoadSettled: false
+        )
+    }
+
     /// Delegates experimental WebKit SPI preference updates to the isolated `WebKitSPI` module.
     public func applyExperimentalSettings(_ settings: ExperimentalEngineSettings) {
         if !settings.masterSPIEnabled { stopResourceObserver() }
@@ -1220,8 +1238,11 @@ public final class ManagedWebTab: NSObject {
             host == $0 || host.hasSuffix("." + $0)
         }
         if interactive { effective.enableBackgroundAnimationFreeze = false }
-        if interactive || !allowDeepPageSuspend {
+        if interactive || !allowDeepPageSuspend || (isBackground && webView.isLoading) {
             effective.enableDeepPageSuspend = false
+            if isBackground && webView.isLoading {
+                effective.enableBackgroundAnimationFreeze = false
+            }
         }
         WebKitSPI.setBackgroundState(
             isBackground: isBackground,

@@ -36,6 +36,19 @@ extension ManagedWebTab: WKNavigationDelegate {
         runtime.loadError = nil
         pendingMainRequest = nil
         failedGET = nil
+        let committedHost = webView.url?.host?.lowercased()
+        if let committedHost,
+           let previousHost = lastCommittedHost,
+           previousHost != committedHost,
+           hasSettledInitialLoad,
+           crossHostProtectionResetCount < 2,
+           let startedAt = initialLoadStartedAt,
+           ContinuousClock.now - startedAt < .seconds(20) {
+            resetInitialLoadProtectionForCrossHostTransition()
+        }
+        if let committedHost {
+            lastCommittedHost = committedHost
+        }
         recordInitialLoadMilestone("didCommit", url: webView.url)
         onDidCommitNavigation?(tabID, webView.url)
     }

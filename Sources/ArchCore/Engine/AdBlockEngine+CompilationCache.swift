@@ -23,10 +23,15 @@ extension AdBlockEngine {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let settingsData = (try? encoder.encode(settings)) ?? Data()
+        let overrideSignature = bundledNetworkRuleUnlessDomainOverrides
+            .sorted(by: { $0.key < $1.key })
+            .map { "\($0.key)=\($0.value.joined(separator: ","))" }
+            .joined(separator: ";")
         let payload = [
             ruleListIdentifier,
             String(decoding: settingsData, as: UTF8.self),
             excludedBundledNetworkURLFilterSubstrings.joined(separator: ","),
+            overrideSignature,
             globalCosmeticExemptDomains.joined(separator: ",")
         ].joined(separator: "|")
         return contentHash(of: payload)

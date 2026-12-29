@@ -264,6 +264,16 @@ struct AdBlockEngineTests {
         }
         #expect(museAuthBlocks.isEmpty)
 
+        // Gemini の同一オリジン疎通確認 (/generate_204?) が誤遮断されないこと (#110)
+        let gemini204Blocks = rules.filter { rule in
+            guard let trigger = rule["trigger"] as? [String: Any],
+                  let filter = trigger["url-filter"] as? String,
+                  filter == "/generate_204\\?" else { return false }
+            let unless = trigger["unless-domain"] as? [String] ?? []
+            return !unless.contains("*gemini.google.com")
+        }
+        #expect(gemini204Blocks.isEmpty)
+
         let globalCSSRules = rules.filter { rule in
             guard let action = rule["action"] as? [String: Any],
                   action["type"] as? String == "css-display-none",
