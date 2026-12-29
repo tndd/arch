@@ -648,4 +648,29 @@ struct SidebarInteractionTests {
         #expect(triggerHeight >= 24 && triggerHeight <= 28)
         #expect(abs(hostingView.fittingSize.height - initialOverviewHeight) < 2.0)
     }
+
+    @Test("SpaceIndicatorLayout keeps constant bar width and slides active white pill monotonically across spaces (#143)")
+    func spaceIndicatorLayoutSlidesPillAcrossSpaces() {
+        typealias Layout = SidebarView.SpaceIndicatorLayout
+        for count in [2, 3, 5] {
+            let total = Layout.totalWidth(count: count)
+            var previousPillX: CGFloat = -1
+            for active in 0..<count {
+                let pillX = Layout.pillMinX(activeIndex: active, count: count)
+                #expect(pillX > previousPillX)
+                #expect(pillX >= 0)
+                #expect(pillX + Layout.pillWidth <= total)
+                previousPillX = pillX
+
+                // Verify every slot fits cleanly inside [0, total] without overlap
+                var cursor: CGFloat = 0
+                for idx in 0..<count {
+                    let minX = Layout.slotMinX(at: idx, activeIndex: active, count: count)
+                    #expect(abs(minX - cursor) < 0.001)
+                    cursor = minX + Layout.slotWidth(at: idx, activeIndex: active) + Layout.slotSpacing
+                }
+                #expect(abs((cursor - Layout.slotSpacing) - total) < 0.001)
+            }
+        }
+    }
 }

@@ -187,7 +187,7 @@ public struct SidebarView: View {
                 dragSession: dragSession,
                 canSwipeSpaces: store.activeSpaces.count > 1,
                 onSwipeSpace: { offset in
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
                         if store.selectAdjacentSpace(offset: offset) {
                             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                         }
@@ -543,55 +543,127 @@ public struct SidebarView: View {
         activeSpaceCount > 1
     }
 
+    /// サイドバー下部のスペースインジケーター（非選択ドット＋スライド移動する白い選択ピル）の幾何計算 (#143)。
+    public enum SpaceIndicatorLayout {
+        public static let dotWidth: CGFloat = 6
+        public static let pillWidth: CGFloat = 18
+        public static let dotSlotWidth: CGFloat = 14
+        public static let pillSlotWidth: CGFloat = 22
+        public static let slotSpacing: CGFloat = 6
+        public static let barHeight: CGFloat = 22
+
+        public static func totalWidth(count: Int) -> CGFloat {
+            guard count > 0 else { return 0 }
+            return pillSlotWidth + CGFloat(count - 1) * (dotSlotWidth + slotSpacing)
+        }
+
+        public static func slotWidth(at index: Int, activeIndex: Int) -> CGFloat {
+            index == activeIndex ? pillSlotWidth : dotSlotWidth
+        }
+
+        public static func slotMinX(at index: Int, activeIndex: Int, count: Int) -> CGFloat {
+            guard count > 0 else { return 0 }
+            let clampedActive = min(max(0, activeIndex), count - 1)
+            let clampedIndex = min(max(0, index), count - 1)
+            if clampedIndex <= clampedActive {
+                return CGFloat(clampedIndex) * (dotSlotWidth + slotSpacing)
+            }
+            return pillSlotWidth + CGFloat(clampedIndex - 1) * dotSlotWidth + CGFloat(clampedIndex) * slotSpacing
+        }
+
+        public static func slotCenterX(at index: Int, activeIndex: Int, count: Int) -> CGFloat {
+            let clampedActive = min(max(0, activeIndex), max(0, count - 1))
+            let clampedIndex = min(max(0, index), max(0, count - 1))
+            return slotMinX(at: clampedIndex, activeIndex: clampedActive, count: count)
+                + slotWidth(at: clampedIndex, activeIndex: clampedActive) / 2
+        }
+
+        public static func pillMinX(activeIndex: Int, count: Int) -> CGFloat {
+            let clampedActive = min(max(0, activeIndex), max(0, count - 1))
+            return slotCenterX(at: clampedActive, activeIndex: clampedActive, count: count) - pillWidth / 2
+        }
+
+        public static func dotMinX(at index: Int, activeIndex: Int, count: Int) -> CGFloat {
+            slotCenterX(at: index, activeIndex: activeIndex, count: count) - dotWidth / 2
+        }
+    }
+
     // MARK: - Bottom Bar (Left: History Drawer, Center: Centered Spaces, Right: New Space +)
 
     private func bottomArcBar(palette: SidebarThemePalette) -> some View {
         ZStack {
             if Self.shouldShowSpaceIndicator(activeSpaceCount: store.activeSpaces.count) {
-                HStack(spacing: 6) {
-                    ForEach(store.activeSpaces) { space in
-                        let isSelected = space.id == store.activeSpaceID
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                store.selectSpace(space.id)
-                            }
-                        } label: {
-                            Capsule()
-                                .fill(isSelected ? palette.primaryText.opacity(0.92) : palette.secondaryText.opacity(0.55))
-                                .frame(width: isSelected ? 18 : 6, height: 6)
-                                .frame(minWidth: isSelected ? 22 : 14, minHeight: 22)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("\(space.name) (Isolated Cookies)")
-                        .themedContextMenu(
-                            theme: { ThemedContextMenuTheme.from(store: store) },
-                            entries: {
-                                var items: [ThemedContextMenuEntry] = [
-                                    .item(L10n.string("context.editSpace"), systemImage: "slider.horizontal.3") {
-                                        store.editingSpaceID = space.id
-                                        store.isSpaceEditorPresented = true
-                                    }
-                                ]
-                                if store.activeSpaces.count > 1 {
-                                    items.append(.divider)
-                                    items.append(
-                                        .item(L10n.string("context.archiveSpace"), systemImage: "archivebox") {
-                                            store.archiveSpace(space.id)
-                                        }
-                                    )
-                                    items.append(
-                                        .item(L10n.string("context.deleteSpace"), systemImage: "trash", isDestructive: true) {
-                                            store.deleteSpace(space.id)
-                                        }
-                                    )
+                let activeSpaces = store.activeSpaces
+                let count = activeSpaces.count
+                let activeIndex = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
+                let totalWidth = SpaceIndicatorLayout.totalWidth(count: count)
+                let slideAnimation: Animation = .spring(response: 0.34, dampingFraction: 0.80)
+
+                ZStack(alignment: .leading) {
+                    // 非選択ドット（選択ピルが横切る際に滑らかに位置と透明度を遷移する）
+                    ForEach(Array(activeSpaces.enumerated()), id: \.element.id) { index, _ in
+                        let isSelected = (index == activeIndex)
+                        Circle()
+                            .fill(palette.secondaryText.opacity(0.55))
+                            .frame(width: SpaceIndicatorLayout.dotWidth, height: SpaceIndicatorLayout.dotWidth)
+                            .opacity(isSelected ? 0 : 1)
+                            .scaleEffect(isSelected ? 0.65 : 1.0)
+                            .offset(x: SpaceIndicatorLayout.dotMinX(at: index, activeIndex: activeIndex, count: count))
+                            .allowsHitTesting(false)
+                    }
+
+                    // スペース切替時に左右へ滑らかにスライドする常駐の白い選択ピル (#143)
+                    Capsule()
+                        .fill(palette.primaryText.opacity(0.92))
+                        .frame(width: SpaceIndicatorLayout.pillWidth, height: SpaceIndicatorLayout.dotWidth)
+                        .offset(x: SpaceIndicatorLayout.pillMinX(activeIndex: activeIndex, count: count))
+                        .allowsHitTesting(false)
+
+                    // クリック・右クリック用ヒット領域
+                    HStack(spacing: SpaceIndicatorLayout.slotSpacing) {
+                        ForEach(Array(activeSpaces.enumerated()), id: \.element.id) { index, space in
+                            let slotW = SpaceIndicatorLayout.slotWidth(at: index, activeIndex: activeIndex)
+                            Button {
+                                withAnimation(slideAnimation) {
+                                    store.selectSpace(space.id)
                                 }
-                                return items
+                            } label: {
+                                Color.clear
+                                    .frame(width: slotW, height: SpaceIndicatorLayout.barHeight)
+                                    .contentShape(Rectangle())
                             }
-                        )
+                            .buttonStyle(.plain)
+                            .help("\(space.name) (Isolated Cookies)")
+                            .themedContextMenu(
+                                theme: { ThemedContextMenuTheme.from(store: store) },
+                                entries: {
+                                    var items: [ThemedContextMenuEntry] = [
+                                        .item(L10n.string("context.editSpace"), systemImage: "slider.horizontal.3") {
+                                            store.editingSpaceID = space.id
+                                            store.isSpaceEditorPresented = true
+                                        }
+                                    ]
+                                    if store.activeSpaces.count > 1 {
+                                        items.append(.divider)
+                                        items.append(
+                                            .item(L10n.string("context.archiveSpace"), systemImage: "archivebox") {
+                                                store.archiveSpace(space.id)
+                                            }
+                                        )
+                                        items.append(
+                                            .item(L10n.string("context.deleteSpace"), systemImage: "trash", isDestructive: true) {
+                                                store.deleteSpace(space.id)
+                                            }
+                                        )
+                                    }
+                                    return items
+                                }
+                            )
+                        }
                     }
                 }
-                .animation(.easeInOut(duration: 0.18), value: store.activeSpaceID)
+                .frame(width: totalWidth, height: SpaceIndicatorLayout.barHeight, alignment: .leading)
+                .animation(slideAnimation, value: store.activeSpaceID)
                 .padding(.horizontal, 28)
             }
 
