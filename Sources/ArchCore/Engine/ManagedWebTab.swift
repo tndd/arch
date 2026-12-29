@@ -158,6 +158,8 @@ public final class TabRuntimeState {
     /// True when this tab is currently playing audio (updated event-driven + on low-frequency samples, #82).
     public var isPlayingAudio: Bool = false
     public var isPlayingVideo = false
+    /// 非表示に伴う WebKit の自動一時停止（音声なし動画の最小化など）中であることを示す (#139)。
+    public var isVideoPausedByVisibility = false
     /// True when the user has muted this tab (#82).
     public var isMuted: Bool = false
 

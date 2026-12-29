@@ -20,6 +20,7 @@ extension ManagedWebTab: WKNavigationDelegate {
         cancelledLoadRecoveryTask?.cancel()
         cancelledLoadRecoveryTask = nil
         runtime.isPlayingVideo = false
+        runtime.isVideoPausedByVisibility = false
         onBackgroundVideoRemoved?()
         blockedLoads = 0
         runtime.blockedCount = 0
@@ -455,6 +456,7 @@ extension ManagedWebTab: WKScriptMessageHandler {
            let playing = body["playing"] as? Bool {
             if message.frameInfo.isMainFrame {
                 runtime.isPlayingVideo = body["video"] as? Bool ?? false
+                runtime.isVideoPausedByVisibility = body["hiddenPaused"] as? Bool ?? false
                 if body["removed"] as? Bool == true { onBackgroundVideoRemoved?() }
             }
             refreshAudioPlaybackState(domHint: playing)

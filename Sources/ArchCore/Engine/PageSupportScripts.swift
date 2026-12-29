@@ -214,13 +214,19 @@ public enum PageSupportScripts {
     (() => {
         if (window.__archMediaObserverInstalled) return;
         window.__archMediaObserverInstalled = true;
-        let lastAudible = null, lastVideo = null;
+        let lastAudible = null, lastVideo = null, lastHiddenPaused = null;
         const activeVideo = () => Array.from(document.querySelectorAll('video')).find(v =>
             !v.paused && !v.ended && !v.muted && v.volume > 0 && v.readyState >= 2 && v.videoWidth > 0);
         let floating, removalObserver;
+        let userPaused = false, pausedByHidden = false, pendingVisibilityResume = null;
+        let wasPlayingBeforeHidden = false;
         function watchVideo(video) {
             removalObserver?.disconnect();
             floating = video;
+            userPaused = video.paused || video.ended;
+            pausedByHidden = false;
+            wasPlayingBeforeHidden = !video.paused && !video.ended;
+            pendingVisibilityResume = null;
             // 動画の祖先だけを監視し、SPAでプレーヤーが取り除かれたら小窓を閉じる。
             removalObserver = new MutationObserver(() => {
                 if (floating !== video) return;
@@ -236,6 +242,32 @@ public enum PageSupportScripts {
                 removalObserver.observe(node, {childList:true});
             }
         }
+        function tryResumeHiddenPaused() {
+            if (document.hidden) return;
+            const target = (floating && pausedByHidden && !userPaused) ? floating : pendingVisibilityResume;
+            if (!target || !target.isConnected || target.ended) {
+                pausedByHidden = false;
+                pendingVisibilityResume = null;
+                return;
+            }
+            if (!target.paused) {
+                pausedByHidden = false;
+                pendingVisibilityResume = null;
+                return;
+            }
+            pausedByHidden = false;
+            pendingVisibilityResume = null;
+            target.play().catch(() => report());
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                if (floating && floating.isConnected && !floating.paused && !floating.ended && !userPaused) {
+                    wasPlayingBeforeHidden = true;
+                }
+                return;
+            }
+            tryResumeHiddenPaused();
+        });
         // ページのレイアウトは変更せず、表示領域と操作対象を同じ要素から取得する。
         function measure() { sendGeometry(floating, false); }
         function sendGeometry(v, zoomOrigin) {
@@ -264,10 +296,15 @@ public enum PageSupportScripts {
         let resizeObserver, listeners;
         window.__archVideoAction = action => {
             if (action === 'inline') {
+                // 元タブ復帰直後はまだ非表示のことがあるため、非表示起因の一時停止だけ再表示時に引き継ぐ。
+                pendingVisibilityResume = (floating && pausedByHidden && !userPaused) ? floating : null;
                 removalObserver?.disconnect();
                 resizeObserver?.disconnect();
                 listeners?.abort();
                 removalObserver = resizeObserver = listeners = floating = null;
+                userPaused = false;
+                pausedByHidden = false;
+                wasPlayingBeforeHidden = false;
                 report();
                 return;
             }
@@ -289,8 +326,16 @@ public enum PageSupportScripts {
                 return 'watching';
             }
             if (action === 'pause') {
+                userPaused = true;
+                pausedByHidden = false;
+                wasPlayingBeforeHidden = false;
+                pendingVisibilityResume = null;
                 video.pause();
+                report();
             } else if (action === 'play') {
+                userPaused = false;
+                pausedByHidden = false;
+                pendingVisibilityResume = null;
                 video.play().catch(() => report());
             } else if (Number.isFinite(video.duration)) {
                 const target = action.startsWith('seek:') ? video.duration * Number(action.slice(5))
@@ -326,15 +371,44 @@ public enum PageSupportScripts {
         function report(removed = false) {
             const audible = computeAudible();
             const video = floating ? floating.isConnected && !floating.paused && !floating.ended : audible && !!activeVideo();
-            if (!removed && audible === lastAudible && video === lastVideo) return;
+            const hiddenPaused = Boolean(floating && floating.isConnected && pausedByHidden && !userPaused && floating.paused && !floating.ended);
+            if (!removed && audible === lastAudible && video === lastVideo && hiddenPaused === lastHiddenPaused) return;
             lastVideo = video;
             lastAudible = audible;
+            lastHiddenPaused = hiddenPaused;
             try {
-                window.webkit?.messageHandlers?.archMedia?.postMessage({ playing: audible, video, removed });
+                window.webkit?.messageHandlers?.archMedia?.postMessage({ playing: audible, video, hiddenPaused, removed });
             } catch (_) {}
         }
         for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {
             document.addEventListener(ev, e => {
+                if (floating && e.target === floating) {
+                    if (ev === 'play' || ev === 'playing') {
+                        userPaused = false;
+                        pausedByHidden = false;
+                        wasPlayingBeforeHidden = true;
+                        pendingVisibilityResume = null;
+                    } else if (ev === 'pause') {
+                        if (floating.ended) {
+                            pausedByHidden = false;
+                            wasPlayingBeforeHidden = false;
+                        } else if (document.hidden && !userPaused && wasPlayingBeforeHidden) {
+                            // 非表示に伴う WebKit の無音動画自動一時停止を記録し、明示停止と区別する (#139)。
+                            pausedByHidden = true;
+                        } else {
+                            userPaused = true;
+                            pausedByHidden = false;
+                            wasPlayingBeforeHidden = false;
+                            pendingVisibilityResume = null;
+                        }
+                    } else if (ev === 'ended') {
+                        pausedByHidden = false;
+                        wasPlayingBeforeHidden = false;
+                        pendingVisibilityResume = null;
+                    }
+                } else if (pendingVisibilityResume && e.target === pendingVisibilityResume && (ev === 'play' || ev === 'ended')) {
+                    pendingVisibilityResume = null;
+                }
                 const removed = ev === 'emptied' && e.target === floating && !floating.currentSrc &&
                     !floating.getAttribute('src') && !floating.srcObject && !floating.querySelector('source[src]');
                 report(removed);

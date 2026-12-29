@@ -9,6 +9,13 @@ enum VideoAction: String {
 
 extension BrowserStore {
     func controlBackgroundVideo(_ action: VideoAction) {
+        // 非表示起因で WebKit が止めた無音動画に対し「再生」が押された場合は小窓を再表示して再開する (#139)。
+        if action == .play, videoMinimized, let id = backgroundVideoID,
+           managedTabs[id]?.runtime.isVideoPausedByVisibility == true {
+            videoMinimized = false
+            refreshVideoPanel()
+            return
+        }
         sendVideoCommand(action.rawValue)
     }
 
