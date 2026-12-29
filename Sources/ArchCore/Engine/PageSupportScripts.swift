@@ -43,10 +43,14 @@ public enum PageSupportScripts {
         const CSS_TEXT = \(String(reflecting: PageSupportScripts.nonControlledVideoOverlayFixCSS));
         let lowPower = \(lowPowerMode ? "true" : "false");
         const pending = new Set();
+        const userPausedVideos = window.__archUserPausedVideos || (window.__archUserPausedVideos = new WeakSet());
         let gestureArmed = false;
         let observer = null;
         function isNonControlled(v) {
             return Boolean(v) && v.tagName === 'VIDEO' && !v.controls && !v.hasAttribute('controls');
+        }
+        function isUserPaused(v) {
+            return Boolean(v && userPausedVideos.has(v));
         }
         function playPending() {
             for (const v of Array.from(pending)) {
@@ -88,7 +92,7 @@ public enum PageSupportScripts {
             armGesture();
         }
         function probeAutoplay(v) {
-            if (!isNonControlled(v) || !v.hasAttribute('autoplay') || !v.paused || pending.has(v)) return;
+            if (!isNonControlled(v) || isUserPaused(v) || !v.hasAttribute('autoplay') || !v.paused || pending.has(v)) return;
             let p;
             try { p = v.play(); } catch (_) { return; }
             if (p && typeof p.catch === 'function') {
@@ -143,7 +147,7 @@ public enum PageSupportScripts {
         function tryResumeVideo(v) {
             if (!v || v.tagName !== 'VIDEO') return;
             if (v.controls || v.hasAttribute('controls')) return;
-            if (pending.has(v)) return;
+            if (pending.has(v) || isUserPaused(v)) return;
             if (v.hasAttribute('autoplay') && v.paused && !v.ended) { probeAutoplay(v); return; }
             const isMuted = Boolean(v.muted || v.defaultMuted || v.hasAttribute('muted'));
             const isDecorativeAutoplay = Boolean(v.autoplay || v.loop || v.hasAttribute('autoplay') || v.hasAttribute('loop'));
@@ -193,9 +197,11 @@ public enum PageSupportScripts {
                 mount.appendChild(style);
             }
         }
+        const userPausedVideos = window.__archUserPausedVideos;
         const videos = document.querySelectorAll('video');
         for (const v of videos) {
             if (v.controls || v.hasAttribute('controls')) continue;
+            if (userPausedVideos && userPausedVideos.has(v)) continue;
             const isMuted = Boolean(v.muted || v.defaultMuted || v.hasAttribute('muted'));
             const isDecorativeAutoplay = Boolean(v.autoplay || v.loop || v.hasAttribute('autoplay') || v.hasAttribute('loop'));
             if (isMuted && isDecorativeAutoplay && v.paused && !v.ended) {
@@ -220,6 +226,7 @@ public enum PageSupportScripts {
         let floating, removalObserver;
         let userPaused = false, pausedByHidden = false, pendingVisibilityResume = null;
         let wasPlayingBeforeHidden = false;
+        const userPausedVideos = window.__archUserPausedVideos || (window.__archUserPausedVideos = new WeakSet());
         function watchVideo(video) {
             removalObserver?.disconnect();
             floating = video;
@@ -330,12 +337,14 @@ public enum PageSupportScripts {
                 pausedByHidden = false;
                 wasPlayingBeforeHidden = false;
                 pendingVisibilityResume = null;
+                userPausedVideos.add(video);
                 video.pause();
                 report();
             } else if (action === 'play') {
                 userPaused = false;
                 pausedByHidden = false;
                 pendingVisibilityResume = null;
+                userPausedVideos.delete(video);
                 video.play().catch(() => report());
             } else if (Number.isFinite(video.duration)) {
                 const target = action.startsWith('seek:') ? video.duration * Number(action.slice(5))
@@ -388,10 +397,12 @@ public enum PageSupportScripts {
                         pausedByHidden = false;
                         wasPlayingBeforeHidden = true;
                         pendingVisibilityResume = null;
+                        userPausedVideos.delete(floating);
                     } else if (ev === 'pause') {
                         if (floating.ended) {
                             pausedByHidden = false;
                             wasPlayingBeforeHidden = false;
+                            userPausedVideos.delete(floating);
                         } else if (document.hidden && !userPaused && wasPlayingBeforeHidden) {
                             // 非表示に伴う WebKit の無音動画自動一時停止を記録し、明示停止と区別する (#139)。
                             pausedByHidden = true;
@@ -400,14 +411,19 @@ public enum PageSupportScripts {
                             pausedByHidden = false;
                             wasPlayingBeforeHidden = false;
                             pendingVisibilityResume = null;
+                            userPausedVideos.add(floating);
                         }
                     } else if (ev === 'ended') {
                         pausedByHidden = false;
                         wasPlayingBeforeHidden = false;
                         pendingVisibilityResume = null;
+                        userPausedVideos.delete(floating);
                     }
                 } else if (pendingVisibilityResume && e.target === pendingVisibilityResume && (ev === 'play' || ev === 'ended')) {
                     pendingVisibilityResume = null;
+                    userPausedVideos.delete(e.target);
+                } else if (e.target && e.target.tagName === 'VIDEO' && (ev === 'play' || ev === 'playing' || ev === 'ended')) {
+                    userPausedVideos.delete(e.target);
                 }
                 const removed = ev === 'emptied' && e.target === floating && !floating.currentSrc &&
                     !floating.getAttribute('src') && !floating.srcObject && !floating.querySelector('source[src]');

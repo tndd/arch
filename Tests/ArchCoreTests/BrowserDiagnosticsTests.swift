@@ -15,10 +15,17 @@ struct BrowserDiagnosticsTests {
 
     private func load(_ tab: ManagedWebTab, html: String = "<main>test</main>") async throws {
         var finished = false
-        tab.onDidFinishLoad = { _, _ in finished = true }
+        let previousOnDidFinish = tab.onDidFinishLoad
+        tab.onDidFinishLoad = { id, url in
+            previousOnDidFinish?(id, url)
+            if url?.host == "gemini.google.com" {
+                finished = true
+            }
+        }
+        defer { tab.onDidFinishLoad = previousOnDidFinish }
         tab.webView.loadHTMLString(html, baseURL: URL(string: "https://gemini.google.com/app")!)
-        for _ in 0..<150 where !finished { try await Task.sleep(for: .milliseconds(30)) }
-        try #require(finished)
+        for _ in 0..<200 where !finished { try await Task.sleep(for: .milliseconds(30)) }
+        try #require(finished && tab.webView.url?.host == "gemini.google.com")
     }
 
     @Test func responseTracePreservesStreamAndRestoresPage() async throws {
