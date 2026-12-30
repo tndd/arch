@@ -640,4 +640,93 @@ struct BrowserDiagnosticsTests {
         #expect(tab.runtime.loadError == nil)
         #expect(failNotes.contains { $0.contains("autoRetry1 HTTP 503") })
     }
+
+    @Test("scriptRetry recovers from 3 consecutive 503 failures (initial + 2 retry 503s) on attempt 3 (#150)")
+    func scriptRetryRecoversOnThirdAttemptAfterConsecutive503s() async throws {
+        final class HitCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            var chunkHits = 0
+            func recordChunk() -> Int {
+                lock.lock(); defer { lock.unlock() }
+                chunkHits += 1
+                return chunkHits
+            }
+        }
+        let hits = HitCounter()
+        let serverQueue = DispatchQueue(label: "arch.test.muse-chunk-3x503")
+        let listener = try NWListener(using: .tcp, on: .any)
+        let html = """
+        <!doctype html><html><head>
+        <script async nonce="testnonce456" src="/_next/static/immutable/chunks/flaky-chunk.js"></script>
+        </head><body>ok</body></html>
+        """
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: serverQueue)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+                let req = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                let firstLine = req.split(separator: "\r\n").first ?? ""
+                let path = firstLine.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+                let response: String
+                if path == "/_next/static/immutable/chunks/flaky-chunk.js" {
+                    let count = hits.recordChunk()
+                    // 1st (initial <script>), 2nd (attempt 1 fetch), 3rd (attempt 2 fetch) all return 503;
+                    // 4th (attempt 3 fetch) succeeds with 200 OK.
+                    if count <= 3 {
+                        let body = "upstream timeout"
+                        response = "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nCache-Control: no-cache\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                    } else {
+                        let body = "window.__flakyChunkRecovered = 'attempt3';"
+                        response = "HTTP/1.1 200 OK\r\nContent-Type: application/javascript\r\nCache-Control: public, max-age=31536000, immutable\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                    }
+                } else {
+                    response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: script-src 'self' 'nonce-testnonce456' 'strict-dynamic'\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
+                }
+                conn.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                    conn.cancel()
+                })
+            }
+        }
+        let port: UInt16 = try await withCheckedThrowingContinuation { cont in
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if let p = listener.port?.rawValue {
+                        listener.stateUpdateHandler = nil
+                        cont.resume(returning: p)
+                    }
+                case .failed(let err):
+                    listener.stateUpdateHandler = nil
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: serverQueue)
+        }
+        defer { listener.cancel() }
+
+        let store = makeStore()
+        let tab = ManagedWebTab(tab: BrowserTab(title: "FlakyChunk", urlString: ""), space: store.activeSpace,
+                                configuration: TabEngineConfiguration(), autoStartLoad: false)
+        defer { tab.teardown() }
+
+        var clientErrors: [String] = []
+        tab.onClientError = { _, _, detail in clientErrors.append(detail) }
+
+        tab.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
+        var recovered: String?
+        for _ in 0..<120 {
+            if let val = try? await tab.webView.evaluateJavaScript("window.__flakyChunkRecovered") as? String, !val.isEmpty {
+                recovered = val
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        #expect(recovered == "attempt3")
+        #expect(hits.chunkHits == 4)
+        #expect(clientErrors.contains { $0.contains("scriptRetry") && $0.contains("attempt=1 http=503") })
+        #expect(clientErrors.contains { $0.contains("scriptRetry") && $0.contains("attempt=2 http=503") })
+        #expect(clientErrors.contains { $0.contains("scriptRetry") && $0.contains("attempt=3 load") })
+    }
 }
