@@ -241,6 +241,36 @@ public enum HistoryTimelineBuilder {
         expandedBundleIDs: Set<String> = [],
         calendar: Calendar = .current
     ) -> [HistoryTimelineRow] {
+        let activeDayHeaderFormatter: DateFormatter
+        let activeDayKeyFormatter: DateFormatter
+        let activeTimeFormatter: DateFormatter
+        if calendar.timeZone == TimeZone.current && calendar.identifier == Calendar.current.identifier {
+            activeDayHeaderFormatter = dayHeaderFormatter
+            activeDayKeyFormatter = dayKeyFormatter
+            activeTimeFormatter = timeFormatter
+        } else {
+            let headerF = DateFormatter()
+            headerF.locale = Locale(identifier: "ja_JP")
+            headerF.calendar = calendar
+            headerF.timeZone = calendar.timeZone
+            headerF.dateFormat = "M/d EEEE"
+            activeDayHeaderFormatter = headerF
+
+            let keyF = DateFormatter()
+            keyF.locale = Locale(identifier: "en_US_POSIX")
+            keyF.calendar = calendar
+            keyF.timeZone = calendar.timeZone
+            keyF.dateFormat = "yyyy-MM-dd"
+            activeDayKeyFormatter = keyF
+
+            let timeF = DateFormatter()
+            timeF.locale = Locale(identifier: "en_US_POSIX")
+            timeF.calendar = calendar
+            timeF.timeZone = calendar.timeZone
+            timeF.dateFormat = "HH:mm"
+            activeTimeFormatter = timeF
+        }
+
         let spacesByID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
@@ -299,9 +329,9 @@ public enum HistoryTimelineBuilder {
 
             prepared.append(PreparedEntry(
                 entry: entry,
-                dayKey: dayKeyFormatter.string(from: entry.visitedAt),
-                dayTitle: dayHeaderFormatter.string(from: entry.visitedAt),
-                timeLabel: timeFormatter.string(from: entry.visitedAt),
+                dayKey: activeDayKeyFormatter.string(from: entry.visitedAt),
+                dayTitle: activeDayHeaderFormatter.string(from: entry.visitedAt),
+                timeLabel: activeTimeFormatter.string(from: entry.visitedAt),
                 host: host,
                 displayDomain: domain,
                 displayPath: pathSuffix,

@@ -38,9 +38,13 @@ struct HistoryTimelineTests {
         let e4 = HistoryEntry(title: "After Midnight", urlString: "https://d.example", visitedAt: makeDate(day: 29, hour: 0, minute: 4, second: 0), spaceID: space.id)
         let e5 = HistoryEntry(title: "Before Midnight", urlString: "https://e.example", visitedAt: makeDate(day: 28, hour: 23, minute: 57, second: 0), spaceID: space.id)
 
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+
         let rows = HistoryTimelineBuilder.buildRows(
             entries: [e1, e2, e3, e4, e5],
-            spaces: [space]
+            spaces: [space],
+            calendar: cal
         )
 
         // Expected: DayHeader(12/29), e1, e2, e3, e4, DayHeader(12/28), e5
