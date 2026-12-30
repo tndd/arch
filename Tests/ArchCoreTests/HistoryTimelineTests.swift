@@ -210,4 +210,136 @@ struct HistoryTimelineTests {
         #expect(entryRowCount == 2000)
         #expect(rows.count > 2000)
     }
+
+    @Test("Different-colored adjacent nodes enable sharp edge gradient while same-color or >=1h dashed do not")
+    func sharpGradientBetweenDistinctNodeColors() {
+        let devSpace = Space(
+            name: "開発",
+            primaryColor: RGBAColor.presets[1].primary, // Midnight Indigo
+            secondaryColor: RGBAColor.presets[1].secondary
+        )
+        let personalSpace = Space(
+            name: "個人",
+            primaryColor: RGBAColor.presets[2].primary, // Forest Pine
+            secondaryColor: RGBAColor.presets[2].secondary
+        )
+
+        let now = Date()
+        let e1 = HistoryEntry(title: "Dev1", urlString: "https://a.example", visitedAt: now, spaceID: devSpace.id)
+        let e2 = HistoryEntry(title: "Personal1", urlString: "https://b.example", visitedAt: now.addingTimeInterval(-300), spaceID: personalSpace.id)
+        let e3 = HistoryEntry(title: "Personal2", urlString: "https://c.example", visitedAt: now.addingTimeInterval(-600), spaceID: personalSpace.id)
+        let e4 = HistoryEntry(title: "DevAfterGap", urlString: "https://d.example", visitedAt: now.addingTimeInterval(-6000), spaceID: devSpace.id)
+
+        let rows = HistoryTimelineBuilder.buildRows(
+            entries: [e1, e2, e3, e4],
+            spaces: [devSpace, personalSpace]
+        )
+        let items = rows.compactMap { row -> HistoryTimelineEntryItem? in
+            if case .entry(let item) = row { return item }
+            return nil
+        }
+        #expect(items.count == 4)
+
+        // e1 (dev) -> e2 (personal), 5m gap => solid + gradient
+        #expect(items[0].bottomConnector == .solid)
+        #expect(items[0].bottomConnectorNeedsGradient == true)
+        #expect(items[1].topConnector == .solid)
+        #expect(items[1].topConnectorNeedsGradient == true)
+
+        // e2 (personal) -> e3 (personal), 5m gap => solid + uniform (no gradient)
+        #expect(items[1].bottomConnector == .solid)
+        #expect(items[1].bottomConnectorNeedsGradient == false)
+        #expect(items[2].topConnectorNeedsGradient == false)
+
+        // e3 (personal) -> e4 (dev), 90m gap => dashed + no gradient
+        #expect(items[2].bottomConnector == .dashed)
+        #expect(items[2].bottomConnectorNeedsGradient == false)
+        #expect(items[3].topConnector == .dashed)
+        #expect(items[3].topConnectorNeedsGradient == false)
+    }
+
+    @Test("ActivityTimelineBuilder computes 4 KPIs, 24h buckets, Japanese labels, filters, and gradient connectors")
+    func activityDashboardBuilderAndFilters() {
+        let devSpace = Space(
+            name: "開発",
+            primaryColor: RGBAColor.presets[1].primary,
+            secondaryColor: RGBAColor.presets[1].secondary
+        )
+
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(identifier: "Asia/Tokyo")
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 30
+
+        func makeEpoch(hour: Int, minute: Int) -> Double {
+            var c = comps
+            c.hour = hour
+            c.minute = minute
+            c.second = 0
+            return c.date!.timeIntervalSince1970
+        }
+
+        let events: [BehaviorLogEvent] = [
+            BehaviorLogEvent(ts: "2026-12-30T11:48:00+09:00", epoch: makeEpoch(hour: 11, minute: 48), kind: "tabLoadFailed", space: devSpace.id.uuidString, url: "https://api.example.com", detail: "timeout"),
+            BehaviorLogEvent(ts: "2026-12-30T11:45:00+09:00", epoch: makeEpoch(hour: 11, minute: 45), kind: "resourceBlocked", space: devSpace.id.uuidString, url: "https://ads.example.com/ad.js"),
+            BehaviorLogEvent(ts: "2026-12-30T10:20:00+09:00", epoch: makeEpoch(hour: 10, minute: 20), kind: "tabSlept", space: devSpace.id.uuidString, title: "Idle Tab"),
+            BehaviorLogEvent(ts: "2026-12-30T10:15:00+09:00", epoch: makeEpoch(hour: 10, minute: 15), kind: "mainThreadStall", detail: "680ms")
+        ]
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+
+        let snapshot = ActivityTimelineBuilder.build(
+            events: events,
+            spaces: [devSpace],
+            calendar: cal
+        )
+
+        #expect(snapshot.summary.totalEvents == 4)
+        #expect(snapshot.summary.activeSpaceCount == 1)
+        #expect(snapshot.summary.issueCount == 2)
+        #expect(snapshot.summary.blockedCount == 1)
+        #expect(snapshot.summary.powerEventCount == 1)
+
+        // 24 hourly buckets with error at 11h and warning at 10h
+        #expect(snapshot.hourBuckets.count == 24)
+        #expect(snapshot.hourBuckets[11].errorCount == 1)
+        #expect(snapshot.hourBuckets[10].warningCount == 1)
+
+        // Japanese labels
+        #expect(snapshot.rows[0].localizedLabel == "読み込み失敗")
+        #expect(snapshot.rows[1].localizedLabel == "広告ブロック")
+        #expect(snapshot.rows[2].localizedLabel == "タブ省電力停止")
+        #expect(snapshot.rows[3].localizedLabel == "UI一時停止")
+
+        // 11:48 (red error) -> 11:45 (amber adBlock) is 3m gap with differing colors -> solid + gradient
+        #expect(snapshot.rows[0].bottomConnector == .solid)
+        #expect(snapshot.rows[0].bottomConnectorNeedsGradient == true)
+        #expect(snapshot.rows[1].topConnectorNeedsGradient == true)
+
+        // 11:45 -> 10:20 is 85m gap -> dashed
+        #expect(snapshot.rows[1].bottomConnector == .dashed)
+        #expect(snapshot.rows[2].topConnector == .dashed)
+
+        // Filtering by issuesOnly isolates error + warning
+        let issuesOnly = ActivityTimelineBuilder.build(
+            events: events,
+            spaces: [devSpace],
+            issuesOnly: true,
+            calendar: cal
+        )
+        #expect(issuesOnly.rows.count == 2)
+        #expect(issuesOnly.rows.map(\.localizedLabel) == ["読み込み失敗", "UI一時停止"])
+
+        // Filtering by hour 11 isolates 11h events
+        let hour11 = ActivityTimelineBuilder.build(
+            events: events,
+            spaces: [devSpace],
+            selectedHour: 11,
+            calendar: cal
+        )
+        #expect(hour11.rows.count == 2)
+    }
 }
