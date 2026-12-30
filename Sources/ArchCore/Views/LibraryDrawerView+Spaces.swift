@@ -263,39 +263,22 @@ extension LibraryDrawerView {
 
                     Spacer()
 
-                    Menu {
-                        Button("スペースを開く") {
-                            store.selectSpace(space.id)
-                            closeDrawer()
-                        }
-                        Button("スペースを編集…") {
-                            store.editingSpaceID = space.id
-                            store.isSpaceEditorPresented = true
-                        }
-                        if store.activeSpaces.count > 1 {
-                            Divider()
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    store.archiveSpace(space.id)
-                                }
-                            } label: {
-                                Label("スペースをアーカイブ", systemImage: "archivebox")
+                    ArchMenu(store: store, entries: {
+                        var items: [ThemedContextMenuEntry] = [
+                            .item("スペースを開く", systemImage: "arrow.up.right") {
+                                store.selectSpace(space.id)
+                                closeDrawer()
                             }
-                            Button("スペースを削除", role: .destructive) {
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    store.deleteSpace(space.id)
-                                }
-                            }
-                        }
-                    } label: {
+                        ]
+                        items.append(contentsOf: SpaceMenu.management(store: store, id: space.id))
+                        return items
+                    }) { _ in
                         Image(systemName: "ellipsis")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.68))
                             .frame(width: 26, height: 22)
                             .contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
                     .fixedSize()
                 }
             }

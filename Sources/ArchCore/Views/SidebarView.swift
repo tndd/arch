@@ -503,7 +503,6 @@ public struct SidebarView: View {
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
     }
 
-    // MARK: - Empty Sidebar Area Context Menu
 
     /// Shows the bottom-bar space indicator dots/pill only when more than one active Space exists (#66).
     nonisolated public static func shouldShowSpaceIndicator(activeSpaceCount: Int) -> Bool {

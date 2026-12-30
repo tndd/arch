@@ -155,10 +155,12 @@ struct BackgroundVideoControls: View {
                 .buttonStyle(.plain)
                 .padding(6)
                 .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                .contextMenu {
-                    Toggle("ミニプレイヤーを自動表示", isOn: $enabled)
-                    Button("閉じる") { store.stopVideo() }
-                }
+                .themedContextMenu(theme: { .from(store: store) }, entries: {
+                    [
+                        .item("ミニプレイヤーを自動表示", isChecked: enabled) { enabled.toggle() },
+                        .item("閉じる", systemImage: "xmark") { store.stopVideo() }
+                    ]
+                })
             }
         }
     }

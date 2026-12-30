@@ -19,18 +19,26 @@ enum SpaceMenu {
                 store.editingSpaceID = nil
                 store.isSpaceEditorPresented = true
             },
-            .divider,
+            .divider
+        ]
+        items += management(store: store, id: id, includeRemoval: header, includeFlow: true)
+        return items
+    }
+
+    static func management(store: BrowserStore, id: UUID, includeRemoval: Bool = true,
+                           includeFlow: Bool = false) -> [ThemedContextMenuEntry] {
+        var items: [ThemedContextMenuEntry] = [
             .item(L10n.string("context.editSpace"), systemImage: "slider.horizontal.3") {
                 store.editingSpaceID = id
                 store.isSpaceEditorPresented = true
             }
         ]
-        if !store.activeSpace.todayTabs.isEmpty {
+        if includeFlow && !store.activeSpace.todayTabs.isEmpty {
             items.append(.item(L10n.string("menu.clearFlowTabs"), systemImage: "wind") {
                 store.clearTodayTabs()
             })
         }
-        if header && store.activeSpaces.count > 1 {
+        if includeRemoval && store.activeSpaces.count > 1 {
             items += [
                 .divider,
                 .item(L10n.string("context.archiveSpace"), systemImage: "archivebox") { store.archiveSpace(id) },

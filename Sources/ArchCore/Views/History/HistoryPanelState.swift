@@ -7,6 +7,13 @@ struct HistorySourceKey: Equatable {
         let name: String
         let primary: RGBAColor
         let secondary: RGBAColor
+
+        init(_ space: Space) {
+            id = space.id
+            name = space.name
+            primary = space.primaryColor
+            secondary = space.secondaryColor
+        }
     }
     let revision: Int
     let tab: HistoryPanelSubTab
@@ -15,9 +22,7 @@ struct HistorySourceKey: Equatable {
     init(revision: Int, tab: HistoryPanelSubTab, spaces: [Space]) {
         self.revision = revision
         self.tab = tab
-        self.spaces = spaces.map {
-            Badge(id: $0.id, name: $0.name, primary: $0.primaryColor, secondary: $0.secondaryColor)
-        }
+        self.spaces = spaces.map(Badge.init)
     }
 }
 

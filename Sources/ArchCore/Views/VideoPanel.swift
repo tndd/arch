@@ -221,6 +221,7 @@ final class VideoCard: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
         if event.clickCount == 2 { goBack(); return }
         start = NSEvent.mouseLocation
         original = window?.frame.origin ?? .zero
@@ -236,14 +237,21 @@ final class VideoCard: NSView {
         start = nil
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = NSMenu()
-        for button in [site, play, back, forward, pin, minimize, dismiss] {
-            menu.addItem(withTitle: button.toolTip ?? "", action: button.action, keyEquivalent: "").target = self
+    override func rightMouseDown(with event: NSEvent) {
+        guard let store else { return }
+        let controls = [(site, "arrow.up.left"), (play, paused ? "play.fill" : "pause.fill"),
+                        (back, "gobackward.15"), (forward, "goforward.15"),
+                        (pin, docked ? "pip.enter" : "sidebar.left"), (minimize, "minus"), (dismiss, "xmark")]
+        var entries = controls.map { button, symbol in
+            ThemedContextMenuEntry.item(button.toolTip ?? "", systemImage: symbol) { [weak button] in
+                guard let button, let action = button.action else { return }
+                button.sendAction(action, to: button.target)
+            }
         }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "ミニプレイヤーをオフにする", action: #selector(disable), keyEquivalent: "").target = self
-        return menu
+        entries += [.divider, .item("ミニプレイヤーをオフにする", systemImage: "pip.exit") { [weak self] in
+            self?.disable()
+        }]
+        ThemedContextMenuPresenter.shared.show(entries: entries, theme: .from(store: store), at: event)
     }
 
     @objc private func disable() {
