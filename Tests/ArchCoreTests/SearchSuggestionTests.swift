@@ -29,7 +29,8 @@ struct SearchSuggestionTests {
     @Test("CommandBarSuggestionPlanner switches between recent tabs, search suggestions, URLs, and actions")
     func plansCommandBarModes() {
         #expect(CommandBarSuggestionPlanner.plan(rawQuery: "", remoteSuggestions: ["ignored"]) == .recentTabs)
-        #expect(CommandBarSuggestionPlanner.plan(rawQuery: "   ", remoteSuggestions: ["ignored"]) == .recentTabs)
+        #expect(CommandBarSuggestionPlanner.plan(rawQuery: " ", remoteSuggestions: ["ignored"]) == .historyMode(query: ""))
+        #expect(CommandBarSuggestionPlanner.plan(rawQuery: "   ", remoteSuggestions: ["ignored"]) == .modePicker(filter: ""))
         #expect(CommandBarSuggestionPlanner.plan(rawQuery: "> dark", remoteSuggestions: []) == .actions(filter: "dark"))
         #expect(CommandBarSuggestionPlanner.plan(rawQuery: "github.com/tndd/arch", remoteSuggestions: ["github"]) == .url(input: "github.com/tndd/arch", displayURL: "https://github.com/tndd/arch"))
 
@@ -132,5 +133,94 @@ struct SearchSuggestionTests {
         )
         #expect(actionHits.tabs.isEmpty)
         #expect(actionHits.history.isEmpty)
+    }
+
+    @Test("空スペース1回で履歴モード、2回でモード選択、全角スペースにも対応する (#158)")
+    func leadingSpaceModeSwitching() {
+        // 半角・全角スペース1回 -> 履歴モード
+        #expect(CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(" ") == .history(query: ""))
+        #expect(CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(" swift") == .history(query: "swift"))
+        #expect(CommandBarSuggestionPlanner.detectLeadingSpaceTrigger("　履歴") == .history(query: "履歴"))
+
+        // 半角・全角スペース2回以上 -> モード選択
+        #expect(CommandBarSuggestionPlanner.detectLeadingSpaceTrigger("  ") == .modePicker(filter: ""))
+        #expect(CommandBarSuggestionPlanner.detectLeadingSpaceTrigger("  st") == .modePicker(filter: "st"))
+        #expect(CommandBarSuggestionPlanner.detectLeadingSpaceTrigger("　　calc") == .modePicker(filter: "calc"))
+        #expect(CommandBarSuggestionPlanner.detectLeadingSpaceTrigger("   タブ") == .modePicker(filter: "タブ"))
+
+        // 通常クエリはトリガーなし
+        #expect(CommandBarSuggestionPlanner.detectLeadingSpaceTrigger("") == nil)
+        #expect(CommandBarSuggestionPlanner.detectLeadingSpaceTrigger("swift") == nil)
+
+        // プランナー連携とリモートサジェスト抑止
+        #expect(CommandBarSuggestionPlanner.plan(rawQuery: " ", remoteSuggestions: ["ignored"]) == .historyMode(query: ""))
+        #expect(CommandBarSuggestionPlanner.plan(rawQuery: " git", remoteSuggestions: ["ignored"]) == .historyMode(query: "git"))
+        #expect(CommandBarSuggestionPlanner.plan(rawQuery: "  ", remoteSuggestions: ["ignored"]) == .modePicker(filter: ""))
+        #expect(CommandBarSuggestionPlanner.plan(rawQuery: "foo", remoteSuggestions: [], activeMode: .stock) == .specialMode(mode: .stock, query: "foo"))
+        #expect(CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(for: " swift") == false)
+        #expect(CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(for: "  ") == false)
+        #expect(CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(for: "swift", activeMode: .tabs) == false)
+
+        // 選択可能モード5種の確認
+        #expect(CommandBarSpecialMode.pickerModes == [.stock, .tabs, .archive, .actions, .calc])
+        #expect(CommandBarSpecialMode.stock.matches(filter: "st"))
+        #expect(CommandBarSpecialMode.calc.matches(filter: "計算"))
+    }
+
+    @Test("ストック・タブ検索は全スペース横断でフォルダ名も含めて絞り込む (#158)")
+    func crossSpaceStockAndTabModeFiltering() {
+        let now = Date()
+        let space1 = UUID()
+        let space2 = UUID()
+
+        let fav = CommandBarTabCandidate(
+            tabID: UUID(), spaceID: space1, spaceName: "Personal",
+            title: "YouTube", urlString: "https://youtube.com",
+            isFavorite: true, isPinned: false, lastAccessedAt: now.addingTimeInterval(-300)
+        )
+        let stockInOtherSpace = CommandBarTabCandidate(
+            tabID: UUID(), spaceID: space2, spaceName: "Work",
+            title: "API Docs", urlString: "https://api.example.com",
+            isFavorite: false, isPinned: true, folderName: "Backend",
+            lastAccessedAt: now.addingTimeInterval(-100)
+        )
+        let flowTab = CommandBarTabCandidate(
+            tabID: UUID(), spaceID: space2, spaceName: "Work",
+            title: "Scratchpad", urlString: "https://notes.example.com",
+            isFavorite: false, isPinned: false, lastAccessedAt: now
+        )
+        let all = [fav, stockInOtherSpace, flowTab]
+
+        // stockOnly はフロータブを除外し、共有グリッド＋別スペースのストックを横断取得
+        let stockAll = CommandBarSuggestionPlanner.filterTabsForMode(rawQuery: "", candidates: all, stockOnly: true)
+        #expect(stockAll.map(\.tabID) == [fav.tabID, stockInOtherSpace.tabID])
+
+        // フォルダ名での絞り込み
+        let byFolder = CommandBarSuggestionPlanner.filterTabsForMode(rawQuery: "backend", candidates: all, stockOnly: true)
+        #expect(byFolder.map(\.tabID) == [stockInOtherSpace.tabID])
+
+        // タブ横断検索はフロー・ストック・グリッド全件を対象にする
+        let tabsAll = CommandBarSuggestionPlanner.filterTabsForMode(rawQuery: "", candidates: all, stockOnly: false)
+        #expect(tabsAll.map(\.tabID) == [flowTab.tabID, stockInOtherSpace.tabID, fav.tabID])
+    }
+
+    @Test("QuickCalculatorは安全な純Swiftパーサで四則・括弧・累乗・全角入力を評価し不正入力でクラッシュしない (#158)")
+    func quickCalculatorEvaluation() {
+        #expect(QuickCalculator.evaluate("(1980 + 500) * 1.1") == 2728.0)
+        #expect(QuickCalculator.evaluate("100 ÷ 4 × 3") == 75.0)
+        #expect(QuickCalculator.evaluate("２＾１０") == 1024.0)
+        #expect(QuickCalculator.evaluate("1,200 + 300") == 1500.0)
+        #expect(QuickCalculator.format(2728.0) == "2,728")
+        #expect(QuickCalculator.rawCopyString(2728.0) == "2728")
+        #expect(QuickCalculator.format(0.1 + 0.2) == "0.3")
+        #expect(QuickCalculator.evaluate("-5 + 12") == 7.0)
+        #expect(QuickCalculator.evaluate("10 % 3") == 1.0)
+
+        // 不正入力・ゼロ除算はクラッシュせず nil
+        #expect(QuickCalculator.evaluate("1 / 0") == nil)
+        #expect(QuickCalculator.evaluate("1 +") == nil)
+        #expect(QuickCalculator.evaluate("hello") == nil)
+        #expect(QuickCalculator.evaluate("((1+2)") == nil)
+        #expect(QuickCalculator.evaluate("") == nil)
     }
 }

@@ -4,16 +4,20 @@ import SwiftUI
 private enum CommandSuggestion: Identifiable {
     case openURL(input: String, displayURL: String)
     case searchWeb(query: String)
-    case switchTab(space: Space, tab: BrowserTab)
-    case openHistory(entry: HistoryEntry)
+    case switchTab(space: Space, tab: BrowserTab, folderName: String?)
+    case openHistory(entry: HistoryEntry, spaceBadge: HistorySpaceBadge?)
+    case selectMode(mode: CommandBarSpecialMode)
+    case calculation(expression: String, formatted: String, copyValue: String)
     case action(id: String, title: String, icon: String, run: @MainActor () -> Void)
 
     var id: String {
         switch self {
         case .openURL(let input, _): return "url:\(input)"
         case .searchWeb(let query): return "search:\(query)"
-        case .switchTab(_, let tab): return "tab:\(tab.id.uuidString)"
-        case .openHistory(let entry): return "history:\(entry.id.uuidString)"
+        case .switchTab(_, let tab, _): return "tab:\(tab.id.uuidString)"
+        case .openHistory(let entry, _): return "history:\(entry.id.uuidString)"
+        case .selectMode(let mode): return "mode:\(mode.rawValue)"
+        case .calculation(let expr, _, _): return "calc:\(expr)"
         case .action(let id, _, _, _): return "action:\(id)"
         }
     }
@@ -22,6 +26,7 @@ private enum CommandSuggestion: Identifiable {
 public struct CommandBarView: View {
     @Bindable public var store: BrowserStore
     @State private var query: String = ""
+    @State private var activeMode: CommandBarSpecialMode? = nil
     @State private var keyboardPointer = NSEvent.mouseLocation
     @State private var selectedIndex: Int = 0
     @State private var remoteSuggestions: [String] = []
@@ -29,8 +34,10 @@ public struct CommandBarView: View {
     @FocusState private var isInputFocused: Bool
 
     private static let maxVisibleTabs = 5
+    private static let maxVisibleModeResults = 8
     private static let maxVisibleSearchSuggestions = 6
     private static let arcSelectionBlue = Color(.sRGB, red: 0.30, green: 0.34, blue: 0.96, opacity: 1.0)
+    private static let archiveOrange = Color(.sRGB, red: 1.0, green: 0.62, blue: 0.16, opacity: 1.0)
 
     public init(store: BrowserStore) {
         self.store = store
@@ -43,12 +50,38 @@ public struct CommandBarView: View {
         return nil
     }
 
-    private var suggestions: [CommandSuggestion] {
-        switch CommandBarSuggestionPlanner.plan(
+    /// 確定済みピルまたは先頭スペース 1 回による暗黙の履歴モード。
+    private var displayedModePill: (mode: CommandBarSpecialMode, isImplicit: Bool)? {
+        if let activeMode {
+            return (activeMode, false)
+        }
+        if targetFolderID == nil,
+           case .history = CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(query) {
+            return (.history, true)
+        }
+        return nil
+    }
+
+    private func modeAccentColor(_ mode: CommandBarSpecialMode) -> Color {
+        switch mode {
+        case .history: return Color(.sRGB, red: 0.38, green: 0.66, blue: 0.98)
+        case .stock:   return Color(.sRGB, red: 0.56, green: 0.44, blue: 0.98)
+        case .tabs:    return Color(.sRGB, red: 0.24, green: 0.78, blue: 0.62)
+        case .archive: return Self.archiveOrange
+        case .actions: return Color(.sRGB, red: 0.96, green: 0.48, blue: 0.52)
+        case .calc:    return Color(.sRGB, red: 0.98, green: 0.78, blue: 0.24)
+        }
+    }
+
+    private func buildSuggestions() -> [CommandSuggestion] {
+        let plan = CommandBarSuggestionPlanner.plan(
             rawQuery: query,
             remoteSuggestions: remoteSuggestions,
+            activeMode: targetFolderID == nil ? activeMode : nil,
             maxSuggestions: Self.maxVisibleSearchSuggestions
-        ) {
+        )
+
+        switch plan {
         case .actions(let filter):
             let actions = builtInActions()
             let matched = filter.isEmpty ? actions : actions.filter { item in
@@ -57,7 +90,45 @@ public struct CommandBarView: View {
                 }
                 return false
             }
-            return Array(matched.prefix(Self.maxVisibleTabs))
+            return Array(matched.prefix(Self.maxVisibleModeResults))
+
+        case .modePicker(let filter):
+            let modes = CommandBarSpecialMode.pickerModes.filter { $0.matches(filter: filter) }
+            return modes.map { .selectMode(mode: $0) }
+
+        case .historyMode(let historyQuery):
+            return historySuggestions(for: historyQuery, source: store.history)
+
+        case .specialMode(let mode, let modeQuery):
+            switch mode {
+            case .history:
+                return historySuggestions(for: modeQuery, source: store.history)
+            case .archive:
+                return historySuggestions(for: modeQuery, source: store.archivedHistory)
+            case .stock:
+                return tabModeSuggestions(for: modeQuery, stockOnly: true)
+            case .tabs:
+                return tabModeSuggestions(for: modeQuery, stockOnly: false)
+            case .actions:
+                let actions = builtInActions()
+                let filter = modeQuery.lowercased()
+                let matched = filter.isEmpty ? actions : actions.filter { item in
+                    if case .action(_, let title, _, _) = item {
+                        return title.lowercased().contains(filter)
+                    }
+                    return false
+                }
+                return Array(matched.prefix(Self.maxVisibleModeResults))
+            case .calc:
+                if let value = QuickCalculator.evaluate(modeQuery) {
+                    return [.calculation(
+                        expression: modeQuery,
+                        formatted: QuickCalculator.format(value),
+                        copyValue: QuickCalculator.rawCopyString(value)
+                    )]
+                }
+                return []
+            }
 
         case .recentTabs:
             guard targetFolderID == nil else { return [] }
@@ -67,7 +138,10 @@ public struct CommandBarView: View {
             let activeCombined = (store.sharedFavorites + activeSpace.tabs)
                 .sorted { $0.lastAccessedAt > $1.lastAccessedAt }
             for tab in activeCombined where seenIDs.insert(tab.id).inserted {
-                items.append(.switchTab(space: activeSpace, tab: tab))
+                let folderName = tab.folderID.flatMap { id in
+                    activeSpace.folders.first(where: { $0.id == id })?.name
+                }
+                items.append(.switchTab(space: activeSpace, tab: tab, folderName: folderName))
                 if items.count >= Self.maxVisibleTabs {
                     return items
                 }
@@ -75,7 +149,10 @@ public struct CommandBarView: View {
             for space in store.activeSpaces where space.id != activeSpace.id {
                 let tabs = space.tabs.sorted { $0.lastAccessedAt > $1.lastAccessedAt }
                 for tab in tabs where seenIDs.insert(tab.id).inserted {
-                    items.append(.switchTab(space: space, tab: tab))
+                    let folderName = tab.folderID.flatMap { id in
+                        space.folders.first(where: { $0.id == id })?.name
+                    }
+                    items.append(.switchTab(space: space, tab: tab, folderName: folderName))
                     if items.count >= Self.maxVisibleTabs {
                         return items
                     }
@@ -104,14 +181,14 @@ public struct CommandBarView: View {
         }
     }
 
-    private func matchedLocalSuggestions(for rawQuery: String, maxTabs: Int, maxHistory: Int) -> [CommandSuggestion] {
+    private func collectCrossSpaceTabCandidates() -> (candidates: [CommandBarTabCandidate], lookup: [UUID: (Space, BrowserTab, String?)]) {
         let activeSpace = store.activeSpace
-        var openTabCandidates: [CommandBarTabCandidate] = []
-        var tabLookup: [UUID: (Space, BrowserTab)] = [:]
+        var candidates: [CommandBarTabCandidate] = []
+        var lookup: [UUID: (Space, BrowserTab, String?)] = [:]
 
         for fav in store.sharedFavorites {
             let rt = store.runtimeState(for: fav.id)
-            openTabCandidates.append(CommandBarTabCandidate(
+            candidates.append(CommandBarTabCandidate(
                 tabID: fav.id,
                 spaceID: activeSpace.id,
                 spaceName: activeSpace.name,
@@ -119,14 +196,18 @@ public struct CommandBarView: View {
                 customTitle: fav.customTitle,
                 urlString: rt?.url?.absoluteString ?? fav.urlString,
                 isFavorite: true,
+                isPinned: false,
+                folderName: nil,
                 lastAccessedAt: fav.lastAccessedAt
             ))
-            tabLookup[fav.id] = (activeSpace, fav)
+            lookup[fav.id] = (activeSpace, fav, nil)
         }
         for space in store.activeSpaces {
+            let foldersByID = Dictionary(uniqueKeysWithValues: space.folders.map { ($0.id, $0.name) })
             for tab in space.tabs {
                 let rt = store.runtimeState(for: tab.id)
-                openTabCandidates.append(CommandBarTabCandidate(
+                let folderName = tab.folderID.flatMap { foldersByID[$0] }
+                candidates.append(CommandBarTabCandidate(
                     tabID: tab.id,
                     spaceID: space.id,
                     spaceName: space.name,
@@ -134,11 +215,58 @@ public struct CommandBarView: View {
                     customTitle: tab.customTitle,
                     urlString: rt?.url?.absoluteString ?? tab.urlString,
                     isFavorite: false,
+                    isPinned: tab.isPinned,
+                    folderName: folderName,
                     lastAccessedAt: tab.lastAccessedAt
                 ))
-                tabLookup[tab.id] = (space, tab)
+                lookup[tab.id] = (space, tab, folderName)
             }
         }
+        return (candidates, lookup)
+    }
+
+    private func tabModeSuggestions(for rawQuery: String, stockOnly: Bool) -> [CommandSuggestion] {
+        let (candidates, lookup) = collectCrossSpaceTabCandidates()
+        let hits = CommandBarSuggestionPlanner.filterTabsForMode(
+            rawQuery: rawQuery,
+            candidates: candidates,
+            stockOnly: stockOnly,
+            limit: Self.maxVisibleModeResults
+        )
+        return hits.compactMap { hit in
+            guard let entry = lookup[hit.tabID] else { return nil }
+            return .switchTab(space: entry.0, tab: entry.1, folderName: entry.2)
+        }
+    }
+
+    private func historySuggestions(for rawQuery: String, source: [HistoryEntry]) -> [CommandSuggestion] {
+        var lookup: [UUID: HistoryEntry] = [:]
+        lookup.reserveCapacity(source.count)
+        let candidates: [CommandBarHistoryCandidate] = source.map { entry in
+            lookup[entry.id] = entry
+            return CommandBarHistoryCandidate(
+                id: entry.id,
+                title: entry.title,
+                customTitle: entry.customTitle,
+                urlString: entry.urlString,
+                visitedAt: entry.visitedAt
+            )
+        }
+        let hits = CommandBarSuggestionPlanner.filterHistoryForMode(
+            rawQuery: rawQuery,
+            history: candidates,
+            limit: Self.maxVisibleModeResults
+        )
+        let spacesByID = Dictionary(uniqueKeysWithValues: store.spaces.map { ($0.id, $0) })
+        return hits.compactMap { hit in
+            guard let entry = lookup[hit.id] else { return nil }
+            let badge = HistorySpaceBadge.resolve(spaceID: entry.spaceID, spacesByID: spacesByID)
+            return .openHistory(entry: entry, spaceBadge: badge.name.isEmpty ? nil : badge)
+        }
+    }
+
+    private func matchedLocalSuggestions(for rawQuery: String, maxTabs: Int, maxHistory: Int) -> [CommandSuggestion] {
+        let (openTabCandidates, tabLookup) = collectCrossSpaceTabCandidates()
 
         var historyLookup: [UUID: HistoryEntry] = [:]
         let historyCandidates: [CommandBarHistoryCandidate] = store.history.prefix(300).map { entry in
@@ -163,12 +291,12 @@ public struct CommandBarView: View {
         var result: [CommandSuggestion] = []
         for tabMatch in matches.tabs {
             if let pair = tabLookup[tabMatch.tabID] {
-                result.append(.switchTab(space: pair.0, tab: pair.1))
+                result.append(.switchTab(space: pair.0, tab: pair.1, folderName: pair.2))
             }
         }
         for histMatch in matches.history {
             if let entry = historyLookup[histMatch.id] {
-                result.append(.openHistory(entry: entry))
+                result.append(.openHistory(entry: entry, spaceBadge: nil))
             }
         }
         return result
@@ -241,6 +369,9 @@ public struct CommandBarView: View {
     }
 
     private var placeholderText: String {
+        if let pill = displayedModePill {
+            return pill.mode.placeholder
+        }
         switch store.commandBarMode {
         case .newTab:
             return L10n.string("commandBar.placeholder")
@@ -253,24 +384,43 @@ public struct CommandBarView: View {
     }
 
     public var body: some View {
+        // 1描画あたり1回だけ計算し、二重スコアリング・ソートを防ぐ (#158 / リファクタ)
+        let currentSuggestions = buildSuggestions()
+        let currentPill = displayedModePill
+
         VStack(spacing: 0) {
             // Arc-style generous single-row search input
-            HStack(spacing: 14) {
-                Image(systemName: "magnifyingglass")
-                    .font(store.appearanceSettings.uiSymbolFont(size: 18, role: .emphasis))
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                if let pill = currentPill {
+                    modePillBadge(pill.mode, isImplicit: pill.isImplicit)
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                } else {
+                    Image(systemName: "magnifyingglass")
+                        .font(store.appearanceSettings.uiSymbolFont(size: 18, role: .emphasis))
+                        .foregroundStyle(.secondary)
+                }
 
                 TextField(placeholderText, text: $query)
                     .textFieldStyle(.plain)
                     .font(store.appearanceSettings.uiFont(size: 19, role: .body))
                     .focused($isInputFocused)
                     .onSubmit {
-                        executeSelected()
+                        executeSelected(items: currentSuggestions)
                     }
                     .onChange(of: query) { _, newValue in
                         keyboardPointer = NSEvent.mouseLocation
                         selectedIndex = 0
                         scheduleSuggestionFetch(for: newValue)
+                    }
+                    .onKeyPress(.delete) {
+                        if query.isEmpty, activeMode != nil {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                activeMode = nil
+                                selectedIndex = 0
+                            }
+                            return .handled
+                        }
+                        return .ignored
                     }
 
                 if !query.isEmpty {
@@ -287,17 +437,17 @@ public struct CommandBarView: View {
             .padding(.horizontal, 22)
             .padding(.vertical, 20)
 
-            if !suggestions.isEmpty {
+            if !currentSuggestions.isEmpty {
                 Divider()
                     .opacity(0.45)
 
                 VStack(spacing: 4) {
-                    ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                    ForEach(Array(currentSuggestions.enumerated()), id: \.element.id) { index, suggestion in
                         suggestionRow(suggestion, isSelected: index == selectedIndex)
                             .contentShape(RoundedRectangle(cornerRadius: 11))
                             .onTapGesture {
                                 selectedIndex = index
-                                executeSelected()
+                                executeSelected(items: currentSuggestions)
                             }
                             .onContinuousHover { phase in
                                 if case .active = phase, NSEvent.mouseLocation != keyboardPointer {
@@ -308,6 +458,24 @@ public struct CommandBarView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 12)
+            } else if activeMode == .calc && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Divider()
+                    .opacity(0.45)
+                Text("数式を認識できませんでした（例: 1200 * 1.1）")
+                    .font(store.appearanceSettings.uiFont(size: 13.5, role: .body))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
+            } else if let mode = activeMode ?? currentPill?.mode, mode != .calc {
+                Divider()
+                    .opacity(0.45)
+                Text("\(mode.title)に一致する項目がありません")
+                    .font(store.appearanceSettings.uiFont(size: 13.5, role: .body))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 16)
             }
         }
         .frame(maxWidth: 780)
@@ -334,6 +502,7 @@ public struct CommandBarView: View {
             } else {
                 query = ""
             }
+            activeMode = nil
             selectedIndex = 0
             remoteSuggestions = []
             DispatchQueue.main.async {
@@ -354,19 +523,51 @@ public struct CommandBarView: View {
             return .handled
         }
         .onKeyPress(.upArrow) {
-            if !suggestions.isEmpty {
+            if !currentSuggestions.isEmpty {
                 keyboardPointer = NSEvent.mouseLocation
-                selectedIndex = (selectedIndex - 1 + suggestions.count) % suggestions.count
+                selectedIndex = (selectedIndex - 1 + currentSuggestions.count) % currentSuggestions.count
             }
             return .handled
         }
         .onKeyPress(.downArrow) {
-            if !suggestions.isEmpty {
+            if !currentSuggestions.isEmpty {
                 keyboardPointer = NSEvent.mouseLocation
-                selectedIndex = (selectedIndex + 1) % suggestions.count
+                selectedIndex = (selectedIndex + 1) % currentSuggestions.count
             }
             return .handled
         }
+    }
+
+    private func modePillBadge(_ mode: CommandBarSpecialMode, isImplicit: Bool) -> some View {
+        let accent = modeAccentColor(mode)
+        return HStack(spacing: 6) {
+            Image(systemName: mode.iconName)
+                .font(.system(size: 12, weight: .semibold))
+            Text(mode.title)
+                .font(store.appearanceSettings.uiFont(size: 13, role: .emphasis))
+            if !isImplicit {
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        activeMode = nil
+                        query = ""
+                        selectedIndex = 0
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .opacity(0.75)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .foregroundStyle(accent)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(accent.opacity(isImplicit ? 0.16 : 0.22), in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(accent.opacity(isImplicit ? 0.38 : 0.62), lineWidth: 0.9)
+        )
     }
 
     @ViewBuilder
@@ -404,7 +605,7 @@ public struct CommandBarView: View {
 
                 trailingPill(label: L10n.string("commandBar.searchGoogle"), isSelected: isSelected)
 
-            case .switchTab(let space, let tab):
+            case .switchTab(let space, let tab, let folderName):
                 FaviconView(
                     host: URLResolver.host(for: tab.url),
                     iconURL: tab.faviconURL,
@@ -420,7 +621,8 @@ public struct CommandBarView: View {
                         .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Text(tab.displayHost)
+                    let subtitle = folderName.map { "\(tab.displayHost) ・ \($0)" } ?? tab.displayHost
+                    Text(subtitle)
                         .font(store.appearanceSettings.uiFont(size: 11.5, role: .body))
                         .foregroundStyle(isSelected ? .white.opacity(0.76) : .secondary.opacity(0.75))
                         .lineLimit(1)
@@ -429,15 +631,23 @@ public struct CommandBarView: View {
 
                 Spacer(minLength: 10)
 
-                let badge = tab.isFavorite
-                    ? L10n.string("commandBar.switchGridTile")
-                    : (space.id != store.activeSpaceID ? "\(L10n.string("commandBar.switchTab")) (\(space.name))" : L10n.string("commandBar.switchTab"))
+                let badge: String = {
+                    if tab.isFavorite { return L10n.string("commandBar.switchGridTile") }
+                    if tab.isPinned && space.id != store.activeSpaceID { return "ストック (\(space.name))" }
+                    if tab.isPinned { return "ストック" }
+                    if space.id != store.activeSpaceID { return "\(L10n.string("commandBar.switchTab")) (\(space.name))" }
+                    return L10n.string("commandBar.switchTab")
+                }()
                 trailingPill(label: badge, isSelected: isSelected)
 
-            case .openHistory(let entry):
-                Image(systemName: "clock.arrow.circlepath")
+            case .openHistory(let entry, let spaceBadge):
+                Image(systemName: entry.isArchived ? "archivebox.fill" : "clock.arrow.circlepath")
                     .font(.system(size: 15.5))
-                    .foregroundStyle(isSelected ? .white : .secondary)
+                    .foregroundStyle(
+                        entry.isArchived
+                            ? (isSelected ? .white : Self.archiveOrange)
+                            : (isSelected ? .white : .secondary)
+                    )
                     .frame(width: 26, height: 26)
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -446,7 +656,8 @@ public struct CommandBarView: View {
                         .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Text(entry.displayHost)
+                    let hostText = spaceBadge.map { "\(entry.displayHost) ・ \($0.name)" } ?? entry.displayHost
+                    Text(hostText)
                         .font(store.appearanceSettings.uiFont(size: 11.5, role: .body))
                         .foregroundStyle(isSelected ? .white.opacity(0.76) : .secondary.opacity(0.75))
                         .lineLimit(1)
@@ -455,7 +666,54 @@ public struct CommandBarView: View {
 
                 Spacer(minLength: 10)
 
-                trailingPill(label: L10n.string("commandBar.history"), isSelected: isSelected)
+                trailingPill(label: entry.isArchived ? "アーカイブ" : L10n.string("commandBar.history"), isSelected: isSelected)
+
+            case .selectMode(let mode):
+                let accent = modeAccentColor(mode)
+                Image(systemName: mode.iconName)
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(isSelected ? .white : accent)
+                    .frame(width: 26, height: 26)
+                    .background(
+                        isSelected ? Color.white.opacity(0.18) : accent.opacity(0.16),
+                        in: RoundedRectangle(cornerRadius: 7)
+                    )
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(mode.title)
+                        .font(store.appearanceSettings.uiFont(size: 15.5, role: .emphasis))
+                        .foregroundStyle(isSelected ? .white : .primary.opacity(0.94))
+                        .lineLimit(1)
+                    Text(mode.subtitle)
+                        .font(store.appearanceSettings.uiFont(size: 11.5, role: .body))
+                        .foregroundStyle(isSelected ? .white.opacity(0.78) : .secondary.opacity(0.8))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 10)
+
+                trailingPill(label: "モードを開く", isSelected: isSelected)
+
+            case .calculation(let expr, let formatted, _):
+                Image(systemName: "equal.square.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(isSelected ? .white : modeAccentColor(.calc))
+                    .frame(width: 26, height: 26)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(formatted)
+                        .font(.system(size: 20, weight: .bold).monospacedDigit())
+                        .foregroundStyle(isSelected ? .white : .primary.opacity(0.96))
+                        .lineLimit(1)
+                    Text(expr)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(isSelected ? .white.opacity(0.76) : .secondary.opacity(0.75))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 10)
+
+                trailingPill(label: "結果をコピー", isSelected: isSelected)
 
             case .action(_, let title, let icon, _):
                 Image(systemName: icon)
@@ -496,9 +754,12 @@ public struct CommandBarView: View {
         }
     }
 
-    private func executeSelected() {
-        let items = suggestions
+    private func executeSelected(items: [CommandSuggestion]) {
         guard !items.isEmpty else {
+            // 特殊モード中・先頭スペースモード中は誤って Google 検索を開かない
+            if activeMode != nil || CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(query) != nil {
+                return
+            }
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 openByCurrentMode(trimmed)
@@ -510,13 +771,30 @@ public struct CommandBarView: View {
         let safeIdx = max(0, min(selectedIndex, items.count - 1))
         let chosen = items[safeIdx]
         switch chosen {
+        case .selectMode(let mode):
+            withAnimation(.easeOut(duration: 0.14)) {
+                activeMode = mode
+                query = ""
+                selectedIndex = 0
+                remoteSuggestions = []
+            }
+            DispatchQueue.main.async {
+                isInputFocused = true
+            }
+            return
+        case .calculation(_, let formatted, let copyValue):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(copyValue, forType: .string)
+            store.showToast("計算結果 \(formatted) をコピーしました")
+            dismiss()
+            return
         case .openURL(let input, _):
             openByCurrentMode(input)
         case .searchWeb(let text):
             openByCurrentMode(text)
-        case .switchTab(let space, let tab):
+        case .switchTab(let space, let tab, _):
             store.selectTab(tab.id, inSpaceID: space.id)
-        case .openHistory(let entry):
+        case .openHistory(let entry, _):
             openByCurrentMode(entry.urlString)
         case .action(_, _, _, let run):
             run()
@@ -539,7 +817,10 @@ public struct CommandBarView: View {
         suggestTask?.cancel()
         suggestTask = nil
 
-        guard CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(for: rawQuery) else {
+        guard CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(
+            for: rawQuery,
+            activeMode: targetFolderID == nil ? activeMode : nil
+        ) else {
             remoteSuggestions = []
             return
         }
