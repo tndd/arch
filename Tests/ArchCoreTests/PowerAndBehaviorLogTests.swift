@@ -1,7 +1,17 @@
 import AppKit
 import Foundation
 import Testing
+import WebKit
 @testable import ArchCore
+
+private final class ResizeCountingWebView: WKWebView {
+    var setFrameSizeCallCount = 0
+
+    override func setFrameSize(_ newSize: NSSize) {
+        setFrameSizeCallCount += 1
+        super.setFrameSize(newSize)
+    }
+}
 
 // 旧 ArchCheck §11 / §11d / §11e / §11f からの移行。
 // 対応表:
@@ -47,6 +57,101 @@ struct PowerAndBehaviorLogTests {
         coordinator.recoverMissingFullScreenNotification()
         #expect(!coordinator.isInFullScreenTransition)
         #expect(events == ["fullScreenWillEnter", "fullScreenGuardExpired"])
+    }
+
+    @MainActor
+    @Test("全画面遷移中は裏タブを退避し前面WKWebViewのsetFrameSizeを抑止し、完了後にフルサイズへ追従する (#147)")
+    func fullScreenTransitionDetachesBackgroundAndFreezesActiveResize() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = OpaqueWebHostNSView(cornerRadius: 8)
+        host.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        host.autoresizingMask = [.width, .height]
+        window.contentView?.addSubview(host)
+
+        let hiddenTab = ResizeCountingWebView(frame: .zero)
+        let warmingTab = ResizeCountingWebView(frame: .zero)
+        let activeTab = ResizeCountingWebView(frame: .zero)
+
+        host.displayWebView(hiddenTab)
+        host.displayWebView(activeTab, warmingWebViews: [warmingTab])
+        #expect(hiddenTab.superview === host && hiddenTab.isHidden)
+        #expect(warmingTab.superview === host && !warmingTab.isHidden)
+        #expect(activeTab.superview === host && !activeTab.isHidden)
+        #expect(activeTab.frame.size == NSSize(width: 800, height: 600))
+
+        // 通常リサイズ時は前面 WebView が追従することを確認
+        host.setFrameSize(NSSize(width: 900, height: 650))
+        host.layoutSubtreeIfNeeded()
+        #expect(activeTab.frame.size == NSSize(width: 900, height: 650))
+
+        let coordinator = WindowChromeConfigurator().makeCoordinator()
+        coordinator.configureIfNeeded(window: window, isWindowTranslucent: true)
+
+        coordinator.handleFullScreenTransitionWillBegin(enteringFullScreen: true)
+        #expect(host.isFullScreenResizeFrozen)
+        #expect(hiddenTab.superview == nil)
+        #expect(warmingTab.superview == nil)
+        #expect(activeTab.superview === host && !activeTab.isHidden)
+
+        // 全画面遷移中のウィンドウリサイズでは WKWebView.setFrameSize が一度も呼ばれない
+        let countBeforeTransitionResize = activeTab.setFrameSizeCallCount
+        host.setFrameSize(NSSize(width: 1440, height: 900))
+        host.layoutSubtreeIfNeeded()
+        #expect(activeTab.setFrameSizeCallCount == countBeforeTransitionResize)
+        #expect(activeTab.frame.size == NSSize(width: 900, height: 650))
+
+        // 遷移完了で凍結解除され、即座にフルスクリーン bounds へ同期される
+        coordinator.handleFullScreenTransitionDidEnd()
+        #expect(!host.isFullScreenResizeFrozen)
+        #expect(activeTab.frame.size == NSSize(width: 1440, height: 900))
+    }
+
+    @MainActor
+    @Test("全画面遷移ガード失効時もリサイズ凍結が解除され、休眠中WKWebView混在でも例外が起きない (#116, #147)")
+    func fullScreenGuardExpiryUnfreezesAndDetachesSuspendedWebView() async {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 520),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = OpaqueWebHostNSView(cornerRadius: 8)
+        host.frame = NSRect(x: 0, y: 0, width: 720, height: 520)
+        window.contentView?.addSubview(host)
+
+        let suspendedTab = WKWebView(frame: .zero)
+        let activeTab = ResizeCountingWebView(frame: .zero)
+        suspendedTab.loadHTMLString("<html><body>suspended</body></html>", baseURL: URL(string: "https://example.com"))
+        try? await Task.sleep(for: .milliseconds(150))
+
+        host.displayWebView(suspendedTab)
+        host.displayWebView(activeTab)
+        _ = await WebKitSPI.suspendPage(suspendedTab)
+        // 万一休眠済みタブが superview に残った状態でも遷移開始で安全に退避されることを検証
+        if suspendedTab.superview == nil {
+            host.addSubview(suspendedTab, positioned: .below, relativeTo: activeTab)
+        }
+
+        let coordinator = WindowChromeConfigurator().makeCoordinator()
+        coordinator.configureIfNeeded(window: window, isWindowTranslucent: true)
+        coordinator.handleFullScreenTransitionWillBegin(enteringFullScreen: true)
+
+        #expect(host.isFullScreenResizeFrozen)
+        #expect(suspendedTab.superview == nil)
+
+        let countBeforeResize = activeTab.setFrameSizeCallCount
+        host.setFrameSize(NSSize(width: 1280, height: 800))
+        host.layoutSubtreeIfNeeded()
+        #expect(activeTab.setFrameSizeCallCount == countBeforeResize)
+
+        coordinator.recoverMissingFullScreenNotification()
+        #expect(!host.isFullScreenResizeFrozen)
+        #expect(activeTab.frame.size == NSSize(width: 1280, height: 800))
     }
 
 
