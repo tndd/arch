@@ -36,18 +36,184 @@ public struct RGBAColor: Codable, Hashable, Sendable {
         luminance < 0.35 && chroma <= 0.08
     }
 
-    public static let lightModeNeutralPrimary = RGBAColor(red: 0.94, green: 0.94, blue: 0.97)
-    public static let lightModeNeutralSecondary = RGBAColor(red: 0.89, green: 0.90, blue: 0.95)
+    public static let lightModeNeutralPrimary = RGBAColor(red: 0.93, green: 0.93, blue: 0.95)
+    public static let lightModeNeutralSecondary = RGBAColor(red: 0.88, green: 0.885, blue: 0.91)
 
-    public static let presets: [(name: String, primary: RGBAColor, secondary: RGBAColor)] = [
-        ("Arc Graphite", RGBAColor(red: 0.13, green: 0.13, blue: 0.16), RGBAColor(red: 0.17, green: 0.18, blue: 0.22)),
-        ("Midnight Indigo", RGBAColor(red: 0.14, green: 0.16, blue: 0.28), RGBAColor(red: 0.22, green: 0.17, blue: 0.36)),
-        ("Forest Pine", RGBAColor(red: 0.11, green: 0.24, blue: 0.21), RGBAColor(red: 0.17, green: 0.33, blue: 0.26)),
-        ("Sunset Coral", RGBAColor(red: 0.44, green: 0.18, blue: 0.24), RGBAColor(red: 0.58, green: 0.29, blue: 0.24)),
-        ("Ocean Slate", RGBAColor(red: 0.11, green: 0.22, blue: 0.34), RGBAColor(red: 0.14, green: 0.34, blue: 0.44)),
-        ("Warm Sand", RGBAColor(red: 0.85, green: 0.80, blue: 0.72), RGBAColor(red: 0.77, green: 0.70, blue: 0.62)),
-        ("Lavender Mist", RGBAColor(red: 0.76, green: 0.73, blue: 0.88), RGBAColor(red: 0.68, green: 0.76, blue: 0.90))
+    /// 後方互換用のプリセット一覧（macOS 標準 7 色セット、先頭はデフォルトのグレー #159）。
+    public static let presets: [(name: String, primary: RGBAColor, secondary: RGBAColor)] =
+        SpaceThemeColor.paletteOrder.map { ($0.englishName, $0.darkPrimary, $0.darkSecondary) }
+}
+
+/// macOS 標準カラーセット（Finder タグ 7 色準拠、デフォルト: グレー）によるスペーステーマ色 (#159)。
+/// アイコンの代替となるドット色および Dark / Light 最適化済みの背景グラデーションを一元管理する。
+public enum SpaceThemeColor: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case gray
+    case red
+    case orange
+    case yellow
+    case green
+    case blue
+    case purple
+
+    public static let `default`: SpaceThemeColor = .gray
+
+    public static let paletteOrder: [SpaceThemeColor] = [
+        .gray, .red, .orange, .yellow, .green, .blue, .purple
     ]
+
+    public var id: String { rawValue }
+
+    public var englishName: String {
+        switch self {
+        case .gray:   return "Gray"
+        case .red:    return "Red"
+        case .orange: return "Orange"
+        case .yellow: return "Yellow"
+        case .green:  return "Green"
+        case .blue:   return "Blue"
+        case .purple: return "Purple"
+        }
+    }
+
+    public var localizedName: String {
+        switch self {
+        case .gray:   return L10n.string("folderColor.gray")
+        case .red:    return L10n.string("folderColor.red")
+        case .orange: return L10n.string("folderColor.orange")
+        case .yellow: return L10n.string("folderColor.yellow")
+        case .green:  return L10n.string("folderColor.green")
+        case .blue:   return L10n.string("folderColor.blue")
+        case .purple: return L10n.string("folderColor.purple")
+        }
+    }
+
+    /// ダーク背景上で鮮明に識別できる macOS 標準アクセント色（`FolderAccentColor.darkRGBA` と統一）。
+    public var accentDarkRGBA: RGBAColor {
+        switch self {
+        case .gray:   return RGBAColor(red: 0.5961, green: 0.5961, blue: 0.6157)
+        case .red:    return RGBAColor(red: 1.0000, green: 0.2706, blue: 0.2275)
+        case .orange: return RGBAColor(red: 1.0000, green: 0.6235, blue: 0.0392)
+        case .yellow: return RGBAColor(red: 1.0000, green: 0.8392, blue: 0.0392)
+        case .green:  return RGBAColor(red: 0.1882, green: 0.8196, blue: 0.3451)
+        case .blue:   return RGBAColor(red: 0.0392, green: 0.5176, blue: 1.0000)
+        case .purple: return RGBAColor(red: 0.7490, green: 0.3529, blue: 0.9490)
+        }
+    }
+
+    /// ライト背景上で鮮明に識別できる macOS Finder タグ標準アクセント色。
+    public var accentLightRGBA: RGBAColor {
+        switch self {
+        case .gray:   return RGBAColor(red: 0.4314, green: 0.4314, blue: 0.4471)
+        case .red:    return RGBAColor(red: 0.9765, green: 0.2078, blue: 0.1647)
+        case .orange: return RGBAColor(red: 0.9098, green: 0.4941, blue: 0.0000)
+        case .yellow: return RGBAColor(red: 0.9098, green: 0.7098, blue: 0.0000)
+        case .green:  return RGBAColor(red: 0.0667, green: 0.7137, blue: 0.1608)
+        case .blue:   return RGBAColor(red: 0.0000, green: 0.4392, blue: 0.9569)
+        case .purple: return RGBAColor(red: 0.6157, green: 0.2863, blue: 0.7765)
+        }
+    }
+
+    public func accentRGBA(isDarkTheme: Bool) -> RGBAColor {
+        isDarkTheme ? accentDarkRGBA : accentLightRGBA
+    }
+
+    public func accentColor(isDarkTheme: Bool) -> Color {
+        accentRGBA(isDarkTheme: isDarkTheme).color
+    }
+
+    /// Dark Mode 用の落ち着いた同系色サイドバー背景（上端）。
+    public var darkPrimary: RGBAColor {
+        switch self {
+        case .gray:   return RGBAColor(red: 0.14, green: 0.14, blue: 0.16)
+        case .red:    return RGBAColor(red: 0.36, green: 0.13, blue: 0.14)
+        case .orange: return RGBAColor(red: 0.37, green: 0.22, blue: 0.09)
+        case .yellow: return RGBAColor(red: 0.35, green: 0.29, blue: 0.09)
+        case .green:  return RGBAColor(red: 0.11, green: 0.28, blue: 0.17)
+        case .blue:   return RGBAColor(red: 0.10, green: 0.22, blue: 0.38)
+        case .purple: return RGBAColor(red: 0.25, green: 0.14, blue: 0.35)
+        }
+    }
+
+    /// Dark Mode 用の落ち着いた同系色サイドバー背景（下端）。
+    public var darkSecondary: RGBAColor {
+        switch self {
+        case .gray:   return RGBAColor(red: 0.18, green: 0.185, blue: 0.21)
+        case .red:    return RGBAColor(red: 0.26, green: 0.10, blue: 0.12)
+        case .orange: return RGBAColor(red: 0.27, green: 0.16, blue: 0.08)
+        case .yellow: return RGBAColor(red: 0.25, green: 0.21, blue: 0.08)
+        case .green:  return RGBAColor(red: 0.09, green: 0.20, blue: 0.14)
+        case .blue:   return RGBAColor(red: 0.09, green: 0.16, blue: 0.28)
+        case .purple: return RGBAColor(red: 0.18, green: 0.11, blue: 0.27)
+        }
+    }
+
+    /// Light Mode 用の目に優しい同系色サイドバー背景（上端）。
+    public var lightPrimary: RGBAColor {
+        switch self {
+        case .gray:   return RGBAColor(red: 0.93, green: 0.93, blue: 0.95)
+        case .red:    return RGBAColor(red: 0.97, green: 0.87, blue: 0.86)
+        case .orange: return RGBAColor(red: 0.97, green: 0.91, blue: 0.83)
+        case .yellow: return RGBAColor(red: 0.97, green: 0.95, blue: 0.83)
+        case .green:  return RGBAColor(red: 0.86, green: 0.95, blue: 0.88)
+        case .blue:   return RGBAColor(red: 0.85, green: 0.91, blue: 0.98)
+        case .purple: return RGBAColor(red: 0.92, green: 0.87, blue: 0.97)
+        }
+    }
+
+    /// Light Mode 用の目に優しい同系色サイドバー背景（下端）。
+    public var lightSecondary: RGBAColor {
+        switch self {
+        case .gray:   return RGBAColor(red: 0.88, green: 0.885, blue: 0.91)
+        case .red:    return RGBAColor(red: 0.94, green: 0.81, blue: 0.80)
+        case .orange: return RGBAColor(red: 0.95, green: 0.86, blue: 0.76)
+        case .yellow: return RGBAColor(red: 0.94, green: 0.91, blue: 0.75)
+        case .green:  return RGBAColor(red: 0.79, green: 0.91, blue: 0.82)
+        case .blue:   return RGBAColor(red: 0.78, green: 0.86, blue: 0.96)
+        case .purple: return RGBAColor(red: 0.87, green: 0.81, blue: 0.94)
+        }
+    }
+
+    /// 旧 `state.json` の任意 RGB 値から最も近い macOS 標準色へマッピングする移行ヘルパー (#159)。
+    public static func nearest(from primary: RGBAColor, secondary: RGBAColor) -> SpaceThemeColor {
+        for preset in Self.paletteOrder {
+            if preset.darkPrimary == primary || preset.lightPrimary == primary {
+                return preset
+            }
+        }
+        let sample = secondary.chroma > primary.chroma ? secondary : primary
+        if sample.chroma <= 0.08 {
+            return .gray
+        }
+        let maxC = max(sample.red, max(sample.green, sample.blue))
+        let minC = min(sample.red, min(sample.green, sample.blue))
+        let delta = maxC - minC
+        var hue: Double = 0
+        if delta > 0.0001 {
+            if maxC == sample.red {
+                hue = ((sample.green - sample.blue) / delta).truncatingRemainder(dividingBy: 6.0)
+            } else if maxC == sample.green {
+                hue = ((sample.blue - sample.red) / delta) + 2.0
+            } else {
+                hue = ((sample.red - sample.green) / delta) + 4.0
+            }
+            hue *= 60.0
+            if hue < 0 { hue += 360.0 }
+        }
+        switch hue {
+        case 0..<20, 330...360:
+            return .red
+        case 20..<46:
+            return .orange
+        case 46..<75:
+            return .yellow
+        case 75..<175:
+            return .green
+        case 175..<250:
+            return .blue
+        default:
+            return .purple
+        }
+    }
 }
 
 public struct HistoryEntry: Identifiable, Codable, Hashable, Sendable {
@@ -615,7 +781,8 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
 public struct Space: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var name: String
-    public var iconName: String
+    /// macOS 標準カラーセットによるスペース色（デフォルト: グレー、#159）。
+    public var themeColor: SpaceThemeColor
     public var primaryColor: RGBAColor
     public var secondaryColor: RGBAColor
     /// Unique identifier for WKWebsiteDataStore(forIdentifier:) to isolate cookies/storage per Space.
@@ -638,9 +805,9 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
     public init(
         id: UUID = UUID(),
         name: String,
-        iconName: String = "globe",
-        primaryColor: RGBAColor = RGBAColor.presets[0].primary,
-        secondaryColor: RGBAColor = RGBAColor.presets[0].secondary,
+        themeColor: SpaceThemeColor? = nil,
+        primaryColor: RGBAColor? = nil,
+        secondaryColor: RGBAColor? = nil,
         profileID: UUID = UUID(),
         folders: [TabFolder] = [],
         tabs: [BrowserTab] = [],
@@ -652,11 +819,19 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         sidebarBlurMaterial: SidebarBlurMaterial = .hudWindow,
         sidebarThemeOpacity: Double = 0.60
     ) {
+        let resolvedTheme: SpaceThemeColor
+        if let themeColor {
+            resolvedTheme = themeColor
+        } else if let primaryColor {
+            resolvedTheme = SpaceThemeColor.nearest(from: primaryColor, secondary: secondaryColor ?? primaryColor)
+        } else {
+            resolvedTheme = .default
+        }
         self.id = id
         self.name = name
-        self.iconName = iconName
-        self.primaryColor = primaryColor
-        self.secondaryColor = secondaryColor
+        self.themeColor = resolvedTheme
+        self.primaryColor = primaryColor ?? resolvedTheme.darkPrimary
+        self.secondaryColor = secondaryColor ?? resolvedTheme.darkSecondary
         self.profileID = profileID
         self.folders = folders
         self.tabs = tabs
@@ -670,7 +845,7 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, iconName, primaryColor, secondaryColor, profileID, folders, tabs, activeTabID, isArchived, archivedAt, isPinnedSectionCollapsed
+        case id, name, themeColor, primaryColor, secondaryColor, profileID, folders, tabs, activeTabID, isArchived, archivedAt, isPinnedSectionCollapsed
         case isSidebarBlurEnabled, sidebarBlurMaterial, sidebarThemeOpacity
     }
 
@@ -678,9 +853,22 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
-        iconName = try c.decodeIfPresent(String.self, forKey: .iconName) ?? "globe"
-        primaryColor = try c.decodeIfPresent(RGBAColor.self, forKey: .primaryColor) ?? RGBAColor.presets[0].primary
-        secondaryColor = try c.decodeIfPresent(RGBAColor.self, forKey: .secondaryColor) ?? RGBAColor.presets[0].secondary
+        let decodedPrimary = try c.decodeIfPresent(RGBAColor.self, forKey: .primaryColor)
+        let decodedSecondary = try c.decodeIfPresent(RGBAColor.self, forKey: .secondaryColor)
+        if let explicitTheme = try c.decodeIfPresent(SpaceThemeColor.self, forKey: .themeColor) {
+            themeColor = explicitTheme
+            primaryColor = explicitTheme.darkPrimary
+            secondaryColor = explicitTheme.darkSecondary
+        } else if let decodedPrimary {
+            let migrated = SpaceThemeColor.nearest(from: decodedPrimary, secondary: decodedSecondary ?? decodedPrimary)
+            themeColor = migrated
+            primaryColor = migrated.darkPrimary
+            secondaryColor = migrated.darkSecondary
+        } else {
+            themeColor = .default
+            primaryColor = SpaceThemeColor.default.darkPrimary
+            secondaryColor = SpaceThemeColor.default.darkSecondary
+        }
         profileID = try c.decodeIfPresent(UUID.self, forKey: .profileID) ?? UUID()
         folders = try c.decodeIfPresent([TabFolder].self, forKey: .folders) ?? []
         tabs = try c.decodeIfPresent([BrowserTab].self, forKey: .tabs) ?? []
@@ -694,25 +882,19 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         sidebarThemeOpacity = max(0.0, min(1.0, decodedOpacity))
     }
 
-    /// True when both primary and secondary colors of this Space are neutral/black dark tones.
+    /// True when this Space uses the default neutral gray theme.
     public var isAchromaticDarkTheme: Bool {
-        primaryColor.isAchromaticDark && secondaryColor.isAchromaticDark
+        themeColor == .gray
     }
 
-    /// Effective primary color accounting for macOS Light Mode: only neutral/black spaces adapt to light white/gray.
+    /// Effective primary background color matched to Dark / Light Mode (#159).
     public func effectivePrimaryColor(isSystemDarkMode: Bool) -> RGBAColor {
-        if !isSystemDarkMode && isAchromaticDarkTheme {
-            return .lightModeNeutralPrimary
-        }
-        return primaryColor
+        isSystemDarkMode ? themeColor.darkPrimary : themeColor.lightPrimary
     }
 
-    /// Effective secondary color accounting for macOS Light Mode: only neutral/black spaces adapt to light white/gray.
+    /// Effective secondary background color matched to Dark / Light Mode (#159).
     public func effectiveSecondaryColor(isSystemDarkMode: Bool) -> RGBAColor {
-        if !isSystemDarkMode && isAchromaticDarkTheme {
-            return .lightModeNeutralSecondary
-        }
-        return secondaryColor
+        isSystemDarkMode ? themeColor.darkSecondary : themeColor.lightSecondary
     }
 
     /// Whether the Space chrome is visually dark under the given macOS system appearance.

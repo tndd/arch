@@ -151,6 +151,7 @@ public struct MainWindowView: View {
 
 private struct SpaceThemeBackdropView: View {
     let store: BrowserStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
@@ -173,7 +174,10 @@ private struct SpaceThemeBackdropView: View {
                 material: activeSpace.sidebarBlurMaterial,
                 isActive: isBlurActive
             )
-            themeGradient.opacity(isBlurActive ? themeOpacity : 1.0)
+            themeGradient
+                .opacity(isBlurActive ? themeOpacity : 1.0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: store.activeSpaceID)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: activeSpace.themeColor)
         }
         .ignoresSafeArea()
         .overlay(alignment: .top) {

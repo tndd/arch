@@ -104,9 +104,9 @@ extension LibraryDrawerView {
         return VStack(alignment: .leading, spacing: 0) {
             // Card Header
             HStack(spacing: 8) {
-                Image(systemName: space.iconName)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.75))
+                Circle()
+                    .fill(space.themeColor.accentDarkRGBA.color)
+                    .frame(width: 9, height: 9)
 
                 Text(space.name)
                     .font(.system(size: 13.5, weight: .semibold))

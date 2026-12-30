@@ -332,9 +332,9 @@ extension BrowserStore {
     @discardableResult
     public func createSpace(
         name: String,
-        iconName: String,
-        primaryColor: RGBAColor,
-        secondaryColor: RGBAColor,
+        themeColor: SpaceThemeColor = .default,
+        primaryColor: RGBAColor? = nil,
+        secondaryColor: RGBAColor? = nil,
         isSidebarBlurEnabled: Bool = true,
         sidebarBlurMaterial: SidebarBlurMaterial = .hudWindow,
         sidebarThemeOpacity: Double = 0.60
@@ -342,7 +342,7 @@ extension BrowserStore {
         dismissTransientPopovers()
         let space = Space(
             name: name.isEmpty ? "Space \(spaces.count + 1)" : name,
-            iconName: iconName,
+            themeColor: themeColor,
             primaryColor: primaryColor,
             secondaryColor: secondaryColor,
             folders: [],
@@ -361,18 +361,25 @@ extension BrowserStore {
     public func updateSpace(
         id: UUID,
         name: String,
-        iconName: String,
-        primaryColor: RGBAColor,
-        secondaryColor: RGBAColor,
+        themeColor: SpaceThemeColor? = nil,
+        primaryColor: RGBAColor? = nil,
+        secondaryColor: RGBAColor? = nil,
         isSidebarBlurEnabled: Bool? = nil,
         sidebarBlurMaterial: SidebarBlurMaterial? = nil,
         sidebarThemeOpacity: Double? = nil
     ) {
         guard let idx = spaces.firstIndex(where: { $0.id == id }) else { return }
         spaces[idx].name = name.isEmpty ? spaces[idx].name : name
-        spaces[idx].iconName = iconName
-        spaces[idx].primaryColor = primaryColor
-        spaces[idx].secondaryColor = secondaryColor
+        if let themeColor {
+            spaces[idx].themeColor = themeColor
+            spaces[idx].primaryColor = primaryColor ?? themeColor.darkPrimary
+            spaces[idx].secondaryColor = secondaryColor ?? themeColor.darkSecondary
+        } else if let primaryColor {
+            let migrated = SpaceThemeColor.nearest(from: primaryColor, secondary: secondaryColor ?? primaryColor)
+            spaces[idx].themeColor = migrated
+            spaces[idx].primaryColor = primaryColor
+            spaces[idx].secondaryColor = secondaryColor ?? migrated.darkSecondary
+        }
         if let isSidebarBlurEnabled {
             spaces[idx].isSidebarBlurEnabled = isSidebarBlurEnabled
         }

@@ -38,35 +38,12 @@ public struct HistorySpaceBadge: Equatable, Sendable {
         )
     }
 
-    /// Derives a crisp, high-contrast timeline accent color from a Space's theme gradient so dark
-    /// spaces like Midnight Indigo or Forest Pine remain vivid and easily distinguishable.
+    /// Returns the macOS standard timeline accent color for a Space (#159).
     public static func vividAccent(for space: Space) -> RGBAColor {
-        let source = space.secondaryColor.chroma > space.primaryColor.chroma
-            ? space.secondaryColor
-            : space.primaryColor
-
-        if source.chroma <= 0.06 {
+        if space.themeColor == .gray {
             return neutralSlate
         }
-
-        let ns = NSColor(srgbRed: source.red, green: source.green, blue: source.blue, alpha: 1.0)
-        var hue: CGFloat = 0
-        var sat: CGFloat = 0
-        var bri: CGFloat = 0
-        var alpha: CGFloat = 0
-        ns.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
-
-        let liftedSat = min(0.82, max(0.56, sat * 1.18))
-        let liftedBri = min(0.96, max(0.84, bri * 1.45))
-        let lifted = NSColor(hue: hue, saturation: liftedSat, brightness: liftedBri, alpha: 1.0)
-            .usingColorSpace(.sRGB) ?? ns
-
-        return RGBAColor(
-            red: Double(lifted.redComponent),
-            green: Double(lifted.greenComponent),
-            blue: Double(lifted.blueComponent),
-            alpha: 1.0
-        )
+        return space.themeColor.accentDarkRGBA
     }
 }
 

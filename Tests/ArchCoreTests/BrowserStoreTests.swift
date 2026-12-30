@@ -26,9 +26,7 @@ struct BrowserStoreTests {
         let initialCount = store.spaces.count
         let newSpace = store.createSpace(
             name: "Dev",
-            iconName: "terminal.fill",
-            primaryColor: RGBAColor.presets[1].primary,
-            secondaryColor: RGBAColor.presets[1].secondary
+            themeColor: .blue
         )
         let tab = store.openTab(url: URL(string: "https://swift.org")!)
         // Cmd+D pin
@@ -92,9 +90,7 @@ struct BrowserStoreTests {
         // Space archiving & restoration
         let archiveTarget = store.createSpace(
             name: "ArchiveMe",
-            iconName: "book.fill",
-            primaryColor: RGBAColor.presets[0].primary,
-            secondaryColor: RGBAColor.presets[0].secondary
+            themeColor: .gray
         )
         store.archiveSpace(archiveTarget.id)
         let archivedOK = store.archivedSpaces.contains(where: { $0.id == archiveTarget.id })
@@ -172,9 +168,7 @@ struct BrowserStoreTests {
 
         let space = store.createSpace(
             name: "PinTest",
-            iconName: "pin.fill",
-            primaryColor: RGBAColor.presets[0].primary,
-            secondaryColor: RGBAColor.presets[0].secondary
+            themeColor: .gray
         )
         let pinnedTab = store.openTab(url: URL(string: "https://www.amazon.co.jp")!, inSpaceID: space.id, activate: true, isPinned: true)
         let favTab = store.openTab(url: URL(string: "https://www.youtube.com")!, inSpaceID: space.id, activate: false, isFavorite: true)
@@ -236,9 +230,7 @@ struct BrowserStoreTests {
         let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
         _ = store.createSpace(
             name: "TopTest",
-            iconName: "arrow.up.to.line",
-            primaryColor: RGBAColor.presets[0].primary,
-            secondaryColor: RGBAColor.presets[0].secondary
+            themeColor: .gray
         )
 
         // Today: each newly opened tab lands above the ones opened before it,
@@ -977,9 +969,7 @@ struct BrowserStoreTests {
         // 3. Space deletion prunes closed entries belonging to the deleted space safely
         let secondSpace = store.createSpace(
             name: "TempSpace",
-            iconName: "globe",
-            primaryColor: RGBAColor.presets[0].primary,
-            secondaryColor: RGBAColor.presets[0].secondary
+            themeColor: .gray
         )
         store.selectSpace(secondSpace.id)
         let st = store.openTab(url: URL(string: "https://temp-space.example")!, inSpaceID: secondSpace.id, activate: true)
@@ -1112,9 +1102,7 @@ struct BrowserStoreTests {
         let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
         let space = store.createSpace(
             name: "TileResetTest",
-            iconName: "star.fill",
-            primaryColor: RGBAColor.presets[0].primary,
-            secondaryColor: RGBAColor.presets[0].secondary
+            themeColor: .gray
         )
         let fav = store.openTab(
             url: URL(string: "https://example.com")!,
