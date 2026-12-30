@@ -34,6 +34,9 @@ extension ManagedWebTab: WKNavigationDelegate {
         geminiWebChannelBridge?.cancelAll()
         initialLoadRetryTask?.cancel()
         initialLoadRetryTask = nil
+        transientHTTP503RetryTask?.cancel()
+        transientHTTP503RetryTask = nil
+        transientHTTP503RetryCount = 0
         runtime.loadError = nil
         pendingMainRequest = nil
         failedGET = nil
@@ -105,6 +108,16 @@ extension ManagedWebTab: WKNavigationDelegate {
     }
 
     private func handleNavigationFailure(webView: WKWebView, error: Error, isProvisional: Bool = false) {
+        // 一時的なプロキシ 503 を自動再試行するために policy cancel した場合、
+        // 直後の WebKitErrorDomain(102) / NSURLErrorCancelled で失敗確定やエラー表示を行わない (#130)。
+        if transientHTTP503RetryTask != nil {
+            let nsErr = error as NSError
+            if (nsErr.domain == "WebKitErrorDomain" && nsErr.code == 102)
+                || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
+                return
+            }
+        }
+
         // A superseded navigation reports NSURLErrorCancelled while the replacement load is in
         // flight. If no replacement load starts within 350ms (e.g. SPA/OAuth cancel), settle
         // anyway so Display Hold can never stay stuck forever.
@@ -230,12 +243,58 @@ extension ManagedWebTab: WKNavigationDelegate {
         decisionHandler(.allow)
     }
 
+    /// Meta `fwdproxy` / Proxygen 等の上流プロキシが一時的な接続タイムアウトで返した
+    /// `HTTP 503`（`AsyncSocketException: timed out to start connect` 等）かを判定する (#130)。
+    internal static func isRetryableTransientProxyGatewayResponse(_ response: HTTPURLResponse) -> Bool {
+        guard response.statusCode == 503 || response.statusCode == 502 || response.statusCode == 504 else {
+            return false
+        }
+        let fbErrorFrom = response.value(forHTTPHeaderField: "x-fb-error-from")?.lowercased() ?? ""
+        if fbErrorFrom.contains("fwdproxy") || fbErrorFrom.contains("proxygen") {
+            return true
+        }
+        let proxyStatus = response.value(forHTTPHeaderField: "proxy-status")?.lowercased() ?? ""
+        if proxyStatus.contains("destination_unavailable")
+            || proxyStatus.contains("connection_timeout")
+            || proxyStatus.contains("http_request_error") {
+            return true
+        }
+        if response.statusCode == 503,
+           response.value(forHTTPHeaderField: "Retry-After") == nil,
+           let host = response.url?.host?.lowercased(),
+           host == "muse.ai" || host.hasSuffix(".muse.ai") {
+            return true
+        }
+        return false
+    }
+
     public func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationResponse: WKNavigationResponse,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
     ) {
         let httpResponse = navigationResponse.response as? HTTPURLResponse
+        if navigationResponse.isForMainFrame,
+           let httpResponse,
+           Self.isRetryableTransientProxyGatewayResponse(httpResponse),
+           (pendingMainRequest?.httpMethod ?? "GET") == "GET",
+           let retryURL = httpResponse.url ?? pendingMainRequest?.url,
+           Self.isWebNavigationURL(retryURL),
+           transientHTTP503RetryCount < 2 {
+            transientHTTP503RetryCount += 1
+            let attempt = transientHTTP503RetryCount
+            let source = httpResponse.value(forHTTPHeaderField: "x-fb-error-from") ?? "proxy"
+            onDidFailLoadWithError?(tabID, retryURL, "autoRetry\(attempt) HTTP \(httpResponse.statusCode) (\(source))")
+            transientHTTP503RetryTask?.cancel()
+            transientHTTP503RetryTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self else { return }
+                self.transientHTTP503RetryTask = nil
+                self.webView.load(URLRequest(url: retryURL))
+            }
+            decisionHandler(.cancel)
+            return
+        }
         let contentDisposition = httpResponse?.value(forHTTPHeaderField: "Content-Disposition")
         if BrowserDownloadManager.shouldDownloadNavigationResponse(
             canShowMIMEType: navigationResponse.canShowMIMEType,

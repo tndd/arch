@@ -70,8 +70,8 @@ public struct SiteControlPopoverView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            // 上部セグメントタブバー
+        VStack(alignment: .leading, spacing: 0) {
+            // 上部セグメントタブバー（高さを厳密固定し、タブ切替時の NSPopover 高さ変化でふらつかないようにする #142）
             let barShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
             HStack(spacing: 3) {
                 ForEach(SiteControlTab.allCases) { tab in
@@ -79,9 +79,7 @@ public struct SiteControlPopoverView: View {
                     let isHovered = hoveredTab == tab
                     let pillShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
                     Button {
-                        withAnimation(.easeInOut(duration: 0.14)) {
-                            store.siteControlActiveTab = tab
-                        }
+                        selectTab(tab)
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: tab.iconName)
@@ -92,7 +90,7 @@ public struct SiteControlPopoverView: View {
                         }
                         .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5.5)
+                        .frame(height: 26)
                         .padding(.horizontal, 4)
                         .background(
                             isSelected
@@ -118,19 +116,36 @@ public struct SiteControlPopoverView: View {
             Divider()
                 .opacity(0.6)
 
-            switch store.siteControlActiveTab {
-            case .overview:
-                overviewContent
-            case .passwords:
-                BitwardenPopoverView(store: store, embeddedInControlCenter: true)
-            case .adBlock:
-                AdBlockPopoverView(store: store, embeddedInControlCenter: true)
-            case .darkMode:
-                DarkModePopoverView(store: store, embeddedInControlCenter: true)
+            Group {
+                switch store.siteControlActiveTab {
+                case .overview:
+                    overviewContent
+                case .passwords:
+                    BitwardenPopoverView(store: store, embeddedInControlCenter: true)
+                case .adBlock:
+                    AdBlockPopoverView(store: store, embeddedInControlCenter: true)
+                case .darkMode:
+                    DarkModePopoverView(store: store, embeddedInControlCenter: true)
+                }
             }
+            .transaction { $0.animation = nil }
         }
         .foregroundStyle(.primary)
-        .frame(width: 396)
+        .frame(width: 396, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: store.siteControlActiveTab) { _, _ in
+            hoveredTab = nil
+        }
+    }
+
+    private func selectTab(_ tab: SiteControlTab) {
+        guard store.siteControlActiveTab != tab else { return }
+        hoveredTab = nil
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            store.siteControlActiveTab = tab
+        }
     }
 
     private var overviewContent: some View {
@@ -338,9 +353,7 @@ public struct SiteControlPopoverView: View {
             subtitle: isAdBlockActive ? "有効・\(blockedOnPage) 件ブロック" : "このサイトで一時停止中",
             chevronHelp: "広告ブロックの詳細設定",
             onChevron: {
-                withAnimation(.easeInOut(duration: 0.14)) {
-                    store.siteControlActiveTab = .adBlock
-                }
+                selectTab(.adBlock)
             }
         ) {
             PanelToggleSwitch(
@@ -365,9 +378,7 @@ public struct SiteControlPopoverView: View {
             subtitle: darkModeStatusSubtitle,
             chevronHelp: "ダークモードの詳細調整",
             onChevron: {
-                withAnimation(.easeInOut(duration: 0.14)) {
-                    store.siteControlActiveTab = .darkMode
-                }
+                selectTab(.darkMode)
             }
         ) {
             PanelSegmentedControl(
@@ -400,9 +411,7 @@ public struct SiteControlPopoverView: View {
             subtitle: subtitle,
             chevronHelp: "パスワードとパスキーを開く",
             onChevron: {
-                withAnimation(.easeInOut(duration: 0.14)) {
-                    store.siteControlActiveTab = .passwords
-                }
+                selectTab(.passwords)
             }
         ) {
             if !store.isBitwardenUnlocked && store.hasStoredBitwardenKeychainSession {

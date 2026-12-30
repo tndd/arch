@@ -193,33 +193,33 @@ struct PanelDropdownMenuButton: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        ZStack {
-            HStack(spacing: 4) {
-                Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .allowsHitTesting(false)
-
+        HStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .background(Color.primary.opacity(isHovered ? 0.12 : 0.075), in: shape)
+        .overlay(
+            shape.strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.09), lineWidth: 0.5)
+        )
+        .overlay {
+            // NSViewRepresentable を overlay 側に置くことで、NSPopover リサイズ時の余剰高さで
+            // ボタン自体が縦に引き伸ばされるレイアウト崩れを防ぐ (#142)。
             PanelMenuTriggerView(
                 options: options,
                 selectedValue: selection,
                 onSelect: { selection = $0 }
             )
         }
-        .background(Color.primary.opacity(isHovered ? 0.12 : 0.075), in: shape)
-        .overlay(
-            shape.strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.09), lineWidth: 0.5)
-        )
         .contentShape(shape)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize()
         .onHover { isHovered = $0 }
         .help(helpText)
     }
@@ -245,7 +245,7 @@ private struct PanelMenuTriggerView: NSViewRepresentable {
     }
 }
 
-private final class PanelMenuTriggerNSView: NSView {
+internal final class PanelMenuTriggerNSView: NSView {
     var options: [(value: String, title: String)] = []
     var selectedValue: String = ""
     var onSelect: ((String) -> Void)?

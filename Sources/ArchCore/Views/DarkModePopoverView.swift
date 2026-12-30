@@ -21,6 +21,7 @@ public struct DarkModePopoverView: View {
         self.store = store
         self.embeddedInSettings = embeddedInSettings
         self.embeddedInControlCenter = embeddedInControlCenter
+        _scope = State(initialValue: (!embeddedInSettings && store.activeHost != nil) ? .site : .global)
     }
 
     private var activeHost: String? {
@@ -226,8 +227,10 @@ public struct DarkModePopoverView: View {
         .padding(embeddedInSettings ? 0 : 14)
         .frame(width: isFlexibleWidth ? nil : 330)
         .frame(maxWidth: isFlexibleWidth ? .infinity : nil, alignment: .leading)
-        .onAppear {
-            scope = (!embeddedInSettings && activeHost != nil) ? .site : .global
+        .onChange(of: activeHost) { _, newHost in
+            if !embeddedInSettings {
+                scope = (newHost != nil) ? .site : .global
+            }
         }
     }
 

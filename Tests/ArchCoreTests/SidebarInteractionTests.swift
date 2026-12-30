@@ -613,4 +613,64 @@ struct SidebarInteractionTests {
         #expect(!store.selectAdjacentSpace(offset: 1))
         #expect(store.activeSpaceID == lastID)
     }
+
+    @MainActor
+    @Test("SiteControlPopoverView keeps language dropdown fixed at 26pt height after switching to taller tab and back (#142)")
+    func siteControlPopoverDropdownDoesNotStretchAcrossTabSwitches() async throws {
+        let (store, tempDir) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        _ = store.openTab(url: URL(string: "https://gemini.google.com/app")!, activate: true)
+        store.siteControlActiveTab = .overview
+
+        let hostingView = NSHostingView(rootView: SiteControlPopoverView(store: store))
+        // Simulate an NSPopover that expanded for a taller tab (e.g. darkMode ~520pt) and returns to overview.
+        hostingView.frame = NSRect(x: 0, y: 0, width: 396, height: 560)
+        hostingView.layoutSubtreeIfNeeded()
+        let initialOverviewHeight = hostingView.fittingSize.height
+
+        store.siteControlActiveTab = .darkMode
+        hostingView.rootView = SiteControlPopoverView(store: store)
+        hostingView.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(30))
+        hostingView.layoutSubtreeIfNeeded()
+
+        store.siteControlActiveTab = .overview
+        hostingView.rootView = SiteControlPopoverView(store: store)
+        hostingView.frame = NSRect(x: 0, y: 0, width: 396, height: 560)
+        hostingView.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(30))
+        hostingView.layoutSubtreeIfNeeded()
+
+        let triggers = findViews(of: PanelMenuTriggerNSView.self, in: hostingView)
+        #expect(triggers.count == 1)
+        let triggerHeight = try #require(triggers.first?.bounds.height)
+        #expect(triggerHeight >= 24 && triggerHeight <= 28)
+        #expect(abs(hostingView.fittingSize.height - initialOverviewHeight) < 2.0)
+    }
+
+    @Test("SpaceIndicatorLayout keeps constant bar width and slides active white pill monotonically across spaces (#143)")
+    func spaceIndicatorLayoutSlidesPillAcrossSpaces() {
+        typealias Layout = SidebarView.SpaceIndicatorLayout
+        for count in [2, 3, 5] {
+            let total = Layout.totalWidth(count: count)
+            var previousPillX: CGFloat = -1
+            for active in 0..<count {
+                let pillX = Layout.pillMinX(activeIndex: active, count: count)
+                #expect(pillX > previousPillX)
+                #expect(pillX >= 0)
+                #expect(pillX + Layout.pillWidth <= total)
+                previousPillX = pillX
+
+                // Verify every slot fits cleanly inside [0, total] without overlap
+                var cursor: CGFloat = 0
+                for idx in 0..<count {
+                    let minX = Layout.slotMinX(at: idx, activeIndex: active, count: count)
+                    #expect(abs(minX - cursor) < 0.001)
+                    cursor = minX + Layout.slotWidth(at: idx, activeIndex: active) + Layout.slotSpacing
+                }
+                #expect(abs((cursor - Layout.slotSpacing) - total) < 0.001)
+            }
+        }
+    }
 }
