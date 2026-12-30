@@ -5,8 +5,8 @@ import Testing
 @Suite("HistoryTimeline & Archive", .serialized)
 struct HistoryTimelineTests {
 
-    @Test("Connectors switch from solid to dashed at exactly 1 hour (3600s), including across midnight")
-    func connectorGapThresholdOneHour() {
+    @Test("Connectors switch from solid to dashed at exactly 10 minutes (600s), including across midnight")
+    func connectorGapThresholdTenMinutes() {
         let space = Space(
             name: "開発",
             primaryColor: RGBAColor.presets[1].primary,
@@ -29,14 +29,14 @@ struct HistoryTimelineTests {
             return c.date!
         }
 
-        let e1 = HistoryEntry(title: "Morning", urlString: "https://a.example", visitedAt: makeDate(day: 29, hour: 7, minute: 0, second: 0), spaceID: space.id)
-        // Exactly 1 hour earlier (3600s) -> dashed
-        let e2 = HistoryEntry(title: "Earlier 1h", urlString: "https://b.example", visitedAt: makeDate(day: 29, hour: 6, minute: 0, second: 0), spaceID: space.id)
-        // 59m59s earlier -> solid
-        let e3 = HistoryEntry(title: "Within 1h", urlString: "https://c.example", visitedAt: makeDate(day: 29, hour: 5, minute: 0, second: 1), spaceID: space.id)
-        // Midnight crossing: 00:05 on 12/29 vs 23:50 on 12/28 (15m gap -> solid across day header!)
-        let e4 = HistoryEntry(title: "After Midnight", urlString: "https://d.example", visitedAt: makeDate(day: 29, hour: 0, minute: 5, second: 0), spaceID: space.id)
-        let e5 = HistoryEntry(title: "Before Midnight", urlString: "https://e.example", visitedAt: makeDate(day: 28, hour: 23, minute: 50, second: 0), spaceID: space.id)
+        let e1 = HistoryEntry(title: "Morning", urlString: "https://a.example", visitedAt: makeDate(day: 29, hour: 7, minute: 20, second: 0), spaceID: space.id)
+        // Exactly 10 minutes earlier (600s) -> dashed
+        let e2 = HistoryEntry(title: "Earlier 10m", urlString: "https://b.example", visitedAt: makeDate(day: 29, hour: 7, minute: 10, second: 0), spaceID: space.id)
+        // 9m59s earlier (599s) -> solid
+        let e3 = HistoryEntry(title: "Within 10m", urlString: "https://c.example", visitedAt: makeDate(day: 29, hour: 7, minute: 0, second: 1), spaceID: space.id)
+        // Midnight crossing: 00:04 on 12/29 vs 23:57 on 12/28 (7m gap -> solid across day header!)
+        let e4 = HistoryEntry(title: "After Midnight", urlString: "https://d.example", visitedAt: makeDate(day: 29, hour: 0, minute: 4, second: 0), spaceID: space.id)
+        let e5 = HistoryEntry(title: "Before Midnight", urlString: "https://e.example", visitedAt: makeDate(day: 28, hour: 23, minute: 57, second: 0), spaceID: space.id)
 
         let rows = HistoryTimelineBuilder.buildRows(
             entries: [e1, e2, e3, e4, e5],
@@ -63,20 +63,20 @@ struct HistoryTimelineTests {
         #expect(r4.cardPosition == .last)
         #expect(r5.cardPosition == .single)
 
-        // e1 <-> e2 is 3600s -> dashed
+        // e1 <-> e2 is 600s -> dashed
         #expect(r1.topConnector == .none)
         #expect(r1.bottomConnector == .dashed)
         #expect(r2.topConnector == .dashed)
 
-        // e2 <-> e3 is 3599s -> solid
+        // e2 <-> e3 is 599s -> solid
         #expect(r2.bottomConnector == .solid)
         #expect(r3.topConnector == .solid)
 
-        // e3 <-> e4 is ~5h -> dashed
+        // e3 <-> e4 is ~7h -> dashed
         #expect(r3.bottomConnector == .dashed)
         #expect(r4.topConnector == .dashed)
 
-        // e4 <-> e5 crosses midnight with 15m gap -> solid through day header
+        // e4 <-> e5 crosses midnight with 7m gap -> solid through day header
         #expect(r4.bottomConnector == .solid)
         #expect(h2.passThroughConnector == .solid)
         #expect(r5.topConnector == .solid)
@@ -162,8 +162,11 @@ struct HistoryTimelineTests {
         store.recordHistory(title: "Regular", urlString: "https://regular.example")
 
         let keepID = store.history.first(where: { $0.urlString == "https://keep.example" })!.id
-        store.archiveHistoryEntry(keepID)
+        store.toggleArchiveHistoryEntry(keepID)
 
+        // Archived entry remains in full history (with isArchived = true) and appears in archivedHistory
+        #expect(store.history.count == 2)
+        #expect(store.history.first(where: { $0.id == keepID })?.isArchived == true)
         #expect(store.activeHistory.count == 1)
         #expect(store.archivedHistory.count == 1)
         #expect(store.archivedHistory.first?.id == keepID)
@@ -180,8 +183,8 @@ struct HistoryTimelineTests {
         #expect(reloaded.archivedHistory.count == 1)
         #expect(reloaded.archivedHistory.first?.id == keepID)
 
-        // Unarchive restores entry back into active history
-        reloaded.unarchiveHistoryEntry(keepID)
+        // Toggle again removes archive mark
+        reloaded.toggleArchiveHistoryEntry(keepID)
         #expect(reloaded.archivedHistory.isEmpty)
         #expect(reloaded.activeHistory.first?.id == keepID)
     }
@@ -228,7 +231,7 @@ struct HistoryTimelineTests {
         let e1 = HistoryEntry(title: "Dev1", urlString: "https://a.example", visitedAt: now, spaceID: devSpace.id)
         let e2 = HistoryEntry(title: "Personal1", urlString: "https://b.example", visitedAt: now.addingTimeInterval(-300), spaceID: personalSpace.id)
         let e3 = HistoryEntry(title: "Personal2", urlString: "https://c.example", visitedAt: now.addingTimeInterval(-600), spaceID: personalSpace.id)
-        let e4 = HistoryEntry(title: "DevAfterGap", urlString: "https://d.example", visitedAt: now.addingTimeInterval(-6000), spaceID: devSpace.id)
+        let e4 = HistoryEntry(title: "DevAfterGap", urlString: "https://d.example", visitedAt: now.addingTimeInterval(-1500), spaceID: devSpace.id)
 
         let rows = HistoryTimelineBuilder.buildRows(
             entries: [e1, e2, e3, e4],
@@ -251,7 +254,7 @@ struct HistoryTimelineTests {
         #expect(items[1].bottomConnectorNeedsGradient == false)
         #expect(items[2].topConnectorNeedsGradient == false)
 
-        // e3 (personal) -> e4 (dev), 90m gap => dashed + no gradient
+        // e3 (personal) -> e4 (dev), 15m gap (>= 10m) => dashed + no gradient
         #expect(items[2].bottomConnector == .dashed)
         #expect(items[2].bottomConnectorNeedsGradient == false)
         #expect(items[3].topConnector == .dashed)
