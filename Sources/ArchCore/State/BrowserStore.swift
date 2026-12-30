@@ -566,6 +566,7 @@ public final class BrowserStore {
                 self?.warmActiveWebsiteDataStores()
                 await self?.recompileAdBlocker(reloadActive: false)
                 self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
+                self?.prewarmHistoryTimelineCache()
             }
             syncIdleSleepMonitorState()
             syncHangWatchdogState()

@@ -16,21 +16,23 @@ public struct MainWindowView: View {
 
             HStack(spacing: 0) {
                 if store.isSidebarVisible {
-                    SidebarView(store: store)
-                        .onDisappear { store.refreshVideoPanel() }
-                        // 右の余白に重ね、リサイズ領域の6ptを片側だけに加算しない。
-                        .overlay(alignment: .trailing) {
-                            SidebarResizeHandleView(
-                                width: Binding(
-                                    get: { store.sidebarWidth },
-                                    set: { store.setSidebarWidth($0) }
-                                ),
-                                minWidth: 180,
-                                maxWidth: 380
-                            )
-                            .frame(width: 6)
-                        }
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    SidebarDrawerSwapWrapper(store: store) {
+                        SidebarView(store: store)
+                            .onDisappear { store.refreshVideoPanel() }
+                            // 右の余白に重ね、リサイズ領域の6ptを片側だけに加算しない。
+                            .overlay(alignment: .trailing) {
+                                SidebarResizeHandleView(
+                                    width: Binding(
+                                        get: { store.sidebarWidth },
+                                        set: { store.setSidebarWidth($0) }
+                                    ),
+                                    minWidth: 180,
+                                    maxWidth: 380
+                                )
+                                .frame(width: 6)
+                            }
+                    }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
                 }
 
                 // Isolated Web canvas: zero SwiftUI .clipShape / .shadow offscreen passes
@@ -542,6 +544,28 @@ private struct EmptyCanvasView: View {
     }
 }
 
+/// ライブラリドロワーとサイドバーの入れ違いアニメーションで共有するイージング。
+private enum LibraryDrawerAnimation {
+    static let curve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20)
+}
+
+/// 履歴ドロワー開閉時にレイアウト幅（および WKWebView サイズ）を一切変えず、
+/// GPU の `offset` と `opacity` だけでサイドバーを左へ引っ込める・戻す観測分離ラッパー (#157)。
+private struct SidebarDrawerSwapWrapper<Content: View>: View {
+    let store: BrowserStore
+    @ViewBuilder let content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let hiddenForDrawer = store.isHistoryDrawerPresented
+        content()
+            .offset(x: hiddenForDrawer ? -store.sidebarWidth * 0.5 : 0)
+            .opacity(hiddenForDrawer ? 0 : 1)
+            .allowsHitTesting(!hiddenForDrawer)
+            .animation(reduceMotion ? nil : LibraryDrawerAnimation.curve, value: hiddenForDrawer)
+    }
+}
+
 private struct LibraryDrawerOverlayView: View {
     let store: BrowserStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -549,19 +573,20 @@ private struct LibraryDrawerOverlayView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             if store.isHistoryDrawerPresented {
-                Color.black.opacity(0.26)
+                Color.black.opacity(0.24)
                     .ignoresSafeArea()
                     .onTapGesture {
                         store.isHistoryDrawerPresented = false
                     }
                     .transition(.opacity)
 
+                // 巨大なパネル全体へのグループ透明度合成を避けるため、純粋な GPU スライドのみにする (#157)
                 LibraryDrawerView(store: store)
                     .ignoresSafeArea(.container, edges: .top)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .transition(.move(edge: .leading))
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: store.isHistoryDrawerPresented)
+        .animation(reduceMotion ? nil : LibraryDrawerAnimation.curve, value: store.isHistoryDrawerPresented)
     }
 }
 

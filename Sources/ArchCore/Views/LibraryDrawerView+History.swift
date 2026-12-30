@@ -14,8 +14,8 @@ enum HistoryTimelineStyle {
     /// even when Space names have different lengths.
     static let spaceBadgeSlotWidth: CGFloat = 80
     /// 初期表示のスライス件数（Cmd+Y 初回マウント時の ForEach グラフ構築を最小化、#157）。
-    static let initialVisibleRowLimit: Int = 120
-    static let visibleRowBatchIncrement: Int = 150
+    static let initialVisibleRowLimit: Int = 48
+    static let visibleRowBatchIncrement: Int = 80
 }
 
 /// ホバー中の履歴行を `@Observable` を介さず記録し、スクロールコンテナ単一の

@@ -72,7 +72,6 @@ public struct LibraryDrawerView: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            .shadow(color: .black.opacity(0.42), radius: 22, x: 6)
 
             HStack(spacing: 0) {
                 leftNavRail(surface: surface)
@@ -110,6 +109,17 @@ public struct LibraryDrawerView: View {
             Rectangle()
                 .fill(.white.opacity(0.11))
                 .frame(width: 1)
+                // 巨大パネル全体へのオフスクリーン `.shadow(radius: 22)` の代わりに軽量グラデーションで立体感を付与 (#157)
+                .overlay(alignment: .trailing) {
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.32), Color.clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 18)
+                    .offset(x: 18)
+                    .allowsHitTesting(false)
+                }
         }
         .environment(\.colorScheme, .dark)
         .onAppear {

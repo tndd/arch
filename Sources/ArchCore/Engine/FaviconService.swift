@@ -204,6 +204,20 @@ public final class FaviconCache {
         return images[key]
     }
 
+    /// ネットワーク通信を一切行わず、ディスクキャッシュ済み Favicon のみをバックグラウンドで
+    /// メモリへ先読みし、履歴ドロワー展開 1 フレーム目のアイコン即描画を実現する (#157)。
+    public func warmMemoryCacheFromDisk(forHosts hosts: [String], isDarkBackground: Bool) async {
+        for rawHost in hosts {
+            let host = rawHost.lowercased()
+            guard !host.isEmpty else { continue }
+            let key = normalizedKey(host: host, iconURL: nil, isDarkBackground: isDarkBackground)
+            if images[key] != nil { continue }
+            if let disk = await loadDiskImageAsync(for: key) {
+                images[key] = disk
+            }
+        }
+    }
+
     public func cachedImage(forHost host: String, iconURL: URL? = nil, isDarkBackground: Bool) -> NSImage? {
         let key = normalizedKey(host: host, iconURL: iconURL, isDarkBackground: isDarkBackground)
         if let mem = images[key] {
