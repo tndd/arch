@@ -342,4 +342,86 @@ struct HistoryTimelineTests {
         )
         #expect(hour11.rows.count == 2)
     }
+
+    @Test("HistoryTimelineBuilder folds consecutive same-domain visits within 1h into expandable bundles")
+    func historyConsecutiveDomainBundling() {
+        let space = Space(
+            name: "開発",
+            primaryColor: RGBAColor.presets[1].primary,
+            secondaryColor: RGBAColor.presets[1].secondary
+        )
+        let now = Date()
+        let e1 = HistoryEntry(title: "PR #153", urlString: "https://github.com/tndd/arch/pull/153", visitedAt: now, spaceID: space.id)
+        let e2 = HistoryEntry(title: "Issue #145", urlString: "https://github.com/tndd/arch/issues/145", visitedAt: now.addingTimeInterval(-120), spaceID: space.id)
+        let e3 = HistoryEntry(title: "Repo Home", urlString: "https://github.com/tndd/arch", visitedAt: now.addingTimeInterval(-240), spaceID: space.id)
+        let e4 = HistoryEntry(title: "Weather", urlString: "https://tenki.jp/forecast", visitedAt: now.addingTimeInterval(-360), spaceID: space.id)
+
+        // Collapsed by default: DayHeader + 1 bundle (3 github entries) + 1 single entry (tenki)
+        let collapsed = HistoryTimelineBuilder.buildRows(entries: [e1, e2, e3, e4], spaces: [space])
+        #expect(collapsed.count == 3)
+
+        guard case .bundle(let bundle) = collapsed[1] else {
+            Issue.record("Expected consecutive github.com entries to collapse into a bundle")
+            return
+        }
+        #expect(bundle.entries.count == 3)
+        #expect(bundle.displayDomain == "github.com")
+        #expect(bundle.isExpanded == false)
+
+        // Expanded: DayHeader + bundle header + 3 child entries + 1 single entry
+        let expanded = HistoryTimelineBuilder.buildRows(
+            entries: [e1, e2, e3, e4],
+            spaces: [space],
+            expandedBundleIDs: [bundle.id]
+        )
+        #expect(expanded.count == 6)
+        if case .bundle(let expandedBundle) = expanded[1] {
+            #expect(expandedBundle.isExpanded == true)
+        } else {
+            Issue.record("Expected expanded bundle header at index 1")
+        }
+        if case .entry(let child1) = expanded[2] {
+            #expect(child1.bundleID == bundle.id)
+        } else {
+            Issue.record("Expected bundled child entry at index 2")
+        }
+    }
+
+    @Test("ActivityTimelineBuilder folds consecutive identical events into expandable bundles while preserving KPI totals")
+    func activityConsecutiveEventBundling() {
+        let space = Space(
+            name: "Space 1",
+            primaryColor: RGBAColor.presets[0].primary,
+            secondaryColor: RGBAColor.presets[0].secondary
+        )
+        let base = Date().timeIntervalSince1970
+        let events = [
+            BehaviorLogEvent(ts: "t1", epoch: base, kind: "pageClientError", space: space.id.uuidString, url: "https://muse.ai/a", detail: "err1"),
+            BehaviorLogEvent(ts: "t2", epoch: base - 1, kind: "pageClientError", space: space.id.uuidString, url: "https://muse.ai/b", detail: "err2"),
+            BehaviorLogEvent(ts: "t3", epoch: base - 2, kind: "pageClientError", space: space.id.uuidString, url: "https://muse.ai/c", detail: "err3"),
+            BehaviorLogEvent(ts: "t4", epoch: base - 5, kind: "tabLoadTiming", space: space.id.uuidString, url: "https://muse.ai/", detail: "420ms")
+        ]
+
+        let collapsed = ActivityTimelineBuilder.build(events: events, spaces: [space])
+        // KPI still counts all 4 events (3 issues)
+        #expect(collapsed.summary.totalEvents == 4)
+        #expect(collapsed.summary.issueCount == 3)
+        // Display rows fold the 3 pageClientError events into 1 bundle + 1 tabLoadTiming row
+        #expect(collapsed.displayRows.count == 2)
+
+        guard case .bundle(let bundle) = collapsed.displayRows[0] else {
+            Issue.record("Expected 3 consecutive muse.ai pageClientError events to form a bundle")
+            return
+        }
+        #expect(bundle.count == 3)
+        #expect(bundle.localizedLabel == "ページJSエラー")
+
+        let expanded = ActivityTimelineBuilder.build(
+            events: events,
+            spaces: [space],
+            expandedBundleIDs: [bundle.id]
+        )
+        // Bundle header + 3 children + 1 tabLoadTiming
+        #expect(expanded.displayRows.count == 5)
+    }
 }
