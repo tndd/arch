@@ -44,7 +44,7 @@ struct HistoryDayHeaderRowView: View {
             .padding(.top, header.passThroughConnector == .none ? 4 : 13)
             .padding(.bottom, 8)
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: header.passThroughConnector == .none ? 34 : 43)
     }
 }
 
@@ -82,8 +82,9 @@ struct HistoryTimelineBundleRowView: View {
         HStack(spacing: 0) {
             timelineAxisColumn
             bundleCardColumn
+                .frame(maxHeight: .infinity)
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: 58)
     }
 
     private var timelineAxisColumn: some View {
@@ -122,7 +123,10 @@ struct HistoryTimelineBundleRowView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.white.opacity(0.96))
                         .frame(width: 27, height: 27)
-                        .shadow(color: .black.opacity(0.24), radius: 2, y: 1)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.black.opacity(0.14), lineWidth: 0.5)
+                        )
 
                     FaviconView(
                         host: bundle.host,
@@ -250,7 +254,7 @@ struct HistoryTimelineEntryRowView: View {
     let isOrganizeMode: Bool
     let isSelected: Bool
     let isKeyboardHighlighted: Bool
-    let contextTheme: @MainActor () -> ThemedContextMenuTheme
+    let onHoverChange: (Bool) -> Void
     let onOpen: (Bool) -> Void
     let onToggleSelect: () -> Void
     let onToggleArchive: () -> Void
@@ -298,8 +302,9 @@ struct HistoryTimelineEntryRowView: View {
         HStack(spacing: 0) {
             timelineAxisColumn
             cardContentColumn
+                .frame(maxHeight: .infinity)
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: isBundledChild ? 48 : 54)
     }
 
     private var timelineAxisColumn: some View {
@@ -334,7 +339,10 @@ struct HistoryTimelineEntryRowView: View {
                 RoundedRectangle(cornerRadius: isBundledChild ? 6.5 : 8, style: .continuous)
                     .fill(Color.white.opacity(0.95))
                     .frame(width: isBundledChild ? 22 : 28, height: isBundledChild ? 22 : 28)
-                    .shadow(color: .black.opacity(0.20), radius: 1.5, y: 1)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: isBundledChild ? 6.5 : 8, style: .continuous)
+                            .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5)
+                    )
 
                 FaviconView(
                     host: item.host,
@@ -413,37 +421,8 @@ struct HistoryTimelineEntryRowView: View {
         }
         .onHover { hovering in
             isHovered = hovering
+            onHoverChange(hovering)
         }
-        .themedContextMenu(
-            theme: contextTheme,
-            entries: {
-                var entries: [ThemedContextMenuEntry] = [
-                    .item("新しいタブで開く", systemImage: "plus.rectangle") {
-                        onOpen(true)
-                    },
-                    .item("バックグラウンドで開く", systemImage: "rectangle.stack") {
-                        onOpen(false)
-                    },
-                    .item("URL をコピー", systemImage: "link") {
-                        onCopyURL()
-                    },
-                    .divider
-                ]
-                if item.entry.isArchived {
-                    entries.append(.item("アーカイブを解除", systemImage: "archivebox") {
-                        onToggleArchive()
-                    })
-                } else {
-                    entries.append(.item("アーカイブに追加", systemImage: "archivebox.fill") {
-                        onToggleArchive()
-                    })
-                }
-                entries.append(.item("履歴から削除", systemImage: "trash", isDestructive: true) {
-                    onDelete()
-                })
-                return entries
-            }
-        )
     }
 
     private var hoverActionButtons: some View {

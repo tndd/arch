@@ -218,20 +218,6 @@ public enum HistoryTimelineBuilder {
         return f
     }()
 
-    private static let dayKeyFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
     public static func buildRows(
         entries: [HistoryEntry],
         spaces: [Space],
@@ -308,13 +294,8 @@ public enum HistoryTimelineBuilder {
 
     static func prepare(entries: [HistoryEntry], spaces: [Space], calendar: Calendar = .current) -> Index {
         let activeDayHeaderFormatter: DateFormatter
-
-        let activeDayKeyFormatter: DateFormatter
-        let activeTimeFormatter: DateFormatter
         if calendar.timeZone == TimeZone.current && calendar.identifier == Calendar.current.identifier {
             activeDayHeaderFormatter = dayHeaderFormatter
-            activeDayKeyFormatter = dayKeyFormatter
-            activeTimeFormatter = timeFormatter
         } else {
             let headerF = DateFormatter()
             headerF.locale = Locale(identifier: "ja_JP")
@@ -322,20 +303,6 @@ public enum HistoryTimelineBuilder {
             headerF.timeZone = calendar.timeZone
             headerF.dateFormat = "M/d EEEE"
             activeDayHeaderFormatter = headerF
-
-            let keyF = DateFormatter()
-            keyF.locale = Locale(identifier: "en_US_POSIX")
-            keyF.calendar = calendar
-            keyF.timeZone = calendar.timeZone
-            keyF.dateFormat = "yyyy-MM-dd"
-            activeDayKeyFormatter = keyF
-
-            let timeF = DateFormatter()
-            timeF.locale = Locale(identifier: "en_US_POSIX")
-            timeF.calendar = calendar
-            timeF.timeZone = calendar.timeZone
-            timeF.dateFormat = "HH:mm"
-            activeTimeFormatter = timeF
         }
 
         let badges = Dictionary(uniqueKeysWithValues: spaces.map { space in
@@ -344,6 +311,9 @@ public enum HistoryTimelineBuilder {
         var hasDeleted = false
         var prepared: [PreparedEntry] = []
         prepared.reserveCapacity(entries.count)
+        // 日付ごとのヘッダー文字列 (`M/d EEEE`) をキャッシュし、2,000 件でも ICU DateFormatter 呼び出しを日数分のみに抑える (#157)
+        var dayTitleCache: [String: String] = [:]
+        dayTitleCache.reserveCapacity(32)
 
         for entry in entries {
             let badge = entry.spaceID.flatMap { badges[$0] }
@@ -366,11 +336,29 @@ public enum HistoryTimelineBuilder {
                 pathSuffix = domain
             }
 
+            let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: entry.visitedAt)
+            let year = comps.year ?? 1970
+            let month = comps.month ?? 1
+            let day = comps.day ?? 1
+            let hour = comps.hour ?? 0
+            let minute = comps.minute ?? 0
+
+            let dayKey = "\(year)-\(month < 10 ? "0" : "")\(month)-\(day < 10 ? "0" : "")\(day)"
+            let timeLabel = "\(hour < 10 ? "0" : "")\(hour):\(minute < 10 ? "0" : "")\(minute)"
+            let dayTitle: String
+            if let cached = dayTitleCache[dayKey] {
+                dayTitle = cached
+            } else {
+                let formatted = activeDayHeaderFormatter.string(from: entry.visitedAt)
+                dayTitleCache[dayKey] = formatted
+                dayTitle = formatted
+            }
+
             prepared.append(PreparedEntry(
                 entry: entry,
-                dayKey: activeDayKeyFormatter.string(from: entry.visitedAt),
-                dayTitle: activeDayHeaderFormatter.string(from: entry.visitedAt),
-                timeLabel: activeTimeFormatter.string(from: entry.visitedAt),
+                dayKey: dayKey,
+                dayTitle: dayTitle,
+                timeLabel: timeLabel,
                 host: host,
                 displayDomain: domain,
                 displayPath: pathSuffix,

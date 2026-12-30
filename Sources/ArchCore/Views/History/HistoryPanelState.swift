@@ -26,6 +26,14 @@ struct HistorySourceKey: Equatable {
     }
 }
 
+/// ドロワーを閉じてもデータ側の解析インデックスだけを軽量保持し、Cmd+Y 再展開を 0ms にするキャッシュ (#157)。
+struct CachedHistoryTimeline {
+    let key: HistorySourceKey
+    let index: HistoryTimelineBuilder.Index
+    let defaultResult: HistoryTimelineBuilder.Result
+    let archivedCount: Int
+}
+
 struct HistoryPanelState {
     private(set) var index: HistoryTimelineBuilder.Index?
     private(set) var result = HistoryTimelineBuilder.Result()
@@ -35,6 +43,25 @@ struct HistoryPanelState {
     private var query = ""
     private var filter = HistorySpaceFilter.all
     private var organize = false
+
+    init() {}
+
+    init(cached: CachedHistoryTimeline) {
+        self.index = cached.index
+        self.archivedCount = cached.archivedCount
+        self.result = cached.defaultResult
+        rebuildOrderIndex()
+    }
+
+    mutating func apply(cached: CachedHistoryTimeline) {
+        self.index = cached.index
+        self.archivedCount = cached.archivedCount
+        self.query = ""
+        self.filter = .all
+        self.organize = false
+        self.result = cached.defaultResult
+        rebuildOrderIndex()
+    }
 
     mutating func reload(entries: [HistoryEntry], spaces: [Space]) {
         index = HistoryTimelineBuilder.prepare(entries: entries, spaces: spaces)
@@ -48,6 +75,10 @@ struct HistoryPanelState {
         self.organize = organize
         let bundle = !organize && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         result = index.result(query: query, filter: filter, bundle: bundle, expanded: expanded)
+        rebuildOrderIndex()
+    }
+
+    private mutating func rebuildOrderIndex() {
         positions.removeAll(keepingCapacity: true)
         order.removeAll(keepingCapacity: true)
         for (offset, row) in result.rows.enumerated() {
@@ -72,5 +103,10 @@ struct HistoryPanelState {
     func row(_ id: String?) -> HistoryTimelineRow? {
         guard let id, let i = order[id] else { return nil }
         return result.rows[positions[i]]
+    }
+
+    func rowIndex(for id: String?) -> Int? {
+        guard let id, let i = order[id] else { return nil }
+        return positions[i]
     }
 }

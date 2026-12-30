@@ -145,6 +145,9 @@ public final class BrowserStore {
     public var history: [HistoryEntry] = []
     /// Monotonic counter incremented whenever `history` changes so UI indices rebuild in O(1) trigger checks (#145).
     public var historyRevision: Int = 0
+    /// ドロワーを閉じても保持される履歴タイムライン解析キャッシュ（Cmd+Y 即時展開用、#157）。
+    @ObservationIgnored
+    internal var historyTimelineCache: CachedHistoryTimeline?
     /// LIFO stack of recently closed tabs for `⌘⇧T` Reopen Closed Tab (#81). Runtime-only.
     public var closedTabStack: [ClosedTabRecord] = []
     public static let maxClosedTabStackCount = 30

@@ -97,6 +97,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
     public var isCompactSidebarMode: Bool
     public var isSidebarPeekVisible: Bool
     public var isSidebarAutoHideSuspended: Bool
+    public var isSidebarAutoHideSuspendedProvider: (() -> Bool)?
     public var shouldHideStandardWindowButtons: Bool
     public var onNavigateBack: (() -> Void)?
     public var onNavigateForward: (() -> Void)?
@@ -112,6 +113,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         isCompactSidebarMode: Bool = false,
         isSidebarPeekVisible: Bool = false,
         isSidebarAutoHideSuspended: Bool = false,
+        isSidebarAutoHideSuspendedProvider: (() -> Bool)? = nil,
         shouldHideStandardWindowButtons: Bool = false,
         onNavigateBack: (() -> Void)? = nil,
         onNavigateForward: (() -> Void)? = nil,
@@ -126,6 +128,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         self.isCompactSidebarMode = isCompactSidebarMode
         self.isSidebarPeekVisible = isSidebarPeekVisible
         self.isSidebarAutoHideSuspended = isSidebarAutoHideSuspended
+        self.isSidebarAutoHideSuspendedProvider = isSidebarAutoHideSuspendedProvider
         self.shouldHideStandardWindowButtons = shouldHideStandardWindowButtons
         self.onNavigateBack = onNavigateBack
         self.onNavigateForward = onNavigateForward
@@ -142,6 +145,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             isCompactSidebarMode: isCompactSidebarMode,
             isSidebarPeekVisible: isSidebarPeekVisible,
             isSidebarAutoHideSuspended: isSidebarAutoHideSuspended,
+            isSidebarAutoHideSuspendedProvider: isSidebarAutoHideSuspendedProvider,
             shouldHideStandardWindowButtons: shouldHideStandardWindowButtons,
             onNavigateBack: onNavigateBack,
             onNavigateForward: onNavigateForward,
@@ -175,6 +179,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         coordinator.isCompactSidebarMode = isCompactSidebarMode
         coordinator.isSidebarPeekVisible = isSidebarPeekVisible
         coordinator.isSidebarAutoHideSuspended = isSidebarAutoHideSuspended
+        coordinator.isSidebarAutoHideSuspendedProvider = isSidebarAutoHideSuspendedProvider
         coordinator.shouldHideStandardWindowButtons = shouldHideStandardWindowButtons
         coordinator.onNavigateBack = onNavigateBack
         coordinator.onNavigateForward = onNavigateForward
@@ -213,7 +218,12 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         var isCompactSidebarMode: Bool
         var isSidebarPeekVisible: Bool
         var isSidebarAutoHideSuspended: Bool
+        var isSidebarAutoHideSuspendedProvider: (() -> Bool)?
         var shouldHideStandardWindowButtons: Bool
+
+        private var effectiveSidebarAutoHideSuspended: Bool {
+            isSidebarAutoHideSuspendedProvider?() ?? isSidebarAutoHideSuspended
+        }
         var desiredWindowTranslucent: Bool = false
         internal var lastAppliedWindowTranslucent: Bool?
         internal var lastAppliedHideButtons: Bool?
@@ -240,6 +250,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             isCompactSidebarMode: Bool = false,
             isSidebarPeekVisible: Bool = false,
             isSidebarAutoHideSuspended: Bool = false,
+            isSidebarAutoHideSuspendedProvider: (() -> Bool)? = nil,
             shouldHideStandardWindowButtons: Bool = false,
             onNavigateBack: (() -> Void)?,
             onNavigateForward: (() -> Void)?,
@@ -253,6 +264,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             self.isCompactSidebarMode = isCompactSidebarMode
             self.isSidebarPeekVisible = isSidebarPeekVisible
             self.isSidebarAutoHideSuspended = isSidebarAutoHideSuspended
+            self.isSidebarAutoHideSuspendedProvider = isSidebarAutoHideSuspendedProvider
             self.shouldHideStandardWindowButtons = shouldHideStandardWindowButtons
             self.onNavigateBack = onNavigateBack
             self.onNavigateForward = onNavigateForward
@@ -327,7 +339,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                 if event.type == .leftMouseDown {
                     if self.isSidebarPeekVisible,
                        loc.x > self.sidebarWidth + 12,
-                       !self.isSidebarAutoHideSuspended,
+                       !self.effectiveSidebarAutoHideSuspended,
                        window.attachedSheet == nil {
                         self.isSidebarPeekVisible = false
                         if !isFS {
@@ -355,7 +367,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
                     }
                 } else {
                     if loc.x > self.sidebarWidth + 24,
-                       !self.isSidebarAutoHideSuspended,
+                       !self.effectiveSidebarAutoHideSuspended,
                        window.attachedSheet == nil,
                        !self.hasActivePopupWindow(excluding: window) {
                         self.isSidebarPeekVisible = false

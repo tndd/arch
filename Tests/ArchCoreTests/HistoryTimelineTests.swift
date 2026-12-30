@@ -523,4 +523,22 @@ extension HistoryTimelineTests {
         #expect(TimelineNodeMetrics.childDiameter == 8.0)
         #expect(TimelineNodeMetrics.childStrokeWidth == 2.0)
     }
+
+    @MainActor @Test("履歴キャッシュは同一revision/spacesで再利用され、履歴変更時に自動更新される (#157)")
+    func historyTimelineCacheLifecycle() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        store.recordHistory(title: "Alpha", urlString: "https://alpha.example")
+
+        let first = store.cachedHistoryTimeline(for: .history)
+        let second = store.cachedHistoryTimeline(for: .history)
+        #expect(first.key == second.key)
+        #expect(first.defaultResult.rows == second.defaultResult.rows)
+
+        store.recordHistory(title: "Beta", urlString: "https://beta.example")
+        let third = store.cachedHistoryTimeline(for: .history)
+        #expect(third.key.revision == first.key.revision + 1)
+        #expect(third.index.items.count == 2)
+    }
 }

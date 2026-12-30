@@ -89,12 +89,15 @@ public struct MainWindowView: View {
                 sidebarWidth: store.sidebarWidth,
                 isCompactSidebarMode: store.isCompactSidebarMode,
                 isSidebarPeekVisible: store.isSidebarPeekVisible,
-                isSidebarAutoHideSuspended: store.isSiteControlPresented
-                    || store.isHistoryDrawerPresented
-                    || store.isCommandBarPresented
-                    || store.isSpaceEditorPresented
-                    || store.inlineRenamingFolderID != nil
-                    || store.inlineRenamingTabID != nil,
+                // クロージャ経由で評価し、Cmd+Y / コマンドバー / サイト設定開閉で MainWindowView 全体を再評価しない (#157)
+                isSidebarAutoHideSuspendedProvider: { [store] in
+                    store.isSiteControlPresented
+                        || store.isHistoryDrawerPresented
+                        || store.isCommandBarPresented
+                        || store.isSpaceEditorPresented
+                        || store.inlineRenamingFolderID != nil
+                        || store.inlineRenamingTabID != nil
+                },
                 shouldHideStandardWindowButtons: !store.isFullScreen
                     && !store.isSidebarVisible
                     && !store.isSidebarPeekVisible,
@@ -537,6 +540,7 @@ private struct EmptyCanvasView: View {
 
 private struct LibraryDrawerOverlayView: View {
     let store: BrowserStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -546,12 +550,14 @@ private struct LibraryDrawerOverlayView: View {
                     .onTapGesture {
                         store.isHistoryDrawerPresented = false
                     }
+                    .transition(.opacity)
 
                 LibraryDrawerView(store: store)
                     .ignoresSafeArea(.container, edges: .top)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.12), value: store.isHistoryDrawerPresented)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: store.isHistoryDrawerPresented)
     }
 }
 

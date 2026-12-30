@@ -49,19 +49,20 @@ public struct SidebarView: View {
 
     private func syncDragMetrics() {
         let gm = gridMetrics
-        dragSession.gridColumns = gm.columns
-        dragSession.gridSpacing = gm.spacing
-        dragSession.gridTileSize = CGSize(width: gm.tileWidth, height: gm.tileHeight)
-        dragSession.gridIconSize = gm.iconSize
-        dragSession.rowWidth = max(120, store.sidebarWidth - 16)
-        dragSession.rowIconSize = rowIconSize
-        dragSession.sidebarFontSize = fontSize
-        dragSession.rowSpacing = 4
+        let tileSize = CGSize(width: gm.tileWidth, height: gm.tileHeight)
+        let rowW = max(120, store.sidebarWidth - 16)
+        if dragSession.gridColumns != gm.columns { dragSession.gridColumns = gm.columns }
+        if dragSession.gridSpacing != gm.spacing { dragSession.gridSpacing = gm.spacing }
+        if dragSession.gridTileSize != tileSize { dragSession.gridTileSize = tileSize }
+        if dragSession.gridIconSize != gm.iconSize { dragSession.gridIconSize = gm.iconSize }
+        if dragSession.rowWidth != rowW { dragSession.rowWidth = rowW }
+        if dragSession.rowIconSize != rowIconSize { dragSession.rowIconSize = rowIconSize }
+        if dragSession.sidebarFontSize != fontSize { dragSession.sidebarFontSize = fontSize }
+        if dragSession.rowSpacing != 4 { dragSession.rowSpacing = 4 }
     }
 
     public var body: some View {
         let p = palette
-        let _ = syncDragMetrics()
 
         ZStack(alignment: .topLeading) {
             VStack(spacing: 8 * uiScale) {
@@ -199,7 +200,15 @@ public struct SidebarView: View {
             proxy.size
         } action: { size in
             dragSession.sidebarSize = size
+            syncDragMetrics()
         }
+        .onAppear {
+            syncDragMetrics()
+        }
+        .onChange(of: store.sidebarWidth) { _, _ in syncDragMetrics() }
+        .onChange(of: appearance.favoriteColumns) { _, _ in syncDragMetrics() }
+        .onChange(of: appearance.sidebarFontSize) { _, _ in syncDragMetrics() }
+        .onChange(of: appearance.uiScale) { _, _ in syncDragMetrics() }
     }
 
     // MARK: - Favorites Grid (Live Spring Reordering — Lifts Original Tile)
@@ -643,29 +652,11 @@ public struct SidebarView: View {
             }
 
             HStack(spacing: 4) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        store.toggleLibraryDrawer()
-                    }
-                } label: {
-                    Image(systemName: "archivebox")
-                        .font(store.appearanceSettings.uiSymbolFont(size: 12.5 * uiScale, role: .emphasis))
-                        .foregroundStyle(store.isHistoryDrawerPresented ? palette.primaryText : palette.secondaryText)
-                        .frame(width: 24, height: 22)
-                        .background(
-                            store.isHistoryDrawerPresented ? palette.activeSurfaceFill : .clear,
-                            in: RoundedRectangle(cornerRadius: 6)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("sidebar.help.library"))
+                SidebarLibraryDrawerButtonView(store: store, uiScale: uiScale, palette: palette)
 
                 if !store.downloads.isEmpty {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            store.openDownloadsLibrary()
-                        }
+                        store.openDownloadsLibrary()
                     } label: {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: store.activeDownloadCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
@@ -704,6 +695,31 @@ public struct SidebarView: View {
         .frame(height: 24)
         .padding(.horizontal, 2)
         .background(WindowDragRegionView())
+    }
+}
+
+/// ライブラリドロワー開閉状態の観測を `SidebarView` 本体から分離するための小サブビュー (#157)。
+private struct SidebarLibraryDrawerButtonView: View {
+    let store: BrowserStore
+    let uiScale: CGFloat
+    let palette: SidebarThemePalette
+
+    var body: some View {
+        Button {
+            store.toggleLibraryDrawer()
+        } label: {
+            Image(systemName: "archivebox")
+                .font(store.appearanceSettings.uiSymbolFont(size: 12.5 * uiScale, role: .emphasis))
+                .foregroundStyle(store.isHistoryDrawerPresented ? palette.primaryText : palette.secondaryText)
+                .frame(width: 24, height: 22)
+                .background(
+                    store.isHistoryDrawerPresented ? palette.activeSurfaceFill : .clear,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.string("sidebar.help.library"))
     }
 }
 

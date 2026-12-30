@@ -20,6 +20,26 @@ extension BrowserStore {
         }
     }
 
+    /// 履歴ドロワーの初回・再展開を 0ms にするための軽量データキャッシュ (#157)。
+    internal func cachedHistoryTimeline(for tab: HistoryPanelSubTab) -> CachedHistoryTimeline {
+        let key = HistorySourceKey(revision: historyRevision, tab: tab, spaces: spaces)
+        if let cached = historyTimelineCache, cached.key == key {
+            return cached
+        }
+        let entries = (tab == .history) ? history : archivedHistory
+        let index = HistoryTimelineBuilder.prepare(entries: entries, spaces: spaces)
+        let defaultResult = index.result(query: "", filter: .all, bundle: true, expanded: [])
+        let archivedCount = entries.reduce(into: 0) { if $1.isArchived { $0 += 1 } }
+        let built = CachedHistoryTimeline(
+            key: key,
+            index: index,
+            defaultResult: defaultResult,
+            archivedCount: archivedCount
+        )
+        historyTimelineCache = built
+        return built
+    }
+
     public func recordHistory(title: String, urlString: String, spaceID: UUID? = nil) {
         guard urlString.hasPrefix("http://") || urlString.hasPrefix("https://") else { return }
 
