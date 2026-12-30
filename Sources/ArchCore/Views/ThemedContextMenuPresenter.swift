@@ -22,7 +22,6 @@ public final class ThemedContextMenuPresenter {
     nonisolated(unsafe) private var mouseMonitor: Any?
     nonisolated(unsafe) private var keyMonitor: Any?
     nonisolated(unsafe) private var resignObserver: NSObjectProtocol?
-    private var dismissWorkItem: DispatchWorkItem?
 
     private var onDismiss: (() -> Void)?
     private var anchorRect: CGRect?
@@ -160,15 +159,13 @@ public final class ThemedContextMenuPresenter {
         let origin = Self.clampedMenuOrigin(anchor: anchor, size: size, visibleFrame: visibleFrame, padding: Self.screenPadding)
 
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
-        panel.orderFrontRegardless()
+        present(panel)
         rootPanel = panel
 
         installMonitors()
     }
 
     public func dismiss() {
-        dismissWorkItem?.cancel()
-        dismissWorkItem = nil
         closeSubmenu()
 
         if let panel = rootPanel {
@@ -242,8 +239,21 @@ public final class ThemedContextMenuPresenter {
         )
 
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
-        panel.orderFrontRegardless()
+        present(panel)
         submenuPanel = panel
+    }
+
+    private func present(_ panel: NSPanel) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.orderFrontRegardless()
+        } else {
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.15
+                panel.animator().alphaValue = 1
+            }
+        }
     }
 
     private func makePanel(viewModel: ThemedContextMenuViewModel, isDark: Bool, visibleFrame: CGRect) -> ThemedContextMenuPanel {
@@ -322,6 +332,10 @@ public final class ThemedContextMenuPresenter {
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isPresented else { return event }
+            if event.modifierFlags.contains(.command) || event.keyCode == 48 {
+                self.dismiss()
+                return event
+            }
             switch event.keyCode {
             case 53: // Escape
                 if self.submenuPanel != nil {

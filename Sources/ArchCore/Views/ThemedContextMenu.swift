@@ -154,6 +154,7 @@ public enum ThemedContextMenuEntry {
     case item(ThemedContextMenuAction)
     case submenu(id: UUID = UUID(), title: String, systemImage: String? = nil, items: [ThemedContextMenuEntry])
     case divider
+    case heading(String)
 
     public static func item(
         _ title: String,
@@ -184,15 +185,14 @@ public enum ThemedContextMenuEntry {
     }
 
     public var isInteractive: Bool {
-        if case .divider = self { return false }
-        return true
+        entryID != nil
     }
 
     public var entryID: UUID? {
         switch self {
         case .item(let action): return action.id
         case .submenu(let id, _, _, _): return id
-        case .divider: return nil
+        case .divider, .heading: return nil
         }
     }
 }

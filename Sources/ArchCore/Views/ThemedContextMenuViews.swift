@@ -7,6 +7,7 @@ import SwiftUI
 @Observable
 internal final class ThemedContextMenuViewModel {
     let entries: [ThemedContextMenuEntry]
+    private let interactiveIDs: [UUID]
     let theme: ThemedContextMenuTheme
     let minWidth: CGFloat
     let maxWidth: CGFloat
@@ -29,6 +30,7 @@ internal final class ThemedContextMenuViewModel {
         onHoverNonSubmenu: @escaping @MainActor () -> Void
     ) {
         self.entries = entries
+        interactiveIDs = entries.compactMap(\.entryID)
         self.theme = theme
         self.minWidth = minWidth
         self.maxWidth = maxWidth
@@ -38,7 +40,6 @@ internal final class ThemedContextMenuViewModel {
     }
 
     func moveHighlight(by delta: Int) {
-        let interactiveIDs = entries.compactMap { $0.isInteractive ? $0.entryID : nil }
         guard !interactiveIDs.isEmpty else { return }
         if let current = highlightedID, let idx = interactiveIDs.firstIndex(of: current) {
             let next = (idx + delta + interactiveIDs.count) % interactiveIDs.count
@@ -94,6 +95,14 @@ internal struct ThemedContextMenuView: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(viewModel.entries.enumerated()), id: \.offset) { _, entry in
                 switch entry {
+                case .heading(let title):
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(theme.secondaryTextColor)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .frame(height: ArchMetrics.rowHeight)
+                        .accessibilityAddTraits(.isHeader)
                 case .divider:
                     Rectangle()
                         .fill(theme.dividerColor)
@@ -116,7 +125,8 @@ internal struct ThemedContextMenuView: View {
         let theme = viewModel.theme
         let shape = RoundedRectangle(cornerRadius: ArchMetrics.menuRadius, style: .continuous)
         let height = viewModel.entries.reduce(2 * ArchMetrics.menuInset - 2) {
-            $0 + ($1.isInteractive ? ArchMetrics.rowHeight : 9) + 2
+            if case .divider = $1 { return $0 + 11 }
+            return $0 + ArchMetrics.rowHeight + 2
         }
         Group {
             if height > heightLimit {
@@ -173,6 +183,7 @@ internal struct ThemedContextMenuView: View {
 
             if let shortcut = action.shortcutHint, !shortcut.isEmpty {
                 Text(shortcut)
+                    .fixedSize()
                     .font(.system(size: 11.5, weight: .regular))
                     .foregroundStyle(theme.secondaryTextColor)
                     .lineLimit(1)
@@ -195,6 +206,7 @@ internal struct ThemedContextMenuView: View {
             }
         }
         .animation(reduceMotion ? nil : ArchMetrics.hover, value: isHighlighted)
+        .help(action.title)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(action.isChecked ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { viewModel.onTriggerAction(action.action) }

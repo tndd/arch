@@ -47,9 +47,18 @@ final class PanelMenuTriggerNSView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+@MainActor
+private final class MenuLocation {
+    weak var view: PanelMenuTriggerNSView?
+}
+
 private struct MenuAnchor: NSViewRepresentable {
-    let view: PanelMenuTriggerNSView
-    func makeNSView(context: Context) -> PanelMenuTriggerNSView { view }
+    let location: MenuLocation
+    func makeNSView(context: Context) -> PanelMenuTriggerNSView {
+        let view = PanelMenuTriggerNSView()
+        location.view = view
+        return view
+    }
     func updateNSView(_ nsView: PanelMenuTriggerNSView, context: Context) {}
 }
 
@@ -57,14 +66,14 @@ struct ArchMenu<Label: View>: View {
     let store: BrowserStore
     let entries: () -> [ThemedContextMenuEntry]
     @ViewBuilder let label: (Bool) -> Label
-    @State private var anchor = PanelMenuTriggerNSView()
+    @State private var location = MenuLocation()
     @State private var open = false
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
-            guard let window = anchor.window else { return }
+            guard let anchor = location.view, let window = anchor.window else { return }
             let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
             let presenter = ThemedContextMenuPresenter.shared
             presenter.show(entries: entries(), theme: .from(store: store),
@@ -74,7 +83,7 @@ struct ArchMenu<Label: View>: View {
         } label: {
             label(open)
                 .contentShape(Rectangle())
-                .background(MenuAnchor(view: anchor))
+                .background(MenuAnchor(location: location))
                 .background(Color.primary.opacity(open ? 0.13 : hovering ? 0.06 : 0),
                             in: RoundedRectangle(cornerRadius: ArchMetrics.rowRadius))
         }

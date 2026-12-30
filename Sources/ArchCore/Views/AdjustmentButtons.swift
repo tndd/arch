@@ -52,6 +52,7 @@ struct PanelButtonStyle: ButtonStyle {
 }
 
 private struct PanelButtonBody: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configuration: ButtonStyle.Configuration
     let prominent: Bool
     let compact: Bool
@@ -84,6 +85,7 @@ private struct PanelButtonBody: View {
             )
             .contentShape(shape)
             .opacity(enabled ? 1.0 : 0.4)
+            .animation(reduceMotion ? nil : ArchMetrics.hover, value: isHovered)
             .onHover { isHovered = $0 }
     }
 }
@@ -95,6 +97,8 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
     let title: (Option) -> String
     var compact: Bool = false
 
+    @Namespace private var selectionPill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredID: Option.ID?
 
     var body: some View {
@@ -106,7 +110,7 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
                 let isSelected = (selection == option)
                 let isHovered = (hoveredID == option.id)
                 Button {
-                    withAnimation(.easeInOut(duration: 0.14)) {
+                    withAnimation(reduceMotion ? nil : ArchMetrics.transition) {
                         selection = option
                     }
                 } label: {
@@ -118,12 +122,13 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: compact ? 22 : 24)
                         .padding(.horizontal, compact ? 6 : 8)
-                        .background(
-                            isSelected
-                                ? Color.primary.opacity(0.15)
-                                : (isHovered ? Color.primary.opacity(0.06) : Color.clear),
-                            in: pillShape
-                        )
+                        .background {
+                            if isSelected {
+                                ArchSelectionPill(namespace: selectionPill)
+                            } else if isHovered {
+                                pillShape.fill(Color.primary.opacity(0.06))
+                            }
+                        }
                         .contentShape(pillShape)
                 }
                 .buttonStyle(.plain)
@@ -142,6 +147,7 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
 
 /// ポップオーバー内で OS 標準トグル／チェックボックスの代わりに使う統一スイッチ。
 struct PanelToggleSwitch: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var isOn: Bool
     var tint: Color = .green
     var accessibilityLabel: String = ""
@@ -151,7 +157,7 @@ struct PanelToggleSwitch: View {
 
     var body: some View {
         Button {
-            withAnimation(.spring(response: 0.2, dampingFraction: 0.82)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.82)) {
                 isOn.toggle()
             }
         } label: {

@@ -210,55 +210,40 @@ public struct TranslationPopoverView: View {
     private var settingsGearMenu: some View {
         let currentRule = store.translationSettings.rule(forHost: activeHost)
 
-        return Menu {
+        return ArchMenu(store: store, entries: {
+            var items: [ThemedContextMenuEntry] = []
             if let host = activeHost {
-                Section("\(host) の設定") {
-                    Button {
+                items += [
+                    .heading("\(host) の設定"),
+                    .item("常に翻訳する", isChecked: currentRule == .alwaysTranslate) {
                         store.setSiteTranslationRule(.alwaysTranslate, forHost: host)
-                    } label: {
-                        Label(
-                            "常に翻訳する",
-                            systemImage: currentRule == .alwaysTranslate ? "checkmark" : ""
-                        )
-                    }
-                    Button {
+                    },
+                    .item("このサイトは翻訳しない", isChecked: currentRule == .neverTranslate) {
                         store.setSiteTranslationRule(.neverTranslate, forHost: host)
-                    } label: {
-                        Label(
-                            "このサイトは翻訳しない",
-                            systemImage: currentRule == .neverTranslate ? "checkmark" : ""
-                        )
                     }
-                    if currentRule != .inheritDefault {
-                        Button("デフォルト設定に戻す") {
-                            store.setSiteTranslationRule(.inheritDefault, forHost: host)
-                        }
-                    }
+                ]
+                if currentRule != .inheritDefault {
+                    items.append(.item("デフォルト設定に戻す", systemImage: "arrow.uturn.backward") {
+                        store.setSiteTranslationRule(.inheritDefault, forHost: host)
+                    })
                 }
+                items.append(.divider)
             }
-
-            Section("全体の動作モード") {
-                ForEach(TranslationBehavior.allCases) { mode in
-                    Button {
-                        store.updateTranslationSettings { $0.behavior = mode }
-                        store.showToast("Translation mode: \(mode.rawValue)")
-                    } label: {
-                        Label(
-                            mode.label,
-                            systemImage: store.translationSettings.behavior == mode ? "checkmark" : ""
-                        )
-                    }
-                }
+            items.append(.heading("全体の動作モード"))
+            for mode in TranslationBehavior.allCases {
+                items.append(.item(mode.label, isChecked: store.translationSettings.behavior == mode) {
+                    store.updateTranslationSettings { $0.behavior = mode }
+                    store.showToast("翻訳モードを「\(mode.label)」に変更しました")
+                })
             }
-        } label: {
+            return items
+        }) { _ in
             Image(systemName: "gearshape")
                 .font(.system(size: 16, weight: .regular))
                 .foregroundStyle(.white.opacity(0.75))
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("翻訳設定")
     }
