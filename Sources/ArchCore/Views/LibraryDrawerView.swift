@@ -136,14 +136,6 @@ public struct LibraryDrawerView: View {
             )
 
             railButton(
-                section: .downloads,
-                icon: "arrow.down.circle",
-                label: "ダウンロード",
-                badgeCount: store.activeDownloadCount,
-                accentColor: surface.accentColor
-            )
-
-            railButton(
                 section: .activity,
                 icon: "waveform.path.ecg",
                 label: "アクティビティ",
@@ -151,6 +143,14 @@ public struct LibraryDrawerView: View {
             )
 
             Spacer()
+
+            railButton(
+                section: .downloads,
+                icon: "arrow.down.circle",
+                label: "ダウンロード",
+                badgeCount: store.activeDownloadCount,
+                accentColor: surface.accentColor
+            )
 
             HStack(spacing: 8) {
                 Button {

@@ -7,6 +7,8 @@ private enum ActivityColumnMetrics {
     static let axisWidth: CGFloat = 24
     static let timeWidth: CGFloat = 58
     static let labelColumnWidth: CGFloat = 108
+    /// Fixed trailing Space slot width so right-aligned stack pills line up vertically across rows.
+    static let spaceBadgeSlotWidth: CGFloat = 80
 }
 
 /// Redesigned Activity dashboard panel (#145):
@@ -816,13 +818,15 @@ private struct ActivityTimelineBundleRowView: View {
                 }
                 .frame(width: ActivityColumnMetrics.labelColumnWidth, alignment: .leading)
 
-                HStack(spacing: 7) {
-                    Text(bundle.summaryText)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.94))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                Text(bundle.summaryText)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.94))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
+                // Right-aligned stack badge next to fixed-width Space slot
+                HStack(spacing: 6) {
                     HStack(spacing: 3) {
                         Image(systemName: "square.stack.3d.up.fill")
                             .font(.system(size: 8.5))
@@ -839,11 +843,15 @@ private struct ActivityTimelineBundleRowView: View {
                         in: Capsule()
                     )
                     .fixedSize(horizontal: true, vertical: false)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let spaceBadge = bundle.spaceBadge, !spaceBadge.name.isEmpty {
-                    ActivitySpacePillView(spaceBadge: spaceBadge)
+                    Group {
+                        if let spaceBadge = bundle.spaceBadge, !spaceBadge.name.isEmpty {
+                            ActivitySpacePillView(spaceBadge: spaceBadge)
+                        } else {
+                            Color.clear.frame(height: 1)
+                        }
+                    }
+                    .frame(width: ActivityColumnMetrics.spaceBadgeSlotWidth, alignment: .trailing)
                 }
             }
             .padding(.horizontal, 11)
@@ -1024,8 +1032,15 @@ private struct ActivityTimelineRowView: View {
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                if !isBundledChild, let spaceBadge = row.spaceBadge, !spaceBadge.name.isEmpty {
-                    ActivitySpacePillView(spaceBadge: spaceBadge)
+                if !isBundledChild {
+                    Group {
+                        if let spaceBadge = row.spaceBadge, !spaceBadge.name.isEmpty {
+                            ActivitySpacePillView(spaceBadge: spaceBadge)
+                        } else {
+                            Color.clear.frame(height: 1)
+                        }
+                    }
+                    .frame(width: ActivityColumnMetrics.spaceBadgeSlotWidth, alignment: .trailing)
                 }
             }
 
@@ -1104,22 +1119,22 @@ private struct ActivitySpacePillView: View {
     let spaceBadge: HistorySpaceBadge
 
     var body: some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(spaceBadge.accentColor.color)
-                .frame(width: 5, height: 5)
-            Text(spaceBadge.name)
-                .font(.system(size: 10.5, weight: .medium))
-                .lineLimit(1)
-        }
-        .foregroundStyle(
-            spaceBadge.isDeletedSpace
-                ? Color.white.opacity(0.52)
-                : spaceBadge.accentColor.color.opacity(0.94)
-        )
-        .padding(.horizontal, 6.5)
-        .padding(.vertical, 2)
-        .background(spaceBadge.accentColor.color.opacity(0.14), in: Capsule())
-        .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(spaceBadge.accentColor.color)
+                    .frame(width: 5, height: 5)
+                Text(spaceBadge.name)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .foregroundStyle(
+                spaceBadge.isDeletedSpace
+                    ? Color.white.opacity(0.52)
+                    : spaceBadge.accentColor.color.opacity(0.94)
+            )
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2)
+            .background(spaceBadge.accentColor.color.opacity(0.14), in: Capsule())
     }
 }

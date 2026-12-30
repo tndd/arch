@@ -6,6 +6,15 @@ internal enum HistoryPanelSubTab: Equatable {
     case archive
 }
 
+/// Shared visual constants for the History & Archive timeline (#145).
+private enum HistoryTimelineStyle {
+    /// Dedicated warm orange accent for archive icons, marks, badges, and actions.
+    static let archiveOrange = Color(.sRGB, red: 1.0, green: 0.62, blue: 0.16)
+    /// Fixed width slot for the trailing Space badge so stack badges and marks align vertically
+    /// even when Space names have different lengths.
+    static let spaceBadgeSlotWidth: CGFloat = 80
+}
+
 /// Space-Tinted Glass timeline history & archive panel (#145).
 /// Uses a flattened `LazyVStack` of precomputed rows (`HistoryTimelineRow`) with Google Inbox-style
 /// consecutive domain bundling, row-local hover state, and synchronous initial state so Cmd+Y
@@ -36,9 +45,8 @@ internal struct HistoryTimelinePanelView: View {
         self.surface = surface
         self.onClose = onClose
 
-        // Synchronously build initial timeline rows so the very first rendered frame
-        // already matches the drawer background without a post-onAppear flash (#145).
-        let initialEntries = store.activeHistory
+        // History tab shows all history entries (archived entries remain in history with an orange mark).
+        let initialEntries = store.history
         let knownSpaceIDs = Set(store.spaces.map(\.id))
         let hasDeleted = initialEntries.contains { entry in
             guard let sid = entry.spaceID else { return true }
@@ -81,9 +89,6 @@ internal struct HistoryTimelinePanelView: View {
                                         onToggleExpand: {
                                             toggleBundle(bundle.id)
                                         },
-                                        onOpenAll: {
-                                            openBundleEntries(bundle.entries)
-                                        },
                                         onArchiveAll: {
                                             let ids = Set(bundle.entries.map(\.id))
                                             store.archiveHistoryEntries(ids)
@@ -106,11 +111,8 @@ internal struct HistoryTimelinePanelView: View {
                                         onToggleSelect: {
                                             toggleSelection(item.id)
                                         },
-                                        onArchive: {
-                                            archiveEntry(item.id)
-                                        },
-                                        onUnarchive: {
-                                            store.unarchiveHistoryEntry(item.id)
+                                        onToggleArchive: {
+                                            toggleArchive(item.entry)
                                         },
                                         onDelete: {
                                             store.deleteHistoryEntry(item.id)
@@ -245,7 +247,6 @@ internal struct HistoryTimelinePanelView: View {
                 .buttonStyle(.plain)
             }
 
-            // Search bar
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 13))
@@ -292,6 +293,7 @@ internal struct HistoryTimelinePanelView: View {
         badgeCount: Int
     ) -> some View {
         let isSelected = activeTab == tab
+        let indicatorColor = (tab == .archive) ? HistoryTimelineStyle.archiveOrange : surface.accentColor
 
         return Button {
             withAnimation(.easeOut(duration: 0.14)) {
@@ -303,7 +305,7 @@ internal struct HistoryTimelinePanelView: View {
                     if showArchiveIcon {
                         Image(systemName: "archivebox.fill")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(isSelected ? surface.accentColor : surface.accentColor.opacity(0.85))
+                            .foregroundStyle(HistoryTimelineStyle.archiveOrange)
                             .scaleEffect(archivePulse ? 1.24 : 1.0)
                             .transition(.scale(scale: 0.5).combined(with: .opacity))
                     }
@@ -315,11 +317,11 @@ internal struct HistoryTimelinePanelView: View {
                     if showArchiveIcon && badgeCount > 0 {
                         Text("\(badgeCount)")
                             .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
+                            .foregroundStyle(isSelected ? .white : HistoryTimelineStyle.archiveOrange)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
                             .background(
-                                (isSelected ? surface.accentColor.opacity(0.32) : Color.white.opacity(0.11)),
+                                HistoryTimelineStyle.archiveOrange.opacity(isSelected ? 0.36 : 0.18),
                                 in: Capsule()
                             )
                             .transition(.scale(scale: 0.7).combined(with: .opacity))
@@ -329,7 +331,7 @@ internal struct HistoryTimelinePanelView: View {
                 .animation(.spring(response: 0.24, dampingFraction: 0.52), value: archivePulse)
 
                 Capsule()
-                    .fill(isSelected ? surface.accentColor : .clear)
+                    .fill(isSelected ? indicatorColor : .clear)
                     .frame(width: 22, height: 2.5)
             }
             .contentShape(Rectangle())
@@ -415,12 +417,16 @@ internal struct HistoryTimelinePanelView: View {
             Spacer()
             Image(systemName: activeTab == .history ? "clock.arrow.circlepath" : "archivebox")
                 .font(.system(size: 28, weight: .light))
-                .foregroundStyle(.white.opacity(0.30))
+                .foregroundStyle(
+                    activeTab == .archive
+                        ? HistoryTimelineStyle.archiveOrange.opacity(0.45)
+                        : Color.white.opacity(0.30)
+                )
             Text(emptyMessage)
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.58))
             if activeTab == .archive && searchQuery.isEmpty && spaceFilter == .all {
-                Text("履歴の各行にあるアーカイブボタンを押すと、ここに一覧表示されます。")
+                Text("履歴の各行にあるアーカイブボタンを押すとマークが付き、ここに一覧表示されます。")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.40))
                     .multilineTextAlignment(.center)
@@ -469,11 +475,11 @@ internal struct HistoryTimelinePanelView: View {
                 .buttonStyle(.plain)
                 .disabled(selectedIDs.isEmpty)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.95))
+                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.96))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
-                    surface.accentColor.opacity(selectedIDs.isEmpty ? 0.16 : 0.72),
+                    HistoryTimelineStyle.archiveOrange.opacity(selectedIDs.isEmpty ? 0.18 : 0.80),
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
 
@@ -493,8 +499,10 @@ internal struct HistoryTimelinePanelView: View {
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
             } else {
-                Button("すべて消去") {
-                    store.clearArchivedHistory()
+                Button("すべて解除") {
+                    for entry in store.archivedHistory {
+                        store.unarchiveHistoryEntry(entry.id)
+                    }
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }
@@ -505,7 +513,7 @@ internal struct HistoryTimelinePanelView: View {
                 .padding(.vertical, 5)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-                Button("履歴へ戻す") {
+                Button("マーク解除") {
                     for id in selectedIDs {
                         store.unarchiveHistoryEntry(id)
                     }
@@ -515,11 +523,11 @@ internal struct HistoryTimelinePanelView: View {
                 .buttonStyle(.plain)
                 .disabled(selectedIDs.isEmpty)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.95))
+                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.96))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
-                    surface.accentColor.opacity(selectedIDs.isEmpty ? 0.16 : 0.72),
+                    HistoryTimelineStyle.archiveOrange.opacity(selectedIDs.isEmpty ? 0.18 : 0.80),
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
 
@@ -553,7 +561,9 @@ internal struct HistoryTimelinePanelView: View {
     // MARK: - Actions & Index Rebuild
 
     private func rebuildTimeline() {
-        let sourceEntries = activeTab == .history ? store.activeHistory : store.archivedHistory
+        // History tab shows all entries (with orange marks on archived items);
+        // Archive tab filters down to archived entries only (#145).
+        let sourceEntries = (activeTab == .history) ? store.history : store.archivedHistory
         let knownSpaceIDs = Set(store.spaces.map(\.id))
         hasDeletedSpaceEntries = sourceEntries.contains { entry in
             guard let sid = entry.spaceID else { return true }
@@ -585,18 +595,12 @@ internal struct HistoryTimelinePanelView: View {
         }
     }
 
-    private func openBundleEntries(_ entries: [HistoryEntry]) {
-        for (idx, entry) in entries.prefix(8).enumerated() {
-            if let url = entry.url {
-                store.openTab(url: url, activate: idx == 0)
-            }
+    private func toggleArchive(_ entry: HistoryEntry) {
+        let wasArchived = entry.isArchived
+        store.toggleArchiveHistoryEntry(entry.id)
+        if !wasArchived {
+            triggerArchivePulse()
         }
-        onClose()
-    }
-
-    private func archiveEntry(_ id: UUID) {
-        store.archiveHistoryEntry(id)
-        triggerArchivePulse()
     }
 
     private func triggerArchivePulse() {
@@ -706,13 +710,16 @@ private struct HistoryTimelineBundleRowView: View {
     let bundle: HistoryTimelineBundleItem
     let surface: LibraryDrawerSurfacePalette
     let onToggleExpand: () -> Void
-    let onOpenAll: () -> Void
     let onArchiveAll: () -> Void
 
     @State private var isHovered: Bool = false
 
     private let axisWidth: CGFloat = 26
     private let cardCornerRadius: CGFloat = 14
+
+    private var hasArchivedEntries: Bool {
+        bundle.entries.contains(where: \.isArchived)
+    }
 
     private var cardShape: UnevenRoundedRectangle {
         let top: CGFloat = (bundle.cardPosition == .single || bundle.cardPosition == .first) ? cardCornerRadius : 0
@@ -779,7 +786,6 @@ private struct HistoryTimelineBundleRowView: View {
                     .position(x: midX, y: midY + (geo.size.height - midY) * 0.5)
                 }
 
-                // Double-ring stack node to visually mark a bundled group on the timeline axis
                 Circle()
                     .fill(surface.backgroundBottom)
                     .frame(width: 14, height: 14)
@@ -804,7 +810,7 @@ private struct HistoryTimelineBundleRowView: View {
         let accent = badge.accentColor.color
 
         return VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 9) {
                 Text(bundle.latestTimeLabel)
                     .font(.system(size: 12, weight: .regular).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.54))
@@ -832,30 +838,11 @@ private struct HistoryTimelineBundleRowView: View {
                 .frame(width: 30, height: 30)
 
                 VStack(alignment: .leading, spacing: 2.5) {
-                    HStack(spacing: 6) {
-                        Text(bundle.leadTitle)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.96))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        HStack(spacing: 3) {
-                            Image(systemName: "square.stack.3d.up.fill")
-                                .font(.system(size: 9))
-                            Text("\(bundle.entries.count)件")
-                                .font(.system(size: 10.5, weight: .bold).monospacedDigit())
-                            Image(systemName: bundle.isExpanded ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 8.5, weight: .bold))
-                        }
-                        .foregroundStyle(bundle.isExpanded ? .white : accent)
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 2)
-                        .background(
-                            (bundle.isExpanded ? accent.opacity(0.45) : accent.opacity(0.18)),
-                            in: Capsule()
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                    }
+                    Text(bundle.leadTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.96))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
                     Text("\(bundle.displayDomain) ・ ほか\(bundle.entries.count - 1)ページ（\(bundle.timeRangeLabel)）")
                         .font(.system(size: 11.5))
@@ -865,60 +852,57 @@ private struct HistoryTimelineBundleRowView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if isHovered {
-                    HStack(spacing: 5) {
-                        Button {
-                            onOpenAll()
-                        } label: {
-                            Image(systemName: "rectangle.stack.badge.plus")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.80))
-                                .frame(width: 26, height: 26)
-                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .help("まとめて開く")
+                // Right-aligned stack pill + fixed-width Space slot so stack badges align vertically across rows
+                HStack(spacing: 6) {
+                    if hasArchivedEntries && !isHovered {
+                        Image(systemName: "archivebox.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(HistoryTimelineStyle.archiveOrange)
+                    }
 
+                    HStack(spacing: 3) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.system(size: 9))
+                        Text("\(bundle.entries.count)")
+                            .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                        Image(systemName: bundle.isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                    }
+                    .foregroundStyle(bundle.isExpanded ? .white : accent)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        (bundle.isExpanded ? accent.opacity(0.45) : accent.opacity(0.18)),
+                        in: Capsule()
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    if isHovered {
                         Button {
                             onArchiveAll()
                         } label: {
                             Image(systemName: "archivebox")
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(surface.accentColor)
+                                .foregroundStyle(HistoryTimelineStyle.archiveOrange)
                                 .frame(width: 26, height: 26)
-                                .background(surface.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .background(
+                                    HistoryTimelineStyle.archiveOrange.opacity(0.18),
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                )
                         }
                         .buttonStyle(.plain)
                         .help("まとめてアーカイブ")
+                        .frame(width: HistoryTimelineStyle.spaceBadgeSlotWidth, alignment: .trailing)
+                    } else {
+                        HistoryTrailingSpaceBadgeView(badge: badge)
+                            .frame(width: HistoryTimelineStyle.spaceBadgeSlotWidth, alignment: .trailing)
                     }
-                } else if !badge.name.isEmpty {
-                    HStack(spacing: 4.5) {
-                        Circle()
-                            .fill(badge.accentColor.color)
-                            .frame(width: 5.5, height: 5.5)
-                        Text(badge.name)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(
-                        badge.isDeletedSpace
-                            ? Color.white.opacity(0.55)
-                            : badge.accentColor.color.opacity(0.96)
-                    )
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(
-                        badge.accentColor.color.opacity(badge.isDeletedSpace ? 0.14 : 0.15),
-                        in: Capsule()
-                    )
-                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, bundle.isExpanded ? 9 : 7)
 
-            // Subtle stacked-paper bottom edge when collapsed so bundles read unmistakably as stacks
             if !bundle.isExpanded {
                 HStack(spacing: 0) {
                     Spacer(minLength: 16)
@@ -973,8 +957,7 @@ private struct HistoryTimelineEntryRowView: View {
     let contextTheme: @MainActor () -> ThemedContextMenuTheme
     let onOpen: (Bool) -> Void
     let onToggleSelect: () -> Void
-    let onArchive: () -> Void
-    let onUnarchive: () -> Void
+    let onToggleArchive: () -> Void
     let onDelete: () -> Void
     let onCopyURL: () -> Void
 
@@ -1079,7 +1062,7 @@ private struct HistoryTimelineEntryRowView: View {
     }
 
     private var cardContentColumn: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 9) {
             if isOrganizeMode {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16))
@@ -1122,8 +1105,20 @@ private struct HistoryTimelineEntryRowView: View {
 
             if !isOrganizeMode && isHovered {
                 hoverActionButtons
-            } else if !isBundledChild {
-                trailingSpaceBadge
+            } else {
+                HStack(spacing: 6) {
+                    if item.entry.isArchived {
+                        Image(systemName: "archivebox.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(HistoryTimelineStyle.archiveOrange)
+                            .help("アーカイブ済み")
+                    }
+
+                    if !isBundledChild {
+                        HistoryTrailingSpaceBadgeView(badge: item.spaceBadge)
+                            .frame(width: HistoryTimelineStyle.spaceBadgeSlotWidth, alignment: .trailing)
+                    }
+                }
             }
         }
         .padding(.leading, isBundledChild ? 18 : 12)
@@ -1178,51 +1173,21 @@ private struct HistoryTimelineEntryRowView: View {
                     },
                     .divider
                 ]
-                if isArchiveTab {
-                    entries.append(.item("履歴に戻す", systemImage: "arrow.uturn.backward") {
-                        onUnarchive()
-                    })
-                    entries.append(.item("完全に削除", systemImage: "trash", isDestructive: true) {
-                        onDelete()
+                if item.entry.isArchived {
+                    entries.append(.item("アーカイブを解除", systemImage: "archivebox") {
+                        onToggleArchive()
                     })
                 } else {
-                    entries.append(.item("アーカイブに追加", systemImage: "archivebox") {
-                        onArchive()
-                    })
-                    entries.append(.item("履歴から削除", systemImage: "trash", isDestructive: true) {
-                        onDelete()
+                    entries.append(.item("アーカイブに追加", systemImage: "archivebox.fill") {
+                        onToggleArchive()
                     })
                 }
+                entries.append(.item("履歴から削除", systemImage: "trash", isDestructive: true) {
+                    onDelete()
+                })
                 return entries
             }
         )
-    }
-
-    @ViewBuilder
-    private var trailingSpaceBadge: some View {
-        let badge = item.spaceBadge
-        if !badge.name.isEmpty {
-            HStack(spacing: 4.5) {
-                Circle()
-                    .fill(badge.accentColor.color)
-                    .frame(width: 5.5, height: 5.5)
-                Text(badge.name)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(
-                badge.isDeletedSpace
-                    ? Color.white.opacity(0.55)
-                    : badge.accentColor.color.opacity(0.96)
-            )
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-                badge.accentColor.color.opacity(badge.isDeletedSpace ? 0.14 : 0.15),
-                in: Capsule()
-            )
-            .fixedSize(horizontal: true, vertical: false)
-        }
     }
 
     private var hoverActionButtons: some View {
@@ -1239,19 +1204,22 @@ private struct HistoryTimelineEntryRowView: View {
             .buttonStyle(.plain)
             .help("URL をコピー")
 
-            if isArchiveTab {
-                Button {
-                    onUnarchive()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(surface.accentColor)
-                        .frame(width: 26, height: 26)
-                        .background(surface.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help("履歴に戻す")
+            Button {
+                onToggleArchive()
+            } label: {
+                Image(systemName: item.entry.isArchived ? "archivebox.fill" : "archivebox")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(HistoryTimelineStyle.archiveOrange)
+                    .frame(width: 26, height: 26)
+                    .background(
+                        HistoryTimelineStyle.archiveOrange.opacity(item.entry.isArchived ? 0.28 : 0.16),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(item.entry.isArchived ? "アーカイブを解除" : "アーカイブに追加")
 
+            if isArchiveTab {
                 Button {
                     onDelete()
                 } label: {
@@ -1262,25 +1230,42 @@ private struct HistoryTimelineEntryRowView: View {
                         .background(Color.red.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("完全に削除")
-            } else {
-                Button {
-                    onArchive()
-                } label: {
-                    Image(systemName: "archivebox")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(surface.accentColor)
-                        .frame(width: 26, height: 26)
-                        .background(surface.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help("アーカイブに追加")
+                .help("履歴から完全に削除")
             }
         }
     }
 }
 
-// MARK: - Vertical Timeline Connector Segment (Solid / Sharp-Edge Gradient / Dashed >= 1h)
+private struct HistoryTrailingSpaceBadgeView: View {
+    let badge: HistorySpaceBadge
+
+    var body: some View {
+        if !badge.name.isEmpty {
+            HStack(spacing: 4.5) {
+                Circle()
+                    .fill(badge.accentColor.color)
+                    .frame(width: 5.5, height: 5.5)
+                Text(badge.name)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .foregroundStyle(
+                badge.isDeletedSpace
+                    ? Color.white.opacity(0.55)
+                    : badge.accentColor.color.opacity(0.96)
+            )
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                badge.accentColor.color.opacity(badge.isDeletedSpace ? 0.14 : 0.15),
+                in: Capsule()
+            )
+        }
+    }
+}
+
+// MARK: - Vertical Timeline Connector Segment (Solid / Sharp-Edge Gradient / Dashed >= 10m)
 
 internal enum TimelineGradientShape {
     case uniform
