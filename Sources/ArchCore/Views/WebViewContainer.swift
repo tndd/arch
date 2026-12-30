@@ -15,6 +15,10 @@ public final class OpaqueWebHostNSView: NSView {
 
     var displayRevision = 0
     var attachmentDeferred = false
+    /// 全画面遷移中（`willEnter`/`willExit`〜`didEnter`/`didExit`）は `WKWebView` への
+    /// `setFrameSize:` を抑止し、WebKit の `_doWindowSnapshotReadinessUpdate` による
+    /// 休眠タブ例外（#116）やロード停滞ページの遷移永久停止（#147）を防ぐ。
+    public private(set) var isFullScreenResizeFrozen = false
 
     public var hostCornerRadius: CGFloat = 8 {
         didSet {
@@ -24,6 +28,10 @@ public final class OpaqueWebHostNSView: NSView {
     }
 
     public override var isOpaque: Bool {
+        true
+    }
+
+    public override var isFlipped: Bool {
         true
     }
 
@@ -44,13 +52,94 @@ public final class OpaqueWebHostNSView: NSView {
         applyLayerStyle()
     }
 
+    public override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        syncWebViewFramesToBounds()
+    }
+
+    public override func layout() {
+        super.layout()
+        syncWebViewFramesToBounds()
+    }
+
     private func applyLayerStyle() {
         guard let layer else { return }
         layer.isOpaque = true
         layer.backgroundColor = NSColor.windowBackgroundColor.cgColor
         layer.cornerRadius = hostCornerRadius
         layer.cornerCurve = .continuous
-        layer.masksToBounds = hostCornerRadius > 0
+        layer.masksToBounds = hostCornerRadius > 0 || isFullScreenResizeFrozen
+    }
+
+    /// 全画面遷移開始時に非表示・休眠・背面ウォーミングの `WKWebView` をすべて退避し、
+    /// 遷移リサイズ中のフレーム更新を抑止する（#116, #147）。
+    /// 表示中の前面タブ（非休眠）だけは AppKit の遷移前スナップショットを保つため残し、
+    /// 遷移完了後に `endFullScreenTransition()` で新しい bounds へ同期する。
+    @discardableResult
+    public func beginFullScreenTransition() -> Int {
+        displayRevision &+= 1
+        isFullScreenResizeFrozen = true
+        applyLayerStyle()
+        let frontVisible = subviews.last(where: { !$0.isHidden })
+        var detachedCount = 0
+        for subview in subviews {
+            guard let webView = subview as? WKWebView else { continue }
+            guard webView.fullscreenState == .notInFullscreen else { continue }
+            let isSuspended = WebKitSPI.isSuspendedOrSuspending(webView)
+            if subview !== frontVisible || subview.isHidden || isSuspended {
+                webView.removeFromSuperview()
+                detachedCount += 1
+            }
+        }
+        if detachedCount > 0 {
+            let liveIDs = Set(subviews.map { ObjectIdentifier($0) })
+            recentWebViewOrder.removeAll { !liveIDs.contains($0) }
+        }
+        return detachedCount
+    }
+
+    /// 全画面遷移の終了（またはガード失効）後にフレーム追従を再開し、
+    /// 残っている `WKWebView` を現在の bounds へ即座に同期する。
+    public func endFullScreenTransition() {
+        guard isFullScreenResizeFrozen else { return }
+        isFullScreenResizeFrozen = false
+        applyLayerStyle()
+        syncWebViewFramesToBounds()
+        needsLayout = true
+    }
+
+    private func syncWebViewFramesToBounds() {
+        guard !isFullScreenResizeFrozen else { return }
+        for subview in subviews {
+            guard let webView = subview as? WKWebView else { continue }
+            syncWebViewFrameIfNeeded(webView)
+        }
+    }
+
+    private func syncWebViewFrameIfNeeded(_ webView: WKWebView) {
+        guard !isFullScreenResizeFrozen, webView.superview === self else { return }
+        guard webView.fullscreenState == .notInFullscreen else { return }
+        if WebKitSPI.isSuspendedOrSuspending(webView) {
+            if webView.isHidden {
+                webView.removeFromSuperview()
+                recentWebViewOrder.removeAll { $0 == ObjectIdentifier(webView) }
+                return
+            }
+            WebKitSPI.performOrDeferUntilResumed(webView, key: "opaqueHostSyncFrame") { [weak self, weak webView] in
+                guard let self, let webView else { return }
+                self.syncWebViewFrameIfNeeded(webView)
+            }
+            return
+        }
+        let targetFrame = bounds
+        if webView.frame != targetFrame {
+            webView.frame = targetFrame
+        }
+    }
+
+    private func prepareManualLayout(for webView: WKWebView) {
+        webView.translatesAutoresizingMaskIntoConstraints = true
+        webView.autoresizingMask = []
     }
 
     /// Shows `targetWebView` while keeping up to `maxRetainedHiddenWebViews` recently viewed
@@ -76,42 +165,32 @@ public final class OpaqueWebHostNSView: NSView {
         // Attach warming WebViews behind the active target (or at the bottom when target is nil
         // and a SwiftUI backdrop covers the canvas) at full viewport bounds.
         for warming in warmingFiltered {
+            prepareManualLayout(for: warming)
             if warming.superview !== self {
-                warming.translatesAutoresizingMaskIntoConstraints = false
                 warming.isHidden = false
                 if let targetWebView, targetWebView.superview === self {
                     addSubview(warming, positioned: .below, relativeTo: targetWebView)
                 } else {
                     addSubview(warming, positioned: .below, relativeTo: subviews.first)
                 }
-                NSLayoutConstraint.activate([
-                    warming.leadingAnchor.constraint(equalTo: leadingAnchor),
-                    warming.trailingAnchor.constraint(equalTo: trailingAnchor),
-                    warming.topAnchor.constraint(equalTo: topAnchor),
-                    warming.bottomAnchor.constraint(equalTo: bottomAnchor)
-                ])
             } else {
                 warming.isHidden = false
                 if let targetWebView, targetWebView.superview === self {
                     addSubview(warming, positioned: .below, relativeTo: targetWebView)
                 }
             }
+            syncWebViewFrameIfNeeded(warming)
             let wID = ObjectIdentifier(warming)
             recentWebViewOrder.removeAll { $0 == wID }
             recentWebViewOrder.append(wID)
         }
 
         if let targetWebView {
+            prepareManualLayout(for: targetWebView)
             if targetWebView.superview !== self {
-                targetWebView.translatesAutoresizingMaskIntoConstraints = false
                 targetWebView.isHidden = false
                 addSubview(targetWebView)
-                NSLayoutConstraint.activate([
-                    targetWebView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                    targetWebView.trailingAnchor.constraint(equalTo: trailingAnchor),
-                    targetWebView.topAnchor.constraint(equalTo: topAnchor),
-                    targetWebView.bottomAnchor.constraint(equalTo: bottomAnchor)
-                ])
+                syncWebViewFrameIfNeeded(targetWebView)
                 Self.restoreWebViewFirstResponderIfAppropriate(for: targetWebView, in: window)
                 if let archWV = targetWebView as? ArchWebView {
                     archWV.onBecameVisibleInWindow?()
@@ -124,6 +203,7 @@ public final class OpaqueWebHostNSView: NSView {
                 if promotedToFront {
                     addSubview(targetWebView, positioned: .above, relativeTo: nil)
                 }
+                syncWebViewFrameIfNeeded(targetWebView)
                 if wasHidden || promotedToFront {
                     Self.restoreWebViewFirstResponderIfAppropriate(for: targetWebView, in: window)
                     if let archWV = targetWebView as? ArchWebView {
@@ -231,10 +311,13 @@ public struct WebViewContainer: NSViewRepresentable, Equatable {
         // WebKitの再接続はSwiftUIのレイアウト処理後に行う。連続切替では最後の要求だけを採用する。
         nsView.attachmentDeferred = deferAttachment
         nsView.displayRevision &+= 1
-        guard !deferAttachment else { return }
+        guard !deferAttachment, !nsView.isFullScreenResizeFrozen else { return }
         let revision = nsView.displayRevision
         DispatchQueue.main.async { [weak nsView] in
-            guard let nsView, nsView.displayRevision == revision else { return }
+            guard let nsView,
+                  nsView.displayRevision == revision,
+                  !nsView.attachmentDeferred,
+                  !nsView.isFullScreenResizeFrozen else { return }
             nsView.displayWebView(managedTab?.webView, warmingWebViews: warmingTabs.map(\.webView))
         }
     }
@@ -585,15 +668,33 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             }
         }
 
+        @discardableResult
+        private static func setFullScreenResizeFrozen(_ frozen: Bool, in root: NSView?) -> Int {
+            guard let root else { return 0 }
+            var detached = 0
+            if let host = root as? OpaqueWebHostNSView {
+                if frozen {
+                    detached += host.beginFullScreenTransition()
+                } else {
+                    host.endFullScreenTransition()
+                }
+            }
+            for sub in root.subviews {
+                detached += setFullScreenResizeFrozen(frozen, in: sub)
+            }
+            return detached
+        }
+
         internal func handleFullScreenTransitionWillBegin(enteringFullScreen: Bool = false) {
             transitionRevision &+= 1
             isInFullScreenTransition = true
+            let detachedWebViews = Self.setFullScreenResizeFrozen(true, in: configuredWindow?.contentView)
             onFullScreenTransitionChanged?(true)
             let isOpaque = configuredWindow?.isOpaque ?? true
             let styleFS = configuredWindow?.styleMask.contains(.fullScreen) ?? false
             onDiagnostic?(
                 enteringFullScreen ? "fullScreenWillEnter" : "fullScreenWillExit",
-                "isOpaque=\(isOpaque) styleFS=\(styleFS)"
+                "isOpaque=\(isOpaque) styleFS=\(styleFS) detached=\(detachedWebViews)"
             )
             occlusionDebounceTask?.cancel()
             occlusionDebounceTask = nil
@@ -622,6 +723,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             fullScreenTransitionGuardTask?.cancel()
             fullScreenTransitionGuardTask = nil
             isInFullScreenTransition = false
+            Self.setFullScreenResizeFrozen(false, in: configuredWindow?.contentView)
             onFullScreenTransitionChanged?(false)
             guard let window = configuredWindow else {
                 onDiagnostic?("fullScreenGuardExpired", "notificationMissing")
@@ -649,6 +751,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             fullScreenTransitionGuardTask?.cancel()
             fullScreenTransitionGuardTask = nil
             isInFullScreenTransition = false
+            Self.setFullScreenResizeFrozen(false, in: configuredWindow?.contentView)
             onFullScreenTransitionChanged?(false)
             let isFS = configuredWindow?.styleMask.contains(.fullScreen) ?? false
             onDiagnostic?(
