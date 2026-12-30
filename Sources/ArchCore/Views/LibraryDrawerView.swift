@@ -64,50 +64,50 @@ public struct LibraryDrawerView: View {
     public var body: some View {
         let surface = surfacePalette
 
-        HStack(spacing: 0) {
-            leftNavRail(surface: surface)
-
-            Divider()
-                .opacity(0.22)
-
-            Group {
-                switch store.activeLibrarySection {
-                case .spaces:
-                    spacesLibraryPanel
-                case .history:
-                    HistoryTimelinePanelView(
-                        store: store,
-                        surface: surface,
-                        onClose: { closeDrawer() }
-                    )
-                case .downloads:
-                    downloadsLibraryPanel
-                case .activity:
-                    ActivityDashboardPanelView(
-                        store: store,
-                        surface: surface,
-                        onClose: { closeDrawer() }
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(width: drawerWidth)
-        .background {
+        ZStack(alignment: .leading) {
             LinearGradient(
                 colors: [surface.backgroundTop, surface.backgroundBottom],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             .shadow(color: .black.opacity(0.42), radius: 22, x: 6)
+
+            HStack(spacing: 0) {
+                leftNavRail(surface: surface)
+
+                Divider()
+                    .opacity(0.22)
+
+                Group {
+                    switch store.activeLibrarySection {
+                    case .spaces:
+                        spacesLibraryPanel
+                    case .history:
+                        HistoryTimelinePanelView(
+                            store: store,
+                            surface: surface,
+                            onClose: { closeDrawer() }
+                        )
+                    case .downloads:
+                        downloadsLibraryPanel
+                    case .activity:
+                        ActivityDashboardPanelView(
+                            store: store,
+                            surface: surface,
+                            onClose: { closeDrawer() }
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+        .frame(width: drawerWidth)
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(.white.opacity(0.11))
                 .frame(width: 1)
         }
         .environment(\.colorScheme, .dark)
-        .animation(.easeOut(duration: 0.16), value: store.activeLibrarySection)
         .onKeyPress(.escape) {
             closeDrawer()
             return .handled

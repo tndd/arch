@@ -546,14 +546,12 @@ private struct LibraryDrawerOverlayView: View {
                     .onTapGesture {
                         store.isHistoryDrawerPresented = false
                     }
-                    .transition(.opacity)
 
                 LibraryDrawerView(store: store)
                     .ignoresSafeArea(.container, edges: .top)
-                    .transition(.move(edge: .leading))
             }
         }
-        .animation(.easeOut(duration: 0.16), value: store.isHistoryDrawerPresented)
+        .animation(.easeOut(duration: 0.12), value: store.isHistoryDrawerPresented)
     }
 }
 
