@@ -64,10 +64,17 @@ public final class FaviconCache {
         return CacheKey(host: host, iconURLString: effectiveURL?.absoluteString, isDark: isDarkBackground)
     }
 
-    private func diskFileURL(forCacheIdentifier identifier: String) -> URL {
+    nonisolated private static func diskFileURL(
+        in imagesDirectory: URL,
+        forCacheIdentifier identifier: String
+    ) -> URL {
         let digest = SHA256.hash(data: Data(identifier.utf8))
         let hex = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
         return imagesDirectory.appendingPathComponent("\(hex).png")
+    }
+
+    private func diskFileURL(forCacheIdentifier identifier: String) -> URL {
+        Self.diskFileURL(in: imagesDirectory, forCacheIdentifier: identifier)
     }
 
     private func diskIdentifier(for key: CacheKey) -> String {
@@ -85,6 +92,22 @@ public final class FaviconCache {
             return nil
         }
         return image
+    }
+
+    /// Loads a cached favicon PNG off `@MainActor` so scrolling or opening history never blocks UI rendering (#145).
+    private func loadDiskImageAsync(for key: CacheKey) async -> NSImage? {
+        let dir = imagesDirectory
+        let identifier = diskIdentifier(for: key)
+        let loaded = await Task.detached(priority: .utility) { () -> InFlightIconResult in
+            let fileURL = Self.diskFileURL(in: dir, forCacheIdentifier: identifier)
+            guard let data = try? Data(contentsOf: fileURL),
+                  let image = NSImage(data: data),
+                  image.size.width > 1, image.size.height > 1 else {
+                return InFlightIconResult(image: nil)
+            }
+            return InFlightIconResult(image: image)
+        }.value
+        return loaded.image
     }
 
     private func saveDiskImage(_ image: NSImage, for key: CacheKey) {
@@ -152,6 +175,12 @@ public final class FaviconCache {
         return requestedHost == finalHost
     }
 
+    /// Non-blocking O(1) memory-only cache lookup safe to call inside SwiftUI `body` (#145).
+    public func memoryCachedImage(forHost host: String, iconURL: URL? = nil, isDarkBackground: Bool) -> NSImage? {
+        let key = normalizedKey(host: host, iconURL: iconURL, isDarkBackground: isDarkBackground)
+        return images[key]
+    }
+
     public func cachedImage(forHost host: String, iconURL: URL? = nil, isDarkBackground: Bool) -> NSImage? {
         let key = normalizedKey(host: host, iconURL: iconURL, isDarkBackground: isDarkBackground)
         if let mem = images[key] {
@@ -200,9 +229,19 @@ public final class FaviconCache {
     public func loadImage(forHost rawHost: String, iconURL: URL? = nil, isDarkBackground: Bool) async -> NSImage? {
         let host = rawHost.lowercased()
         let key = normalizedKey(host: host, iconURL: iconURL, isDarkBackground: isDarkBackground)
-        if let cached = cachedImage(forHost: host, iconURL: iconURL, isDarkBackground: isDarkBackground) {
-            return cached
+        if let mem = images[key] {
+            return mem
         }
+        if let existing = inFlight[key] {
+            return await existing.value.image
+        }
+
+        // Check on-disk cache off the main actor so scrolling/opening history never stalls UI (#145).
+        if let disk = await loadDiskImageAsync(for: key) {
+            images[key] = disk
+            return disk
+        }
+
         let hasDirectIconURL = (key.iconURLString != nil)
         if !hasDirectIconURL && (host.isEmpty || host == "localhost" || host.hasPrefix("127.") || host.hasPrefix("0.")) {
             return nil
