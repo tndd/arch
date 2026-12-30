@@ -436,10 +436,19 @@ public struct SidebarView: View {
                 .frame(height: 1)
 
             if !store.activeSpace.todayTabs.isEmpty {
-                Button(L10n.string("sidebar.clearFlow")) {
+                let clearFontSize = max(10, fontSize - 2.5)
+                Button {
                     store.clearTodayTabs()
+                } label: {
+                    HStack(spacing: 4) {
+                        FeatherDusterShape()
+                            .stroke(style: StrokeStyle(lineWidth: clearFontSize * 0.10, lineCap: .round, lineJoin: .round))
+                            .frame(width: clearFontSize, height: clearFontSize)
+                            .accessibilityHidden(true)
+                        Text(L10n.string("sidebar.clearFlow"))
+                    }
                 }
-                .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .emphasis))
+                .font(store.appearanceSettings.uiFont(size: clearFontSize, role: .emphasis))
                 .foregroundStyle(palette.secondaryText)
                 .buttonStyle(.plain)
                 .help("\(L10n.string("menu.clearFlowTabs")) (⌘⇧K)")
@@ -695,5 +704,33 @@ public struct SidebarView: View {
         .frame(height: 24)
         .padding(.horizontal, 2)
         .background(WindowDragRegionView())
+    }
+}
+
+/// 小さな表示サイズでも判別できる羽箒の輪郭と柄。
+private struct FeatherDusterShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        // 柄と羽の軸
+        path.move(to: CGPoint(x: 2, y: 14))
+        path.addLine(to: CGPoint(x: 11, y: 5))
+
+        // 羽先から柄の付け根に向かう輪郭
+        path.move(to: CGPoint(x: 5, y: 11))
+        path.addQuadCurve(to: CGPoint(x: 4, y: 6), control: CGPoint(x: 2, y: 8))
+        path.addQuadCurve(to: CGPoint(x: 13, y: 2), control: CGPoint(x: 7, y: 2))
+        path.addQuadCurve(to: CGPoint(x: 10, y: 11), control: CGPoint(x: 15, y: 8))
+        path.addQuadCurve(to: CGPoint(x: 5, y: 11), control: CGPoint(x: 7, y: 14))
+
+        // 羽の筋
+        path.move(to: CGPoint(x: 8, y: 8))
+        path.addLine(to: CGPoint(x: 6, y: 5))
+        path.move(to: CGPoint(x: 8, y: 8))
+        path.addLine(to: CGPoint(x: 11, y: 9))
+
+        return path.applying(
+            CGAffineTransform(scaleX: rect.width / 16, y: rect.height / 16)
+                .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY))
+        )
     }
 }
