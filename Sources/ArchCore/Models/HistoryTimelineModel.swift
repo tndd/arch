@@ -41,13 +41,11 @@ public struct HistorySpaceBadge: Equatable, Sendable {
     /// Derives a crisp, high-contrast timeline accent color from a Space's theme gradient so dark
     /// spaces like Midnight Indigo or Forest Pine remain vivid and easily distinguishable.
     public static func vividAccent(for space: Space) -> RGBAColor {
-        // Pick whichever endpoint has stronger chroma so the accent reflects the space's true hue.
         let source = space.secondaryColor.chroma > space.primaryColor.chroma
             ? space.secondaryColor
             : space.primaryColor
 
         if source.chroma <= 0.06 {
-            // Achromatic neutral spaces (e.g. Arc Graphite) use a clean luminous slate.
             return neutralSlate
         }
 
@@ -90,27 +88,22 @@ public struct HistoryDayPillPalette: Equatable, Sendable {
     public let foreground: RGBAColor
 
     public static let cycle: [HistoryDayPillPalette] = [
-        // Mint (reference 12/29)
         HistoryDayPillPalette(
             background: RGBAColor(red: 0.55, green: 0.90, blue: 0.72),
             foreground: RGBAColor(red: 0.07, green: 0.15, blue: 0.12)
         ),
-        // Coral (reference 12/28)
         HistoryDayPillPalette(
             background: RGBAColor(red: 0.96, green: 0.62, blue: 0.56),
             foreground: RGBAColor(red: 0.17, green: 0.08, blue: 0.07)
         ),
-        // Sky
         HistoryDayPillPalette(
             background: RGBAColor(red: 0.56, green: 0.80, blue: 0.98),
             foreground: RGBAColor(red: 0.07, green: 0.13, blue: 0.21)
         ),
-        // Lavender
         HistoryDayPillPalette(
             background: RGBAColor(red: 0.78, green: 0.68, blue: 0.97),
             foreground: RGBAColor(red: 0.14, green: 0.09, blue: 0.22)
         ),
-        // Amber
         HistoryDayPillPalette(
             background: RGBAColor(red: 0.97, green: 0.81, blue: 0.50),
             foreground: RGBAColor(red: 0.20, green: 0.14, blue: 0.05)
@@ -133,8 +126,27 @@ public struct HistoryTimelineDayHeader: Identifiable, Equatable, Sendable {
     public let passThroughFromColor: RGBAColor?
     public let passThroughToColor: RGBAColor?
 
-    /// Backwards-compatible convenience for single-color checks.
     public var passThroughColor: RGBAColor? { passThroughFromColor }
+}
+
+/// Google Inbox-style bundle grouping 2+ consecutive history visits to the same domain within 1 hour (#145).
+public struct HistoryTimelineBundleItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let entries: [HistoryEntry]
+    public let host: String?
+    public let displayDomain: String
+    public let leadTitle: String
+    public let latestTimeLabel: String
+    public let timeRangeLabel: String
+    public let spaceBadge: HistorySpaceBadge
+    public let isExpanded: Bool
+    public let cardPosition: HistoryCardPosition
+    public let topConnector: HistoryTimelineConnectorStyle
+    public let bottomConnector: HistoryTimelineConnectorStyle
+    public let topConnectorColor: RGBAColor
+    public let bottomConnectorColor: RGBAColor
+    public let topConnectorNeedsGradient: Bool
+    public let bottomConnectorNeedsGradient: Bool
 }
 
 public struct HistoryTimelineEntryItem: Identifiable, Equatable, Sendable {
@@ -146,13 +158,13 @@ public struct HistoryTimelineEntryItem: Identifiable, Equatable, Sendable {
     public let displayPath: String
     public let displayTitle: String
     public let spaceBadge: HistorySpaceBadge
+    public let bundleID: String?
+    public let isLastInBundle: Bool
     public let cardPosition: HistoryCardPosition
     public let topConnector: HistoryTimelineConnectorStyle
     public let bottomConnector: HistoryTimelineConnectorStyle
     public let topConnectorColor: RGBAColor
     public let bottomConnectorColor: RGBAColor
-    /// Whether the top/bottom connector directly touches an adjacent row of a different color
-    /// (true when no day header separates them and the neighbor has a distinct color).
     public let topConnectorNeedsGradient: Bool
     public let bottomConnectorNeedsGradient: Bool
 }
@@ -173,12 +185,15 @@ public extension RGBAColor {
 /// individual rows rather than eagerly materializing an entire day or 2,000-entry group (#145).
 public enum HistoryTimelineRow: Identifiable, Equatable, Sendable {
     case dayHeader(HistoryTimelineDayHeader)
+    case bundle(HistoryTimelineBundleItem)
     case entry(HistoryTimelineEntryItem)
 
     public var id: String {
         switch self {
         case .dayHeader(let header):
             return "day:\(header.id)"
+        case .bundle(let bundle):
+            return bundle.id
         case .entry(let item):
             return "entry:\(item.entry.id.uuidString)"
         }
@@ -222,12 +237,13 @@ public enum HistoryTimelineBuilder {
         spaces: [Space],
         query: String = "",
         spaceFilter: HistorySpaceFilter = .all,
+        bundleConsecutiveDomains: Bool = true,
+        expandedBundleIDs: Set<String> = [],
         calendar: Calendar = .current
     ) -> [HistoryTimelineRow] {
         let spacesByID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        // 1. Filter and pre-extract metadata once per matching entry.
         struct PreparedEntry {
             let entry: HistoryEntry
             let dayKey: String
@@ -281,15 +297,11 @@ public enum HistoryTimelineBuilder {
                 pathSuffix = domain
             }
 
-            let dayKey = dayKeyFormatter.string(from: entry.visitedAt)
-            let dayTitle = dayHeaderFormatter.string(from: entry.visitedAt)
-            let timeLabel = timeFormatter.string(from: entry.visitedAt)
-
             prepared.append(PreparedEntry(
                 entry: entry,
-                dayKey: dayKey,
-                dayTitle: dayTitle,
-                timeLabel: timeLabel,
+                dayKey: dayKeyFormatter.string(from: entry.visitedAt),
+                dayTitle: dayHeaderFormatter.string(from: entry.visitedAt),
+                timeLabel: timeFormatter.string(from: entry.visitedAt),
                 host: host,
                 displayDomain: domain,
                 displayPath: pathSuffix,
@@ -300,7 +312,7 @@ public enum HistoryTimelineBuilder {
 
         guard !prepared.isEmpty else { return [] }
 
-        // 2. Group consecutive entries by calendar day (history is already newest-first).
+        // Group consecutive entries by calendar day
         struct DayBucket {
             let dayKey: String
             let dayTitle: String
@@ -316,144 +328,252 @@ public enum HistoryTimelineBuilder {
             }
         }
 
-        // 3. Flatten into day headers + card rows with cross-day 1h connector continuity.
-        var rows: [HistoryTimelineRow] = []
-        rows.reserveCapacity(prepared.count + buckets.count)
+        // Convert each day bucket into display units (bundles + expanded children or single entries)
+        enum DisplayUnit {
+            case bundle(id: String, items: [PreparedEntry], isExpanded: Bool)
+            case entry(item: PreparedEntry, bundleID: String?, isLastInBundle: Bool)
 
-        for (dayIndex, bucket) in buckets.enumerated() {
-            let prevBucketLast = dayIndex > 0 ? buckets[dayIndex - 1].items.last : nil
-            let firstItem = bucket.items[0]
+            var anchorDateTop: Date {
+                switch self {
+                case .bundle(_, let items, _): return items.first!.entry.visitedAt
+                case .entry(let item, _, _): return item.entry.visitedAt
+                }
+            }
+
+            var anchorDateBottom: Date {
+                switch self {
+                case .bundle(_, let items, let isExpanded):
+                    return isExpanded ? items.first!.entry.visitedAt : items.last!.entry.visitedAt
+                case .entry(let item, _, _):
+                    return item.entry.visitedAt
+                }
+            }
+
+            var accentColor: RGBAColor {
+                switch self {
+                case .bundle(_, let items, _): return items.first!.badge.accentColor
+                case .entry(let item, _, _): return item.badge.accentColor
+                }
+            }
+        }
+
+        struct DayDisplayBucket {
+            let dayKey: String
+            let dayTitle: String
+            let rawItemCount: Int
+            let units: [DisplayUnit]
+        }
+
+        var displayBuckets: [DayDisplayBucket] = []
+        displayBuckets.reserveCapacity(buckets.count)
+
+        for bucket in buckets {
+            var units: [DisplayUnit] = []
+            if !bundleConsecutiveDomains {
+                units = bucket.items.map { .entry(item: $0, bundleID: nil, isLastInBundle: false) }
+            } else {
+                var idx = 0
+                while idx < bucket.items.count {
+                    let start = bucket.items[idx]
+                    var end = idx + 1
+                    while end < bucket.items.count {
+                        let prev = bucket.items[end - 1]
+                        let candidate = bucket.items[end]
+                        let sameDomain = candidate.displayDomain.lowercased() == start.displayDomain.lowercased()
+                        let sameSpace = candidate.badge.spaceID == start.badge.spaceID
+                            && candidate.badge.isDeletedSpace == start.badge.isDeletedSpace
+                        let withinOneHour = abs(prev.entry.visitedAt.timeIntervalSince(candidate.entry.visitedAt)) < dashedGapThreshold
+                        if sameDomain && sameSpace && withinOneHour {
+                            end += 1
+                        } else {
+                            break
+                        }
+                    }
+
+                    let run = Array(bucket.items[idx..<end])
+                    if run.count >= 2 {
+                        let bundleID = "bundle:\(run[0].entry.id.uuidString)"
+                        let isExpanded = expandedBundleIDs.contains(bundleID)
+                        units.append(.bundle(id: bundleID, items: run, isExpanded: isExpanded))
+                        if isExpanded {
+                            for (childIdx, child) in run.enumerated() {
+                                units.append(.entry(
+                                    item: child,
+                                    bundleID: bundleID,
+                                    isLastInBundle: childIdx == run.count - 1
+                                ))
+                            }
+                        }
+                    } else {
+                        units.append(.entry(item: start, bundleID: nil, isLastInBundle: false))
+                    }
+                    idx = end
+                }
+            }
+
+            displayBuckets.append(DayDisplayBucket(
+                dayKey: bucket.dayKey,
+                dayTitle: bucket.dayTitle,
+                rawItemCount: bucket.items.count,
+                units: units
+            ))
+        }
+
+        // Flatten into HistoryTimelineRow with exact 1h dashed thresholds and sharp-edge gradients
+        var rows: [HistoryTimelineRow] = []
+        rows.reserveCapacity(prepared.count + displayBuckets.count)
+
+        for (dayIndex, dayBucket) in displayBuckets.enumerated() {
+            let prevDayLastUnit = dayIndex > 0 ? displayBuckets[dayIndex - 1].units.last : nil
+            let firstUnit = dayBucket.units[0]
 
             let headerPassThrough: HistoryTimelineConnectorStyle
-            let headerPassThroughFromColor: RGBAColor?
-            let headerPassThroughToColor: RGBAColor?
-            if let prev = prevBucketLast {
-                let delta = abs(prev.entry.visitedAt.timeIntervalSince(firstItem.entry.visitedAt))
-                headerPassThrough = delta >= dashedGapThreshold ? .dashed : .solid
+            let headerFrom: RGBAColor?
+            let headerTo: RGBAColor?
+            if let prev = prevDayLastUnit {
+                let delta = abs(prev.anchorDateBottom.timeIntervalSince(firstUnit.anchorDateTop))
                 if delta >= dashedGapThreshold {
-                    headerPassThroughFromColor = HistorySpaceBadge.deletedGray
-                    headerPassThroughToColor = HistorySpaceBadge.deletedGray
+                    headerPassThrough = .dashed
+                    headerFrom = HistorySpaceBadge.deletedGray
+                    headerTo = HistorySpaceBadge.deletedGray
                 } else {
-                    headerPassThroughFromColor = prev.badge.accentColor
-                    headerPassThroughToColor = firstItem.badge.accentColor
+                    headerPassThrough = .solid
+                    headerFrom = prev.accentColor
+                    headerTo = firstUnit.accentColor
                 }
             } else {
                 headerPassThrough = .none
-                headerPassThroughFromColor = nil
-                headerPassThroughToColor = nil
+                headerFrom = nil
+                headerTo = nil
             }
 
             rows.append(.dayHeader(HistoryTimelineDayHeader(
-                id: bucket.dayKey,
-                title: bucket.dayTitle,
-                count: bucket.items.count,
+                id: dayBucket.dayKey,
+                title: dayBucket.dayTitle,
+                count: dayBucket.rawItemCount,
                 pill: HistoryDayPillPalette.forDayIndex(dayIndex),
                 passThroughConnector: headerPassThrough,
-                passThroughFromColor: headerPassThroughFromColor,
-                passThroughToColor: headerPassThroughToColor
+                passThroughFromColor: headerFrom,
+                passThroughToColor: headerTo
             )))
 
-            let itemCount = bucket.items.count
-            for (idx, item) in bucket.items.enumerated() {
-                let isFirst = idx == 0
-                let isLast = idx == itemCount - 1
-                let cardPos: HistoryCardPosition
-                if itemCount == 1 {
-                    cardPos = .single
-                } else if isFirst {
-                    cardPos = .first
-                } else if isLast {
-                    cardPos = .last
-                } else {
-                    cardPos = .middle
-                }
+            let unitCount = dayBucket.units.count
+            for (uIdx, unit) in dayBucket.units.enumerated() {
+                let isFirst = uIdx == 0
+                let isLast = uIdx == unitCount - 1
+                let cardPos: HistoryCardPosition = unitCount == 1 ? .single : (isFirst ? .first : (isLast ? .last : .middle))
+                let selfColor = unit.accentColor
 
-                let selfColor = item.badge.accentColor
-
-                // Top connector (to chronologically newer item above)
                 let topConnector: HistoryTimelineConnectorStyle
                 let topColor: RGBAColor
-                let topNeedsGradient: Bool
+                let topGrad: Bool
                 if !isFirst {
-                    let above = bucket.items[idx - 1]
-                    let delta = abs(above.entry.visitedAt.timeIntervalSince(item.entry.visitedAt))
+                    let above = dayBucket.units[uIdx - 1]
+                    let delta = abs(above.anchorDateBottom.timeIntervalSince(unit.anchorDateTop))
                     if delta >= dashedGapThreshold {
                         topConnector = .dashed
                         topColor = HistorySpaceBadge.deletedGray
-                        topNeedsGradient = false
+                        topGrad = false
                     } else {
                         topConnector = .solid
-                        topColor = above.badge.accentColor
-                        topNeedsGradient = above.badge.accentColor != selfColor
+                        topColor = above.accentColor
+                        topGrad = above.accentColor != selfColor
                     }
-                } else if let prev = prevBucketLast {
-                    let delta = abs(prev.entry.visitedAt.timeIntervalSince(item.entry.visitedAt))
+                } else if let prev = prevDayLastUnit {
+                    let delta = abs(prev.anchorDateBottom.timeIntervalSince(unit.anchorDateTop))
                     if delta >= dashedGapThreshold {
                         topConnector = .dashed
                         topColor = HistorySpaceBadge.deletedGray
-                        topNeedsGradient = false
+                        topGrad = false
                     } else {
-                        // Day header already transitions from prev's color to selfColor.
                         topConnector = .solid
                         topColor = selfColor
-                        topNeedsGradient = false
+                        topGrad = false
                     }
                 } else {
                     topConnector = .none
                     topColor = selfColor
-                    topNeedsGradient = false
+                    topGrad = false
                 }
 
-                // Bottom connector (to chronologically older item below)
                 let bottomConnector: HistoryTimelineConnectorStyle
                 let bottomColor: RGBAColor
-                let bottomNeedsGradient: Bool
+                let bottomGrad: Bool
                 if !isLast {
-                    let below = bucket.items[idx + 1]
-                    let delta = abs(item.entry.visitedAt.timeIntervalSince(below.entry.visitedAt))
+                    let below = dayBucket.units[uIdx + 1]
+                    let delta = abs(unit.anchorDateBottom.timeIntervalSince(below.anchorDateTop))
                     if delta >= dashedGapThreshold {
                         bottomConnector = .dashed
                         bottomColor = HistorySpaceBadge.deletedGray
-                        bottomNeedsGradient = false
+                        bottomGrad = false
                     } else {
                         bottomConnector = .solid
-                        bottomColor = below.badge.accentColor
-                        bottomNeedsGradient = below.badge.accentColor != selfColor
+                        bottomColor = below.accentColor
+                        bottomGrad = below.accentColor != selfColor
                     }
-                } else if dayIndex < buckets.count - 1, let nextFirst = buckets[dayIndex + 1].items.first {
-                    let delta = abs(item.entry.visitedAt.timeIntervalSince(nextFirst.entry.visitedAt))
+                } else if dayIndex < displayBuckets.count - 1, let nextFirst = displayBuckets[dayIndex + 1].units.first {
+                    let delta = abs(unit.anchorDateBottom.timeIntervalSince(nextFirst.anchorDateTop))
                     if delta >= dashedGapThreshold {
                         bottomConnector = .dashed
                         bottomColor = HistorySpaceBadge.deletedGray
-                        bottomNeedsGradient = false
+                        bottomGrad = false
                     } else {
-                        // Day header handles the transition to nextFirst's color.
                         bottomConnector = .solid
                         bottomColor = selfColor
-                        bottomNeedsGradient = false
+                        bottomGrad = false
                     }
                 } else {
                     bottomConnector = .none
                     bottomColor = selfColor
-                    bottomNeedsGradient = false
+                    bottomGrad = false
                 }
 
-                rows.append(.entry(HistoryTimelineEntryItem(
-                    entry: item.entry,
-                    timeLabel: item.timeLabel,
-                    host: item.host,
-                    displayDomain: item.displayDomain,
-                    displayPath: item.displayPath,
-                    displayTitle: item.displayTitle,
-                    spaceBadge: item.badge,
-                    cardPosition: cardPos,
-                    topConnector: topConnector,
-                    bottomConnector: bottomConnector,
-                    topConnectorColor: topColor,
-                    bottomConnectorColor: bottomColor,
-                    topConnectorNeedsGradient: topNeedsGradient,
-                    bottomConnectorNeedsGradient: bottomNeedsGradient
-                )))
+                switch unit {
+                case .bundle(let id, let items, let isExpanded):
+                    let newest = items.first!
+                    let oldest = items.last!
+                    let rangeLabel = newest.timeLabel == oldest.timeLabel
+                        ? newest.timeLabel
+                        : "\(oldest.timeLabel) – \(newest.timeLabel)"
+                    rows.append(.bundle(HistoryTimelineBundleItem(
+                        id: id,
+                        entries: items.map(\.entry),
+                        host: newest.host,
+                        displayDomain: newest.displayDomain,
+                        leadTitle: newest.displayTitle,
+                        latestTimeLabel: newest.timeLabel,
+                        timeRangeLabel: rangeLabel,
+                        spaceBadge: newest.badge,
+                        isExpanded: isExpanded,
+                        cardPosition: cardPos,
+                        topConnector: topConnector,
+                        bottomConnector: bottomConnector,
+                        topConnectorColor: topColor,
+                        bottomConnectorColor: bottomColor,
+                        topConnectorNeedsGradient: topGrad,
+                        bottomConnectorNeedsGradient: bottomGrad
+                    )))
+
+                case .entry(let item, let bundleID, let isLastInBundle):
+                    rows.append(.entry(HistoryTimelineEntryItem(
+                        entry: item.entry,
+                        timeLabel: item.timeLabel,
+                        host: item.host,
+                        displayDomain: item.displayDomain,
+                        displayPath: item.displayPath,
+                        displayTitle: item.displayTitle,
+                        spaceBadge: item.badge,
+                        bundleID: bundleID,
+                        isLastInBundle: isLastInBundle,
+                        cardPosition: cardPos,
+                        topConnector: topConnector,
+                        bottomConnector: bottomConnector,
+                        topConnectorColor: topColor,
+                        bottomConnectorColor: bottomColor,
+                        topConnectorNeedsGradient: topGrad,
+                        bottomConnectorNeedsGradient: bottomGrad
+                    )))
+                }
             }
         }
 

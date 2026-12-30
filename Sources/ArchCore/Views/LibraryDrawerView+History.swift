@@ -7,8 +7,9 @@ internal enum HistoryPanelSubTab: Equatable {
 }
 
 /// Space-Tinted Glass timeline history & archive panel (#145).
-/// Uses a flattened `LazyVStack` of precomputed rows (`HistoryTimelineRow`) and row-local hover state
-/// so opening Cmd+Y with 2,000 history entries only materializes the ~15-20 visible rows.
+/// Uses a flattened `LazyVStack` of precomputed rows (`HistoryTimelineRow`) with Google Inbox-style
+/// consecutive domain bundling, row-local hover state, and synchronous initial state so Cmd+Y
+/// renders background and rows in the very first frame.
 internal struct HistoryTimelinePanelView: View {
     @Bindable var store: BrowserStore
     let surface: LibraryDrawerSurfacePalette
@@ -19,11 +20,41 @@ internal struct HistoryTimelinePanelView: View {
     @State private var spaceFilter: HistorySpaceFilter = .all
     @State private var isOrganizeMode: Bool = false
     @State private var selectedIDs: Set<UUID> = []
+    @State private var expandedBundleIDs: Set<String> = []
     @State private var keyboardSelectedID: UUID?
-    @State private var cachedRows: [HistoryTimelineRow] = []
-    @State private var hasDeletedSpaceEntries: Bool = false
+    @State private var cachedRows: [HistoryTimelineRow]
+    @State private var hasDeletedSpaceEntries: Bool
     @State private var archivePulse: Bool = false
     @FocusState private var isSearchFocused: Bool
+
+    init(
+        store: BrowserStore,
+        surface: LibraryDrawerSurfacePalette,
+        onClose: @escaping () -> Void
+    ) {
+        self.store = store
+        self.surface = surface
+        self.onClose = onClose
+
+        // Synchronously build initial timeline rows so the very first rendered frame
+        // already matches the drawer background without a post-onAppear flash (#145).
+        let initialEntries = store.activeHistory
+        let knownSpaceIDs = Set(store.spaces.map(\.id))
+        let hasDeleted = initialEntries.contains { entry in
+            guard let sid = entry.spaceID else { return true }
+            return !knownSpaceIDs.contains(sid)
+        }
+        let initialRows = HistoryTimelineBuilder.buildRows(
+            entries: initialEntries,
+            spaces: store.spaces,
+            query: "",
+            spaceFilter: .all,
+            bundleConsecutiveDomains: true,
+            expandedBundleIDs: []
+        )
+        _cachedRows = State(initialValue: initialRows)
+        _hasDeletedSpaceEntries = State(initialValue: hasDeleted)
+    }
 
     private var archivedCount: Int {
         store.archivedHistoryCount
@@ -43,6 +74,23 @@ internal struct HistoryTimelinePanelView: View {
                                 switch row {
                                 case .dayHeader(let header):
                                     HistoryDayHeaderRowView(header: header)
+                                case .bundle(let bundle):
+                                    HistoryTimelineBundleRowView(
+                                        bundle: bundle,
+                                        surface: surface,
+                                        onToggleExpand: {
+                                            toggleBundle(bundle.id)
+                                        },
+                                        onOpenAll: {
+                                            openBundleEntries(bundle.entries)
+                                        },
+                                        onArchiveAll: {
+                                            let ids = Set(bundle.entries.map(\.id))
+                                            store.archiveHistoryEntries(ids)
+                                            triggerArchivePulse()
+                                        }
+                                    )
+                                    .id(row.id)
                                 case .entry(let item):
                                     HistoryTimelineEntryRowView(
                                         item: item,
@@ -93,7 +141,6 @@ internal struct HistoryTimelinePanelView: View {
             }
         }
         .onAppear {
-            rebuildTimeline()
             DispatchQueue.main.async {
                 isSearchFocused = true
             }
@@ -104,6 +151,7 @@ internal struct HistoryTimelinePanelView: View {
         .onChange(of: activeTab) { _, _ in
             isOrganizeMode = false
             selectedIDs.removeAll()
+            expandedBundleIDs.removeAll()
             keyboardSelectedID = nil
             rebuildTimeline()
         }
@@ -113,6 +161,9 @@ internal struct HistoryTimelinePanelView: View {
         }
         .onChange(of: spaceFilter) { _, _ in
             keyboardSelectedID = nil
+            rebuildTimeline()
+        }
+        .onChange(of: isOrganizeMode) { _, _ in
             rebuildTimeline()
         }
         .onChange(of: store.spaces) { _, _ in
@@ -227,7 +278,6 @@ internal struct HistoryTimelinePanelView: View {
                     .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
             )
 
-            // Space filter chips
             spaceFilterBar
         }
         .padding(.horizontal, 16)
@@ -513,12 +563,35 @@ internal struct HistoryTimelinePanelView: View {
             spaceFilter = .all
         }
 
+        let shouldBundle = !isOrganizeMode && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         cachedRows = HistoryTimelineBuilder.buildRows(
             entries: sourceEntries,
             spaces: store.spaces,
             query: searchQuery,
-            spaceFilter: spaceFilter
+            spaceFilter: spaceFilter,
+            bundleConsecutiveDomains: shouldBundle,
+            expandedBundleIDs: expandedBundleIDs
         )
+    }
+
+    private func toggleBundle(_ id: String) {
+        withAnimation(.easeOut(duration: 0.14)) {
+            if expandedBundleIDs.contains(id) {
+                expandedBundleIDs.remove(id)
+            } else {
+                expandedBundleIDs.insert(id)
+            }
+            rebuildTimeline()
+        }
+    }
+
+    private func openBundleEntries(_ entries: [HistoryEntry]) {
+        for (idx, entry) in entries.prefix(8).enumerated() {
+            if let url = entry.url {
+                store.openTab(url: url, activate: idx == 0)
+            }
+        }
+        onClose()
     }
 
     private func archiveEntry(_ id: UUID) {
@@ -588,7 +661,6 @@ private struct HistoryDayHeaderRowView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Timeline pass-through line across day boundaries when adjacent entries exist
             ZStack {
                 if header.passThroughConnector != .none,
                    let fromColor = header.passThroughFromColor,
@@ -628,6 +700,267 @@ private struct HistoryDayHeaderRowView: View {
     }
 }
 
+// MARK: - Google Inbox-Style Consecutive Domain Bundle Row
+
+private struct HistoryTimelineBundleRowView: View {
+    let bundle: HistoryTimelineBundleItem
+    let surface: LibraryDrawerSurfacePalette
+    let onToggleExpand: () -> Void
+    let onOpenAll: () -> Void
+    let onArchiveAll: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    private let axisWidth: CGFloat = 26
+    private let cardCornerRadius: CGFloat = 14
+
+    private var cardShape: UnevenRoundedRectangle {
+        let top: CGFloat = (bundle.cardPosition == .single || bundle.cardPosition == .first) ? cardCornerRadius : 0
+        let bottom: CGFloat = (bundle.cardPosition == .single || bundle.cardPosition == .last) ? cardCornerRadius : 0
+        return UnevenRoundedRectangle(
+            topLeadingRadius: top,
+            bottomLeadingRadius: bottom,
+            bottomTrailingRadius: bottom,
+            topTrailingRadius: top,
+            style: .continuous
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            timelineAxisColumn
+            bundleCardColumn
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var timelineAxisColumn: some View {
+        let selfRGBA = bundle.spaceBadge.accentColor
+        let dotColor = selfRGBA.color
+
+        return GeometryReader { geo in
+            let midX = geo.size.width * 0.5
+            let midY = geo.size.height * 0.5
+
+            ZStack {
+                if bundle.topConnector != .none {
+                    let topShape: TimelineGradientShape = (bundle.topConnector == .solid && bundle.topConnectorNeedsGradient)
+                        ? .sharpFromTopEdge
+                        : .uniform
+                    let topEdgeColor = (topShape == .sharpFromTopEdge)
+                        ? bundle.topConnectorColor.blended(with: selfRGBA, fraction: 0.5)
+                        : (bundle.topConnector == .dashed ? bundle.topConnectorColor : selfRGBA)
+
+                    HistoryTimelineSegmentLine(
+                        style: bundle.topConnector,
+                        topRGBA: topEdgeColor,
+                        bottomRGBA: bundle.topConnector == .dashed ? bundle.topConnectorColor : selfRGBA,
+                        transitionShape: topShape
+                    )
+                    .frame(width: 2, height: midY)
+                    .position(x: midX, y: midY * 0.5)
+                }
+
+                if bundle.bottomConnector != .none {
+                    let bottomShape: TimelineGradientShape = (bundle.bottomConnector == .solid && bundle.bottomConnectorNeedsGradient)
+                        ? .sharpToBottomEdge
+                        : .uniform
+                    let bottomEdgeColor = (bottomShape == .sharpToBottomEdge)
+                        ? selfRGBA.blended(with: bundle.bottomConnectorColor, fraction: 0.5)
+                        : (bundle.bottomConnector == .dashed ? bundle.bottomConnectorColor : selfRGBA)
+
+                    HistoryTimelineSegmentLine(
+                        style: bundle.bottomConnector,
+                        topRGBA: bundle.bottomConnector == .dashed ? bundle.bottomConnectorColor : selfRGBA,
+                        bottomRGBA: bottomEdgeColor,
+                        transitionShape: bottomShape
+                    )
+                    .frame(width: 2, height: geo.size.height - midY)
+                    .position(x: midX, y: midY + (geo.size.height - midY) * 0.5)
+                }
+
+                // Double-ring stack node to visually mark a bundled group on the timeline axis
+                Circle()
+                    .fill(surface.backgroundBottom)
+                    .frame(width: 14, height: 14)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(dotColor.opacity(bundle.isExpanded ? 0.95 : 0.78), lineWidth: 1.6)
+                    )
+                    .position(x: midX, y: midY)
+
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6.5, height: 6.5)
+                    .shadow(color: dotColor.opacity(0.45), radius: 3)
+                    .position(x: midX, y: midY)
+            }
+        }
+        .frame(width: axisWidth)
+    }
+
+    private var bundleCardColumn: some View {
+        let badge = bundle.spaceBadge
+        let accent = badge.accentColor.color
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(bundle.latestTimeLabel)
+                    .font(.system(size: 12, weight: .regular).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.54))
+                    .frame(width: 38, alignment: .leading)
+
+                // Stacked double-plate favicon icon (Google Inbox bundle feel)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        .fill(Color.white.opacity(0.32))
+                        .frame(width: 26, height: 26)
+                        .offset(x: 2.5, y: 2.5)
+
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.white.opacity(0.96))
+                        .frame(width: 27, height: 27)
+                        .shadow(color: .black.opacity(0.24), radius: 2, y: 1)
+
+                    FaviconView(
+                        host: bundle.host,
+                        fallbackText: bundle.displayDomain,
+                        size: 16,
+                        isDarkBackground: false
+                    )
+                }
+                .frame(width: 30, height: 30)
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 6) {
+                        Text(bundle.leadTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.96))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        HStack(spacing: 3) {
+                            Image(systemName: "square.stack.3d.up.fill")
+                                .font(.system(size: 9))
+                            Text("\(bundle.entries.count)件")
+                                .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                            Image(systemName: bundle.isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 8.5, weight: .bold))
+                        }
+                        .foregroundStyle(bundle.isExpanded ? .white : accent)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(
+                            (bundle.isExpanded ? accent.opacity(0.45) : accent.opacity(0.18)),
+                            in: Capsule()
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                    Text("\(bundle.displayDomain) ・ ほか\(bundle.entries.count - 1)ページ（\(bundle.timeRangeLabel)）")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.54))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if isHovered {
+                    HStack(spacing: 5) {
+                        Button {
+                            onOpenAll()
+                        } label: {
+                            Image(systemName: "rectangle.stack.badge.plus")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.80))
+                                .frame(width: 26, height: 26)
+                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("まとめて開く")
+
+                        Button {
+                            onArchiveAll()
+                        } label: {
+                            Image(systemName: "archivebox")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(surface.accentColor)
+                                .frame(width: 26, height: 26)
+                                .background(surface.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("まとめてアーカイブ")
+                    }
+                } else if !badge.name.isEmpty {
+                    HStack(spacing: 4.5) {
+                        Circle()
+                            .fill(badge.accentColor.color)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(badge.name)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(
+                        badge.isDeletedSpace
+                            ? Color.white.opacity(0.55)
+                            : badge.accentColor.color.opacity(0.96)
+                    )
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        badge.accentColor.color.opacity(badge.isDeletedSpace ? 0.14 : 0.15),
+                        in: Capsule()
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, bundle.isExpanded ? 9 : 7)
+
+            // Subtle stacked-paper bottom edge when collapsed so bundles read unmistakably as stacks
+            if !bundle.isExpanded {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 16)
+                    Capsule()
+                        .fill(accent.opacity(0.28))
+                        .frame(height: 2)
+                    Spacer(minLength: 16)
+                }
+                .padding(.bottom, 3)
+            }
+        }
+        .background(
+            isHovered
+                ? surface.cardHoverFill
+                : (bundle.isExpanded ? accent.opacity(0.13) : surface.cardFill.opacity(1.18)),
+            in: cardShape
+        )
+        .overlay(alignment: .leading) {
+            if bundle.isExpanded {
+                Rectangle()
+                    .fill(accent.opacity(0.85))
+                    .frame(width: 2.5)
+            }
+        }
+        .overlay(alignment: .top) {
+            if bundle.cardPosition == .middle || bundle.cardPosition == .last {
+                Rectangle()
+                    .fill(Color.white.opacity(0.06))
+                    .frame(height: 0.75)
+                    .padding(.leading, 12)
+            }
+        }
+        .contentShape(cardShape)
+        .onTapGesture {
+            onToggleExpand()
+        }
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
 // MARK: - Entry Row (Row-Local Hover & Seamless Card Corners)
 
 private struct HistoryTimelineEntryRowView: View {
@@ -650,6 +983,10 @@ private struct HistoryTimelineEntryRowView: View {
     private let axisWidth: CGFloat = 26
     private let cardCornerRadius: CGFloat = 14
 
+    private var isBundledChild: Bool {
+        item.bundleID != nil
+    }
+
     private var cardShape: UnevenRoundedRectangle {
         let top: CGFloat = (item.cardPosition == .single || item.cardPosition == .first) ? cardCornerRadius : 0
         let bottom: CGFloat = (item.cardPosition == .single || item.cardPosition == .last) ? cardCornerRadius : 0
@@ -671,6 +1008,9 @@ private struct HistoryTimelineEntryRowView: View {
         }
         if isHovered {
             return surface.cardHoverFill
+        }
+        if isBundledChild {
+            return Color.black.opacity(0.16)
         }
         return surface.cardFill
     }
@@ -729,9 +1069,9 @@ private struct HistoryTimelineEntryRowView: View {
                 }
 
                 Circle()
-                    .fill(dotColor)
-                    .frame(width: 9.5, height: 9.5)
-                    .shadow(color: dotColor.opacity(item.spaceBadge.isDeletedSpace ? 0.15 : 0.45), radius: 4)
+                    .fill(dotColor.opacity(isBundledChild ? 0.72 : 1.0))
+                    .frame(width: isBundledChild ? 6 : 9.5, height: isBundledChild ? 6 : 9.5)
+                    .shadow(color: dotColor.opacity(item.spaceBadge.isDeletedSpace ? 0.15 : 0.42), radius: isBundledChild ? 2 : 4)
                     .position(x: midX, y: midY)
             }
         }
@@ -747,57 +1087,62 @@ private struct HistoryTimelineEntryRowView: View {
             }
 
             Text(item.timeLabel)
-                .font(.system(size: 12, weight: .regular).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.52))
+                .font(.system(size: isBundledChild ? 11.5 : 12, weight: .regular).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.50))
                 .frame(width: 38, alignment: .leading)
 
-            // Bright rounded favicon plate so dark monochrome favicons remain crisp on dark cards
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: isBundledChild ? 6.5 : 8, style: .continuous)
                     .fill(Color.white.opacity(0.95))
-                    .frame(width: 28, height: 28)
-                    .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                    .frame(width: isBundledChild ? 22 : 28, height: isBundledChild ? 22 : 28)
+                    .shadow(color: .black.opacity(0.20), radius: 1.5, y: 1)
 
                 FaviconView(
                     host: item.host,
                     fallbackText: item.displayTitle,
-                    size: 17,
+                    size: isBundledChild ? 14 : 17,
                     isDarkBackground: false
                 )
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.displayTitle)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.94))
+                    .font(.system(size: isBundledChild ? 12.5 : 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.93))
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Text(isHovered ? item.displayPath : item.displayDomain)
+                Text(isHovered || isBundledChild ? item.displayPath : item.displayDomain)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(isHovered ? Color.white.opacity(0.68) : Color.white.opacity(0.48))
+                    .foregroundStyle(isHovered ? Color.white.opacity(0.68) : Color.white.opacity(0.46))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Right-aligned Space badge (always aligned cleanly on the trailing edge)
-            // or hover action buttons (Archive / Restore / Delete).
             if !isOrganizeMode && isHovered {
                 hoverActionButtons
-            } else {
+            } else if !isBundledChild {
                 trailingSpaceBadge
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.leading, isBundledChild ? 18 : 12)
+        .padding(.trailing, 12)
+        .padding(.vertical, isBundledChild ? 8 : 10)
         .background(rowBackground, in: cardShape)
+        .overlay(alignment: .leading) {
+            if isBundledChild {
+                Rectangle()
+                    .fill(item.spaceBadge.accentColor.color.opacity(0.70))
+                    .frame(width: 2.5)
+            }
+        }
         .overlay(alignment: .top) {
             if item.cardPosition == .middle || item.cardPosition == .last {
                 Rectangle()
                     .fill(Color.white.opacity(0.05))
                     .frame(height: 0.75)
-                    .padding(.leading, 12)
+                    .padding(.leading, isBundledChild ? 18 : 12)
             }
         }
         .overlay {
@@ -919,7 +1264,6 @@ private struct HistoryTimelineEntryRowView: View {
                 .buttonStyle(.plain)
                 .help("完全に削除")
             } else {
-                // Primary trailing button is Archive (replaces the old Delete button, #145)
                 Button {
                     onArchive()
                 } label: {
@@ -940,9 +1284,9 @@ private struct HistoryTimelineEntryRowView: View {
 
 internal enum TimelineGradientShape {
     case uniform
-    /// Holds `topRGBA` until near the bottom tip (0.68), then transitions sharply to `bottomRGBA`.
+    /// Holds `topRGBA` until near the bottom tip (0.66), then transitions sharply to `bottomRGBA`.
     case sharpToBottomEdge
-    /// Transitions sharply from `topRGBA` at the top tip (0.0 -> 0.32), then holds `bottomRGBA`.
+    /// Transitions sharply from `topRGBA` at the top tip (0.0 -> 0.34), then holds `bottomRGBA`.
     case sharpFromTopEdge
     /// Holds `topRGBA` -> sharp transition around center (0.34 -> 0.66) -> holds `bottomRGBA`.
     case sharpCenter
