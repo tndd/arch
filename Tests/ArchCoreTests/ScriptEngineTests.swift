@@ -94,6 +94,7 @@ struct ScriptEngineTests {
 
         let errorDiagJS = PageSupportScripts.clientErrorObserverJS
         #expect(errorDiagJS.contains("RETRY_DELAYS_MS = [2500, 6000]"))
+        #expect(errorDiagJS.contains("SCRIPT_RETRY_DELAYS_MS = [60, 450, 1200]"))
         #expect(errorDiagJS.contains("visibilitychange"))
         #expect(errorDiagJS.contains("attempt="))
     }

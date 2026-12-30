@@ -17,8 +17,7 @@ extension ManagedWebTab: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        cancelledLoadRecoveryTask?.cancel()
-        cancelledLoadRecoveryTask = nil
+        retryController.onProvisionalNavigationStarted()
         runtime.isPlayingVideo = false
         runtime.isVideoPausedByVisibility = false
         onBackgroundVideoRemoved?()
@@ -29,14 +28,8 @@ extension ManagedWebTab: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        cancelledLoadRecoveryTask?.cancel()
-        cancelledLoadRecoveryTask = nil
+        retryController.onNavigationCommitted()
         geminiWebChannelBridge?.cancelAll()
-        initialLoadRetryTask?.cancel()
-        initialLoadRetryTask = nil
-        transientHTTP503RetryTask?.cancel()
-        transientHTTP503RetryTask = nil
-        transientHTTP503RetryCount = 0
         runtime.loadError = nil
         pendingMainRequest = nil
         failedGET = nil
@@ -58,6 +51,7 @@ extension ManagedWebTab: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        retryController.cancelPendingTasks()
         runtime.loadError = nil
         let wasUnsettled = !hasSettledInitialLoad
         markInitialLoadSettled()
@@ -110,7 +104,7 @@ extension ManagedWebTab: WKNavigationDelegate {
     private func handleNavigationFailure(webView: WKWebView, error: Error, isProvisional: Bool = false) {
         // 一時的なプロキシ 503 を自動再試行するために policy cancel した場合、
         // 直後の WebKitErrorDomain(102) / NSURLErrorCancelled で失敗確定やエラー表示を行わない (#130)。
-        if transientHTTP503RetryTask != nil {
+        if retryController.hasPendingTransientProxyRetry {
             let nsErr = error as NSError
             if (nsErr.domain == "WebKitErrorDomain" && nsErr.code == 102)
                 || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled) {
@@ -123,10 +117,8 @@ extension ManagedWebTab: WKNavigationDelegate {
         // anyway so Display Hold can never stay stuck forever.
         if (error as NSError).domain == NSURLErrorDomain, (error as NSError).code == NSURLErrorCancelled {
             guard !hasSettledInitialLoad else { return }
-            cancelledLoadRecoveryTask?.cancel()
-            cancelledLoadRecoveryTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled, let self, !self.hasSettledInitialLoad else { return }
+            retryController.scheduleCancelledLoadRecovery { [weak self] in
+                guard let self, !self.hasSettledInitialLoad else { return }
                 if !self.webView.isLoading {
                     self.markInitialLoadSettled()
                     self.onDidFailLoad?(self.tabID)
@@ -138,20 +130,15 @@ extension ManagedWebTab: WKNavigationDelegate {
         // Cold-start transient timeout recovery (#90): retry once automatically before surfacing failure.
         if isProvisional,
            !hasSettledInitialLoad,
-           initialLoadTransientRetryCount < 1,
            Self.isTransientColdStartLoadError(error),
            (pendingMainRequest?.httpMethod ?? "GET") == "GET",
-           let retryURL = pendingMainRequest?.url ?? initialRequestURL ?? webView.url {
-            initialLoadTransientRetryCount += 1
+           let retryURL = pendingMainRequest?.url ?? initialRequestURL ?? webView.url,
+           let attempt = retryController.scheduleColdStartRetry(action: { [weak self] in
+               guard let self, !self.hasSettledInitialLoad else { return }
+               self.webView.load(URLRequest(url: retryURL))
+           }) {
             let nsError = error as NSError
-            onDidFailLoadWithError?(tabID, retryURL, "autoRetry1 \(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
-            initialLoadRetryTask?.cancel()
-            initialLoadRetryTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled, let self, !self.hasSettledInitialLoad else { return }
-                self.initialLoadRetryTask = nil
-                self.webView.load(URLRequest(url: retryURL))
-            }
+            onDidFailLoadWithError?(tabID, retryURL, "autoRetry\(attempt) \(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
             return
         }
 
@@ -280,18 +267,11 @@ extension ManagedWebTab: WKNavigationDelegate {
            (pendingMainRequest?.httpMethod ?? "GET") == "GET",
            let retryURL = httpResponse.url ?? pendingMainRequest?.url,
            Self.isWebNavigationURL(retryURL),
-           transientHTTP503RetryCount < 2 {
-            transientHTTP503RetryCount += 1
-            let attempt = transientHTTP503RetryCount
+           let attempt = retryController.scheduleTransientProxyRetry(action: { [weak self] in
+               self?.webView.load(URLRequest(url: retryURL))
+           }) {
             let source = httpResponse.value(forHTTPHeaderField: "x-fb-error-from") ?? "proxy"
             onDidFailLoadWithError?(tabID, retryURL, "autoRetry\(attempt) HTTP \(httpResponse.statusCode) (\(source))")
-            transientHTTP503RetryTask?.cancel()
-            transientHTTP503RetryTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled, let self else { return }
-                self.transientHTTP503RetryTask = nil
-                self.webView.load(URLRequest(url: retryURL))
-            }
             decisionHandler(.cancel)
             return
         }

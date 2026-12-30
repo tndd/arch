@@ -1415,6 +1415,91 @@ struct ManagedWebTabTests {
         #expect(managed.lastCommittedHost == "muse.ai")
         #expect(managed.crossHostProtectionResetCount == 1)
     }
+
+    @MainActor
+    @Test("NavigationRetryController cancels pending retries on provisional start, user navigation, and commit while enforcing caps (#149)")
+    func navigationRetryControllerLifecycleAndCancellation() async throws {
+        let controller = NavigationRetryController(
+            maxColdStartRetries: 1,
+            maxTransientProxyRetries: 2,
+            coldStartRetryDelay: .milliseconds(40),
+            transientProxyRetryDelay: .milliseconds(40),
+            cancelledLoadRecoveryDelay: .milliseconds(40)
+        )
+
+        // 1. Provisional navigation starting while a retry is pending cancels stale retry and resets proxy count.
+        var firedStaleProxy = false
+        var firedStaleColdStart = false
+        #expect(controller.scheduleTransientProxyRetry { firedStaleProxy = true } == 1)
+        #expect(controller.scheduleColdStartRetry { firedStaleColdStart = true } == 1)
+        #expect(controller.hasPendingTransientProxyRetry)
+        #expect(controller.hasPendingColdStartRetry)
+        controller.onProvisionalNavigationStarted()
+        #expect(!controller.hasPendingTransientProxyRetry)
+        #expect(!controller.hasPendingColdStartRetry)
+        #expect(controller.transientProxyRetryCount == 0)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(!firedStaleProxy)
+        #expect(!firedStaleColdStart)
+
+        // 2. Fired retry followed by provisional start keeps proxy count so cap (max=2) is respected.
+        var proxyFires = 0
+        #expect(controller.scheduleTransientProxyRetry { proxyFires += 1 } == 1)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(proxyFires == 1)
+        #expect(!controller.hasPendingTransientProxyRetry)
+        controller.onProvisionalNavigationStarted()
+        #expect(controller.transientProxyRetryCount == 1)
+
+        #expect(controller.scheduleTransientProxyRetry { proxyFires += 1 } == 2)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(proxyFires == 2)
+        // Third attempt must be denied before commit.
+        #expect(controller.scheduleTransientProxyRetry { proxyFires += 1 } == nil)
+
+        // 3. Commit resets transient proxy retry budget.
+        controller.onNavigationCommitted()
+        #expect(controller.transientProxyRetryCount == 0)
+
+        // 4. User navigation cancels pending proxy retry + cancelled-load recovery.
+        var firedAfterUserNav = false
+        var recoveredAfterUserNav = false
+        #expect(controller.scheduleTransientProxyRetry { firedAfterUserNav = true } == 1)
+        controller.scheduleCancelledLoadRecovery { recoveredAfterUserNav = true }
+        controller.cancelForUserNavigation()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(!firedAfterUserNav)
+        #expect(!recoveredAfterUserNav)
+        #expect(controller.transientProxyRetryCount == 0)
+    }
+
+    @MainActor
+    @Test("ManagedWebTab.load and stopLoading cancel pending automatic retry tasks so stale URLs cannot overwrite (#149)")
+    func managedWebTabManualNavigationCancelsPendingRetry() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-retry-cancel-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "RetryCancel", urlString: "")
+        let managed = ManagedWebTab(tab: tab, space: store.activeSpace, configuration: TabEngineConfiguration(), autoStartLoad: false)
+        defer { managed.teardown() }
+
+        var staleRetryRan = false
+        _ = managed.retryController.scheduleTransientProxyRetry { staleRetryRan = true }
+        #expect(managed.retryController.hasPendingTransientProxyRetry)
+        managed.stopLoading()
+        #expect(!managed.retryController.hasPendingTransientProxyRetry)
+
+        _ = managed.retryController.scheduleTransientProxyRetry { staleRetryRan = true }
+        #expect(managed.retryController.hasPendingTransientProxyRetry)
+        managed.load(url: URL(string: "about:blank")!)
+        #expect(!managed.retryController.hasPendingTransientProxyRetry)
+
+        try await Task.sleep(for: .milliseconds(320))
+        #expect(!staleRetryRan)
+    }
 }
 
 private final class DummyAuthChallengeSender: NSObject, URLAuthenticationChallengeSender {
