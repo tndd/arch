@@ -246,38 +246,40 @@ internal struct HistoryTimelinePanelView: View {
             }
 
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.48))
+
+                    TextField(
+                        activeTab == .history ? "履歴を検索" : "アーカイブを検索",
+                        text: $searchQuery
+                    )
+                    .textFieldStyle(.plain)
                     .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.48))
+                    .focused($isSearchFocused)
 
-                TextField(
-                    activeTab == .history ? "履歴を検索" : "アーカイブを検索",
-                    text: $searchQuery
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($isSearchFocused)
-
-                if !searchQuery.isEmpty {
-                    Button {
-                        searchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.48))
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.48))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(surface.searchBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
-            )
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(surface.searchBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
+                )
 
-            spaceFilterBar
+                spaceFilterMenu
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 18)
@@ -337,75 +339,95 @@ internal struct HistoryTimelinePanelView: View {
         .buttonStyle(.plain)
     }
 
-    private var spaceFilterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+    private var spaceFilterMenu: some View {
+        let selectedAccent = selectedSpaceAccentColor
+        let isFiltered = spaceFilter != .all
+
+        return Menu {
+            Button {
+                spaceFilter = .all
+            } label: {
+                Label("すべてのスペース", systemImage: spaceFilter == .all ? "checkmark" : "")
+            }
+
+            Divider()
+
+            ForEach(store.spaces) { space in
+                Button {
+                    spaceFilter = .space(space.id)
+                } label: {
+                    Label(space.name, systemImage: spaceFilter == .space(space.id) ? "checkmark" : "")
+                }
+            }
+
+            if hasDeletedSpaceEntries {
+                Divider()
+                Button {
+                    spaceFilter = .deletedSpaces
+                } label: {
+                    Label("削除済みスペース", systemImage: spaceFilter == .deletedSpaces ? "checkmark" : "")
+                }
+            }
+        } label: {
             HStack(spacing: 6) {
-                spaceFilterChip(
-                    label: "すべて",
-                    dotColor: nil,
-                    isSelected: spaceFilter == .all
-                ) {
-                    spaceFilter = .all
-                }
-
-                ForEach(store.spaces) { space in
-                    let accent = HistorySpaceBadge.vividAccent(for: space).color
-                    spaceFilterChip(
-                        label: space.name,
-                        dotColor: accent,
-                        isSelected: spaceFilter == .space(space.id)
-                    ) {
-                        spaceFilter = (spaceFilter == .space(space.id)) ? .all : .space(space.id)
-                    }
-                }
-
-                if hasDeletedSpaceEntries {
-                    spaceFilterChip(
-                        label: "削除済み",
-                        dotColor: HistorySpaceBadge.deletedGray.color,
-                        isSelected: spaceFilter == .deletedSpaces
-                    ) {
-                        spaceFilter = (spaceFilter == .deletedSpaces) ? .all : .deletedSpaces
-                    }
-                }
-            }
-            .padding(.vertical, 1)
-        }
-    }
-
-    private func spaceFilterChip(
-        label: String,
-        dotColor: Color?,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let dotColor {
+                if let selectedAccent {
                     Circle()
-                        .fill(dotColor)
-                        .frame(width: 6, height: 6)
+                        .fill(selectedAccent)
+                        .frame(width: 6.5, height: 6.5)
                 }
-                Text(label)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                Text(spaceFilterMenuTitle)
+                    .font(.system(size: 12, weight: isFiltered ? .semibold : .medium))
                     .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .opacity(0.65)
             }
-            .foregroundStyle(isSelected ? .white : .white.opacity(0.74))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .foregroundStyle(isFiltered ? .white : .white.opacity(0.82))
+            .padding(.horizontal, 11)
+            .frame(height: 36)
             .background(
-                (isSelected ? (dotColor ?? Color.white).opacity(dotColor == nil ? 0.18 : 0.24) : Color.white.opacity(0.05)),
-                in: Capsule()
+                isFiltered ? (selectedAccent ?? surface.accentColor).opacity(0.24) : Color.white.opacity(0.07),
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
             )
             .overlay(
-                Capsule()
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(
-                        isSelected ? (dotColor ?? Color.white.opacity(0.45)) : Color.white.opacity(0.10),
+                        isFiltered ? (selectedAccent ?? surface.accentColor).opacity(0.62) : Color.white.opacity(0.10),
                         lineWidth: 0.75
                     )
             )
         }
-        .buttonStyle(.plain)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private var spaceFilterMenuTitle: String {
+        switch spaceFilter {
+        case .all:
+            return "Space: すべて"
+        case .deletedSpaces:
+            return "Space: 削除済み"
+        case .space(let id):
+            if let name = store.spaces.first(where: { $0.id == id })?.name {
+                return name
+            }
+            return "削除済み"
+        }
+    }
+
+    private var selectedSpaceAccentColor: Color? {
+        switch spaceFilter {
+        case .all:
+            return nil
+        case .deletedSpaces:
+            return HistorySpaceBadge.deletedGray.color
+        case .space(let id):
+            if let space = store.spaces.first(where: { $0.id == id }) {
+                return HistorySpaceBadge.vividAccent(for: space).color
+            }
+            return HistorySpaceBadge.deletedGray.color
+        }
     }
 
     // MARK: - Empty State & Organize Footer
