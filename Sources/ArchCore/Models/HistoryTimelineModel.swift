@@ -208,8 +208,8 @@ public enum HistorySpaceFilter: Equatable, Hashable, Sendable {
 
 /// Precomputed timeline builder for the Cmd+Y History & Archive drawer (#145).
 public enum HistoryTimelineBuilder {
-    /// Time gap threshold (1 hour = 3,600s) above which the timeline axis switches to a dashed line.
-    public static let dashedGapThreshold: TimeInterval = 3_600
+    /// Time gap threshold (10 minutes = 600s) above which the timeline axis switches to a dashed line.
+    public static let dashedGapThreshold: TimeInterval = 600
 
     private static let dayHeaderFormatter: DateFormatter = {
         let f = DateFormatter()

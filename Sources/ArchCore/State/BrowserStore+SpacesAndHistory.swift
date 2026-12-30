@@ -55,13 +55,22 @@ extension BrowserStore {
         scheduleHistorySave()
     }
 
+    public func toggleArchiveHistoryEntry(_ id: UUID) {
+        guard let idx = history.firstIndex(where: { $0.id == id }) else { return }
+        if history[idx].isArchived {
+            unarchiveHistoryEntry(id)
+        } else {
+            archiveHistoryEntry(id)
+        }
+    }
+
     public func archiveHistoryEntry(_ id: UUID) {
         guard let idx = history.firstIndex(where: { $0.id == id }), !history[idx].isArchived else { return }
         history[idx].isArchived = true
         history[idx].archivedAt = Date()
         historyRevision += 1
         scheduleHistorySave()
-        showToast("アーカイブに追加しました", actionTitle: "元に戻す") { [weak self] in
+        showToast("アーカイブにマークしました", actionTitle: "元に戻す") { [weak self] in
             self?.unarchiveHistoryEntry(id)
         }
     }
