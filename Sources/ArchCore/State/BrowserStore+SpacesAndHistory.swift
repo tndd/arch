@@ -415,13 +415,8 @@ extension BrowserStore {
         spaces[idx].name = name.isEmpty ? spaces[idx].name : name
         if let themeColor {
             spaces[idx].themeColor = themeColor
-            spaces[idx].primaryColor = primaryColor ?? themeColor.darkPrimary
-            spaces[idx].secondaryColor = secondaryColor ?? themeColor.darkSecondary
         } else if let primaryColor {
-            let migrated = SpaceThemeColor.nearest(from: primaryColor, secondary: secondaryColor ?? primaryColor)
-            spaces[idx].themeColor = migrated
-            spaces[idx].primaryColor = primaryColor
-            spaces[idx].secondaryColor = secondaryColor ?? migrated.darkSecondary
+            spaces[idx].themeColor = SpaceThemeColor.nearest(from: primaryColor, secondary: secondaryColor ?? primaryColor)
         }
         if let isSidebarBlurEnabled {
             spaces[idx].isSidebarBlurEnabled = isSidebarBlurEnabled

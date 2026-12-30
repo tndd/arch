@@ -134,7 +134,8 @@ public struct SidebarView: View {
                                 }
                             }
                             .frame(width: pageWidth, alignment: .topLeading)
-                            .clipped()
+                            // スワイプ遷移中のみ左右のはみ出しをクリップし、静止時のタブ波紋 (halo) を維持する
+                            .clippedIf(isInteractiveSwiping || abs(spaceSwipeProgress) > 0.001)
 
                             Spacer(minLength: 24)
                         }
@@ -326,8 +327,11 @@ public struct SidebarView: View {
                             transitionSourceSide = targetOffset > 0 ? -1 : 1
                             spaceSwipeProgress = (targetOffset > 0 ? 1.0 : -1.0) + currentProgress
                         }
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                            spaceSwipeProgress = 0
+                        DispatchQueue.main.async {
+                            guard !isInteractiveSwiping else { return }
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                spaceSwipeProgress = 0
+                            }
                         }
                         scheduleTransitionCleanup()
                     }
@@ -373,8 +377,11 @@ public struct SidebarView: View {
             transitionSourceSide = -direction
             spaceSwipeProgress = direction
         }
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-            spaceSwipeProgress = 0
+        DispatchQueue.main.async {
+            guard !isInteractiveSwiping else { return }
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                spaceSwipeProgress = 0
+            }
         }
         scheduleTransitionCleanup()
     }
@@ -815,13 +822,10 @@ public struct SidebarView: View {
                 )
 
                 ZStack(alignment: .leading) {
-                    // 非選択ドット（スワイプ進捗にリアルタイム連動して位置・透明度・スケールが滑らかに遷移、#159）
-                    ForEach(Array(activeSpaces.enumerated()), id: \.element.id) { index, space in
-                        let dotFill: Color = space.themeColor == .gray
-                            ? palette.secondaryText.opacity(0.55)
-                            : space.themeColor.accentColor(isDarkTheme: palette.isDarkTheme).opacity(0.85)
+                    // 非選択ドット（スペース色は反映せず白系モノトーンで統一、スワイプ進捗に連動遷移）
+                    ForEach(Array(activeSpaces.enumerated()), id: \.element.id) { index, _ in
                         Circle()
-                            .fill(dotFill)
+                            .fill(palette.secondaryText.opacity(0.55))
                             .frame(width: SpaceIndicatorLayout.dotWidth, height: SpaceIndicatorLayout.dotWidth)
                             .opacity(SpaceIndicatorLayout.interpolatedDotOpacity(at: index, continuousActiveIndex: continuousIdx))
                             .scaleEffect(SpaceIndicatorLayout.interpolatedDotScale(at: index, continuousActiveIndex: continuousIdx))

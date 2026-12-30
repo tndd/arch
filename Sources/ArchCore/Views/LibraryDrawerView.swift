@@ -14,8 +14,8 @@ internal struct LibraryDrawerSurfacePalette {
     let accentColor: Color
 
     static func forSpace(_ space: Space) -> LibraryDrawerSurfacePalette {
-        let primary = space.primaryColor
-        let secondary = space.secondaryColor
+        let primary = space.themeColor.darkPrimary
+        let secondary = space.themeColor.darkSecondary
         let accent = HistorySpaceBadge.vividAccent(for: space).color
 
         func mixDark(_ c: RGBAColor, base: (Double, Double, Double), tintWeight: Double) -> Color {
@@ -25,7 +25,7 @@ internal struct LibraryDrawerSurfacePalette {
             return Color(.sRGB, red: min(1, max(0, r)), green: min(1, max(0, g)), blue: min(1, max(0, b)), opacity: 0.985)
         }
 
-        let isAchromatic = primary.chroma <= 0.06 && secondary.chroma <= 0.06
+        let isAchromatic = space.themeColor == .gray
         let tintWeight = isAchromatic ? 0.14 : 0.34
 
         return LibraryDrawerSurfacePalette(
@@ -109,15 +109,21 @@ public struct LibraryDrawerView: View {
             Rectangle()
                 .fill(.white.opacity(0.11))
                 .frame(width: 1)
-                // 巨大パネル全体へのオフスクリーン `.shadow(radius: 22)` の代わりに軽量グラデーションで立体感を付与 (#157)
+                // オフスクリーン `.shadow(radius: 22)` を使わずにガウス減衰を再現する多段ストップ影 (#157)
                 .overlay(alignment: .trailing) {
                     LinearGradient(
-                        colors: [Color.black.opacity(0.32), Color.clear],
+                        stops: [
+                            .init(color: Color.black.opacity(0.36), location: 0.0),
+                            .init(color: Color.black.opacity(0.20), location: 0.22),
+                            .init(color: Color.black.opacity(0.08), location: 0.52),
+                            .init(color: Color.black.opacity(0.02), location: 0.78),
+                            .init(color: Color.clear, location: 1.0)
+                        ],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
-                    .frame(width: 18)
-                    .offset(x: 18)
+                    .frame(width: 32)
+                    .offset(x: 32)
                     .allowsHitTesting(false)
                 }
         }

@@ -121,55 +121,55 @@ public enum SpaceThemeColor: String, Codable, CaseIterable, Identifiable, Hashab
         accentRGBA(isDarkTheme: isDarkTheme).color
     }
 
-    /// Dark Mode 用の落ち着いた同系色サイドバー背景（上端）。
+    /// Dark Mode 用の深みのある同系色サイドバー背景（上端：暗め、すりガラスと馴染む上暗→下明設計）。
     public var darkPrimary: RGBAColor {
         switch self {
-        case .gray:   return RGBAColor(red: 0.14, green: 0.14, blue: 0.16)
-        case .red:    return RGBAColor(red: 0.36, green: 0.13, blue: 0.14)
-        case .orange: return RGBAColor(red: 0.37, green: 0.22, blue: 0.09)
-        case .yellow: return RGBAColor(red: 0.35, green: 0.29, blue: 0.09)
-        case .green:  return RGBAColor(red: 0.11, green: 0.28, blue: 0.17)
-        case .blue:   return RGBAColor(red: 0.10, green: 0.22, blue: 0.38)
-        case .purple: return RGBAColor(red: 0.25, green: 0.14, blue: 0.35)
+        case .gray:   return RGBAColor(red: 0.13, green: 0.13, blue: 0.16)
+        case .red:    return RGBAColor(red: 0.26, green: 0.10, blue: 0.13)
+        case .orange: return RGBAColor(red: 0.26, green: 0.14, blue: 0.08)
+        case .yellow: return RGBAColor(red: 0.24, green: 0.19, blue: 0.08)
+        case .green:  return RGBAColor(red: 0.09, green: 0.20, blue: 0.16)
+        case .blue:   return RGBAColor(red: 0.10, green: 0.18, blue: 0.30)
+        case .purple: return RGBAColor(red: 0.16, green: 0.12, blue: 0.27)
         }
     }
 
-    /// Dark Mode 用の落ち着いた同系色サイドバー背景（下端）。
+    /// Dark Mode 用の深みのある同系色サイドバー背景（下端：やや明るく抜ける）。
     public var darkSecondary: RGBAColor {
         switch self {
-        case .gray:   return RGBAColor(red: 0.18, green: 0.185, blue: 0.21)
-        case .red:    return RGBAColor(red: 0.26, green: 0.10, blue: 0.12)
-        case .orange: return RGBAColor(red: 0.27, green: 0.16, blue: 0.08)
-        case .yellow: return RGBAColor(red: 0.25, green: 0.21, blue: 0.08)
-        case .green:  return RGBAColor(red: 0.09, green: 0.20, blue: 0.14)
-        case .blue:   return RGBAColor(red: 0.09, green: 0.16, blue: 0.28)
-        case .purple: return RGBAColor(red: 0.18, green: 0.11, blue: 0.27)
+        case .gray:   return RGBAColor(red: 0.175, green: 0.18, blue: 0.22)
+        case .red:    return RGBAColor(red: 0.38, green: 0.15, blue: 0.18)
+        case .orange: return RGBAColor(red: 0.38, green: 0.22, blue: 0.11)
+        case .yellow: return RGBAColor(red: 0.35, green: 0.28, blue: 0.11)
+        case .green:  return RGBAColor(red: 0.14, green: 0.30, blue: 0.23)
+        case .blue:   return RGBAColor(red: 0.13, green: 0.28, blue: 0.42)
+        case .purple: return RGBAColor(red: 0.25, green: 0.16, blue: 0.37)
         }
     }
 
-    /// Light Mode 用の目に優しい同系色サイドバー背景（上端）。
+    /// Light Mode 用の白濁を抑えた清涼な淡色サイドバー背景（上端：明るめ）。
     public var lightPrimary: RGBAColor {
         switch self {
-        case .gray:   return RGBAColor(red: 0.93, green: 0.93, blue: 0.95)
-        case .red:    return RGBAColor(red: 0.97, green: 0.87, blue: 0.86)
-        case .orange: return RGBAColor(red: 0.97, green: 0.91, blue: 0.83)
-        case .yellow: return RGBAColor(red: 0.97, green: 0.95, blue: 0.83)
-        case .green:  return RGBAColor(red: 0.86, green: 0.95, blue: 0.88)
-        case .blue:   return RGBAColor(red: 0.85, green: 0.91, blue: 0.98)
-        case .purple: return RGBAColor(red: 0.92, green: 0.87, blue: 0.97)
+        case .gray:   return RGBAColor(red: 0.94, green: 0.94, blue: 0.96)
+        case .red:    return RGBAColor(red: 0.97, green: 0.91, blue: 0.91)
+        case .orange: return RGBAColor(red: 0.97, green: 0.93, blue: 0.88)
+        case .yellow: return RGBAColor(red: 0.97, green: 0.96, blue: 0.88)
+        case .green:  return RGBAColor(red: 0.90, green: 0.96, blue: 0.92)
+        case .blue:   return RGBAColor(red: 0.90, green: 0.94, blue: 0.98)
+        case .purple: return RGBAColor(red: 0.94, green: 0.91, blue: 0.98)
         }
     }
 
-    /// Light Mode 用の目に優しい同系色サイドバー背景（下端）。
+    /// Light Mode 用の白濁を抑えた清涼な淡色サイドバー背景（下端：わずかに深みを付与）。
     public var lightSecondary: RGBAColor {
         switch self {
-        case .gray:   return RGBAColor(red: 0.88, green: 0.885, blue: 0.91)
-        case .red:    return RGBAColor(red: 0.94, green: 0.81, blue: 0.80)
-        case .orange: return RGBAColor(red: 0.95, green: 0.86, blue: 0.76)
-        case .yellow: return RGBAColor(red: 0.94, green: 0.91, blue: 0.75)
-        case .green:  return RGBAColor(red: 0.79, green: 0.91, blue: 0.82)
-        case .blue:   return RGBAColor(red: 0.78, green: 0.86, blue: 0.96)
-        case .purple: return RGBAColor(red: 0.87, green: 0.81, blue: 0.94)
+        case .gray:   return RGBAColor(red: 0.89, green: 0.90, blue: 0.93)
+        case .red:    return RGBAColor(red: 0.94, green: 0.85, blue: 0.86)
+        case .orange: return RGBAColor(red: 0.94, green: 0.88, blue: 0.81)
+        case .yellow: return RGBAColor(red: 0.94, green: 0.92, blue: 0.81)
+        case .green:  return RGBAColor(red: 0.83, green: 0.92, blue: 0.87)
+        case .blue:   return RGBAColor(red: 0.83, green: 0.89, blue: 0.96)
+        case .purple: return RGBAColor(red: 0.88, green: 0.85, blue: 0.95)
         }
     }
 
@@ -781,10 +781,12 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
 public struct Space: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var name: String
-    /// macOS 標準カラーセットによるスペース色（デフォルト: グレー、#159）。
+    /// macOS 標準カラーセットによるスペース色（唯一の真実源・デフォルト: グレー、#159）。
     public var themeColor: SpaceThemeColor
-    public var primaryColor: RGBAColor
-    public var secondaryColor: RGBAColor
+    /// 後方互換のための算出プロパティ（`themeColor` から導出）。
+    public var primaryColor: RGBAColor { themeColor.darkPrimary }
+    /// 後方互換のための算出プロパティ（`themeColor` から導出）。
+    public var secondaryColor: RGBAColor { themeColor.darkSecondary }
     /// Unique identifier for WKWebsiteDataStore(forIdentifier:) to isolate cookies/storage per Space.
     public var profileID: UUID
     public var folders: [TabFolder]
@@ -830,8 +832,6 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
         self.id = id
         self.name = name
         self.themeColor = resolvedTheme
-        self.primaryColor = primaryColor ?? resolvedTheme.darkPrimary
-        self.secondaryColor = secondaryColor ?? resolvedTheme.darkSecondary
         self.profileID = profileID
         self.folders = folders
         self.tabs = tabs
@@ -845,29 +845,29 @@ public struct Space: Identifiable, Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, themeColor, primaryColor, secondaryColor, profileID, folders, tabs, activeTabID, isArchived, archivedAt, isPinnedSectionCollapsed
+        case id, name, themeColor, profileID, folders, tabs, activeTabID, isArchived, archivedAt, isPinnedSectionCollapsed
         case isSidebarBlurEnabled, sidebarBlurMaterial, sidebarThemeOpacity
+    }
+
+    private enum LegacyCodingKeys: String, CodingKey {
+        case primaryColor, secondaryColor
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
-        let decodedPrimary = try c.decodeIfPresent(RGBAColor.self, forKey: .primaryColor)
-        let decodedSecondary = try c.decodeIfPresent(RGBAColor.self, forKey: .secondaryColor)
         if let explicitTheme = try c.decodeIfPresent(SpaceThemeColor.self, forKey: .themeColor) {
             themeColor = explicitTheme
-            primaryColor = explicitTheme.darkPrimary
-            secondaryColor = explicitTheme.darkSecondary
-        } else if let decodedPrimary {
-            let migrated = SpaceThemeColor.nearest(from: decodedPrimary, secondary: decodedSecondary ?? decodedPrimary)
-            themeColor = migrated
-            primaryColor = migrated.darkPrimary
-            secondaryColor = migrated.darkSecondary
         } else {
-            themeColor = .default
-            primaryColor = SpaceThemeColor.default.darkPrimary
-            secondaryColor = SpaceThemeColor.default.darkSecondary
+            let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+            let decodedPrimary = try legacy.decodeIfPresent(RGBAColor.self, forKey: .primaryColor)
+            let decodedSecondary = try legacy.decodeIfPresent(RGBAColor.self, forKey: .secondaryColor)
+            if let decodedPrimary {
+                themeColor = SpaceThemeColor.nearest(from: decodedPrimary, secondary: decodedSecondary ?? decodedPrimary)
+            } else {
+                themeColor = .default
+            }
         }
         profileID = try c.decodeIfPresent(UUID.self, forKey: .profileID) ?? UUID()
         folders = try c.decodeIfPresent([TabFolder].self, forKey: .folders) ?? []

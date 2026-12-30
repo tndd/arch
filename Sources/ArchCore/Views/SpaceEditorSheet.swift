@@ -62,28 +62,52 @@ public struct SpaceEditorSheet: View {
                             selectedColor = option
                         } label: {
                             ZStack {
-                                Circle()
-                                    .fill(option.accentColor(isDarkTheme: store.isSystemDarkMode))
-                                    .frame(width: 26, height: 26)
-                                    .overlay(
-                                        Circle()
-                                            .strokeBorder(
-                                                Color.primary.opacity(0.14),
-                                                lineWidth: 0.75
-                                            )
+                                // Dark（左上）と Light（右下）の両色調を一目で確認できる 2 分割スウォッチ
+                                ZStack {
+                                    LinearGradient(
+                                        colors: [option.darkPrimary.color, option.darkSecondary.color],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
                                     )
+                                    DiagonalBottomRightHalf()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [option.lightPrimary.color, option.lightSecondary.color],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                }
+                                .frame(width: 28, height: 28)
+                                .clipShape(Circle())
+                                .overlay(
+                                    Circle()
+                                        .fill(option.accentColor(isDarkTheme: store.isSystemDarkMode))
+                                        .frame(width: 9, height: 9)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(Color.white.opacity(0.65), lineWidth: 1)
+                                        )
+                                )
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(
+                                            Color.primary.opacity(0.18),
+                                            lineWidth: 0.75
+                                        )
+                                )
 
                                 if isSelected {
                                     Circle()
-                                        .strokeBorder(Color.primary.opacity(0.85), lineWidth: 2.2)
-                                        .frame(width: 33, height: 33)
+                                        .strokeBorder(Color.primary.opacity(0.88), lineWidth: 2.2)
+                                        .frame(width: 35, height: 35)
                                 }
                             }
-                            .frame(width: 34, height: 34)
+                            .frame(width: 36, height: 36)
                             .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .help(option.localizedName)
+                        .help("\(option.localizedName)（ダーク / ライト両対応）")
                         .accessibilityLabel(option.localizedName)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
@@ -210,5 +234,17 @@ public struct SpaceEditorSheet: View {
             sidebarBlurMaterial: snap.sidebarBlurMaterial,
             sidebarThemeOpacity: snap.sidebarThemeOpacity
         )
+    }
+}
+
+/// 2 分割カラースウォッチの右下半分（Light Mode 側）を切り抜く対角三角形。
+private struct DiagonalBottomRightHalf: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }

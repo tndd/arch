@@ -550,7 +550,7 @@ private enum LibraryDrawerAnimation {
 }
 
 /// 履歴ドロワー開閉時にレイアウト幅（および WKWebView サイズ）を一切変えず、
-/// GPU の `offset` と `opacity` だけでサイドバーを左へ引っ込める・戻す観測分離ラッパー (#157)。
+/// グループ透明度合成を伴わない純粋な GPU `offset` のみでサイドバーを退避させる観測分離ラッパー (#157)。
 private struct SidebarDrawerSwapWrapper<Content: View>: View {
     let store: BrowserStore
     @ViewBuilder let content: () -> Content
@@ -559,10 +559,21 @@ private struct SidebarDrawerSwapWrapper<Content: View>: View {
     var body: some View {
         let hiddenForDrawer = store.isHistoryDrawerPresented
         content()
-            .offset(x: hiddenForDrawer ? -store.sidebarWidth * 0.5 : 0)
-            .opacity(hiddenForDrawer ? 0 : 1)
+            .offset(x: hiddenForDrawer ? store.sidebarWidth * 0.35 : 0)
             .allowsHitTesting(!hiddenForDrawer)
+            .clippedIf(hiddenForDrawer)
             .animation(reduceMotion ? nil : LibraryDrawerAnimation.curve, value: hiddenForDrawer)
+    }
+}
+
+internal extension View {
+    @ViewBuilder
+    func clippedIf(_ condition: Bool) -> some View {
+        if condition {
+            self.clipped()
+        } else {
+            self
+        }
     }
 }
 
