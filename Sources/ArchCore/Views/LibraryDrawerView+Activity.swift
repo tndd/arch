@@ -52,6 +52,14 @@ internal struct ActivityDashboardPanelView: View {
         return f
     }()
 
+    private var hasDeletedSpaceEvents: Bool {
+        let knownIDs = Set(store.spaces.map(\.id))
+        return rawEvents.contains { event in
+            guard let raw = event.space, let sid = UUID(uuidString: raw) else { return false }
+            return !knownIDs.contains(sid)
+        }
+    }
+
     private var hasActiveFilter: Bool {
         categoryFilter != nil
             || spaceFilter != .all
@@ -131,6 +139,8 @@ internal struct ActivityDashboardPanelView: View {
         .onChange(of: issuesOnly) { _, _ in rebuildSnapshot() }
         .onChange(of: store.spaces.map(HistorySourceKey.Badge.init)) { _, badges in
             if case .space(let id) = spaceFilter, !badges.contains(where: { $0.id == id }) {
+                spaceFilter = .all
+            } else if spaceFilter == .deletedSpaces && !hasDeletedSpaceEvents {
                 spaceFilter = .all
             } else {
                 rebuildSnapshot()
@@ -496,9 +506,13 @@ internal struct ActivityDashboardPanelView: View {
                     items.append(.item(space.name, swatchColor: HistorySpaceBadge.vividAccent(for: space).color,
                                        isChecked: spaceFilter == .space(space.id)) { spaceFilter = .space(space.id) })
                 }
-                items.append(.item("削除済みスペース", isChecked: spaceFilter == .deletedSpaces) {
-                    spaceFilter = .deletedSpaces
-                })
+                if hasDeletedSpaceEvents {
+                    items.append(.divider)
+                    items.append(.item("削除済みスペース", swatchColor: HistorySpaceBadge.deletedGray.color,
+                                       isChecked: spaceFilter == .deletedSpaces) {
+                        spaceFilter = .deletedSpaces
+                    })
+                }
                 return items
             }) { _ in
                 filterMenuLabel(
@@ -717,68 +731,18 @@ private struct ActivityTimelineBundleRowView: View {
     }
 
     private var timelineAxisColumn: some View {
-        let selfRGBA = bundle.nodeColor
-        let dotColor = selfRGBA.color
-
-        return GeometryReader { geo in
-            let midX = geo.size.width * 0.5
-            let midY = geo.size.height * 0.5
-
-            ZStack {
-                if bundle.topConnector != .none {
-                    let topShape: TimelineGradientShape = (bundle.topConnector == .solid && bundle.topConnectorNeedsGradient)
-                        ? .sharpFromTopEdge
-                        : .uniform
-                    let topEdgeColor = (topShape == .sharpFromTopEdge)
-                        ? bundle.topConnectorColor.blended(with: selfRGBA, fraction: 0.5)
-                        : (bundle.topConnector == .dashed ? bundle.topConnectorColor : selfRGBA)
-
-                    HistoryTimelineSegmentLine(
-                        style: bundle.topConnector,
-                        topRGBA: topEdgeColor,
-                        bottomRGBA: bundle.topConnector == .dashed ? bundle.topConnectorColor : selfRGBA,
-                        transitionShape: topShape
-                    )
-                    .frame(width: 2, height: midY)
-                    .position(x: midX, y: midY * 0.5)
-                }
-
-                if bundle.bottomConnector != .none {
-                    let bottomShape: TimelineGradientShape = (bundle.bottomConnector == .solid && bundle.bottomConnectorNeedsGradient)
-                        ? .sharpToBottomEdge
-                        : .uniform
-                    let bottomEdgeColor = (bottomShape == .sharpToBottomEdge)
-                        ? selfRGBA.blended(with: bundle.bottomConnectorColor, fraction: 0.5)
-                        : (bundle.bottomConnector == .dashed ? bundle.bottomConnectorColor : selfRGBA)
-
-                    HistoryTimelineSegmentLine(
-                        style: bundle.bottomConnector,
-                        topRGBA: bundle.bottomConnector == .dashed ? bundle.bottomConnectorColor : selfRGBA,
-                        bottomRGBA: bottomEdgeColor,
-                        transitionShape: bottomShape
-                    )
-                    .frame(width: 2, height: max(0, geo.size.height - midY))
-                    .position(x: midX, y: midY + max(0, geo.size.height - midY) * 0.5)
-                }
-
-                // Double-ring stack node
-                Circle()
-                    .fill(surface.backgroundBottom)
-                    .frame(width: 13.5, height: 13.5)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(dotColor.opacity(bundle.isExpanded ? 0.95 : 0.78), lineWidth: 1.5)
-                    )
-                    .position(x: midX, y: midY)
-
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6, height: 6)
-                    .shadow(color: dotColor.opacity(0.45), radius: 3)
-                    .position(x: midX, y: midY)
-            }
-        }
-        .frame(width: ActivityColumnMetrics.axisWidth)
+        TimelineAxisColumnView(
+            width: ActivityColumnMetrics.axisWidth,
+            nodeKind: .bundle,
+            nodeRGBA: bundle.nodeColor,
+            maskColor: surface.backgroundBottom,
+            topConnector: bundle.topConnector,
+            bottomConnector: bundle.bottomConnector,
+            topConnectorColor: bundle.topConnectorColor,
+            bottomConnectorColor: bundle.bottomConnectorColor,
+            topConnectorNeedsGradient: bundle.topConnectorNeedsGradient,
+            bottomConnectorNeedsGradient: bundle.bottomConnectorNeedsGradient
+        )
     }
 
     private var bundleCardColumn: some View {
@@ -934,58 +898,19 @@ private struct ActivityTimelineRowView: View {
     }
 
     private var timelineAxisColumn: some View {
-        let selfRGBA = row.nodeColor
-        let dotColor = selfRGBA.color
-
-        return GeometryReader { geo in
-            let midX = geo.size.width * 0.5
-            let midY: CGFloat = isExpanded ? 18 : (geo.size.height * 0.5)
-
-            ZStack {
-                if row.topConnector != .none {
-                    let topShape: TimelineGradientShape = (row.topConnector == .solid && row.topConnectorNeedsGradient)
-                        ? .sharpFromTopEdge
-                        : .uniform
-                    let topEdgeColor = (topShape == .sharpFromTopEdge)
-                        ? row.topConnectorColor.blended(with: selfRGBA, fraction: 0.5)
-                        : (row.topConnector == .dashed ? row.topConnectorColor : selfRGBA)
-
-                    HistoryTimelineSegmentLine(
-                        style: row.topConnector,
-                        topRGBA: topEdgeColor,
-                        bottomRGBA: row.topConnector == .dashed ? row.topConnectorColor : selfRGBA,
-                        transitionShape: topShape
-                    )
-                    .frame(width: 2, height: midY)
-                    .position(x: midX, y: midY * 0.5)
-                }
-
-                if row.bottomConnector != .none {
-                    let bottomShape: TimelineGradientShape = (row.bottomConnector == .solid && row.bottomConnectorNeedsGradient)
-                        ? .sharpToBottomEdge
-                        : .uniform
-                    let bottomEdgeColor = (bottomShape == .sharpToBottomEdge)
-                        ? selfRGBA.blended(with: row.bottomConnectorColor, fraction: 0.5)
-                        : (row.bottomConnector == .dashed ? row.bottomConnectorColor : selfRGBA)
-
-                    HistoryTimelineSegmentLine(
-                        style: row.bottomConnector,
-                        topRGBA: row.bottomConnector == .dashed ? row.bottomConnectorColor : selfRGBA,
-                        bottomRGBA: bottomEdgeColor,
-                        transitionShape: bottomShape
-                    )
-                    .frame(width: 2, height: max(0, geo.size.height - midY))
-                    .position(x: midX, y: midY + max(0, geo.size.height - midY) * 0.5)
-                }
-
-                Circle()
-                    .fill(dotColor.opacity(isBundledChild ? 0.72 : 1.0))
-                    .frame(width: isBundledChild ? 5.5 : 8.5, height: isBundledChild ? 5.5 : 8.5)
-                    .shadow(color: dotColor.opacity(0.42), radius: isBundledChild ? 2 : 3.5)
-                    .position(x: midX, y: midY)
-            }
-        }
-        .frame(width: ActivityColumnMetrics.axisWidth)
+        TimelineAxisColumnView(
+            width: ActivityColumnMetrics.axisWidth,
+            nodeKind: isBundledChild ? .bundledChild : .single,
+            nodeRGBA: row.nodeColor,
+            maskColor: surface.backgroundBottom,
+            topConnector: row.topConnector,
+            bottomConnector: row.bottomConnector,
+            topConnectorColor: row.topConnectorColor,
+            bottomConnectorColor: row.bottomConnectorColor,
+            topConnectorNeedsGradient: row.topConnectorNeedsGradient,
+            bottomConnectorNeedsGradient: row.bottomConnectorNeedsGradient,
+            nodeCenterY: isExpanded ? 18 : nil
+        )
     }
 
     private var rowCardColumn: some View {

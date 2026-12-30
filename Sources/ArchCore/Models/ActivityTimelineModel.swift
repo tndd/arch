@@ -264,6 +264,18 @@ public enum ActivityTimelineBuilder {
         expandedBundleIDs: Set<String> = [],
         calendar: Calendar = .current
     ) -> ActivityTimelineSnapshot {
+        let activeTimeFormatter: DateFormatter
+        if calendar.timeZone == TimeZone.current && calendar.identifier == Calendar.current.identifier {
+            activeTimeFormatter = timeFormatter
+        } else {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.calendar = calendar
+            f.timeZone = calendar.timeZone
+            f.dateFormat = "HH:mm:ss"
+            activeTimeFormatter = f
+        }
+
         let spacesByID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
 
         struct ParsedEvent {
@@ -358,7 +370,7 @@ public enum ActivityTimelineBuilder {
                 event: event,
                 date: date,
                 hour: hour,
-                timeLabel: timeFormatter.string(from: date),
+                timeLabel: activeTimeFormatter.string(from: date),
                 label: label,
                 category: category,
                 severity: severity,
@@ -556,8 +568,8 @@ public enum ActivityTimelineBuilder {
                     let sameKind = candidate.event.kind == start.event.kind
                     let sameTarget = candidate.groupingTarget == start.groupingTarget
                     let sameSpace = candidate.spaceID == start.spaceID
-                    let withinOneHour = abs(prev.date.timeIntervalSince(candidate.date)) < dashedGapThreshold
-                    if sameKind && sameTarget && sameSpace && withinOneHour {
+                    let withinGapThreshold = abs(prev.date.timeIntervalSince(candidate.date)) < dashedGapThreshold
+                    if sameKind && sameTarget && sameSpace && withinGapThreshold {
                         end += 1
                     } else {
                         break

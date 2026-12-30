@@ -129,7 +129,7 @@ public struct HistoryTimelineDayHeader: Identifiable, Equatable, Sendable {
     public var passThroughColor: RGBAColor? { passThroughFromColor }
 }
 
-/// Google Inbox-style bundle grouping 2+ consecutive history visits to the same domain within 1 hour (#145).
+/// Google Inbox-style bundle grouping 2+ consecutive history visits to the same domain within `dashedGapThreshold` (10m) (#145).
 public struct HistoryTimelineBundleItem: Identifiable, Equatable, Sendable {
     public let id: String
     public let entries: [HistoryEntry]
@@ -460,8 +460,8 @@ public enum HistoryTimelineBuilder {
                         let sameDomain = candidate.displayDomain.lowercased() == start.displayDomain.lowercased()
                         let sameSpace = candidate.badge.spaceID == start.badge.spaceID
                             && candidate.badge.isDeletedSpace == start.badge.isDeletedSpace
-                        let withinOneHour = abs(prev.entry.visitedAt.timeIntervalSince(candidate.entry.visitedAt)) < dashedGapThreshold
-                        if sameDomain && sameSpace && withinOneHour {
+                        let withinGapThreshold = abs(prev.entry.visitedAt.timeIntervalSince(candidate.entry.visitedAt)) < dashedGapThreshold
+                        if sameDomain && sameSpace && withinGapThreshold {
                             end += 1
                         } else {
                             break
@@ -497,7 +497,7 @@ public enum HistoryTimelineBuilder {
             ))
         }
 
-        // Flatten into HistoryTimelineRow with exact 1h dashed thresholds and sharp-edge gradients
+        // Flatten into HistoryTimelineRow with exact 10m dashed thresholds and sharp-edge gradients
         var rows: [HistoryTimelineRow] = []
         rows.reserveCapacity(prepared.count + displayBuckets.count)
 

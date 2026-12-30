@@ -493,4 +493,34 @@ extension HistoryTimelineTests {
         #expect(store.archivedHistoryCount == 1)
         #expect(store.history.filter { targets.contains($0.id) }.allSatisfy { !$0.isArchived && $0.archivedAt == nil })
     }
+
+    @Test("ActivityTimelineBuilderはcalendarのタイムゾーンをtimeLabelにも反映する")
+    func activityTimelineRespectsCalendarTimeZone() {
+        var utcCal = Calendar(identifier: .gregorian)
+        utcCal.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        var jstCal = Calendar(identifier: .gregorian)
+        jstCal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+
+        // 2026-12-30 02:15:30 UTC == 11:15:30 JST
+        let epoch: Double = 1_798_596_930
+        let event = BehaviorLogEvent(ts: "t", epoch: epoch, kind: "navigation", url: "https://swift.org")
+
+        let utcSnap = ActivityTimelineBuilder.build(events: [event], spaces: [], calendar: utcCal)
+        let jstSnap = ActivityTimelineBuilder.build(events: [event], spaces: [], calendar: jstCal)
+
+        #expect(utcSnap.rows.first?.hour == 2)
+        #expect(utcSnap.rows.first?.timeLabel == "02:15:30")
+        #expect(jstSnap.rows.first?.hour == 11)
+        #expect(jstSnap.rows.first?.timeLabel == "11:15:30")
+    }
+
+    @Test("タイムラインノード仕様が案C（複数● / 単一⚪︎太め2.6pt）を満たす")
+    func timelineNodeMetricsMatchPlanC() {
+        #expect(TimelineNodeMetrics.bundleDiameter == 10.5)
+        #expect(TimelineNodeMetrics.singleDiameter == 10.5)
+        #expect(TimelineNodeMetrics.singleStrokeWidth == 2.6)
+        #expect(TimelineNodeMetrics.childDiameter == 8.0)
+        #expect(TimelineNodeMetrics.childStrokeWidth == 2.0)
+    }
 }
