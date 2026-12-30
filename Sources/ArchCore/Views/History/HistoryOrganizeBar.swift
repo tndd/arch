@@ -1,0 +1,157 @@
+import AppKit
+import SwiftUI
+
+extension HistoryTimelinePanelView {
+    private var actionTargets: Set<UUID> {
+        timeline.targets(selectedIDs, query: searchQuery, filter: spaceFilter)
+    }
+
+    // MARK: - Empty State & Organize Footer
+
+    var emptyStateView: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            Image(systemName: activeTab == .history ? "clock.arrow.circlepath" : "archivebox")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(
+                    activeTab == .archive
+                        ? HistoryTimelineStyle.archiveOrange.opacity(0.45)
+                        : Color.white.opacity(0.30)
+                )
+            Text(emptyMessage)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.58))
+            if activeTab == .archive && searchQuery.isEmpty && spaceFilter == .all {
+                Text("履歴の各行にあるアーカイブボタンを押すとマークが付き、ここに一覧表示されます。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.40))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptyMessage: String {
+        if !searchQuery.isEmpty || spaceFilter != .all {
+            return activeTab == .history ? "一致する履歴がありません" : "一致するアーカイブがありません"
+        }
+        return activeTab == .history ? "履歴はまだありません" : "アーカイブはまだありません"
+    }
+
+    var organizeFooterBar: some View {
+        HStack(spacing: 8) {
+            Text("\(selectedIDs.count)件を選択中")
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.80))
+
+            Spacer(minLength: 6)
+
+            if activeTab == .history {
+                Button("履歴をすべて消去") {
+                    store.clearHistory(includeArchived: false)
+                    selectedIDs.removeAll()
+                    isOrganizeMode = false
+                }
+                .buttonStyle(.plain)
+                .disabled(!searchQuery.isEmpty || spaceFilter != .all)
+                .help("絞り込みを解除すると使用できます")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.72))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                Button("アーカイブ") {
+                    let targets = actionTargets
+                    store.archiveHistoryEntries(targets)
+                    triggerArchivePulse()
+                    selectedIDs.removeAll()
+                    isOrganizeMode = false
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedIDs.isEmpty)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.96))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    HistoryTimelineStyle.archiveOrange.opacity(selectedIDs.isEmpty ? 0.18 : 0.80),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+
+                Button("削除") {
+                    store.deleteHistoryEntries(actionTargets)
+                    selectedIDs.removeAll()
+                    isOrganizeMode = false
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedIDs.isEmpty)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.95))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Color.red.opacity(selectedIDs.isEmpty ? 0.20 : 0.76),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+            } else {
+                Button("すべて解除") {
+                    store.unarchiveHistoryEntries(Set(store.archivedHistory.map(\.id)))
+                    selectedIDs.removeAll()
+                    isOrganizeMode = false
+                }
+                .buttonStyle(.plain)
+                .disabled(!searchQuery.isEmpty || spaceFilter != .all)
+                .help("絞り込みを解除すると使用できます")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.72))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                Button("マーク解除") {
+                    store.unarchiveHistoryEntries(actionTargets)
+                    selectedIDs.removeAll()
+                    isOrganizeMode = false
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedIDs.isEmpty)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.96))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    HistoryTimelineStyle.archiveOrange.opacity(selectedIDs.isEmpty ? 0.18 : 0.80),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+
+                Button("完全削除") {
+                    store.deleteHistoryEntries(actionTargets)
+                    selectedIDs.removeAll()
+                    isOrganizeMode = false
+                }
+                .buttonStyle(.plain)
+                .disabled(selectedIDs.isEmpty)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.95))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Color.red.opacity(selectedIDs.isEmpty ? 0.20 : 0.76),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.black.opacity(0.42))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 0.75)
+        }
+    }
+
+}

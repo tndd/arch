@@ -45,7 +45,7 @@ public struct LibraryDrawerView: View {
     @Bindable public var store: BrowserStore
     @State internal var showArchivedSpaces: Bool = false
     @State private var isHistoryOrganizeMode: Bool = false
-    @State private var historyKeyboardSelectedID: UUID? = nil
+    @State private var historyKeyboardSelectedID: String? = nil
     @State private var escapeMonitor = LibraryDrawerEscapeMonitor()
 
     public init(store: BrowserStore) {
