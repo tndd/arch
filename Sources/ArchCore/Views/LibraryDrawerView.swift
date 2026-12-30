@@ -44,10 +44,6 @@ internal struct LibraryDrawerSurfacePalette {
 public struct LibraryDrawerView: View {
     @Bindable public var store: BrowserStore
     @State internal var showArchivedSpaces: Bool = false
-    @State internal var activityDayStamps: [String] = []
-    @State internal var selectedActivityDay: String?
-    @State internal var diagnosticsOnly = false
-    @State internal var activityEvents: [BehaviorLogEvent] = []
 
     public init(store: BrowserStore) {
         self.store = store
@@ -87,7 +83,11 @@ public struct LibraryDrawerView: View {
                 case .downloads:
                     downloadsLibraryPanel
                 case .activity:
-                    activityLibraryPanel
+                    ActivityDashboardPanelView(
+                        store: store,
+                        surface: surface,
+                        onClose: { closeDrawer() }
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
