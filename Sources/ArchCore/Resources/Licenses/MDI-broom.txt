@@ -1,0 +1,6 @@
+Material Design Icons — broom
+Pictogrammers (https://pictogrammers.com/)
+Source: https://pictogrammers.com/library/mdi/icon/broom/
+SVG source: https://github.com/Templarian/MaterialDesign/blob/master/svg/broom.svg
+License: Apache License, Version 2.0 (see Apache-2.0.txt).
+Modification: SVG path converted to SwiftUI Path for rendering in Arch.
