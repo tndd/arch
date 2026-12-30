@@ -241,7 +241,74 @@ public enum HistoryTimelineBuilder {
         expandedBundleIDs: Set<String> = [],
         calendar: Calendar = .current
     ) -> [HistoryTimelineRow] {
+        let index = prepare(entries: entries, spaces: spaces, calendar: calendar)
+        return index.result(query: query, filter: spaceFilter, bundle: bundleConsecutiveDomains,
+                            expanded: expandedBundleIDs).rows
+    }
+
+    struct PreparedEntry {
+        let entry: HistoryEntry
+        let dayKey: String
+        let dayTitle: String
+        let timeLabel: String
+        let host: String?
+        let displayDomain: String
+        let displayPath: String
+        let displayTitle: String
+        let searchTitle: String
+        let searchURL: String
+        let searchSpace: String
+        let badge: HistorySpaceBadge
+    }
+
+    struct Index {
+        let items: [PreparedEntry]
+        let knownIDs: Set<UUID>
+        let hasDeleted: Bool
+
+        func normalized(_ filter: HistorySpaceFilter) -> HistorySpaceFilter {
+            switch filter {
+            case .space(let id) where !knownIDs.contains(id): return .all
+            case .deletedSpaces where !hasDeleted: return .all
+            default: return filter
+            }
+        }
+
+        func result(query: String, filter: HistorySpaceFilter, bundle: Bool, expanded: Set<String>) -> Result {
+            let term = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            var counts: [HistorySpaceFilter: Int] = [:]
+            var matches: [PreparedEntry] = []
+            matches.reserveCapacity(items.count)
+            for item in items {
+                guard term.isEmpty || item.searchTitle.contains(term) || item.searchURL.contains(term)
+                        || item.searchSpace.contains(term) else { continue }
+                let key: HistorySpaceFilter = item.badge.isDeletedSpace
+                    ? .deletedSpaces : item.badge.spaceID.map(HistorySpaceFilter.space) ?? .deletedSpaces
+                counts[.all, default: 0] += 1
+                counts[key, default: 0] += 1
+                if filter == .all || filter == key { matches.append(item) }
+            }
+            return Result(rows: layout(matches, bundleConsecutiveDomains: bundle, expandedBundleIDs: expanded),
+                          counts: counts)
+        }
+    }
+
+    struct Result {
+        var rows: [HistoryTimelineRow] = []
+        var counts: [HistorySpaceFilter: Int] = [:]
+
+        func visibleSelection(_ ids: Set<UUID>) -> Set<UUID> {
+            guard !ids.isEmpty else { return [] }
+            return Set(rows.compactMap { row in
+                if case .entry(let item) = row, ids.contains(item.id) { return item.id }
+                return nil
+            })
+        }
+    }
+
+    static func prepare(entries: [HistoryEntry], spaces: [Space], calendar: Calendar = .current) -> Index {
         let activeDayHeaderFormatter: DateFormatter
+
         let activeDayKeyFormatter: DateFormatter
         let activeTimeFormatter: DateFormatter
         if calendar.timeZone == TimeZone.current && calendar.identifier == Calendar.current.identifier {
@@ -271,50 +338,22 @@ public enum HistoryTimelineBuilder {
             activeTimeFormatter = timeF
         }
 
-        let spacesByID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
-        struct PreparedEntry {
-            let entry: HistoryEntry
-            let dayKey: String
-            let dayTitle: String
-            let timeLabel: String
-            let host: String?
-            let displayDomain: String
-            let displayPath: String
-            let displayTitle: String
-            let badge: HistorySpaceBadge
-        }
-
+        let badges = Dictionary(uniqueKeysWithValues: spaces.map { space in
+            (space.id, HistorySpaceBadge.resolve(spaceID: space.id, spacesByID: [space.id: space]))
+        })
+        var hasDeleted = false
         var prepared: [PreparedEntry] = []
         prepared.reserveCapacity(entries.count)
 
         for entry in entries {
-            let badge = HistorySpaceBadge.resolve(spaceID: entry.spaceID, spacesByID: spacesByID)
-
-            switch spaceFilter {
-            case .all:
-                break
-            case .space(let targetID):
-                guard entry.spaceID == targetID else { continue }
-            case .deletedSpaces:
-                guard badge.isDeletedSpace else { continue }
-            }
-
+            let badge = entry.spaceID.flatMap { badges[$0] }
+                ?? HistorySpaceBadge.resolve(spaceID: entry.spaceID, spacesByID: [:])
+            if badge.isDeletedSpace { hasDeleted = true }
             let parsedURL = URL(string: entry.urlString)
             let host = URLResolver.host(for: parsedURL)
             let domain = host ?? strippedScheme(entry.urlString)
             let trimmedTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let displayTitle = trimmedTitle.isEmpty ? domain : trimmedTitle
-
-            if !trimmedQuery.isEmpty {
-                let matchesTitle = displayTitle.lowercased().contains(trimmedQuery)
-                let matchesURL = entry.urlString.lowercased().contains(trimmedQuery)
-                let matchesSpace = !badge.name.isEmpty && badge.name.lowercased().contains(trimmedQuery)
-                if !matchesTitle && !matchesURL && !matchesSpace {
-                    continue
-                }
-            }
 
             let pathSuffix: String
             if let path = parsedURL?.path, !path.isEmpty, path != "/" {
@@ -336,10 +375,19 @@ public enum HistoryTimelineBuilder {
                 displayDomain: domain,
                 displayPath: pathSuffix,
                 displayTitle: displayTitle,
+                searchTitle: displayTitle.lowercased(),
+                searchURL: entry.urlString.lowercased(),
+                searchSpace: badge.name.lowercased(),
                 badge: badge
             ))
         }
 
+        return Index(items: prepared, knownIDs: Set(badges.keys), hasDeleted: hasDeleted)
+    }
+
+    private static func layout(
+        _ prepared: [PreparedEntry], bundleConsecutiveDomains: Bool, expandedBundleIDs: Set<String>
+    ) -> [HistoryTimelineRow] {
         guard !prepared.isEmpty else { return [] }
 
         // Group consecutive entries by calendar day
