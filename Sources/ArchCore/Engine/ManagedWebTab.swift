@@ -246,12 +246,8 @@ public final class ManagedWebTab: NSObject {
     internal var lastCommittedHost: String?
     internal var crossHostProtectionResetCount: Int = 0
     internal var reportedInitialMilestones: Set<String> = []
-    internal var initialLoadTransientRetryCount: Int = 0
-    internal var initialLoadRetryTask: Task<Void, Never>?
-    internal var transientHTTP503RetryCount: Int = 0
-    internal var transientHTTP503RetryTask: Task<Void, Never>?
+    internal let retryController = NavigationRetryController()
     internal private(set) var latestExperimentalSettings: ExperimentalEngineSettings
-    internal var cancelledLoadRecoveryTask: Task<Void, Never>?
     /// Answers open-panel (file chooser) requests in place of an NSOpenPanel.
     /// Production leaves this nil so a real panel is presented; tests set it to
     /// observe and answer requests without UI. The handler must eventually call
@@ -517,17 +513,10 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archNWStream", contentWorld: .defaultClient)
         geminiWebChannelBridge?.invalidate()
         geminiWebChannelBridge = nil
-        initialLoadRetryTask?.cancel()
-        initialLoadRetryTask = nil
-        transientHTTP503RetryTask?.cancel()
-        transientHTTP503RetryTask = nil
+        retryController.cancelPendingTasks()
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = nil
         lastSnapshotCapture = nil
-        cancelledLoadRecoveryTask?.cancel()
-        cancelledLoadRecoveryTask = nil
-        initialLoadRetryTask?.cancel()
-        initialLoadRetryTask = nil
         pendingAttachLoadFallbackTask?.cancel()
         pendingAttachLoadFallbackTask = nil
         suspendPolicyPromotionTask?.cancel()
@@ -553,6 +542,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func load(url: URL) {
+        retryController.cancelForUserNavigation()
         (webView as? ArchWebView)?.clearBackgroundOpenGesture()
         captureCurrentPageSnapshotIfReady()
         runtime.blockedCount = 0
@@ -567,6 +557,7 @@ public final class ManagedWebTab: NSObject {
     internal var failedGET: URL?
 
     public func reload(ignoringCache: Bool = false) {
+        retryController.cancelForUserNavigation()
         (webView as? ArchWebView)?.clearBackgroundOpenGesture()
         let retryURL = runtime.loadError != nil ? failedGET : nil
         let initialURL = webView.url == nil && pendingMainRequest == nil
@@ -589,6 +580,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func stopLoading() {
+        retryController.cancelForUserNavigation()
         guard !WebKitSPI.isSuspendedOrSuspending(webView) else { return }
         WebKitSPI.performSafely("stopLoading") {
             webView.stopLoading()
@@ -596,6 +588,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func goBack() {
+        retryController.cancelForUserNavigation()
         (webView as? ArchWebView)?.clearBackgroundOpenGesture()
         captureCurrentPageSnapshotIfReady()
         WebKitSPI.ensureResumed(webView) { [weak self] in
@@ -604,6 +597,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func goForward() {
+        retryController.cancelForUserNavigation()
         (webView as? ArchWebView)?.clearBackgroundOpenGesture()
         captureCurrentPageSnapshotIfReady()
         WebKitSPI.ensureResumed(webView) { [weak self] in
@@ -670,10 +664,6 @@ public final class ManagedWebTab: NSObject {
     internal func scheduleSettledSnapshotCapture() {
         // Under Low Power Mode skip speculative post-load GPU snapshots; navigation-time capture still runs.
         guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        initialLoadRetryTask?.cancel()
-        initialLoadRetryTask = nil
-        transientHTTP503RetryTask?.cancel()
-        transientHTTP503RetryTask = nil
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(380))
@@ -1175,8 +1165,7 @@ public final class ManagedWebTab: NSObject {
     /// escalating timer throttling, Deep Page Suspend) after `hydrationGraceDelay` so SPAs
     /// (e.g. Muse, #64, #70, #90, #99) can finish post-shell fetch/IndexedDB/WebSocket hydration cleanly.
     internal func markInitialLoadSettled() {
-        cancelledLoadRecoveryTask?.cancel()
-        cancelledLoadRecoveryTask = nil
+        retryController.cancelCancelledLoadRecovery()
         guard !hasSettledInitialLoad else { return }
         hasSettledInitialLoad = true
 
