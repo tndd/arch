@@ -590,10 +590,14 @@ private struct HistoryDayHeaderRowView: View {
         HStack(spacing: 0) {
             // Timeline pass-through line across day boundaries when adjacent entries exist
             ZStack {
-                if header.passThroughConnector != .none, let color = header.passThroughColor {
+                if header.passThroughConnector != .none,
+                   let fromColor = header.passThroughFromColor,
+                   let toColor = header.passThroughToColor {
                     HistoryTimelineSegmentLine(
                         style: header.passThroughConnector,
-                        color: color.color
+                        topRGBA: fromColor,
+                        bottomRGBA: toColor,
+                        transitionShape: fromColor == toColor ? .uniform : .sharpCenter
                     )
                     .frame(width: 2)
                 }
@@ -680,7 +684,8 @@ private struct HistoryTimelineEntryRowView: View {
     }
 
     private var timelineAxisColumn: some View {
-        let dotColor = item.spaceBadge.accentColor.color
+        let selfRGBA = item.spaceBadge.accentColor
+        let dotColor = selfRGBA.color
 
         return GeometryReader { geo in
             let midX = geo.size.width * 0.5
@@ -688,18 +693,36 @@ private struct HistoryTimelineEntryRowView: View {
 
             ZStack {
                 if item.topConnector != .none {
+                    let topShape: TimelineGradientShape = (item.topConnector == .solid && item.topConnectorNeedsGradient)
+                        ? .sharpFromTopEdge
+                        : .uniform
+                    let topEdgeColor = (topShape == .sharpFromTopEdge)
+                        ? item.topConnectorColor.blended(with: selfRGBA, fraction: 0.5)
+                        : (item.topConnector == .dashed ? item.topConnectorColor : selfRGBA)
+
                     HistoryTimelineSegmentLine(
                         style: item.topConnector,
-                        color: item.topConnectorColor.color
+                        topRGBA: topEdgeColor,
+                        bottomRGBA: item.topConnector == .dashed ? item.topConnectorColor : selfRGBA,
+                        transitionShape: topShape
                     )
                     .frame(width: 2, height: midY)
                     .position(x: midX, y: midY * 0.5)
                 }
 
                 if item.bottomConnector != .none {
+                    let bottomShape: TimelineGradientShape = (item.bottomConnector == .solid && item.bottomConnectorNeedsGradient)
+                        ? .sharpToBottomEdge
+                        : .uniform
+                    let bottomEdgeColor = (bottomShape == .sharpToBottomEdge)
+                        ? selfRGBA.blended(with: item.bottomConnectorColor, fraction: 0.5)
+                        : (item.bottomConnector == .dashed ? item.bottomConnectorColor : selfRGBA)
+
                     HistoryTimelineSegmentLine(
                         style: item.bottomConnector,
-                        color: item.bottomConnectorColor.color
+                        topRGBA: item.bottomConnector == .dashed ? item.bottomConnectorColor : selfRGBA,
+                        bottomRGBA: bottomEdgeColor,
+                        transitionShape: bottomShape
                     )
                     .frame(width: 2, height: geo.size.height - midY)
                     .position(x: midX, y: midY + (geo.size.height - midY) * 0.5)
@@ -913,11 +936,23 @@ private struct HistoryTimelineEntryRowView: View {
     }
 }
 
-// MARK: - Vertical Timeline Connector Segment (Solid / Dashed >= 1h)
+// MARK: - Vertical Timeline Connector Segment (Solid / Sharp-Edge Gradient / Dashed >= 1h)
 
-private struct HistoryTimelineSegmentLine: View {
+internal enum TimelineGradientShape {
+    case uniform
+    /// Holds `topRGBA` until near the bottom tip (0.68), then transitions sharply to `bottomRGBA`.
+    case sharpToBottomEdge
+    /// Transitions sharply from `topRGBA` at the top tip (0.0 -> 0.32), then holds `bottomRGBA`.
+    case sharpFromTopEdge
+    /// Holds `topRGBA` -> sharp transition around center (0.34 -> 0.66) -> holds `bottomRGBA`.
+    case sharpCenter
+}
+
+internal struct HistoryTimelineSegmentLine: View {
     let style: HistoryTimelineConnectorStyle
-    let color: Color
+    let topRGBA: RGBAColor
+    let bottomRGBA: RGBAColor
+    let transitionShape: TimelineGradientShape
 
     var body: some View {
         Canvas { context, size in
@@ -927,21 +962,57 @@ private struct HistoryTimelineSegmentLine: View {
             path.move(to: CGPoint(x: x, y: 0))
             path.addLine(to: CGPoint(x: x, y: size.height))
 
+            let opacity: Double = (style == .dashed) ? 0.55 : 0.84
+            let topColor = topRGBA.color.opacity(opacity)
+            let bottomColor = bottomRGBA.color.opacity(opacity)
+
             let strokeStyle: StrokeStyle
             switch style {
             case .solid:
-                strokeStyle = StrokeStyle(lineWidth: 1.6, lineCap: .round)
+                strokeStyle = StrokeStyle(lineWidth: 1.7, lineCap: .butt)
             case .dashed:
                 strokeStyle = StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3.5, 4.0])
             case .none:
                 return
             }
 
-            context.stroke(
-                path,
-                with: .color(color.opacity(style == .dashed ? 0.55 : 0.78)),
-                style: strokeStyle
-            )
+            let shading: GraphicsContext.Shading
+            if style == .dashed || transitionShape == .uniform || topRGBA == bottomRGBA {
+                shading = .color(topColor)
+            } else {
+                let stops: [Gradient.Stop]
+                switch transitionShape {
+                case .sharpToBottomEdge:
+                    stops = [
+                        .init(color: topColor, location: 0.0),
+                        .init(color: topColor, location: 0.66),
+                        .init(color: bottomColor, location: 1.0)
+                    ]
+                case .sharpFromTopEdge:
+                    stops = [
+                        .init(color: topColor, location: 0.0),
+                        .init(color: bottomColor, location: 0.34),
+                        .init(color: bottomColor, location: 1.0)
+                    ]
+                case .sharpCenter:
+                    stops = [
+                        .init(color: topColor, location: 0.0),
+                        .init(color: topColor, location: 0.34),
+                        .init(color: bottomColor, location: 0.66),
+                        .init(color: bottomColor, location: 1.0)
+                    ]
+                case .uniform:
+                    stops = [.init(color: topColor, location: 0.0), .init(color: bottomColor, location: 1.0)]
+                }
+
+                shading = .linearGradient(
+                    Gradient(stops: stops),
+                    startPoint: CGPoint(x: x, y: 0),
+                    endPoint: CGPoint(x: x, y: size.height)
+                )
+            }
+
+            context.stroke(path, with: shading, style: strokeStyle)
         }
         .allowsHitTesting(false)
     }
