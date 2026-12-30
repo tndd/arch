@@ -514,47 +514,16 @@ internal struct SidebarSpaceHeaderRowView: View {
             .buttonStyle(.plain)
             .help(isCollapsed ? "Expand Stock Tabs" : "Collapse Stock Tabs")
 
-            Menu {
-                Button(L10n.string("menu.newFolder")) {
-                    store.beginNewFolderInline(parentFolderID: nil)
-                }
-                Button(L10n.string("context.editSpace")) {
-                    store.editingSpaceID = store.activeSpaceID
-                    store.isSpaceEditorPresented = true
-                }
-                Button(L10n.string("menu.newSpace")) {
-                    store.editingSpaceID = nil
-                    store.isSpaceEditorPresented = true
-                }
-                if !store.activeSpace.todayTabs.isEmpty {
-                    Divider()
-                    Button(L10n.string("menu.clearFlowTabs")) {
-                        store.clearTodayTabs()
-                    }
-                }
-                if store.activeSpaces.count > 1 {
-                    Divider()
-                    Button {
-                        store.archiveSpace(store.activeSpaceID)
-                    } label: {
-                        Label(L10n.string("context.archiveSpace"), systemImage: "archivebox")
-                    }
-                    Button(L10n.string("context.deleteSpace"), role: .destructive) {
-                        store.deleteSpace(store.activeSpaceID)
-                    }
-                }
-            } label: {
+            ArchMenu(store: store, entries: { SpaceMenu.entries(store: store, header: true) }) { open in
                 Image(systemName: "ellipsis")
                     .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
                     .foregroundStyle(palette.secondaryText)
                     .frame(width: 22, height: 18)
                     .contentShape(Rectangle())
+                    .opacity(open || isHovered ? 1 : 0.45)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .opacity(isHovered ? 0.88 : 0.0)
-            .help("Space Options")
+            .accessibilityLabel("スペースの操作")
+            .help("スペースの操作")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4.5)

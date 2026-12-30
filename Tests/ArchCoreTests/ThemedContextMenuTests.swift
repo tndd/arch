@@ -83,3 +83,18 @@ struct ThemedContextMenuTests {
         #expect(order.last == .gray)
     }
 }
+
+extension ThemedContextMenuTests {
+    @MainActor @Test("ボタンの下に余白がなければ上へ、右端では右揃えで表示")
+    func anchoredPlacement() {
+        let screen = CGRect(x: -1000, y: 0, width: 1000, height: 700)
+        let size = CGSize(width: 240, height: 280)
+        let rect = CGRect(x: -80, y: 30, width: 50, height: 24)
+        let point = ThemedContextMenuPresenter.menuAnchor(rect: rect, size: size, visibleFrame: screen)
+        #expect(point.x == rect.maxX - size.width)
+        #expect(point.y == rect.maxY + 4 + size.height)
+        let top = rect.offsetBy(dx: -400, dy: 500)
+        let other = ThemedContextMenuPresenter.menuAnchor(rect: top, size: size, visibleFrame: screen)
+        #expect(other == CGPoint(x: top.minX, y: top.minY - 4))
+    }
+}

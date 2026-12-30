@@ -90,7 +90,7 @@ public struct TranslationPopoverView: View {
                             .frame(height: 36)
                             .background(
                                 Color.white.opacity(isCancelHovered ? 0.16 : 0.10),
-                                in: RoundedRectangle(cornerRadius: 9)
+                                in: RoundedRectangle(cornerRadius: ArchMetrics.controlRadius)
                             )
                     }
                     .buttonStyle(.plain)
@@ -111,7 +111,7 @@ public struct TranslationPopoverView: View {
                             .frame(height: 36)
                             .background(
                                 Color(.sRGB, red: 0.56, green: 0.65, blue: 0.76, opacity: isPrimaryHovered ? 1.0 : 0.92),
-                                in: RoundedRectangle(cornerRadius: 9)
+                                in: RoundedRectangle(cornerRadius: ArchMetrics.controlRadius)
                             )
                     }
                     .buttonStyle(.plain)
@@ -128,7 +128,7 @@ public struct TranslationPopoverView: View {
                             .frame(height: 36)
                             .background(
                                 Color.white.opacity(isCancelHovered ? 0.16 : 0.10),
-                                in: RoundedRectangle(cornerRadius: 9)
+                                in: RoundedRectangle(cornerRadius: ArchMetrics.controlRadius)
                             )
                     }
                     .buttonStyle(.plain)
@@ -150,7 +150,7 @@ public struct TranslationPopoverView: View {
                             .frame(height: 36)
                             .background(
                                 Color(.sRGB, red: 0.56, green: 0.65, blue: 0.76, opacity: isPrimaryHovered ? 1.0 : 0.92),
-                                in: RoundedRectangle(cornerRadius: 9)
+                                in: RoundedRectangle(cornerRadius: ArchMetrics.controlRadius)
                             )
                             .opacity(canTranslate ? 1.0 : 0.45)
                     }
@@ -163,6 +163,7 @@ public struct TranslationPopoverView: View {
         }
         .padding(22)
         .frame(width: 390)
+        .background(ArchGlassSurface(theme: .from(store: store), panel: true))
         .background(
             LinearGradient(
                 colors: [
@@ -181,6 +182,7 @@ public struct TranslationPopoverView: View {
 
     private func modernLanguageDropdown(label: String, selection: Binding<String>) -> some View {
         LanguageDropdownRow(
+            store: store,
             label: label,
             currentName: displayLabel(for: selection.wrappedValue),
             selection: selection,
@@ -208,55 +210,40 @@ public struct TranslationPopoverView: View {
     private var settingsGearMenu: some View {
         let currentRule = store.translationSettings.rule(forHost: activeHost)
 
-        return Menu {
+        return ArchMenu(store: store, entries: {
+            var items: [ThemedContextMenuEntry] = []
             if let host = activeHost {
-                Section("\(host) の設定") {
-                    Button {
+                items += [
+                    .heading("\(host) の設定"),
+                    .item("常に翻訳する", isChecked: currentRule == .alwaysTranslate) {
                         store.setSiteTranslationRule(.alwaysTranslate, forHost: host)
-                    } label: {
-                        Label(
-                            "常に翻訳する",
-                            systemImage: currentRule == .alwaysTranslate ? "checkmark" : ""
-                        )
-                    }
-                    Button {
+                    },
+                    .item("このサイトは翻訳しない", isChecked: currentRule == .neverTranslate) {
                         store.setSiteTranslationRule(.neverTranslate, forHost: host)
-                    } label: {
-                        Label(
-                            "このサイトは翻訳しない",
-                            systemImage: currentRule == .neverTranslate ? "checkmark" : ""
-                        )
                     }
-                    if currentRule != .inheritDefault {
-                        Button("デフォルト設定に戻す") {
-                            store.setSiteTranslationRule(.inheritDefault, forHost: host)
-                        }
-                    }
+                ]
+                if currentRule != .inheritDefault {
+                    items.append(.item("デフォルト設定に戻す", systemImage: "arrow.uturn.backward") {
+                        store.setSiteTranslationRule(.inheritDefault, forHost: host)
+                    })
                 }
+                items.append(.divider)
             }
-
-            Section("全体の動作モード") {
-                ForEach(TranslationBehavior.allCases) { mode in
-                    Button {
-                        store.updateTranslationSettings { $0.behavior = mode }
-                        store.showToast("Translation mode: \(mode.rawValue)")
-                    } label: {
-                        Label(
-                            mode.label,
-                            systemImage: store.translationSettings.behavior == mode ? "checkmark" : ""
-                        )
-                    }
-                }
+            items.append(.heading("全体の動作モード"))
+            for mode in TranslationBehavior.allCases {
+                items.append(.item(mode.label, isChecked: store.translationSettings.behavior == mode) {
+                    store.updateTranslationSettings { $0.behavior = mode }
+                    store.showToast("翻訳モードを「\(mode.label)」に変更しました")
+                })
             }
-        } label: {
+            return items
+        }) { _ in
             Image(systemName: "gearshape")
                 .font(.system(size: 16, weight: .regular))
                 .foregroundStyle(.white.opacity(0.75))
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("翻訳設定")
     }
@@ -275,6 +262,7 @@ public struct TranslationPopoverView: View {
 }
 
 private struct LanguageDropdownRow: View {
+    let store: BrowserStore
     let label: String
     let currentName: String
     @Binding var selection: String
@@ -288,112 +276,35 @@ private struct LanguageDropdownRow: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.74))
 
-            NativeDropdownField(
-                currentTitle: currentName,
-                options: TranslationLanguageOption.supportedTargets.map { ($0.code, displayLabel($0.code)) },
-                selectedValue: $selection,
-                isHovered: isHovered
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: 40)
+            ArchMenu(store: store, entries: {
+                ThemedContextMenuEntry.choices(
+                    TranslationLanguageOption.supportedTargets.map { ($0.code, displayLabel($0.code)) },
+                    selection: $selection
+                )
+            }) { _ in
+                HStack {
+                    Text(currentName).font(store.appearanceSettings.uiFont(size: 13, role: .label)).lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .foregroundStyle(.white)
+            }
+            .accessibilityLabel(label)
+            .accessibilityValue(currentName)
             .background(
                 Color.white.opacity(isHovered ? 0.13 : 0.085),
-                in: RoundedRectangle(cornerRadius: 9)
+                in: RoundedRectangle(cornerRadius: ArchMetrics.controlRadius)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 9)
+                RoundedRectangle(cornerRadius: ArchMetrics.controlRadius)
                     .stroke(
                         Color.white.opacity(isHovered ? 0.34 : 0.20),
                         lineWidth: 1
                     )
             )
             .onHover { isHovered = $0 }
-        }
-    }
-}
-
-/// Renders a custom full-width bordered dropdown box in SwiftUI while popping up a genuine native NSMenu
-/// directly beneath the field on click (avoids SwiftUI macOS `Menu` stripping custom borders/backgrounds).
-private struct NativeDropdownField: View {
-    let currentTitle: String
-    let options: [(value: String, title: String)]
-    @Binding var selectedValue: String
-    let isHovered: Bool
-
-    var body: some View {
-        ZStack {
-            HStack {
-                Text(currentTitle)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.95))
-                    .lineLimit(1)
-                Spacer()
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(isHovered ? 0.90 : 0.65))
-            }
-            .padding(.horizontal, 14)
-            .allowsHitTesting(false)
-
-            NativeMenuTriggerView(
-                options: options,
-                selectedValue: selectedValue,
-                onSelect: { newVal in
-                    selectedValue = newVal
-                }
-            )
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 9))
-    }
-}
-
-private struct NativeMenuTriggerView: NSViewRepresentable {
-    let options: [(value: String, title: String)]
-    let selectedValue: String
-    let onSelect: (String) -> Void
-
-    func makeNSView(context: Context) -> MenuTriggerNSView {
-        let view = MenuTriggerNSView()
-        view.options = options
-        view.selectedValue = selectedValue
-        view.onSelect = onSelect
-        return view
-    }
-
-    func updateNSView(_ nsView: MenuTriggerNSView, context: Context) {
-        nsView.options = options
-        nsView.selectedValue = selectedValue
-        nsView.onSelect = onSelect
-    }
-}
-
-private final class MenuTriggerNSView: NSView {
-    var options: [(value: String, title: String)] = []
-    var selectedValue: String = ""
-    var onSelect: ((String) -> Void)?
-
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func mouseDown(with event: NSEvent) {
-        let menu = NSMenu()
-        for option in options {
-            let item = NSMenuItem(
-                title: option.title,
-                action: #selector(handleMenuSelection(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = option.value
-            item.state = (option.value == selectedValue) ? .on : .off
-            menu.addItem(item)
-        }
-        menu.minimumWidth = bounds.width
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: self)
-    }
-
-    @objc private func handleMenuSelection(_ sender: NSMenuItem) {
-        if let value = sender.representedObject as? String {
-            onSelect?(value)
         }
     }
 }

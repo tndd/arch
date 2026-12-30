@@ -91,9 +91,18 @@ extension BrowserStore {
     }
 
     public func unarchiveHistoryEntry(_ id: UUID) {
-        guard let idx = history.firstIndex(where: { $0.id == id }), history[idx].isArchived else { return }
-        history[idx].isArchived = false
-        history[idx].archivedAt = nil
+        unarchiveHistoryEntries([id])
+    }
+
+    public func unarchiveHistoryEntries(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        var changed = false
+        for idx in history.indices where history[idx].isArchived && ids.contains(history[idx].id) {
+            history[idx].isArchived = false
+            history[idx].archivedAt = nil
+            changed = true
+        }
+        guard changed else { return }
         historyRevision += 1
         scheduleHistorySave()
     }

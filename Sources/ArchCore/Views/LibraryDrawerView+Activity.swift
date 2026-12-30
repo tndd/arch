@@ -129,7 +129,13 @@ internal struct ActivityDashboardPanelView: View {
         .onChange(of: spaceFilter) { _, _ in rebuildSnapshot() }
         .onChange(of: selectedHour) { _, _ in rebuildSnapshot() }
         .onChange(of: issuesOnly) { _, _ in rebuildSnapshot() }
-        .onChange(of: store.spaces) { _, _ in rebuildSnapshot() }
+        .onChange(of: store.spaces.map(HistorySourceKey.Badge.init)) { _, badges in
+            if case .space(let id) = spaceFilter, !badges.contains(where: { $0.id == id }) {
+                spaceFilter = .all
+            } else {
+                rebuildSnapshot()
+            }
+        }
     }
 
     // MARK: - Top Header Bar
@@ -140,15 +146,11 @@ internal struct ActivityDashboardPanelView: View {
                 .font(.system(size: 16.5, weight: .bold))
                 .foregroundStyle(.white.opacity(0.95))
 
-            Menu {
-                ForEach(dayStamps, id: \.self) { day in
-                    Button {
-                        selectedDay = day
-                    } label: {
-                        Label(dayLabel(day), systemImage: selectedDay == day ? "checkmark" : "")
-                    }
+            ArchMenu(store: store, entries: {
+                dayStamps.map { day in
+                    .item(dayLabel(day), isChecked: selectedDay == day) { selectedDay = day }
                 }
-            } label: {
+            }) { _ in
                 HStack(spacing: 5) {
                     Image(systemName: "calendar")
                         .font(.system(size: 11.5))
@@ -167,8 +169,6 @@ internal struct ActivityDashboardPanelView: View {
                         .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
                 )
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .fixedSize()
             .disabled(dayStamps.isEmpty)
 
@@ -189,17 +189,19 @@ internal struct ActivityDashboardPanelView: View {
                 .buttonStyle(.plain)
                 .help("実行中の通信計測を停止します。一時無効にしたフィルターも自動で元に戻ります。")
             } else if store.canStartResponseTiming {
-                Menu {
-                    Button("フィルター有効で計測（通常設定）") {
-                        store.startResponseTiming(bypassFilterForTab: false)
-                        onClose()
-                    }
-                    Button("フィルター一時無効で比較計測（再読み込み）") {
-                        store.startResponseTiming(bypassFilterForTab: true)
-                        store.reloadActiveTab()
-                        onClose()
-                    }
-                } label: {
+                ArchMenu(store: store, entries: {
+                    [
+                        .item("フィルター有効で計測", systemImage: "stopwatch") {
+                            store.startResponseTiming(bypassFilterForTab: false)
+                            onClose()
+                        },
+                        .item("一時的に無効化して再読み込み・比較", systemImage: "arrow.clockwise") {
+                            store.startResponseTiming(bypassFilterForTab: true)
+                            store.reloadActiveTab()
+                            onClose()
+                        }
+                    ]
+                }) { _ in
                     HStack(spacing: 5) {
                         Image(systemName: "stopwatch")
                             .font(.system(size: 11.5))
@@ -218,8 +220,6 @@ internal struct ActivityDashboardPanelView: View {
                             .strokeBorder(surface.accentColor.opacity(0.42), lineWidth: 0.75)
                     )
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
                 .fixedSize()
                 .help("このタブの通信を最長2分計測します。フィルター一時無効での比較計測にも対応します。本文は記録しません。")
             }
@@ -472,59 +472,41 @@ internal struct ActivityDashboardPanelView: View {
                     .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
             )
 
-            Menu {
-                Button {
-                    categoryFilter = nil
-                } label: {
-                    Label("すべて", systemImage: categoryFilter == nil ? "checkmark" : "")
-                }
-                Divider()
-                ForEach(ActivityCategory.allCases) { cat in
-                    Button {
-                        categoryFilter = cat
-                    } label: {
-                        Label(cat.localizedName, systemImage: categoryFilter == cat ? "checkmark" : "")
+            ArchMenu(store: store, entries: {
+                [.item("すべて", isChecked: categoryFilter == nil) { categoryFilter = nil }, .divider]
+                    + ActivityCategory.allCases.map { cat in
+                        .item(cat.localizedName, swatchColor: cat.accentColor.color,
+                              isChecked: categoryFilter == cat) { categoryFilter = cat }
                     }
-                }
-            } label: {
+            }) { _ in
                 filterMenuLabel(
                     title: categoryFilter.map { "種別: \($0.localizedName)" } ?? "種別: すべて",
                     isActive: categoryFilter != nil,
                     accent: categoryFilter?.accentColor.color ?? surface.accentColor
                 )
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .fixedSize()
 
-            Menu {
-                Button {
-                    spaceFilter = .all
-                } label: {
-                    Label("すべて", systemImage: spaceFilter == .all ? "checkmark" : "")
+            ArchMenu(store: store, entries: {
+                var items: [ThemedContextMenuEntry] = [
+                    .item("すべて", isChecked: spaceFilter == .all) { spaceFilter = .all },
+                    .divider
+                ]
+                for space in store.spaces {
+                    items.append(.item(space.name, swatchColor: HistorySpaceBadge.vividAccent(for: space).color,
+                                       isChecked: spaceFilter == .space(space.id)) { spaceFilter = .space(space.id) })
                 }
-                Divider()
-                ForEach(store.spaces) { space in
-                    Button {
-                        spaceFilter = .space(space.id)
-                    } label: {
-                        Label(space.name, systemImage: spaceFilter == .space(space.id) ? "checkmark" : "")
-                    }
-                }
-                Button {
+                items.append(.item("削除済みスペース", isChecked: spaceFilter == .deletedSpaces) {
                     spaceFilter = .deletedSpaces
-                } label: {
-                    Label("削除済みスペース", systemImage: spaceFilter == .deletedSpaces ? "checkmark" : "")
-                }
-            } label: {
+                })
+                return items
+            }) { _ in
                 filterMenuLabel(
                     title: spaceFilterLabel,
                     isActive: spaceFilter != .all,
                     accent: surface.accentColor
                 )
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .fixedSize()
 
             Button {
@@ -566,6 +548,7 @@ internal struct ActivityDashboardPanelView: View {
     private func filterMenuLabel(title: String, isActive: Bool, accent: Color) -> some View {
         HStack(spacing: 5) {
             Text(title)
+                .frame(maxWidth: 115)
                 .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
                 .lineLimit(1)
             Image(systemName: "chevron.down")
@@ -588,14 +571,14 @@ internal struct ActivityDashboardPanelView: View {
     private var spaceFilterLabel: String {
         switch spaceFilter {
         case .all:
-            return "Space: すべて"
+            return "すべてのスペース"
         case .deletedSpaces:
-            return "Space: 削除済み"
+            return "削除済み"
         case .space(let id):
             if let name = store.spaces.first(where: { $0.id == id })?.name {
-                return "Space: \(name)"
+                return name
             }
-            return "Space: 削除済み"
+            return "削除済み"
         }
     }
 
@@ -637,7 +620,10 @@ internal struct ActivityDashboardPanelView: View {
         dayStamps = BehaviorLogReader.availableDayStamps(in: store.behaviorLogDirectory)
         let selectionIsValid = selectedDay.map { dayStamps.contains($0) } ?? false
         if selectLatestDay || !selectionIsValid {
-            selectedDay = dayStamps.first
+            if selectedDay != dayStamps.first {
+                selectedDay = dayStamps.first
+                return // 日付変更の onChange で一度だけ読み込む
+            }
         }
         if let day = selectedDay {
             rawEvents = BehaviorLogReader.events(in: store.behaviorLogDirectory, dayStamp: day)

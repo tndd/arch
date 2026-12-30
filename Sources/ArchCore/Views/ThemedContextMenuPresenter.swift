@@ -22,9 +22,20 @@ public final class ThemedContextMenuPresenter {
     nonisolated(unsafe) private var mouseMonitor: Any?
     nonisolated(unsafe) private var keyMonitor: Any?
     nonisolated(unsafe) private var resignObserver: NSObjectProtocol?
-    private var dismissWorkItem: DispatchWorkItem?
 
+    private var onDismiss: (() -> Void)?
+    private var anchorRect: CGRect?
     private init() {}
+
+    static func menuAnchor(rect: CGRect, size: CGSize, visibleFrame: CGRect) -> CGPoint {
+        let below = rect.minY - 4
+        let above = rect.maxY + 4
+        let flip = below - size.height < visibleFrame.minY + screenPadding &&
+            visibleFrame.maxY - above > below - visibleFrame.minY
+        let x = rect.minX + size.width > visibleFrame.maxX - screenPadding ? rect.maxX - size.width : rect.minX
+        return CGPoint(x: x, y: flip ? above + size.height : below)
+    }
+
 
     public var isPresented: Bool {
         rootPanel != nil
@@ -110,12 +121,16 @@ public final class ThemedContextMenuPresenter {
     public func show(
         entries: [ThemedContextMenuEntry],
         theme: ThemedContextMenuTheme,
-        atScreenPoint screenPoint: CGPoint
+        atScreenPoint screenPoint: CGPoint,
+        anchorRect: CGRect? = nil,
+        onDismiss: (() -> Void)? = nil
     ) {
         dismiss()
         let cleaned = normalizeDividers(entries)
         guard !cleaned.isEmpty else { return }
 
+        self.anchorRect = anchorRect
+        self.onDismiss = onDismiss
         activeTheme = theme
 
         let vm = ThemedContextMenuViewModel(
@@ -136,22 +151,21 @@ public final class ThemedContextMenuPresenter {
         )
         rootViewModel = vm
 
-        let panel = makePanel(viewModel: vm, isDark: theme.isDark)
-        let size = panel.contentView?.fittingSize ?? CGSize(width: Self.menuMinWidth, height: 120)
         let screen = screenContaining(point: screenPoint) ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let origin = Self.clampedMenuOrigin(anchor: screenPoint, size: size, visibleFrame: visibleFrame, padding: Self.screenPadding)
+        let panel = makePanel(viewModel: vm, isDark: theme.isDark, visibleFrame: visibleFrame)
+        let size = panel.frame.size
+        let anchor = anchorRect.map { Self.menuAnchor(rect: $0, size: size, visibleFrame: visibleFrame) } ?? screenPoint
+        let origin = Self.clampedMenuOrigin(anchor: anchor, size: size, visibleFrame: visibleFrame, padding: Self.screenPadding)
 
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
-        panel.orderFrontRegardless()
+        present(panel)
         rootPanel = panel
 
         installMonitors()
     }
 
     public func dismiss() {
-        dismissWorkItem?.cancel()
-        dismissWorkItem = nil
         closeSubmenu()
 
         if let panel = rootPanel {
@@ -160,6 +174,9 @@ public final class ThemedContextMenuPresenter {
         }
         rootViewModel = nil
         activeTheme = nil
+        anchorRect = nil
+        onDismiss?()
+        onDismiss = nil
         removeMonitors()
     }
 
@@ -198,8 +215,6 @@ public final class ThemedContextMenuPresenter {
         )
         submenuViewModel = vm
 
-        let panel = makePanel(viewModel: vm, isDark: theme.isDark)
-        let size = panel.contentView?.fittingSize ?? CGSize(width: Self.submenuMinWidth, height: 80)
 
         let parentFrame = rootPanel.frame
         // Convert SwiftUI top-left local rect to AppKit bottom-left screen rect
@@ -212,6 +227,8 @@ public final class ThemedContextMenuPresenter {
 
         let screen = screenContaining(point: CGPoint(x: parentFrame.midX, y: parentFrame.midY)) ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let panel = makePanel(viewModel: vm, isDark: theme.isDark, visibleFrame: visibleFrame)
+        let size = panel.frame.size
         let origin = Self.submenuOrigin(
             parentFrame: parentFrame,
             rowScreenRect: rowScreenRect,
@@ -222,12 +239,25 @@ public final class ThemedContextMenuPresenter {
         )
 
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
-        panel.orderFrontRegardless()
+        present(panel)
         submenuPanel = panel
     }
 
-    private func makePanel(viewModel: ThemedContextMenuViewModel, isDark: Bool) -> ThemedContextMenuPanel {
-        let hosting = NSHostingView(rootView: ThemedContextMenuView(viewModel: viewModel))
+    private func present(_ panel: NSPanel) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.orderFrontRegardless()
+        } else {
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.15
+                panel.animator().alphaValue = 1
+            }
+        }
+    }
+
+    private func makePanel(viewModel: ThemedContextMenuViewModel, isDark: Bool, visibleFrame: CGRect) -> ThemedContextMenuPanel {
+        let hosting = NSHostingView(rootView: ThemedContextMenuView(viewModel: viewModel, heightLimit: min(520, visibleFrame.height - 2 * Self.screenPadding)))
         hosting.sizingOptions = [.minSize, .intrinsicContentSize]
 
         let panel = ThemedContextMenuPanel(
@@ -290,6 +320,10 @@ public final class ThemedContextMenuPresenter {
             } else {
                 screenPoint = NSEvent.mouseLocation
             }
+            if self.anchorRect?.contains(screenPoint) == true {
+                self.dismiss()
+                return nil
+            }
             if !self.isPointInsideAnyPanel(screenPoint) {
                 self.dismiss()
             }
@@ -298,6 +332,10 @@ public final class ThemedContextMenuPresenter {
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isPresented else { return event }
+            if event.modifierFlags.contains(.command) || event.keyCode == 48 {
+                self.dismiss()
+                return event
+            }
             switch event.keyCode {
             case 53: // Escape
                 if self.submenuPanel != nil {

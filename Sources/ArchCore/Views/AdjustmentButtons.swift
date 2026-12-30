@@ -37,7 +37,7 @@ struct AdjustmentButtons: View {
 struct PanelButtonStyle: ButtonStyle {
     var prominent = false
     var compact = false
-    var cornerRadius: CGFloat = 7
+    var cornerRadius: CGFloat = ArchMetrics.rowRadius
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -52,6 +52,7 @@ struct PanelButtonStyle: ButtonStyle {
 }
 
 private struct PanelButtonBody: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let configuration: ButtonStyle.Configuration
     let prominent: Bool
     let compact: Bool
@@ -84,6 +85,7 @@ private struct PanelButtonBody: View {
             )
             .contentShape(shape)
             .opacity(enabled ? 1.0 : 0.4)
+            .animation(reduceMotion ? nil : ArchMetrics.hover, value: isHovered)
             .onHover { isHovered = $0 }
     }
 }
@@ -95,6 +97,8 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
     let title: (Option) -> String
     var compact: Bool = false
 
+    @Namespace private var selectionPill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredID: Option.ID?
 
     var body: some View {
@@ -106,7 +110,7 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
                 let isSelected = (selection == option)
                 let isHovered = (hoveredID == option.id)
                 Button {
-                    withAnimation(.easeInOut(duration: 0.14)) {
+                    withAnimation(reduceMotion ? nil : ArchMetrics.transition) {
                         selection = option
                     }
                 } label: {
@@ -118,12 +122,13 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: compact ? 22 : 24)
                         .padding(.horizontal, compact ? 6 : 8)
-                        .background(
-                            isSelected
-                                ? Color.primary.opacity(0.15)
-                                : (isHovered ? Color.primary.opacity(0.06) : Color.clear),
-                            in: pillShape
-                        )
+                        .background {
+                            if isSelected {
+                                ArchSelectionPill(namespace: selectionPill)
+                            } else if isHovered {
+                                pillShape.fill(Color.primary.opacity(0.06))
+                            }
+                        }
                         .contentShape(pillShape)
                 }
                 .buttonStyle(.plain)
@@ -142,6 +147,7 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
 
 /// ポップオーバー内で OS 標準トグル／チェックボックスの代わりに使う統一スイッチ。
 struct PanelToggleSwitch: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var isOn: Bool
     var tint: Color = .green
     var accessibilityLabel: String = ""
@@ -151,7 +157,7 @@ struct PanelToggleSwitch: View {
 
     var body: some View {
         Button {
-            withAnimation(.spring(response: 0.2, dampingFraction: 0.82)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.82)) {
                 isOn.toggle()
             }
         } label: {
@@ -182,8 +188,8 @@ struct PanelToggleSwitch: View {
     }
 }
 
-/// OS 標準 NSPopUpButton を使わず、独自ピル外観からネイティブ NSMenu を開くコンパクトセレクタ。
 struct PanelDropdownMenuButton: View {
+    let store: BrowserStore
     let title: String
     let options: [(value: String, title: String)]
     @Binding var selection: String
@@ -193,85 +199,27 @@ struct PanelDropdownMenuButton: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        HStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 26)
-        .background(Color.primary.opacity(isHovered ? 0.12 : 0.075), in: shape)
-        .overlay(
-            shape.strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.09), lineWidth: 0.5)
-        )
-        .overlay {
-            // NSViewRepresentable を overlay 側に置くことで、NSPopover リサイズ時の余剰高さで
-            // ボタン自体が縦に引き伸ばされるレイアウト崩れを防ぐ (#142)。
-            PanelMenuTriggerView(
-                options: options,
-                selectedValue: selection,
-                onSelect: { selection = $0 }
+        ArchMenu(store: store, entries: { ThemedContextMenuEntry.choices(options, selection: $selection) }) { _ in
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(Color.primary.opacity(isHovered ? 0.12 : 0.075), in: shape)
+            .overlay(
+                shape.strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.09), lineWidth: 0.5)
             )
         }
         .contentShape(shape)
         .fixedSize()
         .onHover { isHovered = $0 }
         .help(helpText)
-    }
-}
-
-private struct PanelMenuTriggerView: NSViewRepresentable {
-    let options: [(value: String, title: String)]
-    let selectedValue: String
-    let onSelect: (String) -> Void
-
-    func makeNSView(context: Context) -> PanelMenuTriggerNSView {
-        let view = PanelMenuTriggerNSView()
-        view.options = options
-        view.selectedValue = selectedValue
-        view.onSelect = onSelect
-        return view
-    }
-
-    func updateNSView(_ nsView: PanelMenuTriggerNSView, context: Context) {
-        nsView.options = options
-        nsView.selectedValue = selectedValue
-        nsView.onSelect = onSelect
-    }
-}
-
-internal final class PanelMenuTriggerNSView: NSView {
-    var options: [(value: String, title: String)] = []
-    var selectedValue: String = ""
-    var onSelect: ((String) -> Void)?
-
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func mouseDown(with event: NSEvent) {
-        let menu = NSMenu()
-        for option in options {
-            let item = NSMenuItem(
-                title: option.title,
-                action: #selector(selectItem(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = option.value
-            item.state = (option.value == selectedValue) ? .on : .off
-            menu.addItem(item)
-        }
-        menu.minimumWidth = max(bounds.width, 148)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: self)
-    }
-
-    @objc private func selectItem(_ sender: NSMenuItem) {
-        if let value = sender.representedObject as? String {
-            onSelect?(value)
-        }
     }
 }

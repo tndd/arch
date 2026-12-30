@@ -147,7 +147,7 @@ public struct SidebarView: View {
                         .contentShape(Rectangle())
                         .themedContextMenu(
                             theme: { ThemedContextMenuTheme.from(store: store) },
-                            entries: { sidebarEmptyAreaContextMenuEntries }
+                            entries: { SpaceMenu.entries(store: store, header: false) }
                         )
                         .padding(halo)
                     }
@@ -436,10 +436,19 @@ public struct SidebarView: View {
                 .frame(height: 1)
 
             if !store.activeSpace.todayTabs.isEmpty {
-                Button(L10n.string("sidebar.clearFlow")) {
+                let clearFontSize = max(10, fontSize - 2.5)
+                Button {
                     store.clearTodayTabs()
+                } label: {
+                    HStack(spacing: 4) {
+                        BroomIconShape()
+                            .fill()
+                            .frame(width: clearFontSize, height: clearFontSize)
+                            .accessibilityHidden(true)
+                        Text(L10n.string("sidebar.clearFlow"))
+                    }
                 }
-                .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .emphasis))
+                .font(store.appearanceSettings.uiFont(size: clearFontSize, role: .emphasis))
                 .foregroundStyle(palette.secondaryText)
                 .buttonStyle(.plain)
                 .help("\(L10n.string("menu.clearFlowTabs")) (⌘⇧K)")
@@ -503,40 +512,6 @@ public struct SidebarView: View {
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
     }
 
-    // MARK: - Empty Sidebar Area Context Menu
-
-    private var sidebarEmptyAreaContextMenuEntries: [ThemedContextMenuEntry] {
-        var entries: [ThemedContextMenuEntry] = [
-            .item(L10n.string("menu.newFolder"), systemImage: "folder.badge.plus") {
-                store.beginNewFolderInline(parentFolderID: nil)
-            },
-            .item(L10n.string("menu.newTab"), systemImage: "plus") {
-                store.presentCommandBar(mode: .newTab)
-            }
-        ]
-        if !store.activeSpace.todayTabs.isEmpty {
-            entries.append(.divider)
-            entries.append(
-                .item(L10n.string("menu.clearFlowTabs"), systemImage: "wind") {
-                    store.clearTodayTabs()
-                }
-            )
-        }
-        entries.append(.divider)
-        entries.append(
-            .item(L10n.string("context.editSpace"), systemImage: "slider.horizontal.3") {
-                store.editingSpaceID = store.activeSpaceID
-                store.isSpaceEditorPresented = true
-            }
-        )
-        entries.append(
-            .item(L10n.string("menu.newSpace"), systemImage: "plus.square.on.square") {
-                store.editingSpaceID = nil
-                store.isSpaceEditorPresented = true
-            }
-        )
-        return entries
-    }
 
     /// Shows the bottom-bar space indicator dots/pill only when more than one active Space exists (#66).
     nonisolated public static func shouldShowSpaceIndicator(activeSpaceCount: Int) -> Bool {
@@ -729,5 +704,37 @@ public struct SidebarView: View {
         .frame(height: 24)
         .padding(.horizontal, 2)
         .background(WindowDragRegionView())
+    }
+}
+
+/// Material Design Icons の broom (Apache-2.0)。SVG の座標を SwiftUI Path に変換。
+/// https://pictogrammers.com/library/mdi/icon/broom/
+private struct BroomIconShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: 19.36, y: 2.72))
+        path.addLine(to: CGPoint(x: 20.78, y: 4.14))
+        path.addLine(to: CGPoint(x: 15.06, y: 9.85))
+        path.addCurve(to: CGPoint(x: 15.38, y: 14.44),
+                      control1: CGPoint(x: 16.13, y: 11.39), control2: CGPoint(x: 16.28, y: 13.24))
+        path.addLine(to: CGPoint(x: 9.06, y: 8.12))
+        path.addCurve(to: CGPoint(x: 13.65, y: 8.44),
+                      control1: CGPoint(x: 10.26, y: 7.22), control2: CGPoint(x: 12.11, y: 7.37))
+        path.closeSubpath()
+
+        path.move(to: CGPoint(x: 5.93, y: 17.57))
+        path.addCurve(to: CGPoint(x: 2.35, y: 10.92),
+                      control1: CGPoint(x: 3.92, y: 15.56), control2: CGPoint(x: 2.69, y: 13.16))
+        path.addLine(to: CGPoint(x: 7.23, y: 8.83))
+        path.addLine(to: CGPoint(x: 14.67, y: 16.27))
+        path.addLine(to: CGPoint(x: 12.58, y: 21.15))
+        path.addCurve(to: CGPoint(x: 5.93, y: 17.57),
+                      control1: CGPoint(x: 10.34, y: 20.81), control2: CGPoint(x: 7.94, y: 19.58))
+        path.closeSubpath()
+
+        return path.applying(
+            CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24)
+                .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY))
+        )
     }
 }

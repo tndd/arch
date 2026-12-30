@@ -432,3 +432,65 @@ struct HistoryTimelineTests {
         #expect(expanded.displayRows.count == 5)
     }
 }
+
+extension HistoryTimelineTests {
+    @Test("フィルター変更中も非表示の履歴を一括操作に含めない")
+    func scopedHistorySelection() throws {
+        let space = Space(name: "仕事", primaryColor: RGBAColor.presets[1].primary, secondaryColor: RGBAColor.presets[1].secondary)
+        let first = HistoryEntry(title: "Alpha", urlString: "https://alpha.example", visitedAt: .now, spaceID: space.id)
+        let second = HistoryEntry(title: "Beta", urlString: "https://beta.example", visitedAt: .now, spaceID: UUID())
+        var state = HistoryPanelState()
+        state.reload(entries: [first, second], spaces: [space])
+        let both = Set([first.id, second.id])
+        state.update(query: "", filter: .all, organize: true, expanded: [])
+        #expect(state.targets(both, query: "beta", filter: .all).isEmpty)
+        #expect(state.targets(both, query: "", filter: .space(space.id)).isEmpty)
+        state.update(query: "", filter: .space(space.id), organize: true, expanded: [])
+        #expect(state.targets(both, query: "", filter: .space(space.id)) == [first.id])
+        #expect(state.result.counts[.deletedSpaces] == 1)
+        #expect(state.result.counts[.all] == 2)
+        state.update(query: "BETA", filter: .all, organize: true, expanded: [])
+        #expect(state.result.counts[.all] == 1)
+        #expect(state.targets(both, query: "BETA", filter: .all) == [second.id])
+        state.reload(entries: [first, second], spaces: [])
+        let index = try #require(state.index)
+        #expect(index.normalized(.space(space.id)) == .all)
+        #expect(index.normalized(.deletedSpaces) == .deletedSpaces)
+        #expect(HistoryTimelineBuilder.prepare(entries: [first], spaces: [space]).normalized(.deletedSpaces) == .all)
+    }
+
+    @Test("キーボードで束から展開した子へ移動できる")
+    func navigateHistoryBundles() throws {
+        let time = Date(timeIntervalSince1970: 1735734600)
+        let entries = (0..<3).map {
+            HistoryEntry(title: "Page", urlString: "https://arch.example/\($0)",
+                         visitedAt: time.addingTimeInterval(-Double($0)), spaceID: nil)
+        }
+        var state = HistoryPanelState()
+        state.reload(entries: entries, spaces: [])
+        state.update(query: "", filter: .all, organize: false, expanded: [])
+        let id = try #require(state.next(after: nil, offset: 1))
+        guard case .bundle = state.row(id) else { Issue.record("束が未選択"); return }
+        state.update(query: "", filter: .all, organize: false, expanded: [id])
+        let child = try #require(state.next(after: id, offset: 1))
+        #expect(child == "entry:\(entries[0].id.uuidString)")
+        #expect(state.next(after: child, offset: -1) == id)
+    }
+
+    @MainActor @Test("一括解除は更新を一度だけ通知し、再実行は何もしない")
+    func bulkUnarchiveRevision() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        for i in 0..<3 { store.recordHistory(title: "Page", urlString: "https://arch.example/\(i)") }
+        let all = Set(store.history.map(\.id))
+        store.archiveHistoryEntries(all)
+        let revision = store.historyRevision
+        let targets = Set(all.prefix(2))
+        store.unarchiveHistoryEntries(targets)
+        store.unarchiveHistoryEntries(targets)
+        #expect(store.historyRevision == revision + 1)
+        #expect(store.archivedHistoryCount == 1)
+        #expect(store.history.filter { targets.contains($0.id) }.allSatisfy { !$0.isArchived && $0.archivedAt == nil })
+    }
+}

@@ -674,3 +674,87 @@ struct SidebarInteractionTests {
         }
     }
 }
+
+extension SidebarInteractionTests {
+    @MainActor @Test("長い選択メニューはライト・ダークの両方で高さを制限し末尾も選べる")
+    func longMenuSelection() throws {
+        let (store, dir) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var chosen = -1
+        let options: [ThemedContextMenuEntry] = (0..<100).map { i in
+            .item(String(repeating: "長いスペース名", count: 6), shortcutHint: "1,234") { chosen = i }
+        }
+        for dark in [true, false] {
+            let theme = ThemedContextMenuTheme(isDark: dark, primaryColor: store.activeSpace.primaryColor,
+                                               secondaryColor: store.activeSpace.secondaryColor)
+            let vm = ThemedContextMenuViewModel(entries: options, theme: theme, minWidth: 228, maxWidth: 300,
+                                               onTriggerAction: { $0() }, onHoverSubmenu: { _, _, _ in },
+                                               onHoverNonSubmenu: {})
+            let host = NSHostingView(rootView: ThemedContextMenuView(viewModel: vm, heightLimit: 310))
+            #expect(host.fittingSize.height == 310)
+            #expect(host.fittingSize.width == 300)
+            vm.moveHighlight(by: -1)
+            #expect(vm.activateHighlighted())
+            #expect(chosen == 99)
+            vm.moveHighlight(by: 1)
+            #expect(vm.activateHighlighted())
+            #expect(chosen == 0)
+        }
+    }
+}
+
+extension SidebarInteractionTests {
+    @MainActor @Test("履歴フィルターのクリック、矢印選択、確定、Escの順で入力を確認")
+    func historyFilterInput() async throws {
+        let (store, dir) = makeTestStore()
+        let window = NSWindow(contentRect: CGRect(x: 40, y: 120, width: 320, height: 90),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let presenter = ThemedContextMenuPresenter.shared
+        defer {
+            presenter.dismiss()
+            window.close()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        var selected = HistorySpaceFilter.all
+        let host = NSHostingView(rootView: HistorySpaceFilterView(
+            store: store, filter: Binding(get: { selected }, set: { selected = $0 }),
+            counts: [.all: 1], hasDeleted: true
+        ))
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(80))
+        host.layoutSubtreeIfNeeded()
+        let trigger = try #require(findViews(of: PanelMenuTriggerNSView.self, in: host).first)
+        let rect = trigger.convert(trigger.bounds, to: nil)
+        func click() throws {
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: kind, location: NSPoint(x: rect.midX, y: rect.midY), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 10, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0))
+                NSApp.sendEvent(event)
+            }
+        }
+        func key(_ code: UInt16, _ chars: String) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code))
+            NSApp.sendEvent(event)
+        }
+        try click()
+        try await Task.sleep(for: .milliseconds(50))
+        try #require(presenter.isPresented)
+        try key(53, "\u{1b}")
+        #expect(!presenter.isPresented)
+        #expect(selected == .all)
+        try click()
+        try await Task.sleep(for: .milliseconds(50))
+        try #require(presenter.isPresented)
+        try key(125, "\u{f701}")
+        try key(125, "\u{f701}")
+        try key(36, "\r")
+        #expect(!presenter.isPresented)
+        #expect(selected == .space(store.activeSpaces[0].id))
+    }
+}
