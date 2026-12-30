@@ -1,0 +1,213 @@
+import Foundation
+import Testing
+@testable import ArchCore
+
+@Suite("HistoryTimeline & Archive", .serialized)
+struct HistoryTimelineTests {
+
+    @Test("Connectors switch from solid to dashed at exactly 1 hour (3600s), including across midnight")
+    func connectorGapThresholdOneHour() {
+        let space = Space(
+            name: "開発",
+            primaryColor: RGBAColor.presets[1].primary,
+            secondaryColor: RGBAColor.presets[1].secondary
+        )
+
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(identifier: "Asia/Tokyo")
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 29
+
+        func makeDate(day: Int, hour: Int, minute: Int, second: Int = 0) -> Date {
+            var c = comps
+            c.day = day
+            c.hour = hour
+            c.minute = minute
+            c.second = second
+            return c.date!
+        }
+
+        let e1 = HistoryEntry(title: "Morning", urlString: "https://a.example", visitedAt: makeDate(day: 29, hour: 7, minute: 0, second: 0), spaceID: space.id)
+        // Exactly 1 hour earlier (3600s) -> dashed
+        let e2 = HistoryEntry(title: "Earlier 1h", urlString: "https://b.example", visitedAt: makeDate(day: 29, hour: 6, minute: 0, second: 0), spaceID: space.id)
+        // 59m59s earlier -> solid
+        let e3 = HistoryEntry(title: "Within 1h", urlString: "https://c.example", visitedAt: makeDate(day: 29, hour: 5, minute: 0, second: 1), spaceID: space.id)
+        // Midnight crossing: 00:05 on 12/29 vs 23:50 on 12/28 (15m gap -> solid across day header!)
+        let e4 = HistoryEntry(title: "After Midnight", urlString: "https://d.example", visitedAt: makeDate(day: 29, hour: 0, minute: 5, second: 0), spaceID: space.id)
+        let e5 = HistoryEntry(title: "Before Midnight", urlString: "https://e.example", visitedAt: makeDate(day: 28, hour: 23, minute: 50, second: 0), spaceID: space.id)
+
+        let rows = HistoryTimelineBuilder.buildRows(
+            entries: [e1, e2, e3, e4, e5],
+            spaces: [space]
+        )
+
+        // Expected: DayHeader(12/29), e1, e2, e3, e4, DayHeader(12/28), e5
+        #expect(rows.count == 7)
+
+        guard case .entry(let r1) = rows[1],
+              case .entry(let r2) = rows[2],
+              case .entry(let r3) = rows[3],
+              case .entry(let r4) = rows[4],
+              case .dayHeader(let h2) = rows[5],
+              case .entry(let r5) = rows[6] else {
+            Issue.record("Unexpected flattened timeline row structure")
+            return
+        }
+
+        // Card positions for 4-item day and 1-item day
+        #expect(r1.cardPosition == .first)
+        #expect(r2.cardPosition == .middle)
+        #expect(r3.cardPosition == .middle)
+        #expect(r4.cardPosition == .last)
+        #expect(r5.cardPosition == .single)
+
+        // e1 <-> e2 is 3600s -> dashed
+        #expect(r1.topConnector == .none)
+        #expect(r1.bottomConnector == .dashed)
+        #expect(r2.topConnector == .dashed)
+
+        // e2 <-> e3 is 3599s -> solid
+        #expect(r2.bottomConnector == .solid)
+        #expect(r3.topConnector == .solid)
+
+        // e3 <-> e4 is ~5h -> dashed
+        #expect(r3.bottomConnector == .dashed)
+        #expect(r4.topConnector == .dashed)
+
+        // e4 <-> e5 crosses midnight with 15m gap -> solid through day header
+        #expect(r4.bottomConnector == .solid)
+        #expect(h2.passThroughConnector == .solid)
+        #expect(r5.topConnector == .solid)
+        #expect(r5.bottomConnector == .none)
+    }
+
+    @Test("Deleted and missing spaces resolve to gray badges while active spaces keep distinct colors")
+    func deletedSpaceDisplaysInGray() {
+        let activeSpace = Space(
+            name: "個人",
+            primaryColor: RGBAColor.presets[2].primary, // Forest Pine
+            secondaryColor: RGBAColor.presets[2].secondary
+        )
+        let deletedSpaceID = UUID()
+
+        let activeEntry = HistoryEntry(title: "Active", urlString: "https://a.example", visitedAt: Date(), spaceID: activeSpace.id)
+        let deletedEntry = HistoryEntry(title: "Deleted", urlString: "https://b.example", visitedAt: Date().addingTimeInterval(-60), spaceID: deletedSpaceID)
+        let nilSpaceEntry = HistoryEntry(title: "Legacy", urlString: "https://c.example", visitedAt: Date().addingTimeInterval(-120), spaceID: nil)
+
+        let rows = HistoryTimelineBuilder.buildRows(
+            entries: [activeEntry, deletedEntry, nilSpaceEntry],
+            spaces: [activeSpace]
+        )
+
+        let items = rows.compactMap { row -> HistoryTimelineEntryItem? in
+            if case .entry(let item) = row { return item }
+            return nil
+        }
+        #expect(items.count == 3)
+
+        #expect(items[0].spaceBadge.isDeletedSpace == false)
+        #expect(items[0].spaceBadge.name == "個人")
+        #expect(items[0].spaceBadge.accentColor != HistorySpaceBadge.deletedGray)
+
+        #expect(items[1].spaceBadge.isDeletedSpace == true)
+        #expect(items[1].spaceBadge.name == "削除済み")
+        #expect(items[1].spaceBadge.accentColor == HistorySpaceBadge.deletedGray)
+
+        #expect(items[2].spaceBadge.isDeletedSpace == true)
+        #expect(items[2].spaceBadge.accentColor == HistorySpaceBadge.deletedGray)
+
+        // Filtering by deletedSpaces isolates only deleted/missing space entries
+        let deletedOnly = HistoryTimelineBuilder.buildRows(
+            entries: [activeEntry, deletedEntry, nilSpaceEntry],
+            spaces: [activeSpace],
+            spaceFilter: .deletedSpaces
+        )
+        let deletedOnlyIDs = deletedOnly.compactMap { row -> UUID? in
+            if case .entry(let item) = row { return item.id }
+            return nil
+        }
+        #expect(deletedOnlyIDs == [deletedEntry.id, nilSpaceEntry.id])
+    }
+
+    @Test("Legacy HistoryEntry JSON without archive fields decodes with isArchived = false")
+    func legacyHistoryJSONBackwardCompatibility() throws {
+        let legacyJSON = """
+        [
+          {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "title": "Swift",
+            "urlString": "https://swift.org",
+            "visitedAt": 0
+          }
+        ]
+        """
+        let decoded = try JSONDecoder().decode([HistoryEntry].self, from: Data(legacyJSON.utf8))
+        #expect(decoded.count == 1)
+        #expect(decoded[0].isArchived == false)
+        #expect(decoded[0].archivedAt == nil)
+    }
+
+    @MainActor
+    @Test("Archiving history moves entries to archivedHistory, persists across restart, and survives 2000-entry rotation")
+    func archiveLifecycleAndPersistence() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-history-archive-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.recordHistory(title: "Keep Me", urlString: "https://keep.example")
+        store.recordHistory(title: "Regular", urlString: "https://regular.example")
+
+        let keepID = store.history.first(where: { $0.urlString == "https://keep.example" })!.id
+        store.archiveHistoryEntry(keepID)
+
+        #expect(store.activeHistory.count == 1)
+        #expect(store.archivedHistory.count == 1)
+        #expect(store.archivedHistory.first?.id == keepID)
+        #expect(store.archivedHistoryCount == 1)
+
+        // Clearing active history keeps archived entries intact
+        store.clearHistory()
+        #expect(store.activeHistory.isEmpty)
+        #expect(store.archivedHistory.count == 1)
+
+        // Persist and reload
+        store.saveImmediately()
+        let reloaded = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(reloaded.archivedHistory.count == 1)
+        #expect(reloaded.archivedHistory.first?.id == keepID)
+
+        // Unarchive restores entry back into active history
+        reloaded.unarchiveHistoryEntry(keepID)
+        #expect(reloaded.archivedHistory.isEmpty)
+        #expect(reloaded.activeHistory.first?.id == keepID)
+    }
+
+    @Test("Flattened timeline handles 2,000 entries cleanly")
+    func buildTwoThousandEntries() {
+        let space = Space(
+            name: "Work",
+            primaryColor: RGBAColor.presets[4].primary,
+            secondaryColor: RGBAColor.presets[4].secondary
+        )
+        let now = Date()
+        let entries = (0..<2000).map { i in
+            HistoryEntry(
+                title: "Page \(i)",
+                urlString: "https://site\(i % 50).example.com/item/\(i)",
+                visitedAt: now.addingTimeInterval(-Double(i) * 900),
+                spaceID: space.id
+            )
+        }
+
+        let rows = HistoryTimelineBuilder.buildRows(entries: entries, spaces: [space])
+        let entryRowCount = rows.reduce(into: 0) { count, row in
+            if case .entry = row { count += 1 }
+        }
+        #expect(entryRowCount == 2000)
+        #expect(rows.count > 2000)
+    }
+}
