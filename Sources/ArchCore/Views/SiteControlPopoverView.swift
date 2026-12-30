@@ -69,6 +69,9 @@ public struct SiteControlPopoverView: View {
         TranslationLanguageOption.supportedTargets.map { ($0.code, localizedLanguageLabel(for: $0.code)) }
     }
 
+    @Namespace private var selectionPill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 上部セグメントタブバー（高さを厳密固定し、タブ切替時の NSPopover 高さ変化でふらつかないようにする #142）
@@ -92,12 +95,13 @@ public struct SiteControlPopoverView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 26)
                         .padding(.horizontal, 4)
-                        .background(
-                            isSelected
-                                ? Color.primary.opacity(0.14)
-                                : (isHovered ? Color.primary.opacity(0.06) : Color.clear),
-                            in: pillShape
-                        )
+                        .background {
+                            if isSelected {
+                                ArchSelectionPill(namespace: selectionPill)
+                            } else if isHovered {
+                                pillShape.fill(Color.primary.opacity(0.06))
+                            }
+                        }
                         .contentShape(pillShape)
                     }
                     .buttonStyle(.plain)
@@ -106,6 +110,7 @@ public struct SiteControlPopoverView: View {
                     }
                 }
             }
+            .animation(reduceMotion ? nil : ArchMetrics.transition, value: store.siteControlActiveTab)
             .padding(3)
             .background(Color.primary.opacity(0.06), in: barShape)
             .overlay(barShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
@@ -132,6 +137,7 @@ public struct SiteControlPopoverView: View {
         }
         .foregroundStyle(.primary)
         .frame(width: 396, alignment: .top)
+        .background(ArchGlassSurface(theme: .from(store: store), panel: true))
         .fixedSize(horizontal: false, vertical: true)
         .onChange(of: store.siteControlActiveTab) { _, _ in
             hoveredTab = nil
@@ -141,11 +147,7 @@ public struct SiteControlPopoverView: View {
     private func selectTab(_ tab: SiteControlTab) {
         guard store.siteControlActiveTab != tab else { return }
         hoveredTab = nil
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            store.siteControlActiveTab = tab
-        }
+        store.siteControlActiveTab = tab
     }
 
     private var overviewContent: some View {
@@ -477,6 +479,7 @@ public struct SiteControlPopoverView: View {
         ) {
             HStack(spacing: 5) {
                 PanelDropdownMenuButton(
+                    store: store,
                     title: targetLabel,
                     options: Self.languageMenuOptions,
                     selection: Binding(

@@ -5,6 +5,7 @@ import SwiftUI
 
 public struct ThemedContextMenuTheme: Equatable, Sendable {
     private var tintOpacity = 0.70
+    var appearance: AppearanceSettings?
     public let isDark: Bool
     public let primaryColor: RGBAColor
     public let secondaryColor: RGBAColor
@@ -24,6 +25,7 @@ public struct ThemedContextMenuTheme: Equatable, Sendable {
             primaryColor: space.effectivePrimaryColor(isSystemDarkMode: isSystemDark),
             secondaryColor: space.effectiveSecondaryColor(isSystemDarkMode: isSystemDark)
         )
+        theme.appearance = store.appearanceSettings
         theme.tintOpacity = space.isSidebarBlurEnabled ? min(0.92, max(0.36, space.sidebarThemeOpacity + 0.08)) : 0.96
         return theme
     }

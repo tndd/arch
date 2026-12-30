@@ -14,6 +14,7 @@ internal final class ThemedContextMenuViewModel {
     let onHoverSubmenu: @MainActor (UUID, [ThemedContextMenuEntry], CGRect) -> Void
     let onHoverNonSubmenu: @MainActor () -> Void
 
+    var keyboardTarget: UUID?
     var highlightedID: UUID?
     var openSubmenuID: UUID?
     var rowFrames: [UUID: CGRect] = [:]
@@ -45,6 +46,7 @@ internal final class ThemedContextMenuViewModel {
         } else {
             highlightedID = delta >= 0 ? interactiveIDs.first : interactiveIDs.last
         }
+        keyboardTarget = highlightedID
     }
 
     func openHighlightedSubmenu() {
@@ -84,10 +86,11 @@ internal struct ThemedContextMenuView: View {
 
     nonisolated private static let coordinateSpaceName = "ThemedContextMenuSpace"
 
-    var body: some View {
-        let theme = viewModel.theme
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    var heightLimit: CGFloat = 520
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @ViewBuilder private var rows: some View {
+        let theme = viewModel.theme
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(viewModel.entries.enumerated()), id: \.offset) { _, entry in
                 switch entry {
@@ -99,29 +102,38 @@ internal struct ThemedContextMenuView: View {
                         .padding(.vertical, 4)
 
                 case .item(let action):
-                    itemRow(action: action, theme: theme)
+                    itemRow(action: action, theme: theme).id(action.id)
 
                 case .submenu(let id, let title, let systemImage, let items):
-                    submenuRow(id: id, title: title, systemImage: systemImage, items: items, theme: theme)
+                    submenuRow(id: id, title: title, systemImage: systemImage, items: items, theme: theme).id(id)
                 }
             }
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 6)
-        .frame(minWidth: viewModel.minWidth, maxWidth: viewModel.maxWidth, alignment: .leading)
-        .fixedSize(horizontal: true, vertical: true)
-        .coordinateSpace(name: Self.coordinateSpaceName)
-        .background {
-            ZStack {
-                MenuVibrancyBackdrop(isDark: theme.isDark)
-                LinearGradient(
-                    colors: [theme.backgroundTopColor, theme.backgroundBottomColor],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
-            .clipShape(shape)
+        .padding(ArchMetrics.menuInset)
+    }
+
+    var body: some View {
+        let theme = viewModel.theme
+        let shape = RoundedRectangle(cornerRadius: ArchMetrics.menuRadius, style: .continuous)
+        let height = viewModel.entries.reduce(2 * ArchMetrics.menuInset - 2) {
+            $0 + ($1.isInteractive ? ArchMetrics.rowHeight : 9) + 2
         }
+        Group {
+            if height > heightLimit {
+                ScrollViewReader { proxy in
+                    ScrollView { rows }
+                        .onChange(of: viewModel.keyboardTarget) { _, id in
+                            if let id { proxy.scrollTo(id) }
+                        }
+                }
+                .frame(width: viewModel.maxWidth, height: heightLimit)
+            } else {
+                rows.frame(minWidth: viewModel.minWidth, maxWidth: viewModel.maxWidth, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: true)
+            }
+        }
+        .coordinateSpace(name: Self.coordinateSpaceName)
+        .background(ArchGlassSurface(theme: theme))
         .overlay {
             shape
                 .strokeBorder(theme.borderColor, lineWidth: 1)
@@ -152,7 +164,7 @@ internal struct ThemedContextMenuView: View {
             )
 
             Text(action.title)
-                .font(.system(size: 13, weight: .medium))
+                .font(theme.appearance?.uiFont(size: 13, role: .label) ?? .system(size: 13, weight: .medium))
                 .foregroundStyle(textColor)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -167,13 +179,13 @@ internal struct ThemedContextMenuView: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .frame(height: ArchMetrics.rowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isHighlighted ? hoverFill : .clear)
+            RoundedRectangle(cornerRadius: ArchMetrics.rowRadius, style: .continuous)
+                .fill(isHighlighted ? hoverFill : action.isChecked ? hoverFill.opacity(0.5) : .clear)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: ArchMetrics.rowRadius, style: .continuous))
         .onHover { hovering in
             if hovering {
                 viewModel.highlightedID = action.id
@@ -182,6 +194,10 @@ internal struct ThemedContextMenuView: View {
                 viewModel.highlightedID = nil
             }
         }
+        .animation(reduceMotion ? nil : ArchMetrics.hover, value: isHighlighted)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(action.isChecked ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { viewModel.onTriggerAction(action.action) }
         .onTapGesture {
             viewModel.onTriggerAction(action.action)
         }
@@ -206,7 +222,7 @@ internal struct ThemedContextMenuView: View {
             )
 
             Text(title)
-                .font(.system(size: 13, weight: .medium))
+                .font(theme.appearance?.uiFont(size: 13, role: .label) ?? .system(size: 13, weight: .medium))
                 .foregroundStyle(theme.primaryTextColor)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -218,13 +234,13 @@ internal struct ThemedContextMenuView: View {
                 .foregroundStyle(theme.secondaryTextColor)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .frame(height: ArchMetrics.rowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: ArchMetrics.rowRadius, style: .continuous)
                 .fill(isHighlighted ? theme.hoverFillColor : .clear)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: ArchMetrics.rowRadius, style: .continuous))
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named(Self.coordinateSpaceName))
         } action: { rect in
@@ -238,6 +254,12 @@ internal struct ThemedContextMenuView: View {
             } else if viewModel.highlightedID == id && viewModel.openSubmenuID != id {
                 viewModel.highlightedID = nil
             }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            viewModel.highlightedID = id
+            viewModel.openHighlightedSubmenu()
         }
         .onTapGesture {
             let rect = viewModel.rowFrames[id] ?? CGRect(x: 0, y: 0, width: viewModel.minWidth, height: 28)
@@ -283,7 +305,7 @@ internal struct ThemedContextMenuView: View {
     }
 }
 
-private struct MenuVibrancyBackdrop: NSViewRepresentable {
+struct MenuVibrancyBackdrop: NSViewRepresentable {
     let isDark: Bool
 
     func makeNSView(context: Context) -> NSVisualEffectView {

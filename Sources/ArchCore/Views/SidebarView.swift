@@ -147,7 +147,7 @@ public struct SidebarView: View {
                         .contentShape(Rectangle())
                         .themedContextMenu(
                             theme: { ThemedContextMenuTheme.from(store: store) },
-                            entries: { sidebarEmptyAreaContextMenuEntries }
+                            entries: { SpaceMenu.entries(store: store, header: false) }
                         )
                         .padding(halo)
                     }
@@ -504,39 +504,6 @@ public struct SidebarView: View {
     }
 
     // MARK: - Empty Sidebar Area Context Menu
-
-    private var sidebarEmptyAreaContextMenuEntries: [ThemedContextMenuEntry] {
-        var entries: [ThemedContextMenuEntry] = [
-            .item(L10n.string("menu.newFolder"), systemImage: "folder.badge.plus") {
-                store.beginNewFolderInline(parentFolderID: nil)
-            },
-            .item(L10n.string("menu.newTab"), systemImage: "plus") {
-                store.presentCommandBar(mode: .newTab)
-            }
-        ]
-        if !store.activeSpace.todayTabs.isEmpty {
-            entries.append(.divider)
-            entries.append(
-                .item(L10n.string("menu.clearFlowTabs"), systemImage: "wind") {
-                    store.clearTodayTabs()
-                }
-            )
-        }
-        entries.append(.divider)
-        entries.append(
-            .item(L10n.string("context.editSpace"), systemImage: "slider.horizontal.3") {
-                store.editingSpaceID = store.activeSpaceID
-                store.isSpaceEditorPresented = true
-            }
-        )
-        entries.append(
-            .item(L10n.string("menu.newSpace"), systemImage: "plus.square.on.square") {
-                store.editingSpaceID = nil
-                store.isSpaceEditorPresented = true
-            }
-        )
-        return entries
-    }
 
     /// Shows the bottom-bar space indicator dots/pill only when more than one active Space exists (#66).
     nonisolated public static func shouldShowSpaceIndicator(activeSpaceCount: Int) -> Bool {
