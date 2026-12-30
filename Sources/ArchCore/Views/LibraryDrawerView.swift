@@ -44,6 +44,9 @@ internal struct LibraryDrawerSurfacePalette {
 public struct LibraryDrawerView: View {
     @Bindable public var store: BrowserStore
     @State internal var showArchivedSpaces: Bool = false
+    @State private var isHistoryOrganizeMode: Bool = false
+    @State private var historyKeyboardSelectedID: UUID? = nil
+    @State private var escapeMonitor = LibraryDrawerEscapeMonitor()
 
     public init(store: BrowserStore) {
         self.store = store
@@ -51,9 +54,8 @@ public struct LibraryDrawerView: View {
 
     private var drawerWidth: CGFloat {
         switch store.activeLibrarySection {
-        case .history: return 510
         case .downloads: return 460
-        case .spaces, .activity: return 760
+        case .spaces, .history, .activity: return 760
         }
     }
 
@@ -86,6 +88,8 @@ public struct LibraryDrawerView: View {
                         HistoryTimelinePanelView(
                             store: store,
                             surface: surface,
+                            isOrganizeMode: $isHistoryOrganizeMode,
+                            keyboardSelectedID: $historyKeyboardSelectedID,
                             onClose: { closeDrawer() }
                         )
                     case .downloads:
@@ -108,10 +112,41 @@ public struct LibraryDrawerView: View {
                 .frame(width: 1)
         }
         .environment(\.colorScheme, .dark)
-        .onKeyPress(.escape) {
-            closeDrawer()
-            return .handled
+        .onAppear {
+            escapeMonitor.start {
+                handleEscapeKey()
+            }
         }
+        .onDisappear {
+            escapeMonitor.stop()
+        }
+        .onChange(of: store.activeLibrarySection) { _, newSection in
+            if newSection != .history {
+                isHistoryOrganizeMode = false
+                historyKeyboardSelectedID = nil
+            }
+        }
+    }
+
+    private func handleEscapeKey() -> Bool {
+        if ThemedContextMenuPresenter.shared.isPresented {
+            return false
+        }
+        if store.isSpaceEditorPresented {
+            return false
+        }
+        if store.activeLibrarySection == .history {
+            if isHistoryOrganizeMode {
+                isHistoryOrganizeMode = false
+                return true
+            }
+            if historyKeyboardSelectedID != nil {
+                historyKeyboardSelectedID = nil
+                return true
+            }
+        }
+        closeDrawer()
+        return true
     }
 
     // MARK: - Left Navigation Rail
@@ -218,6 +253,45 @@ public struct LibraryDrawerView: View {
 
     internal func closeDrawer() {
         store.isHistoryDrawerPresented = false
+    }
+}
+
+/// Captures Escape reliably while the Library drawer is visible even when no text field
+/// or list element holds keyboard focus, while preserving IME composition and modal sheets (#145).
+@MainActor
+private final class LibraryDrawerEscapeMonitor {
+    nonisolated(unsafe) private var monitor: Any?
+
+    func start(onEscape: @escaping @MainActor () -> Bool) {
+        stop()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53 else { return event }
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+            guard modifiers.isEmpty else { return event }
+
+            // Preserve attached modal sheets and active IME composition cancellation
+            if let window = event.window {
+                if window.attachedSheet != nil { return event }
+                if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() {
+                    return event
+                }
+            }
+
+            return onEscape() ? nil : event
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
     }
 }
 

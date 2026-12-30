@@ -22,15 +22,15 @@ private enum HistoryTimelineStyle {
 internal struct HistoryTimelinePanelView: View {
     @Bindable var store: BrowserStore
     let surface: LibraryDrawerSurfacePalette
+    @Binding var isOrganizeMode: Bool
+    @Binding var keyboardSelectedID: UUID?
     let onClose: () -> Void
 
     @State private var activeTab: HistoryPanelSubTab = .history
     @State private var searchQuery: String = ""
     @State private var spaceFilter: HistorySpaceFilter = .all
-    @State private var isOrganizeMode: Bool = false
     @State private var selectedIDs: Set<UUID> = []
     @State private var expandedBundleIDs: Set<String> = []
-    @State private var keyboardSelectedID: UUID?
     @State private var cachedRows: [HistoryTimelineRow]
     @State private var hasDeletedSpaceEntries: Bool
     @State private var archivePulse: Bool = false
@@ -39,10 +39,14 @@ internal struct HistoryTimelinePanelView: View {
     init(
         store: BrowserStore,
         surface: LibraryDrawerSurfacePalette,
+        isOrganizeMode: Binding<Bool>,
+        keyboardSelectedID: Binding<UUID?>,
         onClose: @escaping () -> Void
     ) {
         self.store = store
         self.surface = surface
+        _isOrganizeMode = isOrganizeMode
+        _keyboardSelectedID = keyboardSelectedID
         self.onClose = onClose
 
         // History tab shows all history entries (archived entries remain in history with an orange mark).
@@ -165,7 +169,10 @@ internal struct HistoryTimelinePanelView: View {
             keyboardSelectedID = nil
             rebuildTimeline()
         }
-        .onChange(of: isOrganizeMode) { _, _ in
+        .onChange(of: isOrganizeMode) { _, active in
+            if !active {
+                selectedIDs.removeAll()
+            }
             rebuildTimeline()
         }
         .onChange(of: store.spaces) { _, _ in
@@ -186,15 +193,6 @@ internal struct HistoryTimelinePanelView: View {
                 return .handled
             }
             return .ignored
-        }
-        .onKeyPress(.escape) {
-            if isOrganizeMode {
-                isOrganizeMode = false
-                selectedIDs.removeAll()
-                return .handled
-            }
-            onClose()
-            return .handled
         }
     }
 
