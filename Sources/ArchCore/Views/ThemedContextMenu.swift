@@ -240,17 +240,17 @@ private final class ThemedContextMenuRegistry {
         weak var view: ThemedContextMenuTriggerNSView?
     }
 
-    private var entries: [WeakEntry] = []
+    /// Keyed by `ObjectIdentifier` so registering/unregistering rows in large lists stays O(1) (#145).
+    private var entries: [ObjectIdentifier: WeakEntry] = [:]
     nonisolated(unsafe) private var rightClickMonitor: Any?
 
     func register(_ view: ThemedContextMenuTriggerNSView) {
-        entries.removeAll { $0.view == nil || $0.view === view }
-        entries.append(WeakEntry(view: view))
+        entries[ObjectIdentifier(view)] = WeakEntry(view: view)
         installMonitorIfNeeded()
     }
 
     func unregister(_ view: ThemedContextMenuTriggerNSView) {
-        entries.removeAll { $0.view == nil || $0.view === view }
+        entries.removeValue(forKey: ObjectIdentifier(view))
         if entries.isEmpty, let rightClickMonitor {
             NSEvent.removeMonitor(rightClickMonitor)
             self.rightClickMonitor = nil
@@ -267,11 +267,11 @@ private final class ThemedContextMenuRegistry {
 
     private func handleRightClick(_ event: NSEvent) -> NSEvent? {
         guard let window = event.window else { return event }
-        entries.removeAll { $0.view == nil }
+        entries = entries.filter { $0.value.view != nil }
 
         // Pick the smallest (most specific) visible trigger view containing the click point.
         var best: (view: ThemedContextMenuTriggerNSView, area: CGFloat)?
-        for entry in entries {
+        for entry in entries.values {
             guard let view = entry.view,
                   view.window === window,
                   !view.isHiddenOrHasHiddenAncestor,

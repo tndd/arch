@@ -4,15 +4,33 @@ import Foundation
 extension BrowserStore {
     // MARK: - Browsing History
 
+    public var activeHistory: [HistoryEntry] {
+        history.filter { !$0.isArchived }
+    }
+
+    public var archivedHistory: [HistoryEntry] {
+        history
+            .filter(\.isArchived)
+            .sorted { ($0.archivedAt ?? $0.visitedAt) > ($1.archivedAt ?? $1.visitedAt) }
+    }
+
+    public var archivedHistoryCount: Int {
+        history.reduce(into: 0) { count, entry in
+            if entry.isArchived { count += 1 }
+        }
+    }
+
     public func recordHistory(title: String, urlString: String, spaceID: UUID? = nil) {
         guard urlString.hasPrefix("http://") || urlString.hasPrefix("https://") else { return }
 
-        // If the most recent entry has the exact same URL within the last 2 minutes, update its title in place
-        if let first = history.first,
-           first.urlString == urlString,
-           Date().timeIntervalSince(first.visitedAt) < 120 {
-            if !title.isEmpty && first.title != title {
-                history[0].title = title
+        // If the most recent active (non-archived) entry has the exact same URL within the last 2 minutes,
+        // update its title in place without touching archived bookmarks.
+        if let firstIdx = history.firstIndex(where: { !$0.isArchived }),
+           history[firstIdx].urlString == urlString,
+           Date().timeIntervalSince(history[firstIdx].visitedAt) < 120 {
+            if !title.isEmpty && history[firstIdx].title != title {
+                history[firstIdx].title = title
+                historyRevision += 1
                 scheduleHistorySave()
             }
             return
@@ -25,21 +43,98 @@ extension BrowserStore {
             spaceID: spaceID ?? activeSpaceID
         )
         history.insert(entry, at: 0)
-        if history.count > 2000 {
-            history.removeLast(history.count - 2000)
+
+        // Cap non-archived history at 2,000 entries while preserving archived entries.
+        var activeCount = 0
+        history.removeAll { item in
+            if item.isArchived { return false }
+            activeCount += 1
+            return activeCount > 2000
         }
+        historyRevision += 1
+        scheduleHistorySave()
+    }
+
+    public func toggleArchiveHistoryEntry(_ id: UUID) {
+        guard let idx = history.firstIndex(where: { $0.id == id }) else { return }
+        if history[idx].isArchived {
+            unarchiveHistoryEntry(id)
+        } else {
+            archiveHistoryEntry(id)
+        }
+    }
+
+    public func archiveHistoryEntry(_ id: UUID) {
+        guard let idx = history.firstIndex(where: { $0.id == id }), !history[idx].isArchived else { return }
+        history[idx].isArchived = true
+        history[idx].archivedAt = Date()
+        historyRevision += 1
+        scheduleHistorySave()
+        showToast("アーカイブにマークしました", actionTitle: "元に戻す") { [weak self] in
+            self?.unarchiveHistoryEntry(id)
+        }
+    }
+
+    public func archiveHistoryEntries(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let now = Date()
+        var changed = 0
+        for idx in history.indices where ids.contains(history[idx].id) && !history[idx].isArchived {
+            history[idx].isArchived = true
+            history[idx].archivedAt = now
+            changed += 1
+        }
+        guard changed > 0 else { return }
+        historyRevision += 1
+        scheduleHistorySave()
+        showToast("\(changed) 件をアーカイブに追加しました")
+    }
+
+    public func unarchiveHistoryEntry(_ id: UUID) {
+        guard let idx = history.firstIndex(where: { $0.id == id }), history[idx].isArchived else { return }
+        history[idx].isArchived = false
+        history[idx].archivedAt = nil
+        historyRevision += 1
         scheduleHistorySave()
     }
 
     public func deleteHistoryEntry(_ id: UUID) {
+        let before = history.count
         history.removeAll { $0.id == id }
+        guard history.count != before else { return }
+        historyRevision += 1
         scheduleHistorySave()
     }
 
-    public func clearHistory() {
-        history.removeAll()
+    public func deleteHistoryEntries(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let before = history.count
+        history.removeAll { ids.contains($0.id) }
+        let removed = before - history.count
+        guard removed > 0 else { return }
+        historyRevision += 1
         scheduleHistorySave()
-        showToast("Cleared browsing history")
+        showToast("\(removed) 件の履歴を削除しました")
+    }
+
+    public func clearHistory(includeArchived: Bool = false) {
+        if includeArchived {
+            history.removeAll()
+        } else {
+            history.removeAll { !$0.isArchived }
+        }
+        historyRevision += 1
+        scheduleHistorySave()
+        showToast("履歴を消去しました")
+    }
+
+    public func clearArchivedHistory() {
+        let before = history.count
+        history.removeAll { $0.isArchived }
+        guard history.count != before else { return }
+        historyRevision += 1
+        scheduleHistorySave()
+        showToast("アーカイブを消去しました")
     }
 
     public func toggleHistoryDrawer() {

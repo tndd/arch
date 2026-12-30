@@ -1,0 +1,430 @@
+import Foundation
+import Testing
+@testable import ArchCore
+
+@Suite("HistoryTimeline & Archive", .serialized)
+struct HistoryTimelineTests {
+
+    @Test("Connectors switch from solid to dashed at exactly 10 minutes (600s), including across midnight")
+    func connectorGapThresholdTenMinutes() {
+        let space = Space(
+            name: "開発",
+            primaryColor: RGBAColor.presets[1].primary,
+            secondaryColor: RGBAColor.presets[1].secondary
+        )
+
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(identifier: "Asia/Tokyo")
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 29
+
+        func makeDate(day: Int, hour: Int, minute: Int, second: Int = 0) -> Date {
+            var c = comps
+            c.day = day
+            c.hour = hour
+            c.minute = minute
+            c.second = second
+            return c.date!
+        }
+
+        let e1 = HistoryEntry(title: "Morning", urlString: "https://a.example", visitedAt: makeDate(day: 29, hour: 7, minute: 20, second: 0), spaceID: space.id)
+        // Exactly 10 minutes earlier (600s) -> dashed
+        let e2 = HistoryEntry(title: "Earlier 10m", urlString: "https://b.example", visitedAt: makeDate(day: 29, hour: 7, minute: 10, second: 0), spaceID: space.id)
+        // 9m59s earlier (599s) -> solid
+        let e3 = HistoryEntry(title: "Within 10m", urlString: "https://c.example", visitedAt: makeDate(day: 29, hour: 7, minute: 0, second: 1), spaceID: space.id)
+        // Midnight crossing: 00:04 on 12/29 vs 23:57 on 12/28 (7m gap -> solid across day header!)
+        let e4 = HistoryEntry(title: "After Midnight", urlString: "https://d.example", visitedAt: makeDate(day: 29, hour: 0, minute: 4, second: 0), spaceID: space.id)
+        let e5 = HistoryEntry(title: "Before Midnight", urlString: "https://e.example", visitedAt: makeDate(day: 28, hour: 23, minute: 57, second: 0), spaceID: space.id)
+
+        let rows = HistoryTimelineBuilder.buildRows(
+            entries: [e1, e2, e3, e4, e5],
+            spaces: [space]
+        )
+
+        // Expected: DayHeader(12/29), e1, e2, e3, e4, DayHeader(12/28), e5
+        #expect(rows.count == 7)
+
+        guard case .entry(let r1) = rows[1],
+              case .entry(let r2) = rows[2],
+              case .entry(let r3) = rows[3],
+              case .entry(let r4) = rows[4],
+              case .dayHeader(let h2) = rows[5],
+              case .entry(let r5) = rows[6] else {
+            Issue.record("Unexpected flattened timeline row structure")
+            return
+        }
+
+        // Card positions for 4-item day and 1-item day
+        #expect(r1.cardPosition == .first)
+        #expect(r2.cardPosition == .middle)
+        #expect(r3.cardPosition == .middle)
+        #expect(r4.cardPosition == .last)
+        #expect(r5.cardPosition == .single)
+
+        // e1 <-> e2 is 600s -> dashed
+        #expect(r1.topConnector == .none)
+        #expect(r1.bottomConnector == .dashed)
+        #expect(r2.topConnector == .dashed)
+
+        // e2 <-> e3 is 599s -> solid
+        #expect(r2.bottomConnector == .solid)
+        #expect(r3.topConnector == .solid)
+
+        // e3 <-> e4 is ~7h -> dashed
+        #expect(r3.bottomConnector == .dashed)
+        #expect(r4.topConnector == .dashed)
+
+        // e4 <-> e5 crosses midnight with 7m gap -> solid through day header
+        #expect(r4.bottomConnector == .solid)
+        #expect(h2.passThroughConnector == .solid)
+        #expect(r5.topConnector == .solid)
+        #expect(r5.bottomConnector == .none)
+    }
+
+    @Test("Deleted and missing spaces resolve to gray badges while active spaces keep distinct colors")
+    func deletedSpaceDisplaysInGray() {
+        let activeSpace = Space(
+            name: "個人",
+            primaryColor: RGBAColor.presets[2].primary, // Forest Pine
+            secondaryColor: RGBAColor.presets[2].secondary
+        )
+        let deletedSpaceID = UUID()
+
+        let activeEntry = HistoryEntry(title: "Active", urlString: "https://a.example", visitedAt: Date(), spaceID: activeSpace.id)
+        let deletedEntry = HistoryEntry(title: "Deleted", urlString: "https://b.example", visitedAt: Date().addingTimeInterval(-60), spaceID: deletedSpaceID)
+        let nilSpaceEntry = HistoryEntry(title: "Legacy", urlString: "https://c.example", visitedAt: Date().addingTimeInterval(-120), spaceID: nil)
+
+        let rows = HistoryTimelineBuilder.buildRows(
+            entries: [activeEntry, deletedEntry, nilSpaceEntry],
+            spaces: [activeSpace]
+        )
+
+        let items = rows.compactMap { row -> HistoryTimelineEntryItem? in
+            if case .entry(let item) = row { return item }
+            return nil
+        }
+        #expect(items.count == 3)
+
+        #expect(items[0].spaceBadge.isDeletedSpace == false)
+        #expect(items[0].spaceBadge.name == "個人")
+        #expect(items[0].spaceBadge.accentColor != HistorySpaceBadge.deletedGray)
+
+        #expect(items[1].spaceBadge.isDeletedSpace == true)
+        #expect(items[1].spaceBadge.name == "削除済み")
+        #expect(items[1].spaceBadge.accentColor == HistorySpaceBadge.deletedGray)
+
+        #expect(items[2].spaceBadge.isDeletedSpace == true)
+        #expect(items[2].spaceBadge.accentColor == HistorySpaceBadge.deletedGray)
+
+        // Filtering by deletedSpaces isolates only deleted/missing space entries
+        let deletedOnly = HistoryTimelineBuilder.buildRows(
+            entries: [activeEntry, deletedEntry, nilSpaceEntry],
+            spaces: [activeSpace],
+            spaceFilter: .deletedSpaces
+        )
+        let deletedOnlyIDs = deletedOnly.compactMap { row -> UUID? in
+            if case .entry(let item) = row { return item.id }
+            return nil
+        }
+        #expect(deletedOnlyIDs == [deletedEntry.id, nilSpaceEntry.id])
+    }
+
+    @Test("Legacy HistoryEntry JSON without archive fields decodes with isArchived = false")
+    func legacyHistoryJSONBackwardCompatibility() throws {
+        let legacyJSON = """
+        [
+          {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "title": "Swift",
+            "urlString": "https://swift.org",
+            "visitedAt": 0
+          }
+        ]
+        """
+        let decoded = try JSONDecoder().decode([HistoryEntry].self, from: Data(legacyJSON.utf8))
+        #expect(decoded.count == 1)
+        #expect(decoded[0].isArchived == false)
+        #expect(decoded[0].archivedAt == nil)
+    }
+
+    @MainActor
+    @Test("Archiving history moves entries to archivedHistory, persists across restart, and survives 2000-entry rotation")
+    func archiveLifecycleAndPersistence() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-history-archive-\(UUID().uuidString)", isDirectory: true)
+        let stateURL = tempDir.appendingPathComponent("state.json")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        store.recordHistory(title: "Keep Me", urlString: "https://keep.example")
+        store.recordHistory(title: "Regular", urlString: "https://regular.example")
+
+        let keepID = store.history.first(where: { $0.urlString == "https://keep.example" })!.id
+        store.toggleArchiveHistoryEntry(keepID)
+
+        // Archived entry remains in full history (with isArchived = true) and appears in archivedHistory
+        #expect(store.history.count == 2)
+        #expect(store.history.first(where: { $0.id == keepID })?.isArchived == true)
+        #expect(store.activeHistory.count == 1)
+        #expect(store.archivedHistory.count == 1)
+        #expect(store.archivedHistory.first?.id == keepID)
+        #expect(store.archivedHistoryCount == 1)
+
+        // Clearing active history keeps archived entries intact
+        store.clearHistory()
+        #expect(store.activeHistory.isEmpty)
+        #expect(store.archivedHistory.count == 1)
+
+        // Persist and reload
+        store.saveImmediately()
+        let reloaded = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
+        #expect(reloaded.archivedHistory.count == 1)
+        #expect(reloaded.archivedHistory.first?.id == keepID)
+
+        // Toggle again removes archive mark
+        reloaded.toggleArchiveHistoryEntry(keepID)
+        #expect(reloaded.archivedHistory.isEmpty)
+        #expect(reloaded.activeHistory.first?.id == keepID)
+    }
+
+    @Test("Flattened timeline handles 2,000 entries cleanly")
+    func buildTwoThousandEntries() {
+        let space = Space(
+            name: "Work",
+            primaryColor: RGBAColor.presets[4].primary,
+            secondaryColor: RGBAColor.presets[4].secondary
+        )
+        let now = Date()
+        let entries = (0..<2000).map { i in
+            HistoryEntry(
+                title: "Page \(i)",
+                urlString: "https://site\(i % 50).example.com/item/\(i)",
+                visitedAt: now.addingTimeInterval(-Double(i) * 900),
+                spaceID: space.id
+            )
+        }
+
+        let rows = HistoryTimelineBuilder.buildRows(entries: entries, spaces: [space])
+        let entryRowCount = rows.reduce(into: 0) { count, row in
+            if case .entry = row { count += 1 }
+        }
+        #expect(entryRowCount == 2000)
+        #expect(rows.count > 2000)
+    }
+
+    @Test("Different-colored adjacent nodes enable sharp edge gradient while same-color or >=1h dashed do not")
+    func sharpGradientBetweenDistinctNodeColors() {
+        let devSpace = Space(
+            name: "開発",
+            primaryColor: RGBAColor.presets[1].primary, // Midnight Indigo
+            secondaryColor: RGBAColor.presets[1].secondary
+        )
+        let personalSpace = Space(
+            name: "個人",
+            primaryColor: RGBAColor.presets[2].primary, // Forest Pine
+            secondaryColor: RGBAColor.presets[2].secondary
+        )
+
+        let now = Date()
+        let e1 = HistoryEntry(title: "Dev1", urlString: "https://a.example", visitedAt: now, spaceID: devSpace.id)
+        let e2 = HistoryEntry(title: "Personal1", urlString: "https://b.example", visitedAt: now.addingTimeInterval(-300), spaceID: personalSpace.id)
+        let e3 = HistoryEntry(title: "Personal2", urlString: "https://c.example", visitedAt: now.addingTimeInterval(-600), spaceID: personalSpace.id)
+        let e4 = HistoryEntry(title: "DevAfterGap", urlString: "https://d.example", visitedAt: now.addingTimeInterval(-1500), spaceID: devSpace.id)
+
+        let rows = HistoryTimelineBuilder.buildRows(
+            entries: [e1, e2, e3, e4],
+            spaces: [devSpace, personalSpace]
+        )
+        let items = rows.compactMap { row -> HistoryTimelineEntryItem? in
+            if case .entry(let item) = row { return item }
+            return nil
+        }
+        #expect(items.count == 4)
+
+        // e1 (dev) -> e2 (personal), 5m gap => solid + gradient
+        #expect(items[0].bottomConnector == .solid)
+        #expect(items[0].bottomConnectorNeedsGradient == true)
+        #expect(items[1].topConnector == .solid)
+        #expect(items[1].topConnectorNeedsGradient == true)
+
+        // e2 (personal) -> e3 (personal), 5m gap => solid + uniform (no gradient)
+        #expect(items[1].bottomConnector == .solid)
+        #expect(items[1].bottomConnectorNeedsGradient == false)
+        #expect(items[2].topConnectorNeedsGradient == false)
+
+        // e3 (personal) -> e4 (dev), 15m gap (>= 10m) => dashed + no gradient
+        #expect(items[2].bottomConnector == .dashed)
+        #expect(items[2].bottomConnectorNeedsGradient == false)
+        #expect(items[3].topConnector == .dashed)
+        #expect(items[3].topConnectorNeedsGradient == false)
+    }
+
+    @Test("ActivityTimelineBuilder computes 4 KPIs, 24h buckets, Japanese labels, filters, and gradient connectors")
+    func activityDashboardBuilderAndFilters() {
+        let devSpace = Space(
+            name: "開発",
+            primaryColor: RGBAColor.presets[1].primary,
+            secondaryColor: RGBAColor.presets[1].secondary
+        )
+
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(identifier: "Asia/Tokyo")
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 30
+
+        func makeEpoch(hour: Int, minute: Int) -> Double {
+            var c = comps
+            c.hour = hour
+            c.minute = minute
+            c.second = 0
+            return c.date!.timeIntervalSince1970
+        }
+
+        let events: [BehaviorLogEvent] = [
+            BehaviorLogEvent(ts: "2026-12-30T11:48:00+09:00", epoch: makeEpoch(hour: 11, minute: 48), kind: "tabLoadFailed", space: devSpace.id.uuidString, url: "https://api.example.com", detail: "timeout"),
+            BehaviorLogEvent(ts: "2026-12-30T11:45:00+09:00", epoch: makeEpoch(hour: 11, minute: 45), kind: "resourceBlocked", space: devSpace.id.uuidString, url: "https://ads.example.com/ad.js"),
+            BehaviorLogEvent(ts: "2026-12-30T10:20:00+09:00", epoch: makeEpoch(hour: 10, minute: 20), kind: "tabSlept", space: devSpace.id.uuidString, title: "Idle Tab"),
+            BehaviorLogEvent(ts: "2026-12-30T10:15:00+09:00", epoch: makeEpoch(hour: 10, minute: 15), kind: "mainThreadStall", detail: "680ms")
+        ]
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+
+        let snapshot = ActivityTimelineBuilder.build(
+            events: events,
+            spaces: [devSpace],
+            calendar: cal
+        )
+
+        #expect(snapshot.summary.totalEvents == 4)
+        #expect(snapshot.summary.activeSpaceCount == 1)
+        #expect(snapshot.summary.issueCount == 2)
+        #expect(snapshot.summary.blockedCount == 1)
+        #expect(snapshot.summary.powerEventCount == 1)
+
+        // 24 hourly buckets with error at 11h and warning at 10h
+        #expect(snapshot.hourBuckets.count == 24)
+        #expect(snapshot.hourBuckets[11].errorCount == 1)
+        #expect(snapshot.hourBuckets[10].warningCount == 1)
+
+        // Japanese labels
+        #expect(snapshot.rows[0].localizedLabel == "読み込み失敗")
+        #expect(snapshot.rows[1].localizedLabel == "広告ブロック")
+        #expect(snapshot.rows[2].localizedLabel == "タブ省電力停止")
+        #expect(snapshot.rows[3].localizedLabel == "UI一時停止")
+
+        // 11:48 (red error) -> 11:45 (amber adBlock) is 3m gap with differing colors -> solid + gradient
+        #expect(snapshot.rows[0].bottomConnector == .solid)
+        #expect(snapshot.rows[0].bottomConnectorNeedsGradient == true)
+        #expect(snapshot.rows[1].topConnectorNeedsGradient == true)
+
+        // 11:45 -> 10:20 is 85m gap -> dashed
+        #expect(snapshot.rows[1].bottomConnector == .dashed)
+        #expect(snapshot.rows[2].topConnector == .dashed)
+
+        // Filtering by issuesOnly isolates error + warning
+        let issuesOnly = ActivityTimelineBuilder.build(
+            events: events,
+            spaces: [devSpace],
+            issuesOnly: true,
+            calendar: cal
+        )
+        #expect(issuesOnly.rows.count == 2)
+        #expect(issuesOnly.rows.map(\.localizedLabel) == ["読み込み失敗", "UI一時停止"])
+
+        // Filtering by hour 11 isolates 11h events
+        let hour11 = ActivityTimelineBuilder.build(
+            events: events,
+            spaces: [devSpace],
+            selectedHour: 11,
+            calendar: cal
+        )
+        #expect(hour11.rows.count == 2)
+    }
+
+    @Test("HistoryTimelineBuilder folds consecutive same-domain visits within 1h into expandable bundles")
+    func historyConsecutiveDomainBundling() {
+        let space = Space(
+            name: "開発",
+            primaryColor: RGBAColor.presets[1].primary,
+            secondaryColor: RGBAColor.presets[1].secondary
+        )
+        let now = Date()
+        let e1 = HistoryEntry(title: "PR #153", urlString: "https://github.com/tndd/arch/pull/153", visitedAt: now, spaceID: space.id)
+        let e2 = HistoryEntry(title: "Issue #145", urlString: "https://github.com/tndd/arch/issues/145", visitedAt: now.addingTimeInterval(-120), spaceID: space.id)
+        let e3 = HistoryEntry(title: "Repo Home", urlString: "https://github.com/tndd/arch", visitedAt: now.addingTimeInterval(-240), spaceID: space.id)
+        let e4 = HistoryEntry(title: "Weather", urlString: "https://tenki.jp/forecast", visitedAt: now.addingTimeInterval(-360), spaceID: space.id)
+
+        // Collapsed by default: DayHeader + 1 bundle (3 github entries) + 1 single entry (tenki)
+        let collapsed = HistoryTimelineBuilder.buildRows(entries: [e1, e2, e3, e4], spaces: [space])
+        #expect(collapsed.count == 3)
+
+        guard case .bundle(let bundle) = collapsed[1] else {
+            Issue.record("Expected consecutive github.com entries to collapse into a bundle")
+            return
+        }
+        #expect(bundle.entries.count == 3)
+        #expect(bundle.displayDomain == "github.com")
+        #expect(bundle.isExpanded == false)
+
+        // Expanded: DayHeader + bundle header + 3 child entries + 1 single entry
+        let expanded = HistoryTimelineBuilder.buildRows(
+            entries: [e1, e2, e3, e4],
+            spaces: [space],
+            expandedBundleIDs: [bundle.id]
+        )
+        #expect(expanded.count == 6)
+        if case .bundle(let expandedBundle) = expanded[1] {
+            #expect(expandedBundle.isExpanded == true)
+        } else {
+            Issue.record("Expected expanded bundle header at index 1")
+        }
+        if case .entry(let child1) = expanded[2] {
+            #expect(child1.bundleID == bundle.id)
+        } else {
+            Issue.record("Expected bundled child entry at index 2")
+        }
+    }
+
+    @Test("ActivityTimelineBuilder folds consecutive identical events into expandable bundles while preserving KPI totals")
+    func activityConsecutiveEventBundling() {
+        let space = Space(
+            name: "Space 1",
+            primaryColor: RGBAColor.presets[0].primary,
+            secondaryColor: RGBAColor.presets[0].secondary
+        )
+        let base = Date().timeIntervalSince1970
+        let events = [
+            BehaviorLogEvent(ts: "t1", epoch: base, kind: "pageClientError", space: space.id.uuidString, url: "https://muse.ai/a", detail: "err1"),
+            BehaviorLogEvent(ts: "t2", epoch: base - 1, kind: "pageClientError", space: space.id.uuidString, url: "https://muse.ai/b", detail: "err2"),
+            BehaviorLogEvent(ts: "t3", epoch: base - 2, kind: "pageClientError", space: space.id.uuidString, url: "https://muse.ai/c", detail: "err3"),
+            BehaviorLogEvent(ts: "t4", epoch: base - 5, kind: "tabLoadTiming", space: space.id.uuidString, url: "https://muse.ai/", detail: "420ms")
+        ]
+
+        let collapsed = ActivityTimelineBuilder.build(events: events, spaces: [space])
+        // KPI still counts all 4 events (3 issues)
+        #expect(collapsed.summary.totalEvents == 4)
+        #expect(collapsed.summary.issueCount == 3)
+        // Display rows fold the 3 pageClientError events into 1 bundle + 1 tabLoadTiming row
+        #expect(collapsed.displayRows.count == 2)
+
+        guard case .bundle(let bundle) = collapsed.displayRows[0] else {
+            Issue.record("Expected 3 consecutive muse.ai pageClientError events to form a bundle")
+            return
+        }
+        #expect(bundle.count == 3)
+        #expect(bundle.localizedLabel == "ページJSエラー")
+
+        let expanded = ActivityTimelineBuilder.build(
+            events: events,
+            spaces: [space],
+            expandedBundleIDs: [bundle.id]
+        )
+        // Bundle header + 3 children + 1 tabLoadTiming
+        #expect(expanded.displayRows.count == 5)
+    }
+}

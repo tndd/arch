@@ -461,23 +461,17 @@ struct ArchApp: App {
                 .keyboardShortcut("s", modifiers: .command)
 
                 Button(L10n.string("menu.libraryHistory")) {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        store.toggleLibraryDrawer(section: .history)
-                    }
+                    store.toggleLibraryDrawer(section: .history)
                 }
                 .keyboardShortcut("y", modifiers: .command)
 
                 Button(L10n.string("menu.librarySpaces")) {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        store.toggleLibraryDrawer(section: .spaces)
-                    }
+                    store.toggleLibraryDrawer(section: .spaces)
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
 
                 Button(L10n.string("menu.libraryDownloads")) {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        store.toggleLibraryDrawer(section: .downloads)
-                    }
+                    store.toggleLibraryDrawer(section: .downloads)
                 }
                 .keyboardShortcut("l", modifiers: [.command, .option])
 

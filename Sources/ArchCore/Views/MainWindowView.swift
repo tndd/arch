@@ -46,23 +46,9 @@ public struct MainWindowView: View {
                     .zIndex(12)
             }
 
-            // Arc-style Library slide-out drawer (Spaces + Archived Spaces + History)
-            if store.isHistoryDrawerPresented {
-                ZStack(alignment: .leading) {
-                    Color.black.opacity(0.28)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                store.isHistoryDrawerPresented = false
-                            }
-                        }
-
-                    LibraryDrawerView(store: store)
-                        .ignoresSafeArea(.container, edges: .top)
-                        .transition(.move(edge: .leading))
-                }
+            // Isolated Library drawer overlay so opening/closing Cmd+Y does not re-evaluate MainWindowView (#145).
+            LibraryDrawerOverlayView(store: store)
                 .zIndex(15)
-            }
 
             // Visual dimming for Command Bar — purely passive, never blocks clicks anywhere.
             if store.isCommandBarPresented && store.activeTab != nil {
@@ -143,7 +129,6 @@ public struct MainWindowView: View {
             await store.runPendingTranslation(using: session)
         }
         .frame(minWidth: 860, minHeight: 580)
-        .animation(.easeInOut(duration: 0.18), value: store.isHistoryDrawerPresented)
         // Window lifetime drives the "no window, no page work" rule: when the last
         // main window closes, the store stops every loaded tab; when a window comes
         // back, the visible tab resumes. The root view exists exactly once per main
@@ -547,6 +532,26 @@ private struct EmptyCanvasView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.08), lineWidth: 0.75)
             )
+    }
+}
+
+private struct LibraryDrawerOverlayView: View {
+    let store: BrowserStore
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if store.isHistoryDrawerPresented {
+                Color.black.opacity(0.26)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        store.isHistoryDrawerPresented = false
+                    }
+
+                LibraryDrawerView(store: store)
+                    .ignoresSafeArea(.container, edges: .top)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: store.isHistoryDrawerPresented)
     }
 }
 

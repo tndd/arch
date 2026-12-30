@@ -1,79 +1,157 @@
 import AppKit
 import SwiftUI
 
+/// Space-tinted dark surface palette shared by the Library drawer so the slide-out panel
+/// blends naturally with the active Space's theme color (#145).
+internal struct LibraryDrawerSurfacePalette {
+    let backgroundTop: Color
+    let backgroundBottom: Color
+    let railBackground: Color
+    let cardFill: Color
+    let cardHoverFill: Color
+    let cardSelectedFill: Color
+    let searchBackground: Color
+    let accentColor: Color
+
+    static func forSpace(_ space: Space) -> LibraryDrawerSurfacePalette {
+        let primary = space.primaryColor
+        let secondary = space.secondaryColor
+        let accent = HistorySpaceBadge.vividAccent(for: space).color
+
+        func mixDark(_ c: RGBAColor, base: (Double, Double, Double), tintWeight: Double) -> Color {
+            let r = base.0 * (1 - tintWeight) + c.red * tintWeight
+            let g = base.1 * (1 - tintWeight) + c.green * tintWeight
+            let b = base.2 * (1 - tintWeight) + c.blue * tintWeight
+            return Color(.sRGB, red: min(1, max(0, r)), green: min(1, max(0, g)), blue: min(1, max(0, b)), opacity: 0.985)
+        }
+
+        let isAchromatic = primary.chroma <= 0.06 && secondary.chroma <= 0.06
+        let tintWeight = isAchromatic ? 0.14 : 0.34
+
+        return LibraryDrawerSurfacePalette(
+            backgroundTop: mixDark(secondary, base: (0.11, 0.12, 0.17), tintWeight: tintWeight),
+            backgroundBottom: mixDark(primary, base: (0.085, 0.095, 0.14), tintWeight: tintWeight * 0.9),
+            railBackground: mixDark(primary, base: (0.075, 0.082, 0.12), tintWeight: tintWeight * 0.78),
+            cardFill: Color.white.opacity(isAchromatic ? 0.068 : 0.082),
+            cardHoverFill: Color.white.opacity(0.125),
+            cardSelectedFill: accent.opacity(0.20),
+            searchBackground: Color.black.opacity(0.30),
+            accentColor: accent
+        )
+    }
+}
+
 public struct LibraryDrawerView: View {
     @Bindable public var store: BrowserStore
-    @State internal var historySearchQuery: String = ""
-    @State internal var historyFilter: HistoryDateFilter = .all
-    @State internal var hoveredHistoryID: UUID?
     @State internal var showArchivedSpaces: Bool = false
-    @State internal var activityDayStamps: [String] = []
-    @State internal var selectedActivityDay: String?
-    @State internal var diagnosticsOnly = false
-    @State internal var activityEvents: [BehaviorLogEvent] = []
-    @FocusState internal var isHistorySearchFocused: Bool
-
-    internal enum HistoryDateFilter: String, CaseIterable, Identifiable {
-        case all = "すべて"
-        case today = "今日"
-        case yesterday = "昨日"
-        case earlier = "以前"
-        var id: String { rawValue }
-    }
+    @State private var isHistoryOrganizeMode: Bool = false
+    @State private var historyKeyboardSelectedID: UUID? = nil
+    @State private var escapeMonitor = LibraryDrawerEscapeMonitor()
 
     public init(store: BrowserStore) {
         self.store = store
     }
 
     private var drawerWidth: CGFloat {
-        // Activity gets the wide (Spaces-class) width so a full day of events
-        // can be scanned by time without wrapping every row.
         switch store.activeLibrarySection {
-        case .history, .downloads: return 460
-        case .spaces, .activity: return 760
+        case .downloads: return 460
+        case .spaces, .history, .activity: return 760
         }
+    }
+
+    private var surfacePalette: LibraryDrawerSurfacePalette {
+        LibraryDrawerSurfacePalette.forSpace(store.activeSpace)
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            leftNavRail
+        let surface = surfacePalette
 
-            Divider()
-                .opacity(0.25)
+        ZStack(alignment: .leading) {
+            LinearGradient(
+                colors: [surface.backgroundTop, surface.backgroundBottom],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .shadow(color: .black.opacity(0.42), radius: 22, x: 6)
 
-            Group {
-                switch store.activeLibrarySection {
-                case .spaces:
-                    spacesLibraryPanel
-                case .history:
-                    historyLibraryPanel
-                case .downloads:
-                    downloadsLibraryPanel
-                case .activity:
-                    activityLibraryPanel
+            HStack(spacing: 0) {
+                leftNavRail(surface: surface)
+
+                Divider()
+                    .opacity(0.22)
+
+                Group {
+                    switch store.activeLibrarySection {
+                    case .spaces:
+                        spacesLibraryPanel
+                    case .history:
+                        HistoryTimelinePanelView(
+                            store: store,
+                            surface: surface,
+                            isOrganizeMode: $isHistoryOrganizeMode,
+                            keyboardSelectedID: $historyKeyboardSelectedID,
+                            onClose: { closeDrawer() }
+                        )
+                    case .downloads:
+                        downloadsLibraryPanel
+                    case .activity:
+                        ActivityDashboardPanelView(
+                            store: store,
+                            surface: surface,
+                            onClose: { closeDrawer() }
+                        )
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: drawerWidth)
-        .background(Color(.sRGB, red: 0.13, green: 0.13, blue: 0.15, opacity: 0.98))
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(.white.opacity(0.10))
+                .fill(.white.opacity(0.11))
                 .frame(width: 1)
         }
-        .shadow(color: .black.opacity(0.42), radius: 26, x: 8)
         .environment(\.colorScheme, .dark)
-        .animation(.easeInOut(duration: 0.2), value: store.activeLibrarySection)
-        .onKeyPress(.escape) {
-            closeDrawer()
-            return .handled
+        .onAppear {
+            escapeMonitor.start {
+                handleEscapeKey()
+            }
+        }
+        .onDisappear {
+            escapeMonitor.stop()
+        }
+        .onChange(of: store.activeLibrarySection) { _, newSection in
+            if newSection != .history {
+                isHistoryOrganizeMode = false
+                historyKeyboardSelectedID = nil
+            }
         }
     }
 
-    // MARK: - Left Navigation Rail (Matches Arc Library Screenshot)
+    private func handleEscapeKey() -> Bool {
+        if ThemedContextMenuPresenter.shared.isPresented {
+            return false
+        }
+        if store.isSpaceEditorPresented {
+            return false
+        }
+        if store.activeLibrarySection == .history {
+            if isHistoryOrganizeMode {
+                isHistoryOrganizeMode = false
+                return true
+            }
+            if historyKeyboardSelectedID != nil {
+                historyKeyboardSelectedID = nil
+                return true
+            }
+        }
+        closeDrawer()
+        return true
+    }
 
-    private var leftNavRail: some View {
+    // MARK: - Left Navigation Rail
+
+    private func leftNavRail(surface: LibraryDrawerSurfacePalette) -> some View {
         VStack(spacing: 10) {
             Spacer()
                 .frame(height: 44)
@@ -81,29 +159,33 @@ public struct LibraryDrawerView: View {
             railButton(
                 section: .spaces,
                 icon: "rectangle.on.rectangle",
-                label: "スペース"
+                label: "スペース",
+                accentColor: surface.accentColor
             )
 
             railButton(
                 section: .history,
-                icon: "archivebox",
-                label: "履歴"
-            )
-
-            railButton(
-                section: .downloads,
-                icon: "arrow.down.circle",
-                label: "ダウンロード",
-                badgeCount: store.activeDownloadCount
+                icon: "clock.arrow.circlepath",
+                label: "履歴",
+                accentColor: surface.accentColor
             )
 
             railButton(
                 section: .activity,
                 icon: "waveform.path.ecg",
-                label: "アクティビティ"
+                label: "アクティビティ",
+                accentColor: surface.accentColor
             )
 
             Spacer()
+
+            railButton(
+                section: .downloads,
+                icon: "arrow.down.circle",
+                label: "ダウンロード",
+                badgeCount: store.activeDownloadCount,
+                accentColor: surface.accentColor
+            )
 
             HStack(spacing: 8) {
                 Button {
@@ -121,14 +203,20 @@ public struct LibraryDrawerView: View {
             .padding(.bottom, 12)
         }
         .frame(width: 82)
-        .background(Color(.sRGB, red: 0.17, green: 0.17, blue: 0.19, opacity: 0.98))
+        .background(surface.railBackground)
     }
 
-    private func railButton(section: LibrarySection, icon: String, label: String, badgeCount: Int = 0) -> some View {
+    private func railButton(
+        section: LibrarySection,
+        icon: String,
+        label: String,
+        badgeCount: Int = 0,
+        accentColor: Color
+    ) -> some View {
         let isSelected = store.activeLibrarySection == section
 
         return Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
+            withAnimation(.easeOut(duration: 0.15)) {
                 store.activeLibrarySection = section
             }
         } label: {
@@ -136,7 +224,7 @@ public struct LibraryDrawerView: View {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: icon)
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(isSelected ? Color(red: 0.56, green: 0.72, blue: 1.0) : Color(red: 0.50, green: 0.65, blue: 0.90).opacity(0.85))
+                        .foregroundStyle(isSelected ? accentColor : Color.white.opacity(0.62))
                     if badgeCount > 0 {
                         Text("\(badgeCount)")
                             .font(.system(size: 9, weight: .bold).monospacedDigit())
@@ -151,21 +239,58 @@ public struct LibraryDrawerView: View {
                     .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
-                    .foregroundStyle(isSelected ? .white : .white.opacity(0.75))
+                    .foregroundStyle(isSelected ? .white : .white.opacity(0.72))
             }
             .frame(width: 68, height: 64)
             .background(
                 isSelected ? Color.white.opacity(0.11) : .clear,
-                in: RoundedRectangle(cornerRadius: 11)
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 11))
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
     internal func closeDrawer() {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            store.isHistoryDrawerPresented = false
+        store.isHistoryDrawerPresented = false
+    }
+}
+
+/// Captures Escape reliably while the Library drawer is visible even when no text field
+/// or list element holds keyboard focus, while preserving IME composition and modal sheets (#145).
+@MainActor
+private final class LibraryDrawerEscapeMonitor {
+    nonisolated(unsafe) private var monitor: Any?
+
+    func start(onEscape: @escaping @MainActor () -> Bool) {
+        stop()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53 else { return event }
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+            guard modifiers.isEmpty else { return event }
+
+            // Preserve attached modal sheets and active IME composition cancellation
+            if let window = event.window {
+                if window.attachedSheet != nil { return event }
+                if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() {
+                    return event
+                }
+            }
+
+            return onEscape() ? nil : event
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
         }
     }
 }

@@ -38,11 +38,11 @@ public struct FaviconView: View {
 
     private var displayedImage: NSImage? {
         if let host, !host.isEmpty {
-            if let cached = FaviconCache.shared.cachedImage(forHost: host, iconURL: iconURL, isDarkBackground: isDarkBackground) {
+            if let cached = FaviconCache.shared.memoryCachedImage(forHost: host, iconURL: iconURL, isDarkBackground: isDarkBackground) {
                 return cached
             }
         } else if let iconURL {
-            if let cached = FaviconCache.shared.cachedImage(forHost: "", iconURL: iconURL, isDarkBackground: isDarkBackground) {
+            if let cached = FaviconCache.shared.memoryCachedImage(forHost: "", iconURL: iconURL, isDarkBackground: isDarkBackground) {
                 return cached
             }
         }

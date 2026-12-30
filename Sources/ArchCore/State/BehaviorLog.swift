@@ -5,7 +5,7 @@ import Darwin
 /// ISO 8601 with the local timezone offset for humans, and UNIX epoch seconds for
 /// machine joins — so entries can be lined up against Facet's battery / sleep data
 /// by time. Optional fields are omitted from the JSON when absent.
-public struct BehaviorLogEvent: Codable, Sendable {
+public struct BehaviorLogEvent: Codable, Equatable, Sendable {
     public var ts: String
     public var epoch: Double
     public var kind: String
