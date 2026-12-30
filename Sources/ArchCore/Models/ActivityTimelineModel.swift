@@ -23,12 +23,12 @@ public enum ActivityCategory: String, CaseIterable, Identifiable, Equatable, Has
 
     public var accentColor: RGBAColor {
         switch self {
-        case .network:     return RGBAColor(red: 0.42, green: 0.68, blue: 0.99) // Sky Blue
-        case .adBlock:     return RGBAColor(red: 0.98, green: 0.74, blue: 0.28) // Amber
-        case .performance: return RGBAColor(red: 0.97, green: 0.46, blue: 0.46) // Coral Red
-        case .power:       return RGBAColor(red: 0.28, green: 0.84, blue: 0.62) // Emerald
-        case .browsing:    return RGBAColor(red: 0.54, green: 0.72, blue: 1.00) // Soft Blue
-        case .system:      return RGBAColor(red: 0.74, green: 0.56, blue: 0.97) // Lavender
+        case .network:     return RGBAColor(red: 0.42, green: 0.68, blue: 0.99)
+        case .adBlock:     return RGBAColor(red: 0.98, green: 0.74, blue: 0.28)
+        case .performance: return RGBAColor(red: 0.97, green: 0.46, blue: 0.46)
+        case .power:       return RGBAColor(red: 0.28, green: 0.84, blue: 0.62)
+        case .browsing:    return RGBAColor(red: 0.54, green: 0.72, blue: 1.00)
+        case .system:      return RGBAColor(red: 0.74, green: 0.56, blue: 0.97)
         }
     }
 }
@@ -176,6 +176,28 @@ public struct ActivityHourBucket: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Google Inbox-style bundle grouping 2+ consecutive identical Activity events on the same host/target (#145).
+public struct ActivityTimelineBundleItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let count: Int
+    public let latestTimeLabel: String
+    public let timeRangeLabel: String
+    public let localizedLabel: String
+    public let category: ActivityCategory
+    public let severity: ActivitySeverity
+    public let summaryText: String
+    public let spaceBadge: HistorySpaceBadge?
+    public let nodeColor: RGBAColor
+    public let isExpanded: Bool
+    public let cardPosition: HistoryCardPosition
+    public let topConnector: HistoryTimelineConnectorStyle
+    public let bottomConnector: HistoryTimelineConnectorStyle
+    public let topConnectorColor: RGBAColor
+    public let bottomConnectorColor: RGBAColor
+    public let topConnectorNeedsGradient: Bool
+    public let bottomConnectorNeedsGradient: Bool
+}
+
 public struct ActivityTimelineRow: Identifiable, Equatable, Sendable {
     public let id: String
     public let event: BehaviorLogEvent
@@ -189,6 +211,7 @@ public struct ActivityTimelineRow: Identifiable, Equatable, Sendable {
     public let detailText: String?
     public let spaceBadge: HistorySpaceBadge?
     public let nodeColor: RGBAColor
+    public let bundleID: String?
     public let cardPosition: HistoryCardPosition
     public let topConnector: HistoryTimelineConnectorStyle
     public let bottomConnector: HistoryTimelineConnectorStyle
@@ -198,10 +221,25 @@ public struct ActivityTimelineRow: Identifiable, Equatable, Sendable {
     public let bottomConnectorNeedsGradient: Bool
 }
 
+public enum ActivityTimelineDisplayRow: Identifiable, Equatable, Sendable {
+    case bundle(ActivityTimelineBundleItem)
+    case entry(ActivityTimelineRow)
+
+    public var id: String {
+        switch self {
+        case .bundle(let b): return b.id
+        case .entry(let r):  return r.id
+        }
+    }
+}
+
 public struct ActivityTimelineSnapshot: Equatable, Sendable {
     public let summary: ActivityDashboardSummary
     public let hourBuckets: [ActivityHourBucket]
+    /// Flat unbundled rows (filtered) for statistics/tests.
     public let rows: [ActivityTimelineRow]
+    /// Display rows with consecutive identical events folded into expandable Google Inbox-style bundles.
+    public let displayRows: [ActivityTimelineDisplayRow]
 }
 
 public enum ActivityTimelineBuilder {
@@ -222,6 +260,8 @@ public enum ActivityTimelineBuilder {
         selectedHour: Int? = nil,
         issuesOnly: Bool = false,
         query: String = "",
+        bundleConsecutiveEvents: Bool = true,
+        expandedBundleIDs: Set<String> = [],
         calendar: Calendar = .current
     ) -> ActivityTimelineSnapshot {
         let spacesByID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
@@ -236,6 +276,7 @@ public enum ActivityTimelineBuilder {
             let category: ActivityCategory
             let severity: ActivitySeverity
             let summaryText: String
+            let groupingTarget: String
             let detailText: String?
             let spaceID: UUID?
             let spaceBadge: HistorySpaceBadge?
@@ -284,9 +325,10 @@ public enum ActivityTimelineBuilder {
                 issueLabelCounts[label, default: 0] += 1
             }
 
+            let parsedHost = event.url.flatMap { URLResolver.host(for: URL(string: $0)) }
             if event.kind == "resourceBlocked" {
                 blockedCount += 1
-                if let urlStr = event.url, let host = URLResolver.host(for: URL(string: urlStr)) {
+                if let host = parsedHost {
                     blockedHosts.insert(host)
                 }
             }
@@ -308,6 +350,7 @@ public enum ActivityTimelineBuilder {
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty && $0 != summary }
 
+            let groupingTarget = (parsedHost ?? summary).lowercased()
             let nodeColor = severity.accentColor ?? category.accentColor
 
             parsedAll.append(ParsedEvent(
@@ -320,6 +363,7 @@ public enum ActivityTimelineBuilder {
                 category: category,
                 severity: severity,
                 summaryText: summary,
+                groupingTarget: groupingTarget,
                 detailText: detail,
                 spaceID: parsedSpaceID,
                 spaceBadge: badge,
@@ -364,7 +408,7 @@ public enum ActivityTimelineBuilder {
             )
         }
 
-        // 2. Filter events for the bottom timeline list.
+        // 2. Filter events.
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered = parsedAll.filter { item in
             if issuesOnly && item.severity == .normal { return false }
@@ -394,15 +438,14 @@ public enum ActivityTimelineBuilder {
             return true
         }
 
-        // 3. Build timeline rows with 1h dashed threshold and sharp gradient flags across differing node colors.
-        let count = filtered.count
-        var rows: [ActivityTimelineRow] = []
-        rows.reserveCapacity(count)
-
+        // 3. Build flat rows (unbundled).
+        let flatCount = filtered.count
+        var flatRows: [ActivityTimelineRow] = []
+        flatRows.reserveCapacity(flatCount)
         for (idx, item) in filtered.enumerated() {
             let isFirst = idx == 0
-            let isLast = idx == count - 1
-            let pos: HistoryCardPosition = count == 1 ? .single : (isFirst ? .first : (isLast ? .last : .middle))
+            let isLast = idx == flatCount - 1
+            let pos: HistoryCardPosition = flatCount == 1 ? .single : (isFirst ? .first : (isLast ? .last : .middle))
 
             let topConnector: HistoryTimelineConnectorStyle
             let topColor: RGBAColor
@@ -446,7 +489,7 @@ public enum ActivityTimelineBuilder {
                 bottomGrad = false
             }
 
-            rows.append(ActivityTimelineRow(
+            flatRows.append(ActivityTimelineRow(
                 id: "\(item.index)-\(item.event.ts)",
                 event: item.event,
                 date: item.date,
@@ -459,6 +502,7 @@ public enum ActivityTimelineBuilder {
                 detailText: item.detailText,
                 spaceBadge: item.spaceBadge,
                 nodeColor: item.nodeColor,
+                bundleID: nil,
                 cardPosition: pos,
                 topConnector: topConnector,
                 bottomConnector: bottomConnector,
@@ -469,10 +513,185 @@ public enum ActivityTimelineBuilder {
             ))
         }
 
+        // 4. Build displayRows with Google Inbox-style consecutive event bundling.
+        enum DisplayUnit {
+            case bundle(id: String, items: [ParsedEvent], isExpanded: Bool)
+            case entry(item: ParsedEvent, bundleID: String?)
+
+            var anchorDateTop: Date {
+                switch self {
+                case .bundle(_, let items, _): return items.first!.date
+                case .entry(let item, _):      return item.date
+                }
+            }
+
+            var anchorDateBottom: Date {
+                switch self {
+                case .bundle(_, let items, let isExpanded):
+                    return isExpanded ? items.first!.date : items.last!.date
+                case .entry(let item, _):
+                    return item.date
+                }
+            }
+
+            var nodeColor: RGBAColor {
+                switch self {
+                case .bundle(_, let items, _): return items.first!.nodeColor
+                case .entry(let item, _):      return item.nodeColor
+                }
+            }
+        }
+
+        var units: [DisplayUnit] = []
+        if !bundleConsecutiveEvents {
+            units = filtered.map { .entry(item: $0, bundleID: nil) }
+        } else {
+            var idx = 0
+            while idx < filtered.count {
+                let start = filtered[idx]
+                var end = idx + 1
+                while end < filtered.count {
+                    let prev = filtered[end - 1]
+                    let candidate = filtered[end]
+                    let sameKind = candidate.event.kind == start.event.kind
+                    let sameTarget = candidate.groupingTarget == start.groupingTarget
+                    let sameSpace = candidate.spaceID == start.spaceID
+                    let withinOneHour = abs(prev.date.timeIntervalSince(candidate.date)) < dashedGapThreshold
+                    if sameKind && sameTarget && sameSpace && withinOneHour {
+                        end += 1
+                    } else {
+                        break
+                    }
+                }
+
+                let run = Array(filtered[idx..<end])
+                if run.count >= 2 {
+                    let bundleID = "act-bundle:\(run[0].index)-\(run[0].event.ts)"
+                    let isExpanded = expandedBundleIDs.contains(bundleID)
+                    units.append(.bundle(id: bundleID, items: run, isExpanded: isExpanded))
+                    if isExpanded {
+                        for child in run {
+                            units.append(.entry(item: child, bundleID: bundleID))
+                        }
+                    }
+                } else {
+                    units.append(.entry(item: start, bundleID: nil))
+                }
+                idx = end
+            }
+        }
+
+        let unitCount = units.count
+        var displayRows: [ActivityTimelineDisplayRow] = []
+        displayRows.reserveCapacity(unitCount)
+
+        for (uIdx, unit) in units.enumerated() {
+            let isFirst = uIdx == 0
+            let isLast = uIdx == unitCount - 1
+            let pos: HistoryCardPosition = unitCount == 1 ? .single : (isFirst ? .first : (isLast ? .last : .middle))
+            let selfColor = unit.nodeColor
+
+            let topConnector: HistoryTimelineConnectorStyle
+            let topColor: RGBAColor
+            let topGrad: Bool
+            if !isFirst {
+                let above = units[uIdx - 1]
+                let delta = abs(above.anchorDateBottom.timeIntervalSince(unit.anchorDateTop))
+                if delta >= dashedGapThreshold {
+                    topConnector = .dashed
+                    topColor = HistorySpaceBadge.deletedGray
+                    topGrad = false
+                } else {
+                    topConnector = .solid
+                    topColor = above.nodeColor
+                    topGrad = above.nodeColor != selfColor
+                }
+            } else {
+                topConnector = .none
+                topColor = selfColor
+                topGrad = false
+            }
+
+            let bottomConnector: HistoryTimelineConnectorStyle
+            let bottomColor: RGBAColor
+            let bottomGrad: Bool
+            if !isLast {
+                let below = units[uIdx + 1]
+                let delta = abs(unit.anchorDateBottom.timeIntervalSince(below.anchorDateTop))
+                if delta >= dashedGapThreshold {
+                    bottomConnector = .dashed
+                    bottomColor = HistorySpaceBadge.deletedGray
+                    bottomGrad = false
+                } else {
+                    bottomConnector = .solid
+                    bottomColor = below.nodeColor
+                    bottomGrad = below.nodeColor != selfColor
+                }
+            } else {
+                bottomConnector = .none
+                bottomColor = selfColor
+                bottomGrad = false
+            }
+
+            switch unit {
+            case .bundle(let id, let items, let isExpanded):
+                let newest = items.first!
+                let oldest = items.last!
+                let rangeLabel = newest.timeLabel == oldest.timeLabel
+                    ? newest.timeLabel
+                    : "\(oldest.timeLabel) – \(newest.timeLabel)"
+                displayRows.append(.bundle(ActivityTimelineBundleItem(
+                    id: id,
+                    count: items.count,
+                    latestTimeLabel: newest.timeLabel,
+                    timeRangeLabel: rangeLabel,
+                    localizedLabel: newest.label,
+                    category: newest.category,
+                    severity: newest.severity,
+                    summaryText: newest.summaryText,
+                    spaceBadge: newest.spaceBadge,
+                    nodeColor: newest.nodeColor,
+                    isExpanded: isExpanded,
+                    cardPosition: pos,
+                    topConnector: topConnector,
+                    bottomConnector: bottomConnector,
+                    topConnectorColor: topColor,
+                    bottomConnectorColor: bottomColor,
+                    topConnectorNeedsGradient: topGrad,
+                    bottomConnectorNeedsGradient: bottomGrad
+                )))
+
+            case .entry(let item, let bundleID):
+                displayRows.append(.entry(ActivityTimelineRow(
+                    id: "\(item.index)-\(item.event.ts)",
+                    event: item.event,
+                    date: item.date,
+                    hour: item.hour,
+                    timeLabel: item.timeLabel,
+                    localizedLabel: item.label,
+                    category: item.category,
+                    severity: item.severity,
+                    summaryText: item.summaryText,
+                    detailText: item.detailText,
+                    spaceBadge: item.spaceBadge,
+                    nodeColor: item.nodeColor,
+                    bundleID: bundleID,
+                    cardPosition: pos,
+                    topConnector: topConnector,
+                    bottomConnector: bottomConnector,
+                    topConnectorColor: topColor,
+                    bottomConnectorColor: bottomColor,
+                    topConnectorNeedsGradient: topGrad,
+                    bottomConnectorNeedsGradient: bottomGrad
+                )))
+            }
+        }
+
         return ActivityTimelineSnapshot(
             summary: summary,
             hourBuckets: hourBuckets,
-            rows: rows
+            rows: flatRows,
+            displayRows: displayRows
         )
     }
 }

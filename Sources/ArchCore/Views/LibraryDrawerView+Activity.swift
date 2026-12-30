@@ -1,9 +1,17 @@
 import AppKit
 import SwiftUI
 
+/// Fixed column widths shared across single rows and bundled rows so the URL / summary column
+/// aligns vertically to the exact pixel (#145).
+private enum ActivityColumnMetrics {
+    static let axisWidth: CGFloat = 24
+    static let timeWidth: CGFloat = 58
+    static let labelColumnWidth: CGFloat = 108
+}
+
 /// Redesigned Activity dashboard panel (#145):
 /// Fixed 4-card KPI summary + 24-hour activity density bar + single-row menu filter bar +
-/// sharp-gradient timeline list with Japanese event labels.
+/// sharp-gradient timeline list with Japanese event labels & Google Inbox-style consecutive event bundling.
 internal struct ActivityDashboardPanelView: View {
     @Bindable var store: BrowserStore
     let surface: LibraryDrawerSurfacePalette
@@ -18,6 +26,7 @@ internal struct ActivityDashboardPanelView: View {
     @State private var selectedHour: Int? = nil
     @State private var issuesOnly: Bool = false
     @State private var expandedRowID: String? = nil
+    @State private var expandedBundleIDs: Set<String> = []
     @State private var snapshot: ActivityTimelineSnapshot = ActivityTimelineSnapshot(
         summary: ActivityDashboardSummary(
             totalEvents: 0,
@@ -30,7 +39,8 @@ internal struct ActivityDashboardPanelView: View {
             powerHint: "待機中"
         ),
         hourBuckets: (0..<24).map { ActivityHourBucket(hour: $0, totalCount: 0, errorCount: 0, warningCount: 0) },
-        rows: []
+        rows: [],
+        displayRows: []
     )
 
     private static let dayStampFormatter: DateFormatter = {
@@ -64,24 +74,35 @@ internal struct ActivityDashboardPanelView: View {
                         hourlyActivityBar
                         singleRowFilterBar
 
-                        if snapshot.rows.isEmpty {
+                        if snapshot.displayRows.isEmpty {
                             emptyFilteredView
                         } else {
                             LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(snapshot.rows) { row in
-                                    ActivityTimelineRowView(
-                                        row: row,
-                                        surface: surface,
-                                        isExpanded: expandedRowID == row.id,
-                                        onToggleExpand: {
-                                            expandedRowID = (expandedRowID == row.id) ? nil : row.id
-                                        },
-                                        onCopyDetail: { text in
-                                            NSPasteboard.general.clearContents()
-                                            NSPasteboard.general.setString(text, forType: .string)
-                                            store.showToast("ログ詳細をコピーしました")
-                                        }
-                                    )
+                                ForEach(snapshot.displayRows) { displayRow in
+                                    switch displayRow {
+                                    case .bundle(let bundle):
+                                        ActivityTimelineBundleRowView(
+                                            bundle: bundle,
+                                            surface: surface,
+                                            onToggleExpand: {
+                                                toggleBundle(bundle.id)
+                                            }
+                                        )
+                                    case .entry(let row):
+                                        ActivityTimelineRowView(
+                                            row: row,
+                                            surface: surface,
+                                            isExpanded: expandedRowID == row.id,
+                                            onToggleExpand: {
+                                                expandedRowID = (expandedRowID == row.id) ? nil : row.id
+                                            },
+                                            onCopyDetail: { text in
+                                                NSPasteboard.general.clearContents()
+                                                NSPasteboard.general.setString(text, forType: .string)
+                                                store.showToast("ログ詳細をコピーしました")
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -97,6 +118,7 @@ internal struct ActivityDashboardPanelView: View {
         }
         .onChange(of: selectedDay) { _, _ in
             expandedRowID = nil
+            expandedBundleIDs.removeAll()
             selectedHour = nil
             reloadActivity()
         }
@@ -416,7 +438,7 @@ internal struct ActivityDashboardPanelView: View {
         }
     }
 
-    // MARK: - Single-Row Filter Bar (No Wrapping Pill Sprawl)
+    // MARK: - Single-Row Filter Bar
 
     private var singleRowFilterBar: some View {
         HStack(spacing: 7) {
@@ -448,7 +470,6 @@ internal struct ActivityDashboardPanelView: View {
                     .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
             )
 
-            // Category menu
             Menu {
                 Button {
                     categoryFilter = nil
@@ -474,7 +495,6 @@ internal struct ActivityDashboardPanelView: View {
             .menuIndicator(.hidden)
             .fixedSize()
 
-            // Space menu
             Menu {
                 Button {
                     spaceFilter = .all
@@ -505,7 +525,6 @@ internal struct ActivityDashboardPanelView: View {
             .menuIndicator(.hidden)
             .fixedSize()
 
-            // Issues-only toggle
             Button {
                 issuesOnly.toggle()
             } label: {
@@ -634,8 +653,21 @@ internal struct ActivityDashboardPanelView: View {
             spaceFilter: spaceFilter,
             selectedHour: selectedHour,
             issuesOnly: issuesOnly,
-            query: searchQuery
+            query: searchQuery,
+            bundleConsecutiveEvents: true,
+            expandedBundleIDs: expandedBundleIDs
         )
+    }
+
+    private func toggleBundle(_ id: String) {
+        withAnimation(.easeOut(duration: 0.14)) {
+            if expandedBundleIDs.contains(id) {
+                expandedBundleIDs.remove(id)
+            } else {
+                expandedBundleIDs.insert(id)
+            }
+            rebuildSnapshot()
+        }
     }
 
     private func resetFilters() {
@@ -655,7 +687,209 @@ internal struct ActivityDashboardPanelView: View {
     }
 }
 
-// MARK: - Timeline Log Row (Japanese Label + Sharp-Gradient Axis + Compact Details)
+// MARK: - Google Inbox-Style Consecutive Event Bundle Row
+
+private struct ActivityTimelineBundleRowView: View {
+    let bundle: ActivityTimelineBundleItem
+    let surface: LibraryDrawerSurfacePalette
+    let onToggleExpand: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    private let cardCornerRadius: CGFloat = 12
+
+    private var cardShape: UnevenRoundedRectangle {
+        let top: CGFloat = (bundle.cardPosition == .single || bundle.cardPosition == .first) ? cardCornerRadius : 0
+        let bottom: CGFloat = (bundle.cardPosition == .single || bundle.cardPosition == .last) ? cardCornerRadius : 0
+        return UnevenRoundedRectangle(
+            topLeadingRadius: top,
+            bottomLeadingRadius: bottom,
+            bottomTrailingRadius: bottom,
+            topTrailingRadius: top,
+            style: .continuous
+        )
+    }
+
+    private var rowBackground: Color {
+        if bundle.severity == .error {
+            return Color.red.opacity(isHovered ? 0.18 : 0.13)
+        }
+        if bundle.severity == .warning {
+            return Color.orange.opacity(isHovered ? 0.15 : 0.10)
+        }
+        return isHovered ? surface.cardHoverFill : (bundle.isExpanded ? bundle.nodeColor.color.opacity(0.12) : surface.cardFill.opacity(1.18))
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            timelineAxisColumn
+            bundleCardColumn
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var timelineAxisColumn: some View {
+        let selfRGBA = bundle.nodeColor
+        let dotColor = selfRGBA.color
+
+        return GeometryReader { geo in
+            let midX = geo.size.width * 0.5
+            let midY = geo.size.height * 0.5
+
+            ZStack {
+                if bundle.topConnector != .none {
+                    let topShape: TimelineGradientShape = (bundle.topConnector == .solid && bundle.topConnectorNeedsGradient)
+                        ? .sharpFromTopEdge
+                        : .uniform
+                    let topEdgeColor = (topShape == .sharpFromTopEdge)
+                        ? bundle.topConnectorColor.blended(with: selfRGBA, fraction: 0.5)
+                        : (bundle.topConnector == .dashed ? bundle.topConnectorColor : selfRGBA)
+
+                    HistoryTimelineSegmentLine(
+                        style: bundle.topConnector,
+                        topRGBA: topEdgeColor,
+                        bottomRGBA: bundle.topConnector == .dashed ? bundle.topConnectorColor : selfRGBA,
+                        transitionShape: topShape
+                    )
+                    .frame(width: 2, height: midY)
+                    .position(x: midX, y: midY * 0.5)
+                }
+
+                if bundle.bottomConnector != .none {
+                    let bottomShape: TimelineGradientShape = (bundle.bottomConnector == .solid && bundle.bottomConnectorNeedsGradient)
+                        ? .sharpToBottomEdge
+                        : .uniform
+                    let bottomEdgeColor = (bottomShape == .sharpToBottomEdge)
+                        ? selfRGBA.blended(with: bundle.bottomConnectorColor, fraction: 0.5)
+                        : (bundle.bottomConnector == .dashed ? bundle.bottomConnectorColor : selfRGBA)
+
+                    HistoryTimelineSegmentLine(
+                        style: bundle.bottomConnector,
+                        topRGBA: bundle.bottomConnector == .dashed ? bundle.bottomConnectorColor : selfRGBA,
+                        bottomRGBA: bottomEdgeColor,
+                        transitionShape: bottomShape
+                    )
+                    .frame(width: 2, height: max(0, geo.size.height - midY))
+                    .position(x: midX, y: midY + max(0, geo.size.height - midY) * 0.5)
+                }
+
+                // Double-ring stack node
+                Circle()
+                    .fill(surface.backgroundBottom)
+                    .frame(width: 13.5, height: 13.5)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(dotColor.opacity(bundle.isExpanded ? 0.95 : 0.78), lineWidth: 1.5)
+                    )
+                    .position(x: midX, y: midY)
+
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                    .shadow(color: dotColor.opacity(0.45), radius: 3)
+                    .position(x: midX, y: midY)
+            }
+        }
+        .frame(width: ActivityColumnMetrics.axisWidth)
+    }
+
+    private var bundleCardColumn: some View {
+        let badgeColor = bundle.nodeColor.color
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                Text(bundle.latestTimeLabel)
+                    .font(.system(size: 11, design: .monospaced).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.50))
+                    .frame(width: ActivityColumnMetrics.timeWidth, alignment: .leading)
+
+                // Strictly fixed-width label column so URL/summary column aligns identically with single rows
+                HStack(spacing: 0) {
+                    Text(bundle.localizedLabel)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(badgeColor)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(badgeColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    Spacer(minLength: 0)
+                }
+                .frame(width: ActivityColumnMetrics.labelColumnWidth, alignment: .leading)
+
+                HStack(spacing: 7) {
+                    Text(bundle.summaryText)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.94))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    HStack(spacing: 3) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.system(size: 8.5))
+                        Text("×\(bundle.count)")
+                            .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                        Image(systemName: bundle.isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                    }
+                    .foregroundStyle(bundle.isExpanded ? .white : badgeColor)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(
+                        (bundle.isExpanded ? badgeColor.opacity(0.45) : badgeColor.opacity(0.20)),
+                        in: Capsule()
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let spaceBadge = bundle.spaceBadge, !spaceBadge.name.isEmpty {
+                    ActivitySpacePillView(spaceBadge: spaceBadge)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.top, 8.5)
+            .padding(.bottom, bundle.isExpanded ? 8.5 : 5.5)
+
+            // Subtle stacked-card edge indicator when collapsed
+            if !bundle.isExpanded {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 16)
+                    Capsule()
+                        .fill(badgeColor.opacity(0.30))
+                        .frame(height: 1.8)
+                    Spacer(minLength: 16)
+                }
+                .padding(.bottom, 2.5)
+            }
+        }
+        .background(rowBackground, in: cardShape)
+        .overlay(alignment: .leading) {
+            if bundle.isExpanded {
+                Rectangle()
+                    .fill(badgeColor.opacity(0.85))
+                    .frame(width: 2.5)
+            }
+        }
+        .overlay(alignment: .top) {
+            if bundle.cardPosition == .middle || bundle.cardPosition == .last {
+                Rectangle()
+                    .fill(Color.white.opacity(0.055))
+                    .frame(height: 0.75)
+                    .padding(.leading, 11)
+            }
+        }
+        .contentShape(cardShape)
+        .onTapGesture {
+            onToggleExpand()
+        }
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .help("\(bundle.localizedLabel) ×\(bundle.count)（\(bundle.timeRangeLabel)）— クリックで展開")
+    }
+}
+
+// MARK: - Timeline Log Row (Fixed Column Alignment + Sharp-Gradient Axis + Compact Details)
 
 private struct ActivityTimelineRowView: View {
     let row: ActivityTimelineRow
@@ -666,8 +900,11 @@ private struct ActivityTimelineRowView: View {
 
     @State private var isHovered: Bool = false
 
-    private let axisWidth: CGFloat = 24
     private let cardCornerRadius: CGFloat = 12
+
+    private var isBundledChild: Bool {
+        row.bundleID != nil
+    }
 
     private var cardShape: UnevenRoundedRectangle {
         let top: CGFloat = (row.cardPosition == .single || row.cardPosition == .first) ? cardCornerRadius : 0
@@ -683,12 +920,15 @@ private struct ActivityTimelineRowView: View {
 
     private var rowBackground: Color {
         if row.severity == .error {
-            return Color.red.opacity(isHovered ? 0.16 : 0.11)
+            return Color.red.opacity(isHovered ? 0.16 : (isBundledChild ? 0.08 : 0.11))
         }
         if row.severity == .warning {
-            return Color.orange.opacity(isHovered ? 0.13 : 0.08)
+            return Color.orange.opacity(isHovered ? 0.13 : (isBundledChild ? 0.06 : 0.08))
         }
-        return isHovered ? surface.cardHoverFill : surface.cardFill
+        if isHovered {
+            return surface.cardHoverFill
+        }
+        return isBundledChild ? Color.black.opacity(0.16) : surface.cardFill
     }
 
     var body: some View {
@@ -705,7 +945,7 @@ private struct ActivityTimelineRowView: View {
 
         return GeometryReader { geo in
             let midX = geo.size.width * 0.5
-            let midY: CGFloat = isExpanded ? 19 : (geo.size.height * 0.5)
+            let midY: CGFloat = isExpanded ? 18 : (geo.size.height * 0.5)
 
             ZStack {
                 if row.topConnector != .none {
@@ -745,13 +985,13 @@ private struct ActivityTimelineRowView: View {
                 }
 
                 Circle()
-                    .fill(dotColor)
-                    .frame(width: 8.5, height: 8.5)
-                    .shadow(color: dotColor.opacity(0.45), radius: 3.5)
+                    .fill(dotColor.opacity(isBundledChild ? 0.72 : 1.0))
+                    .frame(width: isBundledChild ? 5.5 : 8.5, height: isBundledChild ? 5.5 : 8.5)
+                    .shadow(color: dotColor.opacity(0.42), radius: isBundledChild ? 2 : 3.5)
                     .position(x: midX, y: midY)
             }
         }
-        .frame(width: axisWidth)
+        .frame(width: ActivityColumnMetrics.axisWidth)
     }
 
     private var rowCardColumn: some View {
@@ -762,16 +1002,20 @@ private struct ActivityTimelineRowView: View {
                 Text(row.timeLabel)
                     .font(.system(size: 11, design: .monospaced).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.48))
-                    .frame(width: 58, alignment: .leading)
+                    .frame(width: ActivityColumnMetrics.timeWidth, alignment: .leading)
 
-                Text(row.localizedLabel)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(badgeColor)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(badgeColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .frame(minWidth: 88, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
+                // Fixed-width label column so URL/summary always starts at the exact same X offset
+                HStack(spacing: 0) {
+                    Text(row.localizedLabel)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(badgeColor.opacity(isBundledChild ? 0.85 : 1.0))
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(badgeColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    Spacer(minLength: 0)
+                }
+                .frame(width: ActivityColumnMetrics.labelColumnWidth, alignment: .leading)
 
                 Text(row.summaryText)
                     .font(.system(size: 12))
@@ -780,24 +1024,8 @@ private struct ActivityTimelineRowView: View {
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let spaceBadge = row.spaceBadge, !spaceBadge.name.isEmpty {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(spaceBadge.accentColor.color)
-                            .frame(width: 5, height: 5)
-                        Text(spaceBadge.name)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(
-                        spaceBadge.isDeletedSpace
-                            ? Color.white.opacity(0.52)
-                            : spaceBadge.accentColor.color.opacity(0.94)
-                    )
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2)
-                    .background(spaceBadge.accentColor.color.opacity(0.14), in: Capsule())
-                    .fixedSize(horizontal: true, vertical: false)
+                if !isBundledChild, let spaceBadge = row.spaceBadge, !spaceBadge.name.isEmpty {
+                    ActivitySpacePillView(spaceBadge: spaceBadge)
                 }
             }
 
@@ -845,8 +1073,15 @@ private struct ActivityTimelineRowView: View {
             }
         }
         .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.vertical, isBundledChild ? 6.5 : 8)
         .background(rowBackground, in: cardShape)
+        .overlay(alignment: .leading) {
+            if isBundledChild {
+                Rectangle()
+                    .fill(badgeColor.opacity(0.70))
+                    .frame(width: 2.5)
+            }
+        }
         .overlay(alignment: .top) {
             if row.cardPosition == .middle || row.cardPosition == .last {
                 Rectangle()
@@ -862,5 +1097,29 @@ private struct ActivityTimelineRowView: View {
         .onHover { hovering in
             isHovered = hovering
         }
+    }
+}
+
+private struct ActivitySpacePillView: View {
+    let spaceBadge: HistorySpaceBadge
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(spaceBadge.accentColor.color)
+                .frame(width: 5, height: 5)
+            Text(spaceBadge.name)
+                .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(
+            spaceBadge.isDeletedSpace
+                ? Color.white.opacity(0.52)
+                : spaceBadge.accentColor.color.opacity(0.94)
+        )
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 2)
+        .background(spaceBadge.accentColor.color.opacity(0.14), in: Capsule())
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
