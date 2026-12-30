@@ -154,6 +154,33 @@ struct PowerAndBehaviorLogTests {
         #expect(activeTab.frame.size == NSSize(width: 1280, height: 800))
     }
 
+    @MainActor
+    @Test("attachmentDeferred 中でも非表示タブは _suspendPage: 直前に確実にホストから退避される (#151)")
+    func hiddenTabDetachesBeforeSuspendEvenWhenAttachmentDeferred() async {
+        let host = OpaqueWebHostNSView(cornerRadius: 8)
+        host.frame = NSRect(x: 0, y: 0, width: 720, height: 520)
+
+        let hiddenTab = WKWebView(frame: .zero)
+        let activeTab = WKWebView(frame: .zero)
+        hiddenTab.loadHTMLString("<html><body>hidden</body></html>", baseURL: URL(string: "https://example.com"))
+        try? await Task.sleep(for: .milliseconds(150))
+
+        host.displayWebView(hiddenTab)
+        host.displayWebView(activeTab)
+        #expect(hiddenTab.superview === host)
+        #expect(hiddenTab.isHidden)
+        #expect(!activeTab.isHidden)
+
+        // Display Hold や遷移中で attachmentDeferred == true でも非表示タブの休眠前退避を妨げない
+        host.attachmentDeferred = true
+        _ = await WebKitSPI.suspendPage(hiddenTab)
+        #expect(hiddenTab.superview == nil)
+        // 表示中の前面タブは detachHiddenWebViewForSuspension で誤退避されない
+        #expect(!host.detachHiddenWebViewForSuspension(activeTab))
+        #expect(activeTab.superview === host)
+        _ = await WebKitSPI.resumePage(hiddenTab)
+    }
+
 
     @MainActor
     @Test("PowerSettings persists and auto-sleeps idle background tabs without affecting active tab")
