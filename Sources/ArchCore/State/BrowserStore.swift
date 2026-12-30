@@ -143,6 +143,8 @@ public final class BrowserStore {
     public var isSiteControlPresented: Bool = false
     public var siteControlActiveTab: SiteControlTab = .overview
     public var history: [HistoryEntry] = []
+    /// Monotonic counter incremented whenever `history` changes so UI indices rebuild in O(1) trigger checks (#145).
+    public var historyRevision: Int = 0
     /// LIFO stack of recently closed tabs for `⌘⇧T` Reopen Closed Tab (#81). Runtime-only.
     public var closedTabStack: [ClosedTabRecord] = []
     public static let maxClosedTabStackCount = 30

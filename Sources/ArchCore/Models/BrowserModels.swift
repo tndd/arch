@@ -58,19 +58,43 @@ public struct HistoryEntry: Identifiable, Codable, Hashable, Sendable {
     public var urlString: String
     public var visitedAt: Date
     public var spaceID: UUID?
+    /// Whether the user archived this history entry into the Archive tab (#145).
+    public var isArchived: Bool
+    /// Timestamp when the entry was archived, if archived (#145).
+    public var archivedAt: Date?
 
     public init(
         id: UUID = UUID(),
         title: String,
         urlString: String,
         visitedAt: Date = Date(),
-        spaceID: UUID? = nil
+        spaceID: UUID? = nil,
+        isArchived: Bool = false,
+        archivedAt: Date? = nil
     ) {
         self.id = id
         self.title = title
         self.urlString = urlString
         self.visitedAt = visitedAt
         self.spaceID = spaceID
+        self.isArchived = isArchived
+        self.archivedAt = archivedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, customTitle, urlString, visitedAt, spaceID, isArchived, archivedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle)
+        urlString = try c.decode(String.self, forKey: .urlString)
+        visitedAt = try c.decode(Date.self, forKey: .visitedAt)
+        spaceID = try c.decodeIfPresent(UUID.self, forKey: .spaceID)
+        isArchived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
+        archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
     }
 
     public var url: URL? {
