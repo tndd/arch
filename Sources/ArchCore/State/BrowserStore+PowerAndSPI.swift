@@ -590,8 +590,11 @@ extension BrowserStore {
     internal func scheduleFavoritePrewarmIfNeeded(initialDelay: Duration = .milliseconds(350)) {
         guard allowsAutomaticFavoritePrewarm,
               powerSettings.prewarmFavoriteTabs,
-              !stoppedTabsForWindowClose,
-              effectiveMaxAutoPrewarmFavoriteCount > 0 || prewarmsOnlyExplicitTiles else {
+              !stoppedTabsForWindowClose else {
+            return
+        }
+        guard effectiveMaxAutoPrewarmFavoriteCount > 0 || prewarmsOnlyExplicitTiles else {
+            logBehavior("powerDecision", detail: "prewarmSkipped reason=powerConstrained")
             return
         }
         let targetSpaceID = activeSpaceID
@@ -629,6 +632,8 @@ extension BrowserStore {
     ) async {
         let deadline = ContinuousClock.now + perTabTimeout
 
+        let started = ContinuousClock.now
+
         // クロスホスト認証リダイレクト (#130) で `hasSettledInitialLoad` が再リセットされた場合も含め、
         // 最終ページの初回ロード完了＋SPA ハイドレーション安定化まで背面フルサイズ・非スロットルで待機する。
         while !Task.isCancelled
@@ -656,11 +661,26 @@ extension BrowserStore {
                     continue
                 }
             }
+            // スクリプトの再試行が収まったら、描画の猶予をもう一度取る (#184)。
+            if await managed.hasPendingScriptWork() {
+                try? await Task.sleep(for: .milliseconds(250))
+                continue
+            }
             break
         }
 
         guard managedTabs[tabID] === managed else { return }
+        // ホバーが外れた場合などの打ち切りは、時間切れと区別して記録する。
+        let cancelled = Task.isCancelled || !prewarmingFavoriteTabIDs.contains(tabID)
         prewarmingFavoriteTabIDs.remove(tabID)
+
+        let elapsed = (ContinuousClock.now - started).components
+        let elapsedMs = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
+        let outcome = activeTab?.id == tabID || managed.hasBeenActivatedByUser
+            ? "prewarmSelected"
+            : cancelled ? "prewarmCancelled"
+            : (ContinuousClock.now < deadline && managed.hasSettledInitialLoad ? "prewarmLoaded" : "prewarmIncomplete")
+        logBehavior("powerDecision", tabID: tabID, spaceID: spaceID, detail: "\(outcome) ms=\(elapsedMs)")
 
         if activeTab?.id != tabID, !managed.hasBeenActivatedByUser {
             await parkPrewarmedFavoriteTab(tabID: tabID, spaceID: spaceID, allowFreeze: !Task.isCancelled)
@@ -683,6 +703,21 @@ extension BrowserStore {
         return true
     }
 
+    /// 総スイッチや SPI のセーフモードで凍結が使えない場合は false (#184)。
+    public var isFavoriteFreezeAvailable: Bool {
+        effectiveExperimentalSettings.masterSPIEnabled && !WebKitSPI.isSafeModeActive
+    }
+
+    private func freezeSkipReason(tabID: UUID, managed: ManagedWebTab, allowFreeze: Bool) -> String? {
+        if !isFavoriteFreezeAvailable { return "spiUnavailable" }
+        if !powerSettings.freezePrewarmedFavorites { return "freezeDisabled" }
+        if !allowFreeze { return "cancelled" }
+        if !canFreezeFavorite(tabID) { return "notEligible" }
+        if !managed.hasSettledInitialLoad || managed.webView.isLoading { return "stillLoading" }
+        if isAudibleTab(tabID) { return "audible" }
+        return nil
+    }
+
     /// 暖気完了後の未選択タイルを Warm-and-Freeze（`_suspendPage:` 凍結待機）または通常の背景省電力状態へ移行する (#162)。
     internal func parkPrewarmedFavoriteTab(tabID: UUID, spaceID: UUID, allowFreeze: Bool = true) async {
         guard activeTab?.id != tabID,
@@ -693,12 +728,16 @@ extension BrowserStore {
         silentBackgroundedTabIDs.insert(tabID)
 
         let effective = effectiveExperimentalSettings
-        if allowFreeze, canFreezeFavorite(tabID),
-           effective.masterSPIEnabled,
-           !WebKitSPI.isSafeModeActive,
-           managed.hasSettledInitialLoad,
-           !managed.webView.isLoading,
-           !isAudibleTab(tabID) {
+        var skipReason = freezeSkipReason(tabID: tabID, managed: managed, allowFreeze: allowFreeze)
+        if skipReason == nil, await managed.hasPendingScriptWork() {
+            skipReason = "scriptsBusy"
+        }
+        // 確認を待つ間に選択や設定が変わっていないかを見直す。
+        guard activeTab?.id != tabID, backgroundVideoID != tabID, managedTabs[tabID] === managed else { return }
+        if skipReason == nil {
+            skipReason = freezeSkipReason(tabID: tabID, managed: managed, allowFreeze: allowFreeze)
+        }
+        if skipReason == nil {
             let frozen = await managed.freezeForWarmStandby(settings: effective)
             if frozen {
                 guard acceptFavoriteFreeze(tabID, managed: managed) else { return }
@@ -709,7 +748,9 @@ extension BrowserStore {
             }
             guard activeTab?.id != tabID, backgroundVideoID != tabID,
                   managedTabs[tabID] === managed else { return }
+            skipReason = "freezeFailed"
         }
+        logBehavior("powerDecision", tabID: tabID, spaceID: spaceID, detail: "prewarmParked reason=\(skipReason ?? "unknown")")
 
         var prewarmParkSettings = effective
         prewarmParkSettings.enableBackgroundAnimationFreeze = false
@@ -771,6 +812,11 @@ extension BrowserStore {
             effectiveHydrationDelay = postFinishHydrationSettleDelay
         }
 
+        if requireOpenWindow {
+            logBehavior("powerDecision", spaceID: resolvedSpaceID,
+                        detail: "prewarmBatch candidates=\(candidates.count) explicitOnly=\(explicitOnly)")
+        }
+
         var prewarmedCount = 0
         for tab in candidates {
             guard !Task.isCancelled,
@@ -797,6 +843,7 @@ extension BrowserStore {
                 managed.setMediaPlaybackSuspended(true)
             }
             prewarmedCount += 1
+            logBehavior("powerDecision", tabID: liveTab.id, spaceID: resolvedSpaceID, detail: "prewarmStarted")
 
             await awaitPrewarmSettlementAndPark(
                 tabID: liveTab.id,
@@ -914,6 +961,7 @@ extension BrowserStore {
                 continue
             }
             if await isAudibleTabAsync(tabID, now: now) { continue }
+            if await managed.hasPendingScriptWork() { continue }
             if await managed.isLikelyGeneratingInteractiveResponse() { continue }
             guard !Task.isCancelled,
                   canFreezeFavorite(tabID),

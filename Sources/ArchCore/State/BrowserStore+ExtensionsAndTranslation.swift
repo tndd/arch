@@ -200,7 +200,7 @@ extension BrowserStore {
 
     internal func handleTabDidFinishLoad(tabID: UUID, url: URL?) {
         markTabContentReady(tabID)
-        if activeTab?.id != tabID && !prewarmingFavoriteTabIDs.contains(tabID) {
+        if activeTab?.id != tabID {
             triggerTabPulse(tabID, coalesceInterval: .milliseconds(500))
         }
         if tabsAwaitingFaviconAfterHostChange.contains(tabID) {

@@ -150,4 +150,54 @@ struct FavoriteWarmupTests {
         #expect(await store.refreezeIdleFavoriteTabsIfNeeded(now: Date().addingTimeInterval(300)) == 0)
         #expect(!store.isTabWarmFrozen(tab.id))
     }
+
+    @Test("スクリプトの失敗直後は凍結せず、収まれば凍結する (#184)")
+    func scriptFailureDefersFreeze() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        let tab = store.openTab(url: URL(string: "about:blank")!, activate: false, isFavorite: true)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        var finished = false
+        managed.onDidFinishLoad = { _, url in
+            if url?.host == "example.test" { finished = true }
+        }
+        // 接続を拒否されるポートのスクリプトで error イベントを起こす。
+        managed.webView.loadHTMLString(
+            "<script async src=\"http://127.0.0.1:1/missing.js\"></script><p>shell</p>",
+            baseURL: URL(string: "http://example.test/")
+        )
+        for _ in 0..<100 where !(finished && !managed.webView.isLoading) {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try #require(finished)
+        try #require(store.isFavoriteFreezeAvailable)
+        #expect(await managed.hasPendingScriptWork())
+        await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
+        #expect(!store.isTabWarmFrozen(tab.id))
+        for _ in 0..<100 {
+            if await managed.hasPendingScriptWork() == false { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
+        #expect(store.isTabWarmFrozen(tab.id))
+    }
+
+    @Test("総スイッチがオフなら凍結は使えない (#184)")
+    func freezeUnavailableWithoutSPI() {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        store.updateExperimentalSettings { $0.masterSPIEnabled = false }
+        #expect(!store.isFavoriteFreezeAvailable)
+    }
+
+    @Test("裏で暖気中のタイルも読み込みが届いたら点滅する (#184)")
+    func prewarmingTilePulses() {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        let tab = store.openTab(url: URL(string: "about:blank")!, activate: false, isFavorite: true)
+        store.prewarmingFavoriteTabIDs.insert(tab.id)
+        store.clearTabPulseState(for: tab.id)
+        store.handleTabDidCommitNavigation(tabID: tab.id)
+        #expect(store.tabPulseToken(for: tab.id) == 1)
+    }
 }

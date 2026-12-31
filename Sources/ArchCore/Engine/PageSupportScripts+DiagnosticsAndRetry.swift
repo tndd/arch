@@ -187,6 +187,29 @@ extension PageSupportScripts {
                     });
             }, delay);
         }
+        // 凍結の直前にネイティブ側が尋ねる。読み込み待ち・再試行中のスクリプトがある間は凍結しない (#184)。
+        const SCRIPT_QUIET_MS = 2000;
+        // 実行されないまま load も error も来ないスクリプトで、永久に待ち続けないための上限。
+        const SCRIPT_PENDING_LIMIT_MS = 20000;
+        const finishedScripts = new WeakSet();
+        const scriptFirstSeen = new WeakMap();
+        let lastScriptFailureAt = -Infinity;
+        document.addEventListener('load', e => {
+            if (e.target instanceof HTMLScriptElement) finishedScripts.add(e.target);
+        }, true);
+        window.__archScriptsBusy = () => {
+            const now = performance.now();
+            if (scriptRetryPending.size > 0 || now - lastScriptFailureAt < SCRIPT_QUIET_MS) return true;
+            let busy = false;
+            for (const script of document.scripts) {
+                if (!script.src || !/^https?:/.test(script.src) || script.noModule) continue;
+                if (script.type && script.type !== 'module' && !/javascript|ecmascript/i.test(script.type)) continue;
+                if (finishedScripts.has(script) || performance.getEntriesByName(script.src, 'resource').length) continue;
+                if (!scriptFirstSeen.has(script)) scriptFirstSeen.set(script, now);
+                if (now - scriptFirstSeen.get(script) < SCRIPT_PENDING_LIMIT_MS) busy = true;
+            }
+            return busy;
+        };
         document.addEventListener('error', e => {
             const target = e.target;
             if (target instanceof HTMLImageElement) {
@@ -200,6 +223,8 @@ extension PageSupportScripts {
                 retryPending.add(target);
                 scheduleImageRetry(target, target.src, nextAttempt);
             } else if (target instanceof HTMLScriptElement) {
+                finishedScripts.add(target);
+                lastScriptFailureAt = performance.now();
                 failure(target,'script');
                 scheduleScriptRetry(target);
             }

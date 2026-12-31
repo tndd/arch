@@ -1315,6 +1315,26 @@ public final class ManagedWebTab: NSObject {
         }
     }
 
+    /// スクリプトの読み込みや再試行が続いているか (#184)。判定できない場合は凍結を見送る側に倒す。
+    public func hasPendingScriptWork() async -> Bool {
+        if WebKitSPI.isSuspendedOrSuspending(webView) { return false }
+        return await withCheckedContinuation { continuation in
+            let dispatched = WebKitSPI.performSafely("hasPendingScriptWork") {
+                webView.evaluateJavaScript("window.__archScriptsBusy?.() === true", in: nil, in: .defaultClient) { result in
+                    switch result {
+                    case .success(let value):
+                        continuation.resume(returning: (value as? Bool) ?? false)
+                    case .failure:
+                        continuation.resume(returning: true)
+                    }
+                }
+            }
+            if !dispatched {
+                continuation.resume(returning: true)
+            }
+        }
+    }
+
     /// Warm-and-Freeze (#162): 暖気・ハイドレーション完了済みの非表示タブを
     /// WebKit `_suspendPage:` で完全凍結し、CPU 起床ゼロ・タイル VRAM 解放のまま即復帰可能にする。
     @discardableResult
