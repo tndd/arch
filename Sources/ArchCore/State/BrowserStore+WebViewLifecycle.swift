@@ -320,9 +320,7 @@ extension BrowserStore {
         }
 
         if didChangeURL, let finalURL = updatedURL, !finalURL.isEmpty {
-            if !prewarmingFavoriteTabIDs.contains(tabID) {
-                triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
-            }
+            triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
             if tabID == activeTab?.id && isFindBarPresented {
                 resetFindMatchCountsForContextChange()
             }

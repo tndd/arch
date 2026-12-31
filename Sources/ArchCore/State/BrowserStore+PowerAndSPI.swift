@@ -670,12 +670,15 @@ extension BrowserStore {
         }
 
         guard managedTabs[tabID] === managed else { return }
+        // ホバーが外れた場合などの打ち切りは、時間切れと区別して記録する。
+        let cancelled = Task.isCancelled || !prewarmingFavoriteTabIDs.contains(tabID)
         prewarmingFavoriteTabIDs.remove(tabID)
 
         let elapsed = (ContinuousClock.now - started).components
         let elapsedMs = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
         let outcome = activeTab?.id == tabID || managed.hasBeenActivatedByUser
             ? "prewarmSelected"
+            : cancelled ? "prewarmCancelled"
             : (ContinuousClock.now < deadline && managed.hasSettledInitialLoad ? "prewarmLoaded" : "prewarmIncomplete")
         logBehavior("powerDecision", tabID: tabID, spaceID: spaceID, detail: "\(outcome) ms=\(elapsedMs)")
 

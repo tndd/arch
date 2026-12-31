@@ -189,4 +189,15 @@ struct FavoriteWarmupTests {
         store.updateExperimentalSettings { $0.masterSPIEnabled = false }
         #expect(!store.isFavoriteFreezeAvailable)
     }
+
+    @Test("裏で暖気中のタイルも読み込みが届いたら点滅する (#184)")
+    func prewarmingTilePulses() {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        let tab = store.openTab(url: URL(string: "about:blank")!, activate: false, isFavorite: true)
+        store.prewarmingFavoriteTabIDs.insert(tab.id)
+        store.clearTabPulseState(for: tab.id)
+        store.handleTabDidCommitNavigation(tabID: tab.id)
+        #expect(store.tabPulseToken(for: tab.id) == 1)
+    }
 }
