@@ -952,6 +952,7 @@ extension BrowserStore {
     /// `critical`: アクティブ・音声再生中を除く全凍結タイルを解放。
     @discardableResult
     public func handleMemoryPressure(level: SystemMemoryPressureLevel) -> Int {
+        suppressedHistoryPreparationRevision = historyRevision
         let currentID = activeTab?.id
         let frozenTabs = sharedFavorites
             .filter { tab in

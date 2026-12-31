@@ -626,6 +626,7 @@ internal extension View {
 }
 
 private struct LibraryDrawerOverlayView: View {
+    @State private var preparedHistory: HistorySourceKey?
     let store: BrowserStore
     let gestureState: LibraryDrawerGestureState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -642,13 +643,11 @@ private struct LibraryDrawerOverlayView: View {
         let isVisible = isPresented || gestureState.isInteractivePulling
         let progress = gestureState.effectiveProgress(isPresented: isPresented)
         let isInteracting = gestureState.isInteracting
-        // 引き出し中／押し戻し中のみリアルタイム offset を適用し、通常開閉は遷移に任せる
-        let interactiveOffsetX: CGFloat = {
-            if isPresented {
-                return -drawerWidth * gestureState.interactiveDismissProgress
-            }
-            return -drawerWidth * (1 - gestureState.interactivePullProgress)
-        }()
+        // 閉じたパネルは破棄し、履歴更新が落ち着いたら次の初回表示用に新しいパネルを準備する。
+        let source = isVisible || store.history.isEmpty || store.systemPowerProfile.isConstrainedPower
+            || store.suppressedHistoryPreparationRevision == store.historyRevision
+            ? nil : HistorySourceKey(revision: store.historyRevision, tab: .history, spacesRevision: store.spacesThemeRevision)
+        let prepared = source != nil && preparedHistory == source
 
         ZStack(alignment: .leading) {
             if isVisible {
@@ -659,11 +658,17 @@ private struct LibraryDrawerOverlayView: View {
                         store.isHistoryDrawerPresented = false
                     }
                     .transition(.opacity)
+            }
 
+            if isVisible || prepared {
                 // 巨大なパネル全体へのグループ透明度合成を避けるため、純粋な GPU スライドのみにする (#157)
-                LibraryDrawerView(store: store, drawerGestureState: gestureState)
+                LibraryDrawerView(store: store, drawerGestureState: gestureState, preparingHistory: prepared)
                     .ignoresSafeArea(.container, edges: .top)
-                    .offset(x: isInteracting ? interactiveOffsetX : 0)
+                    .environment(\.faviconCacheOnly, prepared)
+                    .offset(x: -(prepared ? 760 : drawerWidth) * (1 - progress))
+                    .id(prepared || store.activeLibrarySection == .history)
+                    .allowsHitTesting(isPresented)
+                    .accessibilityHidden(!isPresented)
                     .transition(.move(edge: .leading))
             }
         }
@@ -673,6 +678,16 @@ private struct LibraryDrawerOverlayView: View {
             ),
             value: isVisible
         )
+        .task(id: source) {
+            preparedHistory = nil
+            guard let source else { return }
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            guard !Task.isCancelled else { return }
+            await store.prepareHistoryTimelineIfNeeded()
+            guard !Task.isCancelled, !store.isHistoryDrawerPresented,
+                  store.historyTimelineCaches[.history]?.key == source else { return }
+            preparedHistory = source
+        }
     }
 }
 

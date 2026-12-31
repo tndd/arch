@@ -1,7 +1,19 @@
 import AppKit
 import SwiftUI
 
+private enum FaviconCacheOnlyKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var faviconCacheOnly: Bool {
+        get { self[FaviconCacheOnlyKey.self] }
+        set { self[FaviconCacheOnlyKey.self] = newValue }
+    }
+}
+
 public struct FaviconView: View {
+    @Environment(\.faviconCacheOnly) private var cacheOnly
     public let host: String?
     public let iconURL: URL?
     public let fallbackText: String
@@ -64,7 +76,8 @@ public struct FaviconView: View {
                     .background(.primary.opacity(0.14), in: RoundedRectangle(cornerRadius: size * 0.26))
             }
         }
-        .task(id: loadKey) {
+        .task(id: cacheOnly ? nil : loadKey) {
+            guard !cacheOnly else { return }
             let key = loadKey
             let resolvedHost = host ?? ""
             guard !resolvedHost.isEmpty || iconURL != nil else {

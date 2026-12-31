@@ -44,6 +44,7 @@ extension HistoryTimelinePanelView {
                     .textFieldStyle(.plain)
                     .font(store.appearanceSettings.uiFont(size: 13))
                     .focused($isSearchFocused)
+                    .disabled(!store.isHistoryDrawerPresented)
 
                     if !searchQuery.isEmpty {
                         Button {

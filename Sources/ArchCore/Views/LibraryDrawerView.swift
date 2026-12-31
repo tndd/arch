@@ -54,8 +54,19 @@ public struct LibraryDrawerView: View {
         self.drawerGestureState = drawerGestureState
     }
 
+    private var preparingHistory = false
+
+    init(store: BrowserStore, drawerGestureState: LibraryDrawerGestureState, preparingHistory: Bool) {
+        self.init(store: store, drawerGestureState: drawerGestureState)
+        self.preparingHistory = preparingHistory
+    }
+
+    private var displayedSection: LibrarySection {
+        preparingHistory ? .history : store.activeLibrarySection
+    }
+
     private var drawerWidth: CGFloat {
-        switch store.activeLibrarySection {
+        switch displayedSection {
         case .downloads: return 460
         case .spaces, .history, .activity: return 760
         }
@@ -82,7 +93,7 @@ public struct LibraryDrawerView: View {
                     .opacity(0.22)
 
                 Group {
-                    switch store.activeLibrarySection {
+                    switch displayedSection {
                     case .spaces:
                         spacesLibraryPanel
                     case .history:
@@ -138,13 +149,16 @@ public struct LibraryDrawerView: View {
                     )
                     .frame(width: 32)
                     .offset(x: 32)
+                    .opacity(store.isHistoryDrawerPresented || drawerGestureState?.isInteractivePulling == true ? 1 : 0)
                     .allowsHitTesting(false)
                 }
         }
         .environment(\.colorScheme, .dark)
-        .onAppear {
-            escapeMonitor.start {
-                handleEscapeKey()
+        .onChange(of: store.isHistoryDrawerPresented, initial: true) { _, presented in
+            if presented {
+                escapeMonitor.start { handleEscapeKey() }
+            } else {
+                escapeMonitor.stop()
             }
         }
         .onDisappear {
@@ -243,7 +257,7 @@ public struct LibraryDrawerView: View {
         badgeCount: Int = 0,
         accentColor: Color
     ) -> some View {
-        let isSelected = store.activeLibrarySection == section
+        let isSelected = displayedSection == section
 
         return Button {
             withAnimation(.easeOut(duration: 0.15)) {
