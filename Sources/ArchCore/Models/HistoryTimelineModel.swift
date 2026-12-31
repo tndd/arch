@@ -238,19 +238,22 @@ public enum HistoryTimelineBuilder {
             }
         }
 
-        /// 新規履歴 1 件を全件再パースなしで先頭へ O(1) 差し込みする差分更新ヘルパー (#157)。
+        // タイトル変更は並び・日付・スペースを変えない。アーカイブが先頭にある場合も同じ位置を更新する。
+        func replacingTitle(at offset: Int, entry: HistoryEntry, spaces: [Space]) -> Index? {
+            guard items.indices.contains(offset), items[offset].entry.id == entry.id else { return nil }
+            var updated = items
+            updated[offset] = HistoryTimelineBuilder.prepare(entries: [entry], spaces: spaces).items[0]
+            return Index(items: updated, knownIDs: knownIDs, hasDeleted: hasDeleted)
+        }
+
+        /// 新規分だけ解析し、件数上限を超えた通常履歴を取り除く。
         func prepending(
             entry: HistoryEntry,
             spaces: [Space],
             maxActiveCount: Int = 2000,
             calendar: Calendar = .current
         ) -> Index {
-            let spacesByID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
-            let newItem = HistoryTimelineBuilder.prepareSingle(
-                entry: entry,
-                spacesByID: spacesByID,
-                calendar: calendar
-            )
+            let newItem = HistoryTimelineBuilder.prepare(entries: [entry], spaces: spaces, calendar: calendar).items[0]
             var nextItems: [PreparedEntry] = []
             nextItems.reserveCapacity(min(items.count + 1, maxActiveCount + 64))
             nextItems.append(newItem)
@@ -301,69 +304,14 @@ public enum HistoryTimelineBuilder {
         }
     }
 
-    static func prepareSingle(
-        entry: HistoryEntry,
-        spacesByID: [UUID: Space],
-        calendar: Calendar = .current
-    ) -> PreparedEntry {
-        let activeDayHeaderFormatter: DateFormatter
-        if calendar.timeZone == TimeZone.current && calendar.identifier == Calendar.current.identifier {
-            activeDayHeaderFormatter = dayHeaderFormatter
-        } else {
-            let headerF = DateFormatter()
-            headerF.locale = Locale(identifier: "ja_JP")
-            headerF.calendar = calendar
-            headerF.timeZone = calendar.timeZone
-            headerF.dateFormat = "M/d EEEE"
-            activeDayHeaderFormatter = headerF
-        }
-        let badge = HistorySpaceBadge.resolve(spaceID: entry.spaceID, spacesByID: spacesByID)
-        let parsedURL = URL(string: entry.urlString)
-        let host = URLResolver.host(for: parsedURL)
-        let domain = host ?? strippedScheme(entry.urlString)
-        let trimmedTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayTitle = trimmedTitle.isEmpty ? domain : trimmedTitle
-
-        let pathSuffix: String
-        if let path = parsedURL?.path, !path.isEmpty, path != "/" {
-            if let queryPart = parsedURL?.query, !queryPart.isEmpty {
-                pathSuffix = "\(domain)\(path)?\(queryPart)"
-            } else {
-                pathSuffix = "\(domain)\(path)"
-            }
-        } else {
-            pathSuffix = domain
-        }
-
-        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: entry.visitedAt)
-        let year = comps.year ?? 1970
-        let month = comps.month ?? 1
-        let day = comps.day ?? 1
-        let hour = comps.hour ?? 0
-        let minute = comps.minute ?? 0
-
-        let dayKey = "\(year)-\(month < 10 ? "0" : "")\(month)-\(day < 10 ? "0" : "")\(day)"
-        let timeLabel = "\(hour < 10 ? "0" : "")\(hour):\(minute < 10 ? "0" : "")\(minute)"
-        let dayTitle = activeDayHeaderFormatter.string(from: entry.visitedAt)
-
-        return PreparedEntry(
-            entry: entry,
-            dayKey: dayKey,
-            dayTitle: dayTitle,
-            timeLabel: timeLabel,
-            host: host,
-            displayDomain: domain,
-            lowercasedDomain: domain.lowercased(),
-            displayPath: pathSuffix,
-            displayTitle: displayTitle,
-            searchTitle: displayTitle.lowercased(),
-            searchURL: entry.urlString.lowercased(),
-            searchSpace: badge.name.lowercased(),
-            badge: badge
-        )
+    static func prepare(entries: [HistoryEntry], spaces: [Space], calendar: Calendar = .current) -> Index {
+        prepare(entries: entries, spaces: spaces, calendar: calendar, checkCancellation: {})
     }
 
-    static func prepare(entries: [HistoryEntry], spaces: [Space], calendar: Calendar = .current) -> Index {
+    static func prepare(
+        entries: [HistoryEntry], spaces: [Space], calendar: Calendar = .current,
+        checkCancellation: () throws -> Void
+    ) rethrows -> Index {
         let activeDayHeaderFormatter: DateFormatter
         if calendar.timeZone == TimeZone.current && calendar.identifier == Calendar.current.identifier {
             activeDayHeaderFormatter = dayHeaderFormatter
@@ -387,6 +335,7 @@ public enum HistoryTimelineBuilder {
         dayTitleCache.reserveCapacity(32)
 
         for entry in entries {
+            try checkCancellation()
             let badge = entry.spaceID.flatMap { badges[$0] }
                 ?? HistorySpaceBadge.resolve(spaceID: entry.spaceID, spacesByID: [:])
             if badge.isDeletedSpace { hasDeleted = true }

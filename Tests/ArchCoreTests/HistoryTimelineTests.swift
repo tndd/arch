@@ -526,6 +526,47 @@ extension HistoryTimelineTests {
         #expect(TimelineNodeMetrics.childStrokeWidth == 2.0)
     }
 
+    @MainActor @Test("先頭にアーカイブがあってもタイトル確定時に検索と束の表示を更新する")
+    func updateRecordedTitle() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        let url = "https://alpha.example/page"
+        store.history = [
+            HistoryEntry(title: "固定", urlString: "https://saved.example/", isArchived: true),
+            HistoryEntry(title: "仮題", urlString: url),
+            HistoryEntry(title: "前", urlString: "https://alpha.example/other")
+        ]
+        store.historyRevision += 1
+        let previous = store.cachedHistoryTimeline(for: .history)
+        store.recordHistory(title: "確定", urlString: url)
+        let current = try #require(store.historyTimelineCaches[.history])
+        #expect(current.key.revision == previous.key.revision + 1)
+        #expect(current.archivedCount == 1)
+        #expect(current.index.items.map(\.entry) == store.history)
+        let rebuilt = HistoryTimelineBuilder.prepare(entries: store.history, spaces: store.spaces)
+        #expect(current.defaultResult.rows == rebuilt.result(query: "", filter: .all, bundle: true, expanded: []).rows)
+        for term in ["仮題", "確定"] {
+            let filtered = current.index.result(query: term, filter: .all, bundle: false, expanded: [])
+            #expect(filtered.counts[.all, default: 0] == (term == "確定" ? 1 : 0))
+        }
+    }
+
+    @Test("履歴解析は開始後のキャンセルで残りの項目を解析しない")
+    func interruptHistoryParsing() async {
+        let checked = await Task.detached {
+            let entries = Array(repeating: HistoryEntry(title: "例", urlString: "https://example.org"), count: 100)
+            var checks = 0
+            let result = try? HistoryTimelineBuilder.prepare(entries: entries, spaces: []) {
+                checks += 1
+                if checks == 3 { withUnsafeCurrentTask { $0?.cancel() } }
+                try Task.checkCancellation()
+            }
+            return result == nil ? checks : -1
+        }.value
+        #expect(checked == 3)
+    }
+
     @MainActor @Test("同一履歴の先読みを共有し、更新・メモリ圧迫で古い結果を破棄する")
     func sharedHistoryPreparation() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -47,13 +47,13 @@ extension BrowserStore {
         historyPrewarmTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            self?.prewarmHistoryTimelineCache()
+            await self?.prepareHistoryTimelineIfNeeded()
         }
     }
 
     /// 起動後アイドル時や履歴更新後に、タイムラインキャッシュと直近 Favicon のディスク先読みをバックグラウンド実行する。
     internal func prewarmHistoryTimelineCache() {
-        Task { [weak self] in await self?.prepareHistoryTimelineIfNeeded() }
+        _ = historyPreparationTask()
     }
 
     internal func prepareHistoryTimelineIfNeeded() async {
@@ -64,6 +64,13 @@ extension BrowserStore {
         HistorySourceKey(revision: historyRevision, tab: .history, spacesRevision: spacesThemeRevision)
     }
 
+    // データ先読みと非表示パネルの準備可否は同じ条件で決める。
+    internal var historyPreparationSource: HistorySourceKey? {
+        guard !history.isEmpty, !systemPowerProfile.isConstrainedPower,
+              suppressedHistoryPreparationRevision != historyRevision else { return nil }
+        return historyPreparationKey
+    }
+
     internal func cancelHistoryPreparation() {
         historyPrewarmTask?.cancel()
         historyPreparation?.task.cancel()
@@ -72,44 +79,20 @@ extension BrowserStore {
 
     // アイドル時の先読みとパネル準備で同じ解析処理を共有する。
     internal func historyPreparationTask() -> Task<Void, Never>? {
-        let key = historyPreparationKey
-        guard suppressedHistoryPreparationRevision != key.revision,
-              !systemPowerProfile.isConstrainedPower,
+        guard let key = historyPreparationSource,
               historyTimelineCaches[.history]?.key != key else { return nil }
         if let existing = historyPreparation, existing.key == key { return existing.task }
         historyPreparation?.task.cancel()
         let entriesSnapshot = history
         let spacesSnapshot = spaces
-        let task = Task { [weak self] in
+        let task = Task(priority: .utility) { [weak self] in
             defer {
                 if !Task.isCancelled { self?.historyPreparation = nil }
             }
             guard !Task.isCancelled else { return }
-            let built = await Task.detached(priority: .utility) { () -> (CachedHistoryTimeline, [String]) in
-                let index = HistoryTimelineBuilder.prepare(entries: entriesSnapshot, spaces: spacesSnapshot)
-                let defaultResult = index.result(query: "", filter: .all, bundle: true, expanded: [])
-                let archivedCount = entriesSnapshot.reduce(into: 0) { if $1.isArchived { $0 += 1 } }
-                let cached = CachedHistoryTimeline(
-                    key: key,
-                    index: index,
-                    defaultResult: defaultResult,
-                    archivedCount: archivedCount
-                )
-                // 直近履歴の上位 60 ユニークドメインをディスク先読み対象として抽出
-                var hosts: [String] = []
-                hosts.reserveCapacity(60)
-                var seen = Set<String>()
-                for item in index.items {
-                    guard let host = item.host, !host.isEmpty else { continue }
-                    if seen.insert(host).inserted {
-                        hosts.append(host)
-                        if hosts.count >= 60 { break }
-                    }
-                }
-                return (cached, hosts)
-            }.value
+            guard let built = await Self.buildHistoryCache(entries: entriesSnapshot, spaces: spacesSnapshot, key: key) else { return }
 
-            guard let self, !Task.isCancelled, self.historyPreparationKey == key else { return }
+            guard let self, !Task.isCancelled, self.historyPreparationSource == key else { return }
             self.historyTimelineCaches[.history] = built.0
             if !built.1.isEmpty {
                 await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: built.1, isDarkBackground: false)
@@ -117,6 +100,30 @@ extension BrowserStore {
         }
         historyPreparation = (key, task)
         return task
+    }
+
+    // 同じタスクのままメインアクターを離れ、更新やメモリ圧迫によるキャンセルを解析中にも反映する。
+    nonisolated private static func buildHistoryCache(
+        entries: [HistoryEntry], spaces: [Space], key: HistorySourceKey
+    ) async -> (CachedHistoryTimeline, [String])? {
+        guard let index = try? HistoryTimelineBuilder.prepare(
+            entries: entries, spaces: spaces, checkCancellation: Task.checkCancellation
+        ), !Task.isCancelled else { return nil }
+        let cached = CachedHistoryTimeline(
+            key: key, index: index,
+            defaultResult: index.result(query: "", filter: .all, bundle: true, expanded: []),
+            archivedCount: entries.reduce(into: 0) { if $1.isArchived { $0 += 1 } }
+        )
+        var hosts: [String] = []
+        var seen = Set<String>()
+        for item in index.items {
+            guard !Task.isCancelled else { return nil }
+            if let host = item.host, !host.isEmpty, seen.insert(host).inserted {
+                hosts.append(host)
+                if hosts.count == 60 { break }
+            }
+        }
+        return (cached, hosts)
     }
 
     public func recordHistory(title: String, urlString: String, spaceID: UUID? = nil) {
@@ -129,9 +136,8 @@ extension BrowserStore {
            Date().timeIntervalSince(history[firstIdx].visitedAt) < 120 {
             if !title.isEmpty && history[firstIdx].title != title {
                 history[firstIdx].title = title
-                historyRevision += 1
-                scheduleHistorySave()
-                scheduleHistoryPrewarm()
+                let entry = history[firstIdx]
+                updateRecordedHistory { $0.replacingTitle(at: firstIdx, entry: entry, spaces: spaces) }
             }
             return
         }
@@ -151,33 +157,36 @@ extension BrowserStore {
             activeCount += 1
             return activeCount > 2000
         }
-        let previousKey = HistorySourceKey(revision: historyRevision, tab: .history, spacesRevision: spacesThemeRevision)
-        historyRevision += 1
-
-        // キャッシュが最新だった場合は O(1) で先頭へ 1 件差し込み、次回の Cmd+Y 同期再構築を回避する (#157)
-        if let existing = historyTimelineCaches[.history], existing.key == previousKey {
-            let nextKey = HistorySourceKey(revision: historyRevision, tab: .history, spacesRevision: spacesThemeRevision)
-            let updatedIndex = existing.index.prepending(entry: entry, spaces: spaces)
-            let updatedResult = updatedIndex.result(query: "", filter: .all, bundle: true, expanded: [])
-            historyTimelineCaches[.history] = CachedHistoryTimeline(
-                key: nextKey,
-                index: updatedIndex,
-                defaultResult: updatedResult,
-                archivedCount: existing.archivedCount
-            )
-            cancelHistoryPreparation()
-            if let host = URLResolver.host(for: entry.url), !host.isEmpty {
-                historyPrewarmTask = Task { [weak self] in
-                    guard let self, !Task.isCancelled, self.historyPreparationKey == nextKey,
-                          !self.systemPowerProfile.isConstrainedPower,
-                          self.suppressedHistoryPreparationRevision != nextKey.revision else { return }
-                    await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: [host], isDarkBackground: false)
-                }
-            }
-        } else {
-            scheduleHistoryPrewarm()
+        updateRecordedHistory(newHost: URLResolver.host(for: entry.url)) {
+            $0.prepending(entry: entry, spaces: spaces)
         }
+    }
+
+    private func updateRecordedHistory(
+        newHost: String? = nil,
+        update: (HistoryTimelineBuilder.Index) -> HistoryTimelineBuilder.Index?
+    ) {
+        let previousKey = historyPreparationKey
+        historyRevision += 1
         scheduleHistorySave()
+        guard let cached = historyTimelineCaches[.history], cached.key == previousKey,
+              let index = update(cached.index) else {
+            scheduleHistoryPrewarm()
+            return
+        }
+        let key = historyPreparationKey
+        historyTimelineCaches[.history] = CachedHistoryTimeline(
+            key: key, index: index,
+            defaultResult: index.result(query: "", filter: .all, bundle: true, expanded: []),
+            archivedCount: cached.archivedCount
+        )
+        guard let host = newHost, !host.isEmpty else { return }
+        cancelHistoryPreparation()
+        guard historyPreparationSource != nil else { return }
+        historyPrewarmTask = Task {
+            guard !Task.isCancelled else { return }
+            await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: [host], isDarkBackground: false)
+        }
     }
 
     public func toggleArchiveHistoryEntry(_ id: UUID) {

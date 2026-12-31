@@ -624,7 +624,7 @@ internal extension View {
 }
 
 private struct LibraryDrawerOverlayView: View {
-    @State private var preparedHistory: HistorySourceKey?
+    @State private var historyPanelMounted = false
     let store: BrowserStore
     let gestureState: LibraryDrawerGestureState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -642,13 +642,9 @@ private struct LibraryDrawerOverlayView: View {
         let progress = gestureState.effectiveProgress(isPresented: isPresented)
         let isInteracting = gestureState.isInteracting
         // 閉じたパネルは破棄し、履歴更新が落ち着いたら次の初回表示用に新しいパネルを準備する。
-        let source = isVisible || store.history.isEmpty || store.systemPowerProfile.isConstrainedPower
-            || store.suppressedHistoryPreparationRevision == store.historyRevision
-            ? nil : HistorySourceKey(revision: store.historyRevision, tab: .history, spacesRevision: store.spacesThemeRevision)
-        // 差分追加で解析済みなら、既存のパネルを更新し、破棄と再マウントを避ける。
-        // 未解析の場合は画面外で同期解析が走らないよう一度外す。
-        let prepared = source != nil && preparedHistory != nil
-            && (preparedHistory == source || store.historyTimelineCaches[.history]?.key == source)
+        let source = isVisible ? nil : store.historyPreparationSource
+        // 差分更新では同じパネルを保ち、同期解析が必要な場合だけ外す。
+        let prepared = historyPanelMounted && source != nil && store.historyTimelineCaches[.history]?.key == source
 
         ZStack(alignment: .leading) {
             if isVisible {
@@ -678,18 +674,15 @@ private struct LibraryDrawerOverlayView: View {
             value: isVisible
         )
         .task(id: source) {
-            if prepared, let source {
-                preparedHistory = source
-                return
-            }
-            preparedHistory = nil
+            guard !prepared else { return }
+            historyPanelMounted = false
             guard let source else { return }
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             guard !Task.isCancelled else { return }
             await store.prepareHistoryTimelineIfNeeded()
             guard !Task.isCancelled, !store.isHistoryDrawerPresented,
                   store.historyTimelineCaches[.history]?.key == source else { return }
-            preparedHistory = source
+            historyPanelMounted = true
         }
     }
 }

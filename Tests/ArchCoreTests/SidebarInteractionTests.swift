@@ -78,6 +78,10 @@ struct SidebarInteractionTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(drawer() === panel)
         #expect(store.historyTimelineCaches[.history]?.key.revision == store.historyRevision)
+        store.recordHistory(title: "確定タイトル", urlString: "https://new.example/")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(drawer() === panel)
+        #expect(store.historyTimelineCaches[.history]?.key.revision == store.historyRevision)
         store.openHistoryDrawer(initialQuery: "履歴 20")
         let opened = ContinuousClock.now + .seconds(3)
         while abs(panel.convert(panel.bounds, to: host).maxX - 760) >= 0.5 && ContinuousClock.now < opened {
