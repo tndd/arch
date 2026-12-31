@@ -1037,6 +1037,63 @@ struct ManagedWebTabTests {
     }
 
     @MainActor
+    @Test("子窓のパスキー依頼は子窓へ返し、子窓からさらに開いた窓も opener を保つ (#179)")
+    func popupRequestsStayWithTheirWindow() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arch-popup-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = BrowserStore(stateFileURL: tempDir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        let tab = BrowserTab(title: "Popup", urlString: "")
+        store.spaces[store.activeSpaceIndex].tabs.append(tab)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.presentPopupsVisibly = false
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        var received: WebAuthnGetRequest?
+        managed.onWebAuthnGet = { received = $0 }
+        var favicons = 0
+        managed.onFaviconChanged = { _, _ in favicons += 1 }
+        managed.webView.loadHTMLString("<html><body></body></html>", baseURL: URL(string: "https://claude.ai/login"))
+        let loadDeadline = Date().addingTimeInterval(10)
+        while !finished && Date() < loadDeadline { try? await Task.sleep(for: .milliseconds(30)) }
+        try #require(finished)
+
+        _ = try await managed.evaluateJSInPageWorld(
+            "window.__child = window.open('about:blank', 'a', 'width=480,height=600'); 'ok'")
+        let child = try #require(managed.openPopups.first).webView
+        let favicon = favicons
+        _ = try await child.callAsyncJavaScript("""
+            window.__archWebAuthnResolve = (id) => { window.__resolved = id; };
+            window.webkit.messageHandlers.archFavicon.postMessage({host: "example.com", href: "https://example.com/i.png"});
+            window.webkit.messageHandlers.archWebAuthn.postMessage(
+                {action: "get", requestId: "child-1", origin: "https://claude.ai", rpId: "claude.ai", challenge: "AA"});
+            """, contentWorld: .defaultClient)
+        let requestDeadline = Date().addingTimeInterval(5)
+        while received == nil && Date() < requestDeadline { try? await Task.sleep(for: .milliseconds(30)) }
+        let request = try #require(received)
+        #expect(favicons == favicon)
+
+        managed.resolveWebAuthnRequest(requestId: request.id, resultJSON: #"{"fallback":true}"#)
+        var resolved: String?
+        let resolveDeadline = Date().addingTimeInterval(5)
+        while resolved == nil && Date() < resolveDeadline {
+            resolved = try? await child.callAsyncJavaScript(
+                "return window.__resolved", contentWorld: .defaultClient) as? String
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(resolved == "child-1")
+
+        _ = try await child.callAsyncJavaScript(
+            "window.open('about:blank', 'b', 'width=400,height=500'); return true", contentWorld: .page)
+        let nestedDeadline = Date().addingTimeInterval(5)
+        while managed.openPopups.count < 2 && Date() < nestedDeadline { try? await Task.sleep(for: .milliseconds(30)) }
+        try #require(managed.openPopups.count == 2)
+        let hasOpener = try await managed.openPopups[1].webView.callAsyncJavaScript(
+            "return window.opener !== null", contentWorld: .page) as? Bool
+        #expect(hasOpener == true)
+    }
+
+    @MainActor
     @Test("inactiveSchedulingPolicy stays .none through initial load and hydration grace before promoting (#70, #99)")
     func inactiveSchedulingPolicyHydrationGrace() async {
         let tempDir = FileManager.default.temporaryDirectory

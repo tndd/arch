@@ -152,6 +152,9 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
     public let window: NSWindow
     public var jsPromptPresenter: (@MainActor (_ prompt: String, _ defaultText: String?, _ host: String?) async -> String?)?
     public var httpAuthPresenter: (@MainActor (_ host: String, _ realm: String?, _ previousFailureCount: Int) async -> HTTPAuthCredentials?)?
+    internal var onCreateChildWindow: ((WKWebViewConfiguration, WKWindowFeatures) -> WKWebView?)?
+    internal var onDownloadCreated: ((WKDownload, URL?) -> Void)?
+    internal var openPanelPresenter: (@MainActor (WKOpenPanelParameters, @escaping @MainActor @Sendable ([URL]?) -> Void) -> Void)?
     private var titleObservation: NSKeyValueObservation?
     private var isClosed: Bool = false
     private let onOpenNewTab: ((URL) -> Void)?
@@ -331,6 +334,10 @@ extension PopupWebViewController: WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
         let hasRecentGesture = BackgroundOpenGestureTracker.shared.hasRecentGesture(inWindow: webView.window)
         if navigationAction.navigationType == .linkActivated,
            let url = navigationAction.request.url,
@@ -345,6 +352,30 @@ extension PopupWebViewController: WKNavigationDelegate {
             return
         }
         decisionHandler(.allow)
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
+    ) {
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")
+        let isDownload = BrowserDownloadManager.shouldDownloadNavigationResponse(
+            canShowMIMEType: navigationResponse.canShowMIMEType,
+            isForMainFrame: navigationResponse.isForMainFrame,
+            contentDisposition: disposition,
+            mimeType: navigationResponse.response.mimeType
+        )
+        decisionHandler(isDownload ? .download : .allow)
+    }
+
+    public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        onDownloadCreated?(download, navigationAction.request.url)
+    }
+
+    public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        onDownloadCreated?(download, navigationResponse.response.url)
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -376,25 +407,48 @@ extension PopupWebViewController: WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = navigationAction.request.url,
-           url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https" {
-            let hasRecentGesture = BackgroundOpenGestureTracker.shared.hasRecentGesture(inWindow: webView.window)
-            let liveFlags: NSEvent.ModifierFlags? = (webView.window != nil && (NSApp?.isActive ?? false))
-                ? NSEvent.modifierFlags
-                : nil
-            if Self.isBackgroundTabOpenAction(
-                navigationAction,
-                hasRecentBackgroundGesture: hasRecentGesture,
-                currentEvent: NSApp?.currentEvent,
-                liveModifierFlags: liveFlags
-            ) {
-                BackgroundOpenGestureTracker.shared.consumeGesture(inWindow: webView.window)
-                (onOpenBackgroundTab ?? onOpenNewTab)?(url)
-            } else {
-                onOpenNewTab?(url)
-            }
+        let webURL = navigationAction.request.url.flatMap { url -> URL? in
+            let scheme = url.scheme?.lowercased()
+            return scheme == "http" || scheme == "https" ? url : nil
+        }
+        let hasRecentGesture = BackgroundOpenGestureTracker.shared.hasRecentGesture(inWindow: webView.window)
+        let liveFlags: NSEvent.ModifierFlags? = (webView.window != nil && (NSApp?.isActive ?? false))
+            ? NSEvent.modifierFlags
+            : nil
+        if let webURL, Self.isBackgroundTabOpenAction(
+            navigationAction,
+            hasRecentBackgroundGesture: hasRecentGesture,
+            currentEvent: NSApp?.currentEvent,
+            liveModifierFlags: liveFlags
+        ) {
+            BackgroundOpenGestureTracker.shared.consumeGesture(inWindow: webView.window)
+            (onOpenBackgroundTab ?? onOpenNewTab)?(webURL)
+            return nil
+        }
+        if Self.shouldOpenInPopupWindow(
+            for: navigationAction,
+            windowFeatures: windowFeatures,
+            opensInBackgroundTab: false
+        ), let child = onCreateChildWindow?(configuration, windowFeatures) {
+            return child
+        }
+        if let webURL {
+            onOpenNewTab?(webURL)
         }
         return nil
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
+    ) {
+        if let openPanelPresenter {
+            openPanelPresenter(parameters, completionHandler)
+            return
+        }
+        WebDialogPresenter.presentOpenPanel(parameters, in: window, completionHandler: completionHandler)
     }
 
     public func webView(

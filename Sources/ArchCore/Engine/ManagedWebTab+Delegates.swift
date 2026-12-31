@@ -356,32 +356,49 @@ extension ManagedWebTab: WKUIDelegate {
             windowFeatures: windowFeatures,
             opensInBackgroundTab: false
         ) {
-            let popup = PopupWebViewController(
-                configuration: configuration,
-                parentWindow: webView.window,
-                windowFeatures: windowFeatures,
-                isInspectable: webView.isInspectable,
-                presentWindow: presentPopupsVisibly,
-                onOpenNewTab: { [weak self] url in
-                    guard let self else { return }
-                    self.onOpenNewTab?(url, self.spaceID)
-                },
-                onOpenBackgroundTab: { [weak self] url in
-                    guard let self else { return }
-                    (self.onOpenBackgroundTab ?? self.onOpenNewTab)?(url, self.spaceID)
-                },
-                onClose: { [weak self] closing in
-                    self?.openPopups.removeAll { $0 === closing }
-                }
-            )
-            openPopups.append(popup)
-            return popup.webView
+            return makePopup(configuration: configuration, opener: webView, windowFeatures: windowFeatures)
         }
 
         if let url = navigationAction.request.url {
             onOpenNewTab?(url, spaceID)
         }
         return nil
+    }
+
+    /// 子窓を作る。子窓からさらに開いた窓も同じ扱いにして `window.opener` を保つ (#179)。
+    private func makePopup(
+        configuration: WKWebViewConfiguration,
+        opener: WKWebView,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView {
+        let popup = PopupWebViewController(
+            configuration: configuration,
+            parentWindow: opener.window,
+            windowFeatures: windowFeatures,
+            isInspectable: opener.isInspectable,
+            presentWindow: presentPopupsVisibly,
+            onOpenNewTab: { [weak self] url in
+                guard let self else { return }
+                self.onOpenNewTab?(url, self.spaceID)
+            },
+            onOpenBackgroundTab: { [weak self] url in
+                guard let self else { return }
+                (self.onOpenBackgroundTab ?? self.onOpenNewTab)?(url, self.spaceID)
+            },
+            onClose: { [weak self] closing in
+                self?.openPopups.removeAll { $0 === closing }
+            }
+        )
+        popup.onCreateChildWindow = { [weak self, weak popup] configuration, features in
+            guard let self, let popup else { return nil }
+            return self.makePopup(configuration: configuration, opener: popup.webView, windowFeatures: features)
+        }
+        popup.onDownloadCreated = { [weak self] download, url in
+            self?.onDownloadCreated?(download, url)
+        }
+        popup.openPanelPresenter = openPanelPresenter
+        openPopups.append(popup)
+        return popup.webView
     }
 
     public func webView(
@@ -394,21 +411,7 @@ extension ManagedWebTab: WKUIDelegate {
             openPanelPresenter(parameters, completionHandler)
             return
         }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = parameters.allowsDirectories
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.resolvesAliases = true
-        if let window = webView.window {
-            panel.beginSheetModal(for: window) { response in
-                let urls = (response == .OK) ? panel.urls : nil
-                Task { @MainActor in
-                    completionHandler(urls)
-                }
-            }
-        } else {
-            completionHandler(nil)
-        }
+        WebDialogPresenter.presentOpenPanel(parameters, in: webView.window, completionHandler: completionHandler)
     }
 
     public func webView(
@@ -476,6 +479,14 @@ extension ManagedWebTab: WKUIDelegate {
 extension ManagedWebTab: WKScriptMessageHandler {
 
     public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        // 子窓はスクリプトの受け口を共有する。子窓の表示状態でこのタブを書き換えない (#179)。
+        let childWebView = message.webView.flatMap { $0 === webView ? nil : $0 }
+        if childWebView != nil {
+            let isSharedRequest = message.name == "archWebAuthn"
+                || (message.name == "archAutofill"
+                    && (message.body as? [String: Any])?["action"] as? String == "credentialsSubmitted")
+            guard isSharedRequest else { return }
+        }
         if message.name == "archAdBlock",
            let body = message.body as? [String: Any],
            let count = body["blocked"] as? Int {
@@ -523,6 +534,9 @@ extension ManagedWebTab: WKScriptMessageHandler {
            let origin = body["origin"] as? String,
            let rpId = body["rpId"] as? String,
            let challenge = body["challenge"] as? String {
+            if let childWebView {
+                registerChildWebAuthnRequest(reqId, from: childWebView)
+            }
             if action == "create" {
                 let req = WebAuthnCreateRequest(
                     id: reqId,

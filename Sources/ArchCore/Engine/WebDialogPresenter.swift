@@ -21,6 +21,28 @@ public enum AuthChallengeRoutingDecision: Equatable, Sendable {
 /// HTTP Basic / Digest authentication challenges across main tabs and popups (#80).
 @MainActor
 public enum WebDialogPresenter {
+    public static func presentOpenPanel(
+        _ parameters: WKOpenPanelParameters,
+        in window: NSWindow?,
+        completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
+    ) {
+        guard let window else {
+            completionHandler(nil)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.resolvesAliases = true
+        panel.beginSheetModal(for: window) { response in
+            let urls = (response == .OK) ? panel.urls : nil
+            Task { @MainActor in
+                completionHandler(urls)
+            }
+        }
+    }
+
     public static func classifyAuthChallenge(
         authenticationMethod: String,
         host: String,
