@@ -385,4 +385,19 @@ struct AdBlockBundledRulesTests {
         #expect(secondCompiled.ruleCount == firstCompiled.ruleCount)
         #expect(secondCompiled.contentRuleListJSONChunks.isEmpty)
     }
+
+    @Test("ビルドの内容が変わると起動時キャッシュの判定キーが変わる (#181)")
+    func fingerprintFollowsBuildContents() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("arch-stamp-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("a".utf8).write(to: file)
+        let before = AdBlockEngine.buildStamp(for: [file])
+        try Data("ab".utf8).write(to: file)
+        let after = AdBlockEngine.buildStamp(for: [file])
+        let settings = AdBlockSettings()
+        #expect(before != after)
+        #expect(AdBlockEngine.settingsFingerprint(for: settings, buildStamp: before)
+            != AdBlockEngine.settingsFingerprint(for: settings, buildStamp: after))
+        #expect(BundledAdBlockLists.resourceURLs().contains { $0.lastPathComponent == "easylist-webkit.json" })
+    }
 }

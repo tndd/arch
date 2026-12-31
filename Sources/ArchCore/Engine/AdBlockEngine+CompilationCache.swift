@@ -19,24 +19,37 @@ extension AdBlockEngine {
             .appendingPathComponent("adblock-manifest-\(ruleListIdentifier).json")
     }
 
-    internal static func settingsFingerprint(for settings: AdBlockSettings) -> String {
+    /// 起動時キャッシュの判定キー。ルールはコードと同梱リストから作るため、設定に加えて
+    /// ビルドの識別子を含め、版を手で上げなくても作り直させる (#181)。
+    internal static func settingsFingerprint(
+        for settings: AdBlockSettings,
+        buildStamp: String = currentBuildStamp
+    ) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let settingsData = (try? encoder.encode(settings)) ?? Data()
-        let overrideSignature = bundledNetworkRuleUnlessDomainOverrides
-            .sorted(by: { $0.key < $1.key })
-            .map { "\($0.key)=\($0.value.joined(separator: ","))" }
-            .joined(separator: ";")
         let payload = [
             ruleListIdentifier,
             String(decoding: settingsData, as: UTF8.self),
-            excludedBundledNetworkURLFilterSubstrings.joined(separator: ","),
-            overrideSignature,
-            globalCosmeticExemptDomains.joined(separator: ","),
-            // コードで足したルールを変えたときも、起動時の高速キャッシュを作り直させる。
-            googleSponsoredSelector
+            buildStamp
         ].joined(separator: "|")
         return contentHash(of: payload)
+    }
+
+    internal static let currentBuildStamp = buildStamp(
+        for: [Bundle.main.executableURL].compactMap { $0 } + BundledAdBlockLists.resourceURLs()
+    )
+
+    /// 中身は読まず、大きさと更新日時だけを見る（起動時に 15 MB の JSON を読まないため）。
+    internal static func buildStamp(for files: [URL]) -> String {
+        files.map { url in
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+            let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
+            let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? -1
+            return "\(url.lastPathComponent):\(size):\(modified)"
+        }
+        .sorted()
+        .joined(separator: ";")
     }
 
     private static func loadManifest(at url: URL, expectedFingerprint: String) -> CompiledRuleManifest? {
