@@ -1444,15 +1444,22 @@ struct ManagedWebTabTests {
 
         // 2. Fired retry followed by provisional start keeps proxy count so cap (max=2) is respected.
         var proxyFires = 0
+        // CI ではメインアクターの再開が遅れるため、固定時間ではなく発火を待つ。
+        func waitForProxyFires(_ count: Int) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while proxyFires < count && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
         #expect(controller.scheduleTransientProxyRetry { proxyFires += 1 } == 1)
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitForProxyFires(1)
         #expect(proxyFires == 1)
         #expect(!controller.hasPendingTransientProxyRetry)
         controller.onProvisionalNavigationStarted()
         #expect(controller.transientProxyRetryCount == 1)
 
         #expect(controller.scheduleTransientProxyRetry { proxyFires += 1 } == 2)
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitForProxyFires(2)
         #expect(proxyFires == 2)
         // Third attempt must be denied before commit.
         #expect(controller.scheduleTransientProxyRetry { proxyFires += 1 } == nil)
