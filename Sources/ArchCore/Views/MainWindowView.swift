@@ -548,9 +548,13 @@ private struct EmptyCanvasView: View {
 /// ライブラリドロワーとサイドバーの入れ違いアニメーションで共有するイージング。
 internal enum LibraryDrawerAnimation {
     static let historyDuration = 0.28
-    static let historySlide = Animation.timingCurve(0.20, 0.68, 0.32, 1.0, duration: historyDuration)
-    // 開く曲線の制御点を逆順にして反転し、閉じ始めはゆっくり、終端で加速する。
-    static let historyClose = Animation.timingCurve(0.68, 0, 0.80, 0.32, duration: historyDuration)
+    // 最高速を端点から約27ms内側に置き、最初・最後の端数フレームに依存させない。
+    private static let first = (x: 0.24, y: 0.72)
+    private static let second = (x: 0.17, y: 1.0)
+    static let historySlide = Animation.timingCurve(first.x, first.y, second.x, second.y, duration: historyDuration)
+    static let historyClose = Animation.timingCurve(
+        1 - second.x, 1 - second.y, 1 - first.x, 1 - first.y, duration: historyDuration
+    )
     static let curve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20)
 
     static func transition(for section: LibrarySection, opening: Bool) -> Animation {
@@ -627,6 +631,8 @@ internal extension View {
 }
 
 private struct LibraryDrawerOverlayView: View {
+    @State private var retainHistoryPanel = false
+    @State private var preparationDelayElapsed = false
     @State private var historyPanelMounted = false
     let store: BrowserStore
     let gestureState: LibraryDrawerGestureState
@@ -644,9 +650,9 @@ private struct LibraryDrawerOverlayView: View {
         let isVisible = isPresented || gestureState.isInteractivePulling
         let progress = gestureState.effectiveProgress(isPresented: isPresented)
         let isInteracting = gestureState.isInteracting
-        // 閉じたパネルは破棄し、履歴更新が落ち着いたら次の初回表示用に新しいパネルを準備する。
+        let showingHistory = isVisible && store.activeLibrarySection == .history
+        let closingHistory = !isVisible && retainHistoryPanel
         let source = isVisible ? nil : store.historyPreparationSource
-        // 差分更新では同じパネルを保ち、同期解析が必要な場合だけ外す。
         let prepared = historyPanelMounted && source != nil && store.historyTimelineCaches[.history]?.key == source
 
         ZStack(alignment: .leading) {
@@ -660,7 +666,7 @@ private struct LibraryDrawerOverlayView: View {
                     .transition(.opacity)
             }
 
-            if isVisible || prepared {
+            if isVisible || closingHistory || prepared {
                 // 巨大なパネル全体へのグループ透明度合成を避けるため、純粋な GPU スライドのみにする (#157)
                 LibraryDrawerView(store: store, drawerGestureState: gestureState, preparingHistory: prepared)
                     .ignoresSafeArea(.container, edges: .top)
@@ -676,14 +682,33 @@ private struct LibraryDrawerOverlayView: View {
             reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(for: store.activeLibrarySection, opening: isVisible),
             value: isVisible
         )
-        .task(id: source) {
-            guard !prepared else { return }
+        // 閉じるときも同じパネルの offset を 0 から -760 まで動かす。
+        // 退場トランジションに任せず、終端を描いてから検索・選択状態ごと破棄する。
+        .task(id: showingHistory) {
+            if showingHistory {
+                retainHistoryPanel = true
+            } else if retainHistoryPanel {
+                if !reduceMotion {
+                    do { try await Task.sleep(for: .seconds(LibraryDrawerAnimation.historyDuration) + .milliseconds(60)) }
+                    catch { return }
+                }
+                retainHistoryPanel = false
+            }
+        }
+        // 待機は準備可否だけで管理する。タイトル差分で履歴の版が進んでも延長しない。
+        .task(id: source != nil) {
             historyPanelMounted = false
-            guard let source else { return }
+            preparationDelayElapsed = false
+            guard source != nil else { return }
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-            guard !Task.isCancelled else { return }
+            preparationDelayElapsed = true
+        }
+        .task(id: preparationDelayElapsed && !prepared ? source : nil) {
+            guard preparationDelayElapsed, !prepared, let source else { return }
+            // キャッシュ自体は監視対象外なので、初回解析が終わった時点で表示側に通知する。
+            historyPanelMounted = false
             await store.prepareHistoryTimelineIfNeeded()
-            guard !Task.isCancelled, !store.isHistoryDrawerPresented,
+            guard !Task.isCancelled, store.historyPreparationSource == source,
                   store.historyTimelineCaches[.history]?.key == source else { return }
             historyPanelMounted = true
         }

@@ -126,6 +126,19 @@ struct SidebarInteractionTests {
         #expect(abs(panel.convert(panel.bounds, to: host).maxX - 760) < 0.5)
         #expect(findViews(of: SidebarDragHostNSView.self, in: host).first === sidebar)
         store.toggleHistoryDrawer()
+        // 500ms の準備待ちより短い間隔でタイトル変更が続いても次のパネルが用意される。
+        let deadline = ContinuousClock.now + .seconds(3)
+        var revision = 0
+        repeat {
+            store.recordHistory(title: "連続更新 \(revision)", urlString: "https://new.example/")
+            revision += 1
+            try await Task.sleep(for: .milliseconds(100))
+            if let next = drawer(), next !== panel { break }
+        } while ContinuousClock.now < deadline
+        let next = try #require(drawer())
+        #expect(next !== panel)
+        #expect(next.convert(next.bounds, to: host).maxX <= 0.5)
+        #expect(store.historyTimelineCaches[.history]?.key.revision == store.historyRevision)
         store.applySystemPowerProfile(.init(powerSource: .battery, isLowPowerMode: true, thermalState: .nominal))
         try await Task.sleep(for: .milliseconds(800))
         #expect(drawer() == nil)
