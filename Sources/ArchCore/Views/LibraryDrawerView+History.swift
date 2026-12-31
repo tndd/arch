@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-internal enum HistoryPanelSubTab: Equatable {
+internal enum HistoryPanelSubTab: Hashable {
     case history
     case archive
 }
@@ -13,6 +13,16 @@ enum HistoryTimelineStyle {
     /// Fixed width slot for the trailing Space badge so stack badges and marks align vertically
     /// even when Space names have different lengths.
     static let spaceBadgeSlotWidth: CGFloat = 80
+    /// 初期表示のスライス件数（Cmd+Y 初回マウント時の ForEach グラフ構築を最小化、#157）。
+    static let initialVisibleRowLimit: Int = 48
+    static let visibleRowBatchIncrement: Int = 80
+}
+
+/// ホバー中の履歴行を `@Observable` を介さず記録し、スクロールコンテナ単一の
+/// `.themedContextMenu` から参照する軽量ボックス（親ビュー再評価＆行ごとの NSView 生成をゼロ化、#157）。
+@MainActor
+internal final class HoveredHistoryEntryBox {
+    var item: HistoryTimelineEntryItem?
 }
 
 internal struct HistoryTimelinePanelView: View {
@@ -27,11 +37,41 @@ internal struct HistoryTimelinePanelView: View {
     @State var spaceFilter: HistorySpaceFilter = .all
     @State var selectedIDs: Set<UUID> = []
     @State var expandedBundleIDs: Set<String> = []
-    @State var timeline = HistoryPanelState()
+    @State var timeline: HistoryPanelState
+    @State private var visibleRowLimit: Int = HistoryTimelineStyle.initialVisibleRowLimit
+    @State private var hoveredEntryBox = HoveredHistoryEntryBox()
     @Namespace var selectionPill
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var archivePulse: Bool = false
     @FocusState var isSearchFocused: Bool
+
+    init(
+        store: BrowserStore,
+        surface: LibraryDrawerSurfacePalette,
+        isOrganizeMode: Binding<Bool>,
+        keyboardSelectedID: Binding<String?>,
+        onClose: @escaping () -> Void
+    ) {
+        self.store = store
+        self.surface = surface
+        _isOrganizeMode = isOrganizeMode
+        _keyboardSelectedID = keyboardSelectedID
+        self.onClose = onClose
+        // フレーム1から空画面なしで即描画するため、BrowserStore のメモ化キャッシュから同期初期化 (#157)
+        let cached = store.cachedHistoryTimeline(for: .history)
+        var initialState = HistoryPanelState(cached: cached)
+        let initialQuery = store.pendingHistorySearchQuery ?? ""
+        if !initialQuery.isEmpty {
+            initialState.update(query: initialQuery, filter: .all, organize: false, expanded: [])
+        }
+        _searchQuery = State(initialValue: initialQuery)
+        _timeline = State(initialValue: initialState)
+    }
+
+    private var displayedRows: ArraySlice<HistoryTimelineRow> {
+        let rows = timeline.result.rows
+        return rows.prefix(min(rows.count, visibleRowLimit))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,63 +82,38 @@ internal struct HistoryTimelinePanelView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: true) {
+                        let slice = displayedRows
+                        let totalCount = timeline.result.rows.count
+                        let prefetchTriggerID: String? = (visibleRowLimit < totalCount && !slice.isEmpty)
+                            ? slice[slice.index(slice.startIndex, offsetBy: max(0, slice.count - 25))].id
+                            : nil
+                        let tailTriggerID: String? = (visibleRowLimit < totalCount) ? slice.last?.id : nil
+
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(timeline.result.rows) { row in
-                                switch row {
-                                case .dayHeader(let header):
-                                    HistoryDayHeaderRowView(header: header)
-                                case .bundle(let bundle):
-                                    HistoryTimelineBundleRowView(
-                                        bundle: bundle,
-                                        isKeyboardHighlighted: keyboardSelectedID == row.id,
-                                        surface: surface,
-                                        onToggleExpand: {
-                                            toggleBundle(bundle.id)
-                                        },
-                                        onArchiveAll: {
-                                            let ids = Set(bundle.entries.map(\.id))
-                                            store.archiveHistoryEntries(ids)
-                                            triggerArchivePulse()
+                            ForEach(slice) { row in
+                                rowView(for: row)
+                                    .onAppear {
+                                        if (row.id == prefetchTriggerID || row.id == tailTriggerID) && visibleRowLimit < totalCount {
+                                            visibleRowLimit = min(totalCount, visibleRowLimit + HistoryTimelineStyle.visibleRowBatchIncrement)
                                         }
-                                    )
-                                    .id(row.id)
-                                case .entry(let item):
-                                    HistoryTimelineEntryRowView(
-                                        item: item,
-                                        surface: surface,
-                                        isArchiveTab: activeTab == .archive,
-                                        isOrganizeMode: isOrganizeMode,
-                                        isSelected: selectedIDs.contains(item.id),
-                                        isKeyboardHighlighted: keyboardSelectedID == row.id,
-                                        contextTheme: { ThemedContextMenuTheme.from(store: store) },
-                                        onOpen: { activate in
-                                            openEntry(item.entry, activate: activate)
-                                        },
-                                        onToggleSelect: {
-                                            toggleSelection(item.id)
-                                        },
-                                        onToggleArchive: {
-                                            toggleArchive(item.entry)
-                                        },
-                                        onDelete: {
-                                            store.deleteHistoryEntry(item.id)
-                                        },
-                                        onCopyURL: {
-                                            copyURL(item.entry.urlString)
-                                        }
-                                    )
-                                    .id(row.id)
-                                }
+                                    }
                             }
                         }
                         .padding(.horizontal, 14)
                         .padding(.bottom, 18)
                     }
+                    // 行ごとの NSViewRepresentable を廃止し、コンテナ単一の右クリックメニューへ集約 (#157)
+                    .themedContextMenu(
+                        theme: { ThemedContextMenuTheme.from(store: store) },
+                        entries: { contextMenuEntriesForHoveredRow() }
+                    )
                     .onChange(of: keyboardSelectedID) { _, newID in
-                        if let newID {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-                                proxy.scrollTo(newID, anchor: .center)
-                            }
+                        guard let newID else { return }
+                        if let targetIndex = timeline.rowIndex(for: newID), targetIndex >= visibleRowLimit {
+                            visibleRowLimit = min(timeline.result.rows.count, targetIndex + 40)
+                        }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                            proxy.scrollTo(newID, anchor: .center)
                         }
                     }
                 }
@@ -109,25 +124,51 @@ internal struct HistoryTimelinePanelView: View {
             }
         }
         .onAppear {
-            DispatchQueue.main.async {
+            if let pending = store.pendingHistorySearchQuery {
+                store.pendingHistorySearchQuery = nil
+                if searchQuery != pending {
+                    searchQuery = pending
+                }
+            }
+            // ドロワーのスライド展開完了後（220ms 後）に検索欄へフォーカスし、
+            // 1 フレーム目の IME / TextInput 初期化スパイクを完全に回避する (#157)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard store.isHistoryDrawerPresented, store.activeLibrarySection == .history else { return }
                 isSearchFocused = true
             }
         }
-        .onChange(of: HistorySourceKey(revision: store.historyRevision, tab: activeTab, spaces: store.spaces),
-                  initial: true) { old, new in
+        .onChange(of: store.pendingHistorySearchQuery) { _, pending in
+            guard let pending else { return }
+            store.pendingHistorySearchQuery = nil
+            activeTab = .history
+            searchQuery = pending
+        }
+        .onChange(of: HistorySourceKey(revision: store.historyRevision, tab: activeTab, spacesRevision: store.spacesThemeRevision)) { old, new in
             if old.tab != new.tab {
                 isOrganizeMode = false
                 selectedIDs.removeAll()
                 expandedBundleIDs.removeAll()
                 keyboardSelectedID = nil
+                hoveredEntryBox.item = nil
+                visibleRowLimit = HistoryTimelineStyle.initialVisibleRowLimit
             }
-            timeline.reload(entries: activeTab == .history ? store.history : store.archivedHistory, spaces: store.spaces)
-            let normalized = timeline.index?.normalized(spaceFilter) ?? .all
-            if normalized != spaceFilter {
-                spaceFilter = normalized
-                selectedIDs.removeAll()
+            let cached = store.cachedHistoryTimeline(for: activeTab)
+            let isDefaultFilter = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && spaceFilter == .all
+                && !isOrganizeMode
+                && expandedBundleIDs.isEmpty
+            if isDefaultFilter {
+                timeline.apply(cached: cached)
+            } else {
+                timeline.reload(entries: activeTab == .history ? store.history : store.archivedHistory, spaces: store.spaces)
+                let normalized = timeline.index?.normalized(spaceFilter) ?? .all
+                if normalized != spaceFilter {
+                    spaceFilter = normalized
+                    selectedIDs.removeAll()
+                }
+                rebuildTimeline()
             }
-            rebuildTimeline()
         }
         .onChange(of: searchQuery) { _, _ in resetSelection() }
         .onChange(of: spaceFilter) { _, _ in resetSelection() }
@@ -155,9 +196,95 @@ internal struct HistoryTimelinePanelView: View {
         }
     }
 
+    @ViewBuilder
+    private func rowView(for row: HistoryTimelineRow) -> some View {
+        switch row {
+        case .dayHeader(let header):
+            HistoryDayHeaderRowView(header: header)
+        case .bundle(let bundle):
+            HistoryTimelineBundleRowView(
+                bundle: bundle,
+                isKeyboardHighlighted: keyboardSelectedID == row.id,
+                surface: surface,
+                onToggleExpand: {
+                    toggleBundle(bundle.id)
+                },
+                onArchiveAll: {
+                    let ids = Set(bundle.entries.map(\.id))
+                    store.archiveHistoryEntries(ids)
+                    triggerArchivePulse()
+                }
+            )
+            .id(row.id)
+        case .entry(let item):
+            HistoryTimelineEntryRowView(
+                item: item,
+                surface: surface,
+                isArchiveTab: activeTab == .archive,
+                isOrganizeMode: isOrganizeMode,
+                isSelected: selectedIDs.contains(item.id),
+                isKeyboardHighlighted: keyboardSelectedID == row.id,
+                onHoverChange: { hovering in
+                    if hovering {
+                        hoveredEntryBox.item = item
+                    } else if hoveredEntryBox.item?.id == item.id {
+                        hoveredEntryBox.item = nil
+                    }
+                },
+                onOpen: { activate in
+                    openEntry(item.entry, activate: activate)
+                },
+                onToggleSelect: {
+                    toggleSelection(item.id)
+                },
+                onToggleArchive: {
+                    toggleArchive(item.entry)
+                },
+                onDelete: {
+                    store.deleteHistoryEntry(item.id)
+                },
+                onCopyURL: {
+                    copyURL(item.entry.urlString)
+                }
+            )
+            .id(row.id)
+        }
+    }
+
+    private func contextMenuEntriesForHoveredRow() -> [ThemedContextMenuEntry] {
+        guard let item = hoveredEntryBox.item else { return [] }
+        var entries: [ThemedContextMenuEntry] = [
+            .item("新しいタブで開く", systemImage: "plus.rectangle") {
+                openEntry(item.entry, activate: true)
+            },
+            .item("バックグラウンドで開く", systemImage: "rectangle.stack") {
+                openEntry(item.entry, activate: false)
+            },
+            .item("URL をコピー", systemImage: "link") {
+                copyURL(item.entry.urlString)
+            },
+            .divider
+        ]
+        if item.entry.isArchived {
+            entries.append(.item("アーカイブを解除", systemImage: "archivebox") {
+                toggleArchive(item.entry)
+            })
+        } else {
+            entries.append(.item("アーカイブに追加", systemImage: "archivebox.fill") {
+                toggleArchive(item.entry)
+            })
+        }
+        entries.append(.item("履歴から削除", systemImage: "trash", isDestructive: true) {
+            store.deleteHistoryEntry(item.id)
+        })
+        return entries
+    }
+
     private func resetSelection() {
         selectedIDs.removeAll()
         keyboardSelectedID = nil
+        hoveredEntryBox.item = nil
+        visibleRowLimit = HistoryTimelineStyle.initialVisibleRowLimit
         rebuildTimeline()
     }
 

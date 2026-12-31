@@ -190,33 +190,40 @@ struct FaviconTests {
         #expect((xProfile?.edgeLuminance ?? 255) < 30)
     }
 
-    @Test("Space effective colors switch only achromatic dark spaces to light theme in Light Mode")
-    func spaceLightModeAdaptation() {
-        let graphite = Space(
-            name: "Personal",
-            primaryColor: RGBAColor.presets[0].primary,
-            secondaryColor: RGBAColor.presets[0].secondary
-        )
-        #expect(graphite.isAchromaticDarkTheme)
-        #expect(graphite.effectiveIsDark(isSystemDarkMode: true) == true)
-        #expect(graphite.effectiveIsDark(isSystemDarkMode: false) == false)
-        #expect(graphite.effectivePrimaryColor(isSystemDarkMode: false) == RGBAColor.lightModeNeutralPrimary)
+    @Test("Space uses macOS standard 7-color palette with gray default and adapts backgrounds to Dark/Light Mode (#159)")
+    func spaceLightModeAdaptation() throws {
+        // デフォルト色はグレー
+        let defaultSpace = Space(name: "Personal")
+        #expect(defaultSpace.themeColor == .gray)
+        #expect(defaultSpace.isAchromaticDarkTheme)
+        #expect(defaultSpace.effectiveIsDark(isSystemDarkMode: true) == true)
+        #expect(defaultSpace.effectiveIsDark(isSystemDarkMode: false) == false)
+        #expect(defaultSpace.effectivePrimaryColor(isSystemDarkMode: false) == SpaceThemeColor.gray.lightPrimary)
 
-        let indigo = Space(
-            name: "Work",
-            primaryColor: RGBAColor.presets[1].primary,
-            secondaryColor: RGBAColor.presets[1].secondary
-        )
-        #expect(!indigo.isAchromaticDarkTheme)
-        #expect(indigo.effectiveIsDark(isSystemDarkMode: false) == true)
-        #expect(indigo.effectivePrimaryColor(isSystemDarkMode: false) == indigo.primaryColor)
+        // 有彩色（ブルー・レッド等）も Dark/Light 両方で macOS 標準テーマ背景に適応する
+        let blueSpace = Space(name: "Work", themeColor: .blue)
+        #expect(!blueSpace.isAchromaticDarkTheme)
+        #expect(blueSpace.effectiveIsDark(isSystemDarkMode: true) == true)
+        #expect(blueSpace.effectiveIsDark(isSystemDarkMode: false) == false)
+        #expect(blueSpace.effectivePrimaryColor(isSystemDarkMode: true) == SpaceThemeColor.blue.darkPrimary)
+        #expect(blueSpace.effectivePrimaryColor(isSystemDarkMode: false) == SpaceThemeColor.blue.lightPrimary)
 
-        let coral = Space(
-            name: "Creative",
-            primaryColor: RGBAColor.presets[3].primary,
-            secondaryColor: RGBAColor.presets[3].secondary
-        )
-        #expect(!coral.isAchromaticDarkTheme)
-        #expect(coral.effectivePrimaryColor(isSystemDarkMode: false) == coral.primaryColor)
+        let redSpace = Space(name: "Creative", themeColor: .red)
+        #expect(redSpace.effectivePrimaryColor(isSystemDarkMode: true) == SpaceThemeColor.red.darkPrimary)
+        #expect(redSpace.effectivePrimaryColor(isSystemDarkMode: false) == SpaceThemeColor.red.lightPrimary)
+
+        // 旧 state.json（iconName + 旧 RGB primary/secondary のみ）からの後方互換デコード
+        let legacyJSON = """
+        {
+          "id": "22222222-2222-2222-2222-222222222222",
+          "name": "Legacy Forest",
+          "iconName": "leaf.fill",
+          "primaryColor": {"red": 0.11, "green": 0.24, "blue": 0.21, "alpha": 1.0},
+          "secondaryColor": {"red": 0.17, "green": 0.33, "blue": 0.26, "alpha": 1.0}
+        }
+        """
+        let decoded = try JSONDecoder().decode(Space.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.name == "Legacy Forest")
+        #expect(decoded.themeColor == .green)
     }
 }

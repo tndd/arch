@@ -140,11 +140,20 @@ public final class BrowserStore {
 
     public var isHistoryDrawerPresented: Bool = false
     public var activeLibrarySection: LibrarySection = .spaces
+    /// コマンドバーの履歴モードからフル履歴ドロワーへ検索語を引き継ぐためのワンショット初期クエリ (#158)。
+    public var pendingHistorySearchQuery: String? = nil
     public var isSiteControlPresented: Bool = false
     public var siteControlActiveTab: SiteControlTab = .overview
     public var history: [HistoryEntry] = []
     /// Monotonic counter incremented whenever `history` changes so UI indices rebuild in O(1) trigger checks (#145).
     public var historyRevision: Int = 0
+    /// スペースの追加・削除・名前変更・色変更でのみ増加するカウンタ（タブ更新による履歴ビュー再評価を遮断、#157）。
+    public var spacesThemeRevision: Int = 0
+    /// ドロワーを閉じても保持されるタブ別の履歴タイムライン解析キャッシュ（Cmd+Y 即時展開＆タブ切替揮発防止、#157）。
+    @ObservationIgnored
+    internal var historyTimelineCaches: [HistoryPanelSubTab: CachedHistoryTimeline] = [:]
+    @ObservationIgnored
+    internal var historyPrewarmTask: Task<Void, Never>?
     /// LIFO stack of recently closed tabs for `⌘⇧T` Reopen Closed Tab (#81). Runtime-only.
     public var closedTabStack: [ClosedTabRecord] = []
     public static let maxClosedTabStackCount = 30
@@ -563,6 +572,7 @@ public final class BrowserStore {
                 self?.warmActiveWebsiteDataStores()
                 await self?.recompileAdBlocker(reloadActive: false)
                 self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
+                self?.prewarmHistoryTimelineCache()
             }
             syncIdleSleepMonitorState()
             syncHangWatchdogState()

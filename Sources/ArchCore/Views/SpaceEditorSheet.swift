@@ -5,8 +5,7 @@ public struct SpaceEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name: String = ""
-    @State private var iconName: String = "sparkles"
-    @State private var selectedPresetIndex: Int = 0
+    @State private var selectedColor: SpaceThemeColor = .default
     @State private var isSidebarBlurEnabled: Bool = true
     @State private var sidebarBlurMaterial: SidebarBlurMaterial = .hudWindow
     @State private var sidebarThemeOpacity: Double = 0.60
@@ -15,19 +14,11 @@ public struct SpaceEditorSheet: View {
 
     private struct SpaceSnapshot {
         let name: String
-        let iconName: String
-        let primaryColor: RGBAColor
-        let secondaryColor: RGBAColor
+        let themeColor: SpaceThemeColor
         let isSidebarBlurEnabled: Bool
         let sidebarBlurMaterial: SidebarBlurMaterial
         let sidebarThemeOpacity: Double
     }
-
-    private let iconOptions = [
-        "sparkles", "briefcase.fill", "globe", "hammer.fill",
-        "book.fill", "music.note", "gamecontroller.fill", "terminal.fill",
-        "flame.fill", "leaf.fill", "heart.fill", "bolt.fill"
-    ]
 
     public init(store: BrowserStore) {
         self.store = store
@@ -40,70 +31,85 @@ public struct SpaceEditorSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(editingSpace == nil ? "New Space" : "Edit Space")
+            Text(editingSpace == nil ? "新しいスペース" : "スペースを編集")
                 .font(.title3.bold())
 
-            Text("Each Space gets its own isolated WKWebsiteDataStore (cookies & login sessions).")
+            Text("各スペースは独立した WKWebsiteDataStore（Cookie・ログイン状態）を持ちます。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Name")
+                Text("名前")
                     .font(.caption.weight(.semibold))
-                TextField("e.g. Research, Work, Personal", text: $name)
+                TextField("例: 仕事、リサーチ、個人", text: $name)
                     .textFieldStyle(.roundedBorder)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Icon")
-                    .font(.caption.weight(.semibold))
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 8) {
-                    ForEach(iconOptions, id: \.self) { icon in
-                        Button {
-                            iconName = icon
-                        } label: {
-                            Image(systemName: icon)
-                                .font(.system(size: 15))
-                                .frame(width: 34, height: 34)
-                                .background(
-                                    iconName == icon ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.12),
-                                    in: RoundedRectangle(cornerRadius: 8)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(iconName == icon ? Color.accentColor : .clear, lineWidth: 1.5)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("カラー")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Text(selectedColor.localizedName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-            }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Theme Color")
-                    .font(.caption.weight(.semibold))
-                HStack(spacing: 10) {
-                    ForEach(Array(RGBAColor.presets.enumerated()), id: \.offset) { idx, preset in
+                HStack(spacing: 12) {
+                    ForEach(SpaceThemeColor.paletteOrder) { option in
+                        let isSelected = selectedColor == option
                         Button {
-                            selectedPresetIndex = idx
+                            selectedColor = option
                         } label: {
-                            Circle()
-                                .fill(
+                            ZStack {
+                                // Dark（左上）と Light（右下）の両色調を一目で確認できる 2 分割スウォッチ
+                                ZStack {
                                     LinearGradient(
-                                        colors: [preset.primary.color, preset.secondary.color],
+                                        colors: [option.darkPrimary.color, option.darkSecondary.color],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     )
-                                )
+                                    DiagonalBottomRightHalf()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [option.lightPrimary.color, option.lightSecondary.color],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                }
                                 .frame(width: 28, height: 28)
+                                .clipShape(Circle())
                                 .overlay(
                                     Circle()
-                                        .stroke(.white, lineWidth: selectedPresetIndex == idx ? 2.5 : 0)
+                                        .fill(option.accentColor(isDarkTheme: store.isSystemDarkMode))
+                                        .frame(width: 9, height: 9)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(Color.white.opacity(0.65), lineWidth: 1)
+                                        )
                                 )
-                                .shadow(radius: 2)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(
+                                            Color.primary.opacity(0.18),
+                                            lineWidth: 0.75
+                                        )
+                                )
+
+                                if isSelected {
+                                    Circle()
+                                        .strokeBorder(Color.primary.opacity(0.88), lineWidth: 2.2)
+                                        .frame(width: 35, height: 35)
+                                }
+                            }
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .help(preset.name)
+                        .help("\(option.localizedName)（ダーク / ライト両対応）")
+                        .accessibilityLabel(option.localizedName)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
             }
@@ -139,21 +145,18 @@ public struct SpaceEditorSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") {
+                Button("キャンセル") {
                     restoreOriginalIfEditing()
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button(editingSpace == nil ? "Create Space" : "Save") {
-                    let preset = RGBAColor.presets[selectedPresetIndex]
+                Button(editingSpace == nil ? "スペースを作成" : "保存") {
                     if let existing = editingSpace {
                         store.updateSpace(
                             id: existing.id,
                             name: name,
-                            iconName: iconName,
-                            primaryColor: preset.primary,
-                            secondaryColor: preset.secondary,
+                            themeColor: selectedColor,
                             isSidebarBlurEnabled: isSidebarBlurEnabled,
                             sidebarBlurMaterial: sidebarBlurMaterial,
                             sidebarThemeOpacity: sidebarThemeOpacity
@@ -161,9 +164,7 @@ public struct SpaceEditorSheet: View {
                     } else {
                         store.createSpace(
                             name: name,
-                            iconName: iconName,
-                            primaryColor: preset.primary,
-                            secondaryColor: preset.secondary,
+                            themeColor: selectedColor,
                             isSidebarBlurEnabled: isSidebarBlurEnabled,
                             sidebarBlurMaterial: sidebarBlurMaterial,
                             sidebarThemeOpacity: sidebarThemeOpacity
@@ -182,25 +183,22 @@ public struct SpaceEditorSheet: View {
             if let existing = editingSpace {
                 originalSnapshot = SpaceSnapshot(
                     name: existing.name,
-                    iconName: existing.iconName,
-                    primaryColor: existing.primaryColor,
-                    secondaryColor: existing.secondaryColor,
+                    themeColor: existing.themeColor,
                     isSidebarBlurEnabled: existing.isSidebarBlurEnabled,
                     sidebarBlurMaterial: existing.sidebarBlurMaterial,
                     sidebarThemeOpacity: existing.sidebarThemeOpacity
                 )
                 name = existing.name
-                iconName = existing.iconName
-                if let matchIdx = RGBAColor.presets.firstIndex(where: { $0.primary == existing.primaryColor }) {
-                    selectedPresetIndex = matchIdx
-                }
+                selectedColor = existing.themeColor
                 isSidebarBlurEnabled = existing.isSidebarBlurEnabled
                 sidebarBlurMaterial = existing.sidebarBlurMaterial
                 sidebarThemeOpacity = existing.sidebarThemeOpacity
+            } else {
+                selectedColor = .default
             }
             hasLoadedInitialState = true
         }
-        .onChange(of: selectedPresetIndex) { _, _ in
+        .onChange(of: selectedColor) { _, _ in
             applyLivePreviewIfEditing()
         }
         .onChange(of: isSidebarBlurEnabled) { _, _ in
@@ -216,13 +214,10 @@ public struct SpaceEditorSheet: View {
 
     private func applyLivePreviewIfEditing() {
         guard hasLoadedInitialState, let existing = editingSpace else { return }
-        let preset = RGBAColor.presets[selectedPresetIndex]
         store.updateSpace(
             id: existing.id,
             name: name,
-            iconName: iconName,
-            primaryColor: preset.primary,
-            secondaryColor: preset.secondary,
+            themeColor: selectedColor,
             isSidebarBlurEnabled: isSidebarBlurEnabled,
             sidebarBlurMaterial: sidebarBlurMaterial,
             sidebarThemeOpacity: sidebarThemeOpacity
@@ -234,12 +229,22 @@ public struct SpaceEditorSheet: View {
         store.updateSpace(
             id: existing.id,
             name: snap.name,
-            iconName: snap.iconName,
-            primaryColor: snap.primaryColor,
-            secondaryColor: snap.secondaryColor,
+            themeColor: snap.themeColor,
             isSidebarBlurEnabled: snap.isSidebarBlurEnabled,
             sidebarBlurMaterial: snap.sidebarBlurMaterial,
             sidebarThemeOpacity: snap.sidebarThemeOpacity
         )
+    }
+}
+
+/// 2 分割カラースウォッチの右下半分（Light Mode 側）を切り抜く対角三角形。
+private struct DiagonalBottomRightHalf: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }

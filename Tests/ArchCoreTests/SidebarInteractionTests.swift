@@ -673,6 +673,77 @@ struct SidebarInteractionTests {
             }
         }
     }
+
+    @Test("インタラクティブスワイプは進捗・ラバーバンド・確定閾値・インジケーター補間を連続計算する (#159)")
+    func interactiveSwipeAndIndicatorInterpolation() {
+        var tracker = SidebarSpaceSwipeTracker()
+
+        // 縦スクロールは縦ロックされ、横スワイプイベントを発火しない
+        let v1 = tracker.consumeInteractive(deltaX: -2, deltaY: 18, phase: .began, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: true, pageWidth: 200)
+        #expect(v1.event == nil && !v1.shouldConsumeEvent)
+        let v2 = tracker.consumeInteractive(deltaX: -40, deltaY: 10, phase: .changed, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: true, pageWidth: 200)
+        #expect(v2.event == nil && !v2.shouldConsumeEvent)
+        _ = tracker.consumeInteractive(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: true, pageWidth: 200)
+
+        // 横スワイプ（次スペース方向へ 40% = -80pt / 200pt）→ リアルタイム progress 出力 & 離すと +1 確定
+        let h1 = tracker.consumeInteractive(deltaX: -20, deltaY: 1, phase: .began, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 200)
+        #expect(h1.shouldConsumeEvent)
+        #expect(h1.event == .changed(progress: -0.1))
+        let h2 = tracker.consumeInteractive(deltaX: -60, deltaY: 0, phase: .changed, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 200)
+        #expect(h2.shouldConsumeEvent)
+        #expect(h2.event == .changed(progress: -0.4))
+        let hEnd = tracker.consumeInteractive(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 200)
+        #expect(hEnd.event == .ended(targetOffset: 1))
+
+        // 端のラバーバンド減衰（canSwipePrev = false で右方向へ大きく引いても 0.22 未満に抑えられる）
+        let rubber = SidebarSpaceSwipeTracker.clampedProgress(raw: 0.9, canSwipePrev: false, canSwipeNext: true)
+        #expect(rubber > 0 && rubber < 0.22)
+
+        // 下部インジケーターの連続補間（0 → 1 の中間 0.5 でピル座標がちょうど中間に来る）
+        typealias Layout = SidebarView.SpaceIndicatorLayout
+        let x0 = Layout.pillMinX(activeIndex: 0, count: 3)
+        let x1 = Layout.pillMinX(activeIndex: 1, count: 3)
+        let xMid = Layout.interpolatedPillMinX(continuousActiveIndex: 0.5, count: 3)
+        #expect(abs(xMid - (x0 + x1) * 0.5) < 0.001)
+        #expect(abs(Layout.interpolatedDotOpacity(at: 0, continuousActiveIndex: 0.5) - 0.5) < 0.001)
+        #expect(abs(Layout.interpolatedDotOpacity(at: 1, continuousActiveIndex: 0.5) - 0.5) < 0.001)
+        #expect(Layout.interpolatedDotOpacity(at: 2, continuousActiveIndex: 0.5) == 1.0)
+    }
+
+    @MainActor @Test("横スワイプ状態マシンは縦スクロール中にisHorizontalActiveを立てず、左端右スワイプとドロワー左スワイプ閉じを判定できる")
+    func drawerSwipeAndHorizontalActiveGuard() {
+        var tracker = HorizontalTrackpadSwipeTracker(horizontalThreshold: 36, dominanceRatio: 1.4, commitProgressThreshold: 0.22)
+        // 縦スクロールでは水平ロックされない
+        _ = tracker.consumeInteractive(deltaX: 1, deltaY: 20, phase: .began, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+        #expect(!tracker.isHorizontalActive)
+        _ = tracker.consumeInteractive(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+
+        // 左端スペースから右スワイプ（履歴引き出し方向: deltaX > 0）→ 確定 -1
+        let pull1 = tracker.consumeInteractive(deltaX: 30, deltaY: 0, phase: .began, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+        #expect(tracker.isHorizontalActive)
+        #expect(pull1.shouldConsumeEvent)
+        _ = tracker.consumeInteractive(deltaX: 40, deltaY: 0, phase: .changed, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+        let pullEnd = tracker.consumeInteractive(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+        #expect(pullEnd.event == .ended(targetOffset: -1))
+        #expect(!tracker.isHorizontalActive)
+
+        // 履歴ドロワー上で左スワイプ（閉じ方向: deltaX < 0）→ 確定 +1
+        _ = tracker.consumeInteractive(deltaX: -30, deltaY: 0, phase: .began, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 260)
+        #expect(tracker.isHorizontalActive)
+        _ = tracker.consumeInteractive(deltaX: -50, deltaY: 0, phase: .changed, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 260)
+        let dismissEnd = tracker.consumeInteractive(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 260)
+        #expect(dismissEnd.event == .ended(targetOffset: 1))
+
+        // LibraryDrawerGestureState の進捗計算
+        let gesture = LibraryDrawerGestureState()
+        #expect(gesture.effectiveProgress(isPresented: false) == 0)
+        #expect(gesture.effectiveProgress(isPresented: true) == 1)
+        gesture.interactivePullProgress = 0.4
+        #expect(abs(gesture.effectiveProgress(isPresented: false) - 0.4) < 0.001)
+        gesture.interactivePullProgress = 0
+        gesture.interactiveDismissProgress = 0.3
+        #expect(abs(gesture.effectiveProgress(isPresented: true) - 0.7) < 0.001)
+    }
 }
 
 extension SidebarInteractionTests {

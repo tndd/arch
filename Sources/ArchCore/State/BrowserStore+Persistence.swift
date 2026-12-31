@@ -254,9 +254,7 @@ extension BrowserStore {
         ]
         let personal = Space(
             name: "Space 1",
-            iconName: "sparkles",
-            primaryColor: RGBAColor.presets[0].primary,
-            secondaryColor: RGBAColor.presets[0].secondary,
+            themeColor: .gray,
             folders: [mainFolder],
             tabs: personalTabs
         )
@@ -267,9 +265,7 @@ extension BrowserStore {
         ]
         let work = Space(
             name: "Work",
-            iconName: "briefcase.fill",
-            primaryColor: RGBAColor.presets[2].primary,
-            secondaryColor: RGBAColor.presets[2].secondary,
+            themeColor: .blue,
             folders: [],
             tabs: workTabs
         )

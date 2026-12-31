@@ -4,13 +4,29 @@ import SwiftUI
 public struct SidebarView: View {
     @Bindable public var store: BrowserStore
     public var isFloatingOverlay: Bool
+    public var drawerGestureState: LibraryDrawerGestureState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var tabFlightNamespace
     @State private var dragSession = SidebarDragSession()
+    /// リアルタイム指追従スワイプおよび切替スライドの正規化進捗（`-1...1`、`0` で静止、#159）。
+    @State private var spaceSwipeProgress: CGFloat = 0
+    @State private var isInteractiveSwiping: Bool = false
+    /// スワイプ確定・クリック・ショートカット切替時の着地アニメーション中に表示する元スペース。
+    @State private var transitionSourceSpace: Space? = nil
+    /// `transitionSourceSpace` が配置される側（`-1` 左側へ退場 / `+1` 右側へ退場）。
+    @State private var transitionSourceSide: CGFloat = 0
+    @State private var lastObservedSpaceID: UUID? = nil
+    @State private var lastObservedSpaceIndex: Int = 0
+    @State private var transitionCleanupTask: Task<Void, Never>? = nil
 
-    public init(store: BrowserStore, isFloatingOverlay: Bool = false) {
+    public init(
+        store: BrowserStore,
+        isFloatingOverlay: Bool = false,
+        drawerGestureState: LibraryDrawerGestureState? = nil
+    ) {
         self.store = store
         self.isFloatingOverlay = isFloatingOverlay
+        self.drawerGestureState = drawerGestureState
     }
 
     private var appearance: AppearanceSettings {
@@ -49,19 +65,20 @@ public struct SidebarView: View {
 
     private func syncDragMetrics() {
         let gm = gridMetrics
-        dragSession.gridColumns = gm.columns
-        dragSession.gridSpacing = gm.spacing
-        dragSession.gridTileSize = CGSize(width: gm.tileWidth, height: gm.tileHeight)
-        dragSession.gridIconSize = gm.iconSize
-        dragSession.rowWidth = max(120, store.sidebarWidth - 16)
-        dragSession.rowIconSize = rowIconSize
-        dragSession.sidebarFontSize = fontSize
-        dragSession.rowSpacing = 4
+        let tileSize = CGSize(width: gm.tileWidth, height: gm.tileHeight)
+        let rowW = max(120, store.sidebarWidth - 16)
+        if dragSession.gridColumns != gm.columns { dragSession.gridColumns = gm.columns }
+        if dragSession.gridSpacing != gm.spacing { dragSession.gridSpacing = gm.spacing }
+        if dragSession.gridTileSize != tileSize { dragSession.gridTileSize = tileSize }
+        if dragSession.gridIconSize != gm.iconSize { dragSession.gridIconSize = gm.iconSize }
+        if dragSession.rowWidth != rowW { dragSession.rowWidth = rowW }
+        if dragSession.rowIconSize != rowIconSize { dragSession.rowIconSize = rowIconSize }
+        if dragSession.sidebarFontSize != fontSize { dragSession.sidebarFontSize = fontSize }
+        if dragSession.rowSpacing != 4 { dragSession.rowSpacing = 4 }
     }
 
     public var body: some View {
         let p = palette
-        let _ = syncDragMetrics()
 
         ZStack(alignment: .topLeading) {
             VStack(spacing: 8 * uiScale) {
@@ -80,6 +97,10 @@ public struct SidebarView: View {
                 GeometryReader { scrollGeo in
                     // スクロール領域だけを広げ、タブの位置とヒット領域を保ったまま波紋を描く。
                     let halo = EdgeInsets(top: 7, leading: 7, bottom: 0, trailing: 7)
+                    let pageWidth = max(120, scrollGeo.size.width)
+                    let activeSpaces = store.activeSpaces
+                    let activeIndex = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
+
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 6) {
                             if !store.sharedFavorites.isEmpty || dragSession.isDraggingTabs {
@@ -94,49 +115,33 @@ public struct SidebarView: View {
                                     }
                             }
 
-                            // Isolated space header (local hover state, click to collapse/expand pinned section)
-                            SidebarSpaceHeaderRowView(
-                                store: store,
-                                fontSize: fontSize,
-                                uiScale: uiScale,
-                                palette: p
-                            )
-                            .onGeometryChange(for: CGRect.self) { proxy in
-                                proxy.frame(in: .named(SidebarDragSpace.name))
-                            } action: { frame in
-                                dragSession.pinnedHeaderFrame = frame
-                            }
+                            // スペース固有領域のみが左右に指追従スライドする（お気に入りグリッドは固定、#159）
+                            ZStack(alignment: .topLeading) {
+                                activeSpaceContent(palette: p)
+                                    .offset(x: spaceSwipeProgress * pageWidth)
 
-                            let hasPinnedContent = !store.activeSpace.topLevelPinnedTabs.isEmpty
-                                || !store.activeSpace.childFolders(of: nil).isEmpty
-                            if (!store.activeSpace.isPinnedSectionCollapsed && hasPinnedContent) || dragSession.isDragging {
-                                pinnedSection(palette: p)
-                                    .onGeometryChange(for: CGRect.self) { proxy in
-                                        proxy.frame(in: .named(SidebarDragSpace.name))
-                                    } action: { frame in
-                                        dragSession.pinnedSectionFrame = frame
-                                    }
-                                    .onDisappear {
-                                        dragSession.pinnedSectionFrame = .zero
-                                        dragSession.pinnedTopTabsFrame = .zero
-                                    }
-                            }
-
-                            todayDivider(palette: p)
-                                .onGeometryChange(for: CGRect.self) { proxy in
-                                    proxy.frame(in: .named(SidebarDragSpace.name))
-                                } action: { frame in
-                                    dragSession.todayDividerFrame = frame
+                                if let adjacent = adjacentPreviewSpace(
+                                    activeSpaces: activeSpaces,
+                                    activeIndex: activeIndex
+                                ) {
+                                    SidebarSpacePreviewColumnView(
+                                        store: store,
+                                        space: adjacent.space,
+                                        fontSize: fontSize,
+                                        rowIconSize: rowIconSize,
+                                        uiScale: uiScale,
+                                        palette: SidebarThemePalette(
+                                            isDarkTheme: adjacent.space.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
+                                        )
+                                    )
+                                    .frame(width: pageWidth, alignment: .topLeading)
+                                    .offset(x: (adjacent.side + spaceSwipeProgress) * pageWidth)
+                                    .allowsHitTesting(false)
                                 }
-
-                            newTabButton(palette: p)
-
-                            todaySection(palette: p)
-                                .onGeometryChange(for: CGRect.self) { proxy in
-                                    proxy.frame(in: .named(SidebarDragSpace.name))
-                                } action: { frame in
-                                    dragSession.todaySectionFrame = frame
-                                }
+                            }
+                            .frame(width: pageWidth, alignment: .topLeading)
+                            // スワイプ遷移中のみ左右のはみ出しをクリップし、静止時のタブ波紋 (halo) を維持する
+                            .clippedIf(isInteractiveSwiping || abs(spaceSwipeProgress) > 0.001)
 
                             Spacer(minLength: 24)
                         }
@@ -185,13 +190,17 @@ public struct SidebarView: View {
         .background(
             SidebarDragHostRepresentable(
                 dragSession: dragSession,
-                canSwipeSpaces: store.activeSpaces.count > 1,
-                onSwipeSpace: { offset in
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
-                        if store.selectAdjacentSpace(offset: offset) {
-                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-                        }
-                    }
+                canSwipePrev: canSwipeToPreviousSpace,
+                canSwipeNext: canSwipeToNextSpace,
+                canPullLeadingDrawer: !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil,
+                isSwipeSuspendedProvider: { [store] in
+                    store.isHistoryDrawerPresented
+                        || store.isCommandBarPresented
+                        || store.isSpaceEditorPresented
+                        || store.isSiteControlPresented
+                },
+                onInteractiveSwipe: { event in
+                    handleInteractiveSwipe(event)
                 }
             )
         )
@@ -199,6 +208,241 @@ public struct SidebarView: View {
             proxy.size
         } action: { size in
             dragSession.sidebarSize = size
+            syncDragMetrics()
+        }
+        .onAppear {
+            syncDragMetrics()
+            lastObservedSpaceID = store.activeSpaceID
+            lastObservedSpaceIndex = store.activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
+        }
+        .onDisappear {
+            transitionCleanupTask?.cancel()
+            transitionCleanupTask = nil
+        }
+        .onChange(of: store.activeSpaceID) { _, newID in
+            handleActiveSpaceChanged(to: newID)
+        }
+        .onChange(of: store.sidebarWidth) { _, _ in syncDragMetrics() }
+        .onChange(of: appearance.favoriteColumns) { _, _ in syncDragMetrics() }
+        .onChange(of: appearance.sidebarFontSize) { _, _ in syncDragMetrics() }
+        .onChange(of: appearance.uiScale) { _, _ in syncDragMetrics() }
+    }
+
+    private var canSwipeToPreviousSpace: Bool {
+        let activeSpaces = store.activeSpaces
+        guard activeSpaces.count > 1,
+              let idx = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) else { return false }
+        return idx > 0
+    }
+
+    private var canSwipeToNextSpace: Bool {
+        let activeSpaces = store.activeSpaces
+        guard activeSpaces.count > 1,
+              let idx = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) else { return false }
+        return idx < activeSpaces.count - 1
+    }
+
+    private func activeSpaceContent(palette: SidebarThemePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            // Isolated space header (local hover state, click to collapse/expand pinned section)
+            SidebarSpaceHeaderRowView(
+                store: store,
+                fontSize: fontSize,
+                uiScale: uiScale,
+                palette: palette
+            )
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(SidebarDragSpace.name))
+            } action: { frame in
+                dragSession.pinnedHeaderFrame = frame
+            }
+
+            let hasPinnedContent = !store.activeSpace.topLevelPinnedTabs.isEmpty
+                || !store.activeSpace.childFolders(of: nil).isEmpty
+            if (!store.activeSpace.isPinnedSectionCollapsed && hasPinnedContent) || dragSession.isDragging {
+                pinnedSection(palette: palette)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named(SidebarDragSpace.name))
+                    } action: { frame in
+                        dragSession.pinnedSectionFrame = frame
+                    }
+                    .onDisappear {
+                        dragSession.pinnedSectionFrame = .zero
+                        dragSession.pinnedTopTabsFrame = .zero
+                    }
+            }
+
+            todayDivider(palette: palette)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(SidebarDragSpace.name))
+                } action: { frame in
+                    dragSession.todayDividerFrame = frame
+                }
+
+            newTabButton(palette: palette)
+
+            todaySection(palette: palette)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(SidebarDragSpace.name))
+                } action: { frame in
+                    dragSession.todaySectionFrame = frame
+                }
+        }
+    }
+
+    private func adjacentPreviewSpace(
+        activeSpaces: [Space],
+        activeIndex: Int
+    ) -> (space: Space, side: CGFloat)? {
+        if let source = transitionSourceSpace, abs(spaceSwipeProgress) > 0.001 {
+            return (source, transitionSourceSide)
+        }
+        guard isInteractiveSwiping || abs(spaceSwipeProgress) > 0.001 else { return nil }
+        if spaceSwipeProgress < -0.001, activeSpaces.indices.contains(activeIndex + 1) {
+            return (activeSpaces[activeIndex + 1], 1)
+        }
+        if spaceSwipeProgress > 0.001, activeSpaces.indices.contains(activeIndex - 1) {
+            return (activeSpaces[activeIndex - 1], -1)
+        }
+        return nil
+    }
+
+    private func handleInteractiveSwipe(_ event: SidebarSpaceSwipeEvent) {
+        let canPullDrawer = !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil
+
+        switch event {
+        case .changed(let progress):
+            transitionCleanupTask?.cancel()
+            transitionCleanupTask = nil
+            transitionSourceSpace = nil
+
+            // 左端スペースからさらに右方向へスワイプしたときは履歴ドロワーを指追従で引き出す
+            if canPullDrawer && progress > 0 {
+                if store.activeLibrarySection != .history {
+                    store.activeLibrarySection = .history
+                }
+                isInteractiveSwiping = false
+                spaceSwipeProgress = 0
+                drawerGestureState?.interactivePullProgress = min(1.0, max(0.0, progress))
+                return
+            }
+
+            if drawerGestureState?.isInteractivePulling == true {
+                drawerGestureState?.interactivePullProgress = 0
+            }
+            isInteractiveSwiping = true
+            spaceSwipeProgress = progress
+
+        case .ended(let targetOffset):
+            let wasPullingDrawer = drawerGestureState?.isInteractivePulling == true
+            if canPullDrawer && (wasPullingDrawer || targetOffset < 0) {
+                isInteractiveSwiping = false
+                spaceSwipeProgress = 0
+                if targetOffset < 0 {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                    store.dismissTransientPopovers()
+                    store.activeLibrarySection = .history
+                    withAnimation(reduceMotion ? nil : LibraryDrawerAnimation.curve) {
+                        store.isHistoryDrawerPresented = true
+                        drawerGestureState?.interactivePullProgress = 0
+                    }
+                } else {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
+                        drawerGestureState?.interactivePullProgress = 0
+                    }
+                }
+                return
+            }
+
+            let currentProgress = spaceSwipeProgress
+            isInteractiveSwiping = false
+
+            if targetOffset != 0 {
+                let previousSpace = store.activeSpace
+                if store.selectAdjacentSpace(offset: targetOffset) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                    let newIndex = store.activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
+                    lastObservedSpaceID = store.activeSpaceID
+                    lastObservedSpaceIndex = newIndex
+
+                    if reduceMotion {
+                        transitionSourceSpace = nil
+                        spaceSwipeProgress = 0
+                    } else {
+                        // 視覚座標を 1px も飛ばさず、新スペースの現在位置から 0 へスプリング着地させる (#159)
+                        var noAnim = Transaction(animation: nil)
+                        noAnim.disablesAnimations = true
+                        withTransaction(noAnim) {
+                            transitionSourceSpace = previousSpace
+                            transitionSourceSide = targetOffset > 0 ? -1 : 1
+                            spaceSwipeProgress = (targetOffset > 0 ? 1.0 : -1.0) + currentProgress
+                        }
+                        DispatchQueue.main.async {
+                            guard !isInteractiveSwiping else { return }
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                spaceSwipeProgress = 0
+                            }
+                        }
+                        scheduleTransitionCleanup()
+                    }
+                    return
+                }
+            }
+
+            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                spaceSwipeProgress = 0
+            }
+
+        case .cancelled:
+            isInteractiveSwiping = false
+            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                spaceSwipeProgress = 0
+                drawerGestureState?.interactivePullProgress = 0
+            }
+        }
+    }
+
+    private func handleActiveSpaceChanged(to newID: UUID) {
+        guard newID != lastObservedSpaceID else { return }
+        let activeSpaces = store.activeSpaces
+        let newIndex = activeSpaces.firstIndex(where: { $0.id == newID }) ?? 0
+        let oldID = lastObservedSpaceID
+        let oldIndex = lastObservedSpaceIndex
+        lastObservedSpaceID = newID
+        lastObservedSpaceIndex = newIndex
+
+        guard !reduceMotion,
+              let oldID,
+              let oldSpace = store.spaces.first(where: { $0.id == oldID }),
+              oldIndex != newIndex else {
+            transitionSourceSpace = nil
+            spaceSwipeProgress = 0
+            return
+        }
+
+        let direction: CGFloat = newIndex > oldIndex ? 1 : -1
+        var noAnim = Transaction(animation: nil)
+        noAnim.disablesAnimations = true
+        withTransaction(noAnim) {
+            transitionSourceSpace = oldSpace
+            transitionSourceSide = -direction
+            spaceSwipeProgress = direction
+        }
+        DispatchQueue.main.async {
+            guard !isInteractiveSwiping else { return }
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                spaceSwipeProgress = 0
+            }
+        }
+        scheduleTransitionCleanup()
+    }
+
+    private func scheduleTransitionCleanup() {
+        transitionCleanupTask?.cancel()
+        transitionCleanupTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(380))
+            guard !Task.isCancelled, !isInteractiveSwiping else { return }
+            transitionSourceSpace = nil
         }
     }
 
@@ -518,51 +762,6 @@ public struct SidebarView: View {
         activeSpaceCount > 1
     }
 
-    /// サイドバー下部のスペースインジケーター（非選択ドット＋スライド移動する白い選択ピル）の幾何計算 (#143)。
-    public enum SpaceIndicatorLayout {
-        public static let dotWidth: CGFloat = 6
-        public static let pillWidth: CGFloat = 18
-        public static let dotSlotWidth: CGFloat = 14
-        public static let pillSlotWidth: CGFloat = 22
-        public static let slotSpacing: CGFloat = 6
-        public static let barHeight: CGFloat = 22
-
-        public static func totalWidth(count: Int) -> CGFloat {
-            guard count > 0 else { return 0 }
-            return pillSlotWidth + CGFloat(count - 1) * (dotSlotWidth + slotSpacing)
-        }
-
-        public static func slotWidth(at index: Int, activeIndex: Int) -> CGFloat {
-            index == activeIndex ? pillSlotWidth : dotSlotWidth
-        }
-
-        public static func slotMinX(at index: Int, activeIndex: Int, count: Int) -> CGFloat {
-            guard count > 0 else { return 0 }
-            let clampedActive = min(max(0, activeIndex), count - 1)
-            let clampedIndex = min(max(0, index), count - 1)
-            if clampedIndex <= clampedActive {
-                return CGFloat(clampedIndex) * (dotSlotWidth + slotSpacing)
-            }
-            return pillSlotWidth + CGFloat(clampedIndex - 1) * dotSlotWidth + CGFloat(clampedIndex) * slotSpacing
-        }
-
-        public static func slotCenterX(at index: Int, activeIndex: Int, count: Int) -> CGFloat {
-            let clampedActive = min(max(0, activeIndex), max(0, count - 1))
-            let clampedIndex = min(max(0, index), max(0, count - 1))
-            return slotMinX(at: clampedIndex, activeIndex: clampedActive, count: count)
-                + slotWidth(at: clampedIndex, activeIndex: clampedActive) / 2
-        }
-
-        public static func pillMinX(activeIndex: Int, count: Int) -> CGFloat {
-            let clampedActive = min(max(0, activeIndex), max(0, count - 1))
-            return slotCenterX(at: clampedActive, activeIndex: clampedActive, count: count) - pillWidth / 2
-        }
-
-        public static func dotMinX(at index: Int, activeIndex: Int, count: Int) -> CGFloat {
-            slotCenterX(at: index, activeIndex: activeIndex, count: count) - dotWidth / 2
-        }
-    }
-
     // MARK: - Bottom Bar (Left: History Drawer, Center: Centered Spaces, Right: New Space +)
 
     private func bottomArcBar(palette: SidebarThemePalette) -> some View {
@@ -572,26 +771,29 @@ public struct SidebarView: View {
                 let count = activeSpaces.count
                 let activeIndex = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
                 let totalWidth = SpaceIndicatorLayout.totalWidth(count: count)
-                let slideAnimation: Animation = .spring(response: 0.34, dampingFraction: 0.80)
+                let continuousIdx = SpaceIndicatorLayout.continuousActiveIndex(
+                    activeIndex: activeIndex,
+                    swipeProgress: spaceSwipeProgress,
+                    count: count
+                )
 
                 ZStack(alignment: .leading) {
-                    // 非選択ドット（選択ピルが横切る際に滑らかに位置と透明度を遷移する）
+                    // 非選択ドット（スペース色は反映せず白系モノトーンで統一、スワイプ進捗に連動遷移）
                     ForEach(Array(activeSpaces.enumerated()), id: \.element.id) { index, _ in
-                        let isSelected = (index == activeIndex)
                         Circle()
                             .fill(palette.secondaryText.opacity(0.55))
                             .frame(width: SpaceIndicatorLayout.dotWidth, height: SpaceIndicatorLayout.dotWidth)
-                            .opacity(isSelected ? 0 : 1)
-                            .scaleEffect(isSelected ? 0.65 : 1.0)
-                            .offset(x: SpaceIndicatorLayout.dotMinX(at: index, activeIndex: activeIndex, count: count))
+                            .opacity(SpaceIndicatorLayout.interpolatedDotOpacity(at: index, continuousActiveIndex: continuousIdx))
+                            .scaleEffect(SpaceIndicatorLayout.interpolatedDotScale(at: index, continuousActiveIndex: continuousIdx))
+                            .offset(x: SpaceIndicatorLayout.interpolatedDotMinX(at: index, continuousActiveIndex: continuousIdx, count: count))
                             .allowsHitTesting(false)
                     }
 
-                    // スペース切替時に左右へ滑らかにスライドする常駐の白い選択ピル (#143)
+                    // スワイプ・切替にリアルタイム連動して左右へ滑らかにスライドする常駐の白い選択ピル (#143, #159)
                     Capsule()
                         .fill(palette.primaryText.opacity(0.92))
                         .frame(width: SpaceIndicatorLayout.pillWidth, height: SpaceIndicatorLayout.dotWidth)
-                        .offset(x: SpaceIndicatorLayout.pillMinX(activeIndex: activeIndex, count: count))
+                        .offset(x: SpaceIndicatorLayout.interpolatedPillMinX(continuousActiveIndex: continuousIdx, count: count))
                         .allowsHitTesting(false)
 
                     // クリック・右クリック用ヒット領域
@@ -599,9 +801,7 @@ public struct SidebarView: View {
                         ForEach(Array(activeSpaces.enumerated()), id: \.element.id) { index, space in
                             let slotW = SpaceIndicatorLayout.slotWidth(at: index, activeIndex: activeIndex)
                             Button {
-                                withAnimation(slideAnimation) {
-                                    store.selectSpace(space.id)
-                                }
+                                store.selectSpace(space.id)
                             } label: {
                                 Color.clear
                                     .frame(width: slotW, height: SpaceIndicatorLayout.barHeight)
@@ -638,34 +838,15 @@ public struct SidebarView: View {
                     }
                 }
                 .frame(width: totalWidth, height: SpaceIndicatorLayout.barHeight, alignment: .leading)
-                .animation(slideAnimation, value: store.activeSpaceID)
                 .padding(.horizontal, 28)
             }
 
             HStack(spacing: 4) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        store.toggleLibraryDrawer()
-                    }
-                } label: {
-                    Image(systemName: "archivebox")
-                        .font(store.appearanceSettings.uiSymbolFont(size: 12.5 * uiScale, role: .emphasis))
-                        .foregroundStyle(store.isHistoryDrawerPresented ? palette.primaryText : palette.secondaryText)
-                        .frame(width: 24, height: 22)
-                        .background(
-                            store.isHistoryDrawerPresented ? palette.activeSurfaceFill : .clear,
-                            in: RoundedRectangle(cornerRadius: 6)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("sidebar.help.library"))
+                SidebarLibraryDrawerButtonView(store: store, uiScale: uiScale, palette: palette)
 
                 if !store.downloads.isEmpty {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            store.openDownloadsLibrary()
-                        }
+                        store.openDownloadsLibrary()
                     } label: {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: store.activeDownloadCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")

@@ -44,7 +44,7 @@ struct HistoryDayHeaderRowView: View {
             .padding(.top, header.passThroughConnector == .none ? 4 : 13)
             .padding(.bottom, 8)
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: header.passThroughConnector == .none ? 34 : 43)
     }
 }
 
@@ -82,72 +82,23 @@ struct HistoryTimelineBundleRowView: View {
         HStack(spacing: 0) {
             timelineAxisColumn
             bundleCardColumn
+                .frame(maxHeight: .infinity)
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: 58)
     }
 
     private var timelineAxisColumn: some View {
-        let selfRGBA = bundle.spaceBadge.accentColor
-        let dotColor = selfRGBA.color
-
-        return GeometryReader { geo in
-            let midX = geo.size.width * 0.5
-            let midY = geo.size.height * 0.5
-
-            ZStack {
-                if bundle.topConnector != .none {
-                    let topShape: TimelineGradientShape = (bundle.topConnector == .solid && bundle.topConnectorNeedsGradient)
-                        ? .sharpFromTopEdge
-                        : .uniform
-                    let topEdgeColor = (topShape == .sharpFromTopEdge)
-                        ? bundle.topConnectorColor.blended(with: selfRGBA, fraction: 0.5)
-                        : (bundle.topConnector == .dashed ? bundle.topConnectorColor : selfRGBA)
-
-                    HistoryTimelineSegmentLine(
-                        style: bundle.topConnector,
-                        topRGBA: topEdgeColor,
-                        bottomRGBA: bundle.topConnector == .dashed ? bundle.topConnectorColor : selfRGBA,
-                        transitionShape: topShape
-                    )
-                    .frame(width: 2, height: midY)
-                    .position(x: midX, y: midY * 0.5)
-                }
-
-                if bundle.bottomConnector != .none {
-                    let bottomShape: TimelineGradientShape = (bundle.bottomConnector == .solid && bundle.bottomConnectorNeedsGradient)
-                        ? .sharpToBottomEdge
-                        : .uniform
-                    let bottomEdgeColor = (bottomShape == .sharpToBottomEdge)
-                        ? selfRGBA.blended(with: bundle.bottomConnectorColor, fraction: 0.5)
-                        : (bundle.bottomConnector == .dashed ? bundle.bottomConnectorColor : selfRGBA)
-
-                    HistoryTimelineSegmentLine(
-                        style: bundle.bottomConnector,
-                        topRGBA: bundle.bottomConnector == .dashed ? bundle.bottomConnectorColor : selfRGBA,
-                        bottomRGBA: bottomEdgeColor,
-                        transitionShape: bottomShape
-                    )
-                    .frame(width: 2, height: geo.size.height - midY)
-                    .position(x: midX, y: midY + (geo.size.height - midY) * 0.5)
-                }
-
-                Circle()
-                    .fill(surface.backgroundBottom)
-                    .frame(width: 14, height: 14)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(dotColor.opacity(bundle.isExpanded ? 0.95 : 0.78), lineWidth: 1.6)
-                    )
-                    .position(x: midX, y: midY)
-
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6.5, height: 6.5)
-                    .shadow(color: dotColor.opacity(0.45), radius: 3)
-                    .position(x: midX, y: midY)
-            }
-        }
-        .frame(width: axisWidth)
+        TimelineAxisColumnView(
+            width: axisWidth,
+            nodeKind: .bundle,
+            nodeRGBA: bundle.spaceBadge.accentColor,
+            topConnector: bundle.topConnector,
+            bottomConnector: bundle.bottomConnector,
+            topConnectorColor: bundle.topConnectorColor,
+            bottomConnectorColor: bundle.bottomConnectorColor,
+            topConnectorNeedsGradient: bundle.topConnectorNeedsGradient,
+            bottomConnectorNeedsGradient: bundle.bottomConnectorNeedsGradient
+        )
     }
 
     private var bundleCardColumn: some View {
@@ -171,7 +122,10 @@ struct HistoryTimelineBundleRowView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.white.opacity(0.96))
                         .frame(width: 27, height: 27)
-                        .shadow(color: .black.opacity(0.24), radius: 2, y: 1)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.black.opacity(0.14), lineWidth: 0.5)
+                        )
 
                     FaviconView(
                         host: bundle.host,
@@ -299,7 +253,7 @@ struct HistoryTimelineEntryRowView: View {
     let isOrganizeMode: Bool
     let isSelected: Bool
     let isKeyboardHighlighted: Bool
-    let contextTheme: @MainActor () -> ThemedContextMenuTheme
+    let onHoverChange: (Bool) -> Void
     let onOpen: (Bool) -> Void
     let onToggleSelect: () -> Void
     let onToggleArchive: () -> Void
@@ -347,63 +301,23 @@ struct HistoryTimelineEntryRowView: View {
         HStack(spacing: 0) {
             timelineAxisColumn
             cardContentColumn
+                .frame(maxHeight: .infinity)
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: isBundledChild ? 48 : 54)
     }
 
     private var timelineAxisColumn: some View {
-        let selfRGBA = item.spaceBadge.accentColor
-        let dotColor = selfRGBA.color
-
-        return GeometryReader { geo in
-            let midX = geo.size.width * 0.5
-            let midY = geo.size.height * 0.5
-
-            ZStack {
-                if item.topConnector != .none {
-                    let topShape: TimelineGradientShape = (item.topConnector == .solid && item.topConnectorNeedsGradient)
-                        ? .sharpFromTopEdge
-                        : .uniform
-                    let topEdgeColor = (topShape == .sharpFromTopEdge)
-                        ? item.topConnectorColor.blended(with: selfRGBA, fraction: 0.5)
-                        : (item.topConnector == .dashed ? item.topConnectorColor : selfRGBA)
-
-                    HistoryTimelineSegmentLine(
-                        style: item.topConnector,
-                        topRGBA: topEdgeColor,
-                        bottomRGBA: item.topConnector == .dashed ? item.topConnectorColor : selfRGBA,
-                        transitionShape: topShape
-                    )
-                    .frame(width: 2, height: midY)
-                    .position(x: midX, y: midY * 0.5)
-                }
-
-                if item.bottomConnector != .none {
-                    let bottomShape: TimelineGradientShape = (item.bottomConnector == .solid && item.bottomConnectorNeedsGradient)
-                        ? .sharpToBottomEdge
-                        : .uniform
-                    let bottomEdgeColor = (bottomShape == .sharpToBottomEdge)
-                        ? selfRGBA.blended(with: item.bottomConnectorColor, fraction: 0.5)
-                        : (item.bottomConnector == .dashed ? item.bottomConnectorColor : selfRGBA)
-
-                    HistoryTimelineSegmentLine(
-                        style: item.bottomConnector,
-                        topRGBA: item.bottomConnector == .dashed ? item.bottomConnectorColor : selfRGBA,
-                        bottomRGBA: bottomEdgeColor,
-                        transitionShape: bottomShape
-                    )
-                    .frame(width: 2, height: geo.size.height - midY)
-                    .position(x: midX, y: midY + (geo.size.height - midY) * 0.5)
-                }
-
-                Circle()
-                    .fill(dotColor.opacity(isBundledChild ? 0.72 : 1.0))
-                    .frame(width: isBundledChild ? 6 : 9.5, height: isBundledChild ? 6 : 9.5)
-                    .shadow(color: dotColor.opacity(item.spaceBadge.isDeletedSpace ? 0.15 : 0.42), radius: isBundledChild ? 2 : 4)
-                    .position(x: midX, y: midY)
-            }
-        }
-        .frame(width: axisWidth)
+        TimelineAxisColumnView(
+            width: axisWidth,
+            nodeKind: isBundledChild ? .bundledChild : .single,
+            nodeRGBA: item.spaceBadge.accentColor,
+            topConnector: item.topConnector,
+            bottomConnector: item.bottomConnector,
+            topConnectorColor: item.topConnectorColor,
+            bottomConnectorColor: item.bottomConnectorColor,
+            topConnectorNeedsGradient: item.topConnectorNeedsGradient,
+            bottomConnectorNeedsGradient: item.bottomConnectorNeedsGradient
+        )
     }
 
     private var cardContentColumn: some View {
@@ -423,7 +337,10 @@ struct HistoryTimelineEntryRowView: View {
                 RoundedRectangle(cornerRadius: isBundledChild ? 6.5 : 8, style: .continuous)
                     .fill(Color.white.opacity(0.95))
                     .frame(width: isBundledChild ? 22 : 28, height: isBundledChild ? 22 : 28)
-                    .shadow(color: .black.opacity(0.20), radius: 1.5, y: 1)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: isBundledChild ? 6.5 : 8, style: .continuous)
+                            .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5)
+                    )
 
                 FaviconView(
                     host: item.host,
@@ -502,37 +419,8 @@ struct HistoryTimelineEntryRowView: View {
         }
         .onHover { hovering in
             isHovered = hovering
+            onHoverChange(hovering)
         }
-        .themedContextMenu(
-            theme: contextTheme,
-            entries: {
-                var entries: [ThemedContextMenuEntry] = [
-                    .item("新しいタブで開く", systemImage: "plus.rectangle") {
-                        onOpen(true)
-                    },
-                    .item("バックグラウンドで開く", systemImage: "rectangle.stack") {
-                        onOpen(false)
-                    },
-                    .item("URL をコピー", systemImage: "link") {
-                        onCopyURL()
-                    },
-                    .divider
-                ]
-                if item.entry.isArchived {
-                    entries.append(.item("アーカイブを解除", systemImage: "archivebox") {
-                        onToggleArchive()
-                    })
-                } else {
-                    entries.append(.item("アーカイブに追加", systemImage: "archivebox.fill") {
-                        onToggleArchive()
-                    })
-                }
-                entries.append(.item("履歴から削除", systemImage: "trash", isDestructive: true) {
-                    onDelete()
-                })
-                return entries
-            }
-        )
     }
 
     private var hoverActionButtons: some View {
@@ -610,84 +498,4 @@ struct HistoryTrailingSpaceBadgeView: View {
     }
 }
 
-// MARK: - Vertical Timeline Connector Segment (Solid / Sharp-Edge Gradient / Dashed >= 10m)
 
-internal enum TimelineGradientShape {
-    case uniform
-    /// Holds `topRGBA` until near the bottom tip (0.66), then transitions sharply to `bottomRGBA`.
-    case sharpToBottomEdge
-    /// Transitions sharply from `topRGBA` at the top tip (0.0 -> 0.34), then holds `bottomRGBA`.
-    case sharpFromTopEdge
-    /// Holds `topRGBA` -> sharp transition around center (0.34 -> 0.66) -> holds `bottomRGBA`.
-    case sharpCenter
-}
-
-internal struct HistoryTimelineSegmentLine: View {
-    let style: HistoryTimelineConnectorStyle
-    let topRGBA: RGBAColor
-    let bottomRGBA: RGBAColor
-    let transitionShape: TimelineGradientShape
-
-    var body: some View {
-        Canvas { context, size in
-            guard style != .none else { return }
-            var path = Path()
-            let x = size.width * 0.5
-            path.move(to: CGPoint(x: x, y: 0))
-            path.addLine(to: CGPoint(x: x, y: size.height))
-
-            let opacity: Double = (style == .dashed) ? 0.55 : 0.84
-            let topColor = topRGBA.color.opacity(opacity)
-            let bottomColor = bottomRGBA.color.opacity(opacity)
-
-            let strokeStyle: StrokeStyle
-            switch style {
-            case .solid:
-                strokeStyle = StrokeStyle(lineWidth: 1.7, lineCap: .butt)
-            case .dashed:
-                strokeStyle = StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3.5, 4.0])
-            case .none:
-                return
-            }
-
-            let shading: GraphicsContext.Shading
-            if style == .dashed || transitionShape == .uniform || topRGBA == bottomRGBA {
-                shading = .color(topColor)
-            } else {
-                let stops: [Gradient.Stop]
-                switch transitionShape {
-                case .sharpToBottomEdge:
-                    stops = [
-                        .init(color: topColor, location: 0.0),
-                        .init(color: topColor, location: 0.66),
-                        .init(color: bottomColor, location: 1.0)
-                    ]
-                case .sharpFromTopEdge:
-                    stops = [
-                        .init(color: topColor, location: 0.0),
-                        .init(color: bottomColor, location: 0.34),
-                        .init(color: bottomColor, location: 1.0)
-                    ]
-                case .sharpCenter:
-                    stops = [
-                        .init(color: topColor, location: 0.0),
-                        .init(color: topColor, location: 0.34),
-                        .init(color: bottomColor, location: 0.66),
-                        .init(color: bottomColor, location: 1.0)
-                    ]
-                case .uniform:
-                    stops = [.init(color: topColor, location: 0.0), .init(color: bottomColor, location: 1.0)]
-                }
-
-                shading = .linearGradient(
-                    Gradient(stops: stops),
-                    startPoint: CGPoint(x: x, y: 0),
-                    endPoint: CGPoint(x: x, y: size.height)
-                )
-            }
-
-            context.stroke(path, with: shading, style: strokeStyle)
-        }
-        .allowsHitTesting(false)
-    }
-}

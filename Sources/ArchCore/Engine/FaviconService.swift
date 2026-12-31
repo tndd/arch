@@ -12,7 +12,7 @@ public final class FaviconCache {
         qos: .utility
     )
 
-    private struct CacheKey: Hashable {
+    private struct CacheKey: Hashable, Sendable {
         let host: String
         let iconURLString: String?
         let isDark: Bool
@@ -34,6 +34,9 @@ public final class FaviconCache {
     /// persisted to disk so redirect-heavy sites (e.g. Gmail) keep their true icon across restarts.
     private var liveIconURLsByHost: [String: URL] = [:]
     private var inFlight: [CacheKey: Task<InFlightIconResult, Never>] = [:]
+    private var activeNetworkFetchCount: Int = 0
+    private var networkFetchWaiters: [CheckedContinuation<Void, Never>] = []
+    private static let maxConcurrentNetworkFetches = 4
     public private(set) var revision: Int = 0
 
     public init(cacheDirectory: URL? = nil) {
@@ -110,11 +113,31 @@ public final class FaviconCache {
         return loaded.image
     }
 
+    private func acquireNetworkSlot() async {
+        if activeNetworkFetchCount < Self.maxConcurrentNetworkFetches {
+            activeNetworkFetchCount += 1
+            return
+        }
+        await withCheckedContinuation { cont in
+            networkFetchWaiters.append(cont)
+        }
+    }
+
+    private func releaseNetworkSlot() {
+        if !networkFetchWaiters.isEmpty {
+            let next = networkFetchWaiters.removeFirst()
+            next.resume()
+        } else {
+            activeNetworkFetchCount = max(0, activeNetworkFetchCount - 1)
+        }
+    }
+
     private func saveDiskImage(_ image: NSImage, for key: CacheKey) {
-        guard let pngData = Self.encodePNG(image) else { return }
         let dir = imagesDirectory
         let fileURL = diskFileURL(forCacheIdentifier: diskIdentifier(for: key))
+        let boxed = InFlightIconResult(image: image)
         Self.persistenceQueue.async {
+            guard let img = boxed.image, let pngData = Self.encodePNG(img) else { return }
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try? pngData.write(to: fileURL, options: .atomic)
         }
@@ -129,7 +152,7 @@ public final class FaviconCache {
         }
     }
 
-    private static func encodePNG(_ image: NSImage) -> Data? {
+    nonisolated private static func encodePNG(_ image: NSImage) -> Data? {
         guard let tiff = image.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff) else {
             return nil
@@ -179,6 +202,69 @@ public final class FaviconCache {
     public func memoryCachedImage(forHost host: String, iconURL: URL? = nil, isDarkBackground: Bool) -> NSImage? {
         let key = normalizedKey(host: host, iconURL: iconURL, isDarkBackground: isDarkBackground)
         return images[key]
+    }
+
+    /// ネットワーク通信を一切行わず、ディスクキャッシュ済み Favicon のみをバックグラウンド並列で
+    /// メモリへ先読みし、履歴ドロワー展開 1 フレーム目のアイコン即描画を実現する (#157)。
+    public func warmMemoryCacheFromDisk(forHosts hosts: [String], isDarkBackground: Bool) async {
+        var missing: [(key: CacheKey, identifier: String)] = []
+        missing.reserveCapacity(hosts.count)
+        for rawHost in hosts {
+            let host = rawHost.lowercased()
+            guard !host.isEmpty else { continue }
+            let key = normalizedKey(host: host, iconURL: nil, isDarkBackground: isDarkBackground)
+            if images[key] != nil { continue }
+            missing.append((key: key, identifier: diskIdentifier(for: key)))
+        }
+        guard !missing.isEmpty else { return }
+
+        let dir = imagesDirectory
+        let maxConcurrency = 6
+        let loadedPairs = await withTaskGroup(of: (CacheKey, InFlightIconResult)?.self) { group in
+            var results: [(CacheKey, InFlightIconResult)] = []
+            results.reserveCapacity(missing.count)
+            var nextIdx = 0
+
+            for _ in 0..<min(maxConcurrency, missing.count) {
+                let entry = missing[nextIdx]
+                nextIdx += 1
+                group.addTask(priority: .utility) {
+                    let fileURL = Self.diskFileURL(in: dir, forCacheIdentifier: entry.identifier)
+                    guard let data = try? Data(contentsOf: fileURL),
+                          let image = NSImage(data: data),
+                          image.size.width > 1, image.size.height > 1 else {
+                        return nil
+                    }
+                    return (entry.key, InFlightIconResult(image: image))
+                }
+            }
+
+            while let pair = await group.next() {
+                if let pair {
+                    results.append(pair)
+                }
+                if nextIdx < missing.count {
+                    let entry = missing[nextIdx]
+                    nextIdx += 1
+                    group.addTask(priority: .utility) {
+                        let fileURL = Self.diskFileURL(in: dir, forCacheIdentifier: entry.identifier)
+                        guard let data = try? Data(contentsOf: fileURL),
+                              let image = NSImage(data: data),
+                              image.size.width > 1, image.size.height > 1 else {
+                            return nil
+                        }
+                        return (entry.key, InFlightIconResult(image: image))
+                    }
+                }
+            }
+            return results
+        }
+
+        for (key, boxed) in loadedPairs {
+            if images[key] == nil, let img = boxed.image {
+                images[key] = img
+            }
+        }
     }
 
     public func cachedImage(forHost host: String, iconURL: URL? = nil, isDarkBackground: Bool) -> NSImage? {
@@ -254,6 +340,9 @@ public final class FaviconCache {
         let effectiveIconURL = iconURL ?? liveIconURLsByHost[host]
 
         let task = Task<InFlightIconResult, Never> { @MainActor in
+            await self.acquireNetworkSlot()
+            defer { self.releaseNetworkSlot() }
+
             // 1. Live DOM-reported or per-tab persisted `<link rel="icon">` URL (exact same source as Arc/Zen!)
             if let effectiveIconURL,
                let img = await self.fetchAndRenderIcon(url: effectiveIconURL, isDarkBackground: isDarkBackground) {
@@ -303,7 +392,12 @@ public final class FaviconCache {
         if let result {
             images[key] = result
             saveDiskImage(result, for: key)
-            if let extracted = FaviconImageProcessor.dominantAccentColor(from: result, isDarkBackground: isDarkBackground) {
+            let boxed = InFlightIconResult(image: result)
+            let extracted = await Task.detached(priority: .utility) { () -> Color? in
+                guard let img = boxed.image else { return nil }
+                return FaviconImageProcessor.dominantAccentColor(from: img, isDarkBackground: isDarkBackground)
+            }.value
+            if let extracted {
                 accentColors[key] = extracted
                 NotificationCenter.default.post(name: .archFaviconDidUpdate, object: host)
             }
@@ -324,10 +418,12 @@ public final class FaviconCache {
         guard Self.shouldAcceptHTMLIconDiscovery(requestedURL: pageURL, finalURL: finalBase) else {
             return []
         }
-        // Only inspect first 64KB of HTML to keep parsing fast
-        let slice = data.prefix(65536)
-        let html = String(data: slice, encoding: .utf8) ?? String(data: slice, encoding: .isoLatin1) ?? ""
-        return FaviconImageProcessor.extractIconURLs(fromHTML: html, baseURL: finalBase, isDarkBackground: isDarkBackground)
+        return await Task.detached(priority: .utility) {
+            // Only inspect first 64KB of HTML off @MainActor to keep scrolling smooth (#157)
+            let slice = data.prefix(65536)
+            let html = String(data: slice, encoding: .utf8) ?? String(data: slice, encoding: .isoLatin1) ?? ""
+            return FaviconImageProcessor.extractIconURLs(fromHTML: html, baseURL: finalBase, isDarkBackground: isDarkBackground)
+        }.value
     }
 
     private func fetchAndRenderIcon(url: URL, isDarkBackground: Bool) async -> NSImage? {
@@ -349,15 +445,21 @@ public final class FaviconCache {
 
         if isSVG {
             if let rendered = await OffscreenSVGRenderer.shared.render(svgData: data, isDarkBackground: isDarkBackground) {
-                return FaviconImageProcessor.adapt(rendered, isDarkBackground: isDarkBackground)
+                let boxed = InFlightIconResult(image: rendered)
+                return await Task.detached(priority: .utility) { () -> InFlightIconResult in
+                    guard let img = boxed.image else { return InFlightIconResult(image: nil) }
+                    return InFlightIconResult(image: FaviconImageProcessor.adapt(img, isDarkBackground: isDarkBackground))
+                }.value.image
             }
             return nil
         }
 
-        guard let image = NSImage(data: data), image.size.width > 1, image.size.height > 1 else {
-            return nil
-        }
-        return FaviconImageProcessor.adapt(image, isDarkBackground: isDarkBackground)
+        return await Task.detached(priority: .utility) { () -> InFlightIconResult in
+            guard let image = NSImage(data: data), image.size.width > 1, image.size.height > 1 else {
+                return InFlightIconResult(image: nil)
+            }
+            return InFlightIconResult(image: FaviconImageProcessor.adapt(image, isDarkBackground: isDarkBackground))
+        }.value.image
     }
 }
 

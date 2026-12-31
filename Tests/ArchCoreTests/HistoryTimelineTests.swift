@@ -493,4 +493,78 @@ extension HistoryTimelineTests {
         #expect(store.archivedHistoryCount == 1)
         #expect(store.history.filter { targets.contains($0.id) }.allSatisfy { !$0.isArchived && $0.archivedAt == nil })
     }
+
+    @Test("ActivityTimelineBuilderはcalendarのタイムゾーンをtimeLabelにも反映する")
+    func activityTimelineRespectsCalendarTimeZone() {
+        var utcCal = Calendar(identifier: .gregorian)
+        utcCal.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        var jstCal = Calendar(identifier: .gregorian)
+        jstCal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+
+        // 2026-12-30 02:15:30 UTC == 11:15:30 JST
+        let epoch: Double = 1_798_596_930
+        let event = BehaviorLogEvent(ts: "t", epoch: epoch, kind: "navigation", url: "https://swift.org")
+
+        let utcSnap = ActivityTimelineBuilder.build(events: [event], spaces: [], calendar: utcCal)
+        let jstSnap = ActivityTimelineBuilder.build(events: [event], spaces: [], calendar: jstCal)
+
+        #expect(utcSnap.rows.first?.hour == 2)
+        #expect(utcSnap.rows.first?.timeLabel == "02:15:30")
+        #expect(jstSnap.rows.first?.hour == 11)
+        #expect(jstSnap.rows.first?.timeLabel == "11:15:30")
+    }
+
+    @Test("タイムラインノード仕様が案C（複数● / 単一⚪︎太め2.6pt）を満たす")
+    func timelineNodeMetricsMatchPlanC() {
+        #expect(TimelineNodeMetrics.bundleDiameter == 10.5)
+        #expect(TimelineNodeMetrics.singleDiameter == 10.5)
+        #expect(TimelineNodeMetrics.singleStrokeWidth == 2.6)
+        #expect(TimelineNodeMetrics.childDiameter == 8.0)
+        #expect(TimelineNodeMetrics.childStrokeWidth == 2.0)
+    }
+
+    @MainActor @Test("履歴キャッシュは同一revision/spacesで再利用され、履歴変更時に自動更新される (#157)")
+    func historyTimelineCacheLifecycle() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        store.recordHistory(title: "Alpha", urlString: "https://alpha.example")
+
+        let first = store.cachedHistoryTimeline(for: .history)
+        let second = store.cachedHistoryTimeline(for: .history)
+        #expect(first.key == second.key)
+        #expect(first.defaultResult.rows == second.defaultResult.rows)
+
+        store.recordHistory(title: "Beta", urlString: "https://beta.example")
+        // recordHistory が O(1) で先頭差分挿入しているため、再構築なしで最新キャッシュがヒットする
+        #expect(store.historyTimelineCaches[.history]?.key.revision == first.key.revision + 1)
+        let third = store.cachedHistoryTimeline(for: .history)
+        #expect(third.key.revision == first.key.revision + 1)
+        #expect(third.index.items.count == 2)
+        #expect(third.index.items.first?.entry.title == "Beta")
+
+        // アーカイブタブのキャッシュを構築しても、履歴タブ側キャッシュが揮発しない（2スロット保持）
+        _ = store.cachedHistoryTimeline(for: .archive)
+        #expect(store.historyTimelineCaches[.history]?.key == third.key)
+        #expect(store.historyTimelineCaches[.archive] != nil)
+
+        // コマンドバーから履歴ドロワーへの検索語引き継ぎ
+        store.openHistoryDrawer(initialQuery: "beta")
+        #expect(store.isHistoryDrawerPresented)
+        #expect(store.activeLibrarySection == .history)
+        #expect(store.pendingHistorySearchQuery == "beta")
+    }
+
+    @Test("7色テーマカラーはDarkで上暗→下明・Lightで明背景となり、両モードで色調が分離される (#159)")
+    func spaceThemeColorsDarkAndLightTones() {
+        for color in SpaceThemeColor.paletteOrder {
+            #expect(color.darkPrimary.isDark)
+            #expect(color.darkSecondary.isDark)
+            #expect(color.darkSecondary.luminance > color.darkPrimary.luminance)
+            #expect(!color.lightPrimary.isDark)
+            #expect(!color.lightSecondary.isDark)
+            #expect(color.darkPrimary != color.lightPrimary)
+        }
+    }
 }

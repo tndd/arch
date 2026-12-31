@@ -38,35 +38,12 @@ public struct HistorySpaceBadge: Equatable, Sendable {
         )
     }
 
-    /// Derives a crisp, high-contrast timeline accent color from a Space's theme gradient so dark
-    /// spaces like Midnight Indigo or Forest Pine remain vivid and easily distinguishable.
+    /// Returns the macOS standard timeline accent color for a Space (#159).
     public static func vividAccent(for space: Space) -> RGBAColor {
-        let source = space.secondaryColor.chroma > space.primaryColor.chroma
-            ? space.secondaryColor
-            : space.primaryColor
-
-        if source.chroma <= 0.06 {
+        if space.themeColor == .gray {
             return neutralSlate
         }
-
-        let ns = NSColor(srgbRed: source.red, green: source.green, blue: source.blue, alpha: 1.0)
-        var hue: CGFloat = 0
-        var sat: CGFloat = 0
-        var bri: CGFloat = 0
-        var alpha: CGFloat = 0
-        ns.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
-
-        let liftedSat = min(0.82, max(0.56, sat * 1.18))
-        let liftedBri = min(0.96, max(0.84, bri * 1.45))
-        let lifted = NSColor(hue: hue, saturation: liftedSat, brightness: liftedBri, alpha: 1.0)
-            .usingColorSpace(.sRGB) ?? ns
-
-        return RGBAColor(
-            red: Double(lifted.redComponent),
-            green: Double(lifted.greenComponent),
-            blue: Double(lifted.blueComponent),
-            alpha: 1.0
-        )
+        return space.themeColor.accentDarkRGBA
     }
 }
 
@@ -129,7 +106,7 @@ public struct HistoryTimelineDayHeader: Identifiable, Equatable, Sendable {
     public var passThroughColor: RGBAColor? { passThroughFromColor }
 }
 
-/// Google Inbox-style bundle grouping 2+ consecutive history visits to the same domain within 1 hour (#145).
+/// Google Inbox-style bundle grouping 2+ consecutive history visits to the same domain within `dashedGapThreshold` (10m) (#145).
 public struct HistoryTimelineBundleItem: Identifiable, Equatable, Sendable {
     public let id: String
     public let entries: [HistoryEntry]
@@ -218,20 +195,6 @@ public enum HistoryTimelineBuilder {
         return f
     }()
 
-    private static let dayKeyFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
     public static func buildRows(
         entries: [HistoryEntry],
         spaces: [Space],
@@ -253,6 +216,7 @@ public enum HistoryTimelineBuilder {
         let timeLabel: String
         let host: String?
         let displayDomain: String
+        let lowercasedDomain: String
         let displayPath: String
         let displayTitle: String
         let searchTitle: String
@@ -272,6 +236,37 @@ public enum HistoryTimelineBuilder {
             case .deletedSpaces where !hasDeleted: return .all
             default: return filter
             }
+        }
+
+        /// 新規履歴 1 件を全件再パースなしで先頭へ O(1) 差し込みする差分更新ヘルパー (#157)。
+        func prepending(
+            entry: HistoryEntry,
+            spaces: [Space],
+            maxActiveCount: Int = 2000,
+            calendar: Calendar = .current
+        ) -> Index {
+            let spacesByID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
+            let newItem = HistoryTimelineBuilder.prepareSingle(
+                entry: entry,
+                spacesByID: spacesByID,
+                calendar: calendar
+            )
+            var nextItems: [PreparedEntry] = []
+            nextItems.reserveCapacity(min(items.count + 1, maxActiveCount + 64))
+            nextItems.append(newItem)
+            var activeCount = entry.isArchived ? 0 : 1
+            for existing in items {
+                if !existing.entry.isArchived {
+                    activeCount += 1
+                    if activeCount > maxActiveCount { continue }
+                }
+                nextItems.append(existing)
+            }
+            return Index(
+                items: nextItems,
+                knownIDs: knownIDs,
+                hasDeleted: hasDeleted || newItem.badge.isDeletedSpace
+            )
         }
 
         func result(query: String, filter: HistorySpaceFilter, bundle: Bool, expanded: Set<String>) -> Result {
@@ -306,15 +301,14 @@ public enum HistoryTimelineBuilder {
         }
     }
 
-    static func prepare(entries: [HistoryEntry], spaces: [Space], calendar: Calendar = .current) -> Index {
+    static func prepareSingle(
+        entry: HistoryEntry,
+        spacesByID: [UUID: Space],
+        calendar: Calendar = .current
+    ) -> PreparedEntry {
         let activeDayHeaderFormatter: DateFormatter
-
-        let activeDayKeyFormatter: DateFormatter
-        let activeTimeFormatter: DateFormatter
         if calendar.timeZone == TimeZone.current && calendar.identifier == Calendar.current.identifier {
             activeDayHeaderFormatter = dayHeaderFormatter
-            activeDayKeyFormatter = dayKeyFormatter
-            activeTimeFormatter = timeFormatter
         } else {
             let headerF = DateFormatter()
             headerF.locale = Locale(identifier: "ja_JP")
@@ -322,20 +316,64 @@ public enum HistoryTimelineBuilder {
             headerF.timeZone = calendar.timeZone
             headerF.dateFormat = "M/d EEEE"
             activeDayHeaderFormatter = headerF
+        }
+        let badge = HistorySpaceBadge.resolve(spaceID: entry.spaceID, spacesByID: spacesByID)
+        let parsedURL = URL(string: entry.urlString)
+        let host = URLResolver.host(for: parsedURL)
+        let domain = host ?? strippedScheme(entry.urlString)
+        let trimmedTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = trimmedTitle.isEmpty ? domain : trimmedTitle
 
-            let keyF = DateFormatter()
-            keyF.locale = Locale(identifier: "en_US_POSIX")
-            keyF.calendar = calendar
-            keyF.timeZone = calendar.timeZone
-            keyF.dateFormat = "yyyy-MM-dd"
-            activeDayKeyFormatter = keyF
+        let pathSuffix: String
+        if let path = parsedURL?.path, !path.isEmpty, path != "/" {
+            if let queryPart = parsedURL?.query, !queryPart.isEmpty {
+                pathSuffix = "\(domain)\(path)?\(queryPart)"
+            } else {
+                pathSuffix = "\(domain)\(path)"
+            }
+        } else {
+            pathSuffix = domain
+        }
 
-            let timeF = DateFormatter()
-            timeF.locale = Locale(identifier: "en_US_POSIX")
-            timeF.calendar = calendar
-            timeF.timeZone = calendar.timeZone
-            timeF.dateFormat = "HH:mm"
-            activeTimeFormatter = timeF
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: entry.visitedAt)
+        let year = comps.year ?? 1970
+        let month = comps.month ?? 1
+        let day = comps.day ?? 1
+        let hour = comps.hour ?? 0
+        let minute = comps.minute ?? 0
+
+        let dayKey = "\(year)-\(month < 10 ? "0" : "")\(month)-\(day < 10 ? "0" : "")\(day)"
+        let timeLabel = "\(hour < 10 ? "0" : "")\(hour):\(minute < 10 ? "0" : "")\(minute)"
+        let dayTitle = activeDayHeaderFormatter.string(from: entry.visitedAt)
+
+        return PreparedEntry(
+            entry: entry,
+            dayKey: dayKey,
+            dayTitle: dayTitle,
+            timeLabel: timeLabel,
+            host: host,
+            displayDomain: domain,
+            lowercasedDomain: domain.lowercased(),
+            displayPath: pathSuffix,
+            displayTitle: displayTitle,
+            searchTitle: displayTitle.lowercased(),
+            searchURL: entry.urlString.lowercased(),
+            searchSpace: badge.name.lowercased(),
+            badge: badge
+        )
+    }
+
+    static func prepare(entries: [HistoryEntry], spaces: [Space], calendar: Calendar = .current) -> Index {
+        let activeDayHeaderFormatter: DateFormatter
+        if calendar.timeZone == TimeZone.current && calendar.identifier == Calendar.current.identifier {
+            activeDayHeaderFormatter = dayHeaderFormatter
+        } else {
+            let headerF = DateFormatter()
+            headerF.locale = Locale(identifier: "ja_JP")
+            headerF.calendar = calendar
+            headerF.timeZone = calendar.timeZone
+            headerF.dateFormat = "M/d EEEE"
+            activeDayHeaderFormatter = headerF
         }
 
         let badges = Dictionary(uniqueKeysWithValues: spaces.map { space in
@@ -344,6 +382,9 @@ public enum HistoryTimelineBuilder {
         var hasDeleted = false
         var prepared: [PreparedEntry] = []
         prepared.reserveCapacity(entries.count)
+        // 日付ごとのヘッダー文字列 (`M/d EEEE`) をキャッシュし、2,000 件でも ICU DateFormatter 呼び出しを日数分のみに抑える (#157)
+        var dayTitleCache: [String: String] = [:]
+        dayTitleCache.reserveCapacity(32)
 
         for entry in entries {
             let badge = entry.spaceID.flatMap { badges[$0] }
@@ -366,13 +407,32 @@ public enum HistoryTimelineBuilder {
                 pathSuffix = domain
             }
 
+            let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: entry.visitedAt)
+            let year = comps.year ?? 1970
+            let month = comps.month ?? 1
+            let day = comps.day ?? 1
+            let hour = comps.hour ?? 0
+            let minute = comps.minute ?? 0
+
+            let dayKey = "\(year)-\(month < 10 ? "0" : "")\(month)-\(day < 10 ? "0" : "")\(day)"
+            let timeLabel = "\(hour < 10 ? "0" : "")\(hour):\(minute < 10 ? "0" : "")\(minute)"
+            let dayTitle: String
+            if let cached = dayTitleCache[dayKey] {
+                dayTitle = cached
+            } else {
+                let formatted = activeDayHeaderFormatter.string(from: entry.visitedAt)
+                dayTitleCache[dayKey] = formatted
+                dayTitle = formatted
+            }
+
             prepared.append(PreparedEntry(
                 entry: entry,
-                dayKey: activeDayKeyFormatter.string(from: entry.visitedAt),
-                dayTitle: activeDayHeaderFormatter.string(from: entry.visitedAt),
-                timeLabel: activeTimeFormatter.string(from: entry.visitedAt),
+                dayKey: dayKey,
+                dayTitle: dayTitle,
+                timeLabel: timeLabel,
                 host: host,
                 displayDomain: domain,
+                lowercasedDomain: domain.lowercased(),
                 displayPath: pathSuffix,
                 displayTitle: displayTitle,
                 searchTitle: displayTitle.lowercased(),
@@ -457,19 +517,19 @@ public enum HistoryTimelineBuilder {
                     while end < bucket.items.count {
                         let prev = bucket.items[end - 1]
                         let candidate = bucket.items[end]
-                        let sameDomain = candidate.displayDomain.lowercased() == start.displayDomain.lowercased()
+                        let sameDomain = candidate.lowercasedDomain == start.lowercasedDomain
                         let sameSpace = candidate.badge.spaceID == start.badge.spaceID
                             && candidate.badge.isDeletedSpace == start.badge.isDeletedSpace
-                        let withinOneHour = abs(prev.entry.visitedAt.timeIntervalSince(candidate.entry.visitedAt)) < dashedGapThreshold
-                        if sameDomain && sameSpace && withinOneHour {
+                        let withinGapThreshold = abs(prev.entry.visitedAt.timeIntervalSince(candidate.entry.visitedAt)) < dashedGapThreshold
+                        if sameDomain && sameSpace && withinGapThreshold {
                             end += 1
                         } else {
                             break
                         }
                     }
 
-                    let run = Array(bucket.items[idx..<end])
-                    if run.count >= 2 {
+                    if end - idx >= 2 {
+                        let run = Array(bucket.items[idx..<end])
                         let bundleID = "bundle:\(run[0].entry.id.uuidString)"
                         let isExpanded = expandedBundleIDs.contains(bundleID)
                         units.append(.bundle(id: bundleID, items: run, isExpanded: isExpanded))
@@ -497,7 +557,7 @@ public enum HistoryTimelineBuilder {
             ))
         }
 
-        // Flatten into HistoryTimelineRow with exact 1h dashed thresholds and sharp-edge gradients
+        // Flatten into HistoryTimelineRow with exact 10m dashed thresholds and sharp-edge gradients
         var rows: [HistoryTimelineRow] = []
         rows.reserveCapacity(prepared.count + displayBuckets.count)
 

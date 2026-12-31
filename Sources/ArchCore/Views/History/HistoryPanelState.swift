@@ -5,25 +5,31 @@ struct HistorySourceKey: Equatable {
     struct Badge: Equatable {
         let id: UUID
         let name: String
-        let primary: RGBAColor
-        let secondary: RGBAColor
+        let themeColor: SpaceThemeColor
 
         init(_ space: Space) {
             id = space.id
             name = space.name
-            primary = space.primaryColor
-            secondary = space.secondaryColor
+            themeColor = space.themeColor
         }
     }
     let revision: Int
     let tab: HistoryPanelSubTab
-    let spaces: [Badge]
+    let spacesRevision: Int
 
-    init(revision: Int, tab: HistoryPanelSubTab, spaces: [Space]) {
+    init(revision: Int, tab: HistoryPanelSubTab, spacesRevision: Int) {
         self.revision = revision
         self.tab = tab
-        self.spaces = spaces.map(Badge.init)
+        self.spacesRevision = spacesRevision
     }
+}
+
+/// ドロワーを閉じてもデータ側の解析インデックスだけを軽量保持し、Cmd+Y 再展開を 0ms にするキャッシュ (#157)。
+struct CachedHistoryTimeline {
+    let key: HistorySourceKey
+    let index: HistoryTimelineBuilder.Index
+    let defaultResult: HistoryTimelineBuilder.Result
+    let archivedCount: Int
 }
 
 struct HistoryPanelState {
@@ -35,6 +41,25 @@ struct HistoryPanelState {
     private var query = ""
     private var filter = HistorySpaceFilter.all
     private var organize = false
+
+    init() {}
+
+    init(cached: CachedHistoryTimeline) {
+        self.index = cached.index
+        self.archivedCount = cached.archivedCount
+        self.result = cached.defaultResult
+        rebuildOrderIndex()
+    }
+
+    mutating func apply(cached: CachedHistoryTimeline) {
+        self.index = cached.index
+        self.archivedCount = cached.archivedCount
+        self.query = ""
+        self.filter = .all
+        self.organize = false
+        self.result = cached.defaultResult
+        rebuildOrderIndex()
+    }
 
     mutating func reload(entries: [HistoryEntry], spaces: [Space]) {
         index = HistoryTimelineBuilder.prepare(entries: entries, spaces: spaces)
@@ -48,6 +73,10 @@ struct HistoryPanelState {
         self.organize = organize
         let bundle = !organize && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         result = index.result(query: query, filter: filter, bundle: bundle, expanded: expanded)
+        rebuildOrderIndex()
+    }
+
+    private mutating func rebuildOrderIndex() {
         positions.removeAll(keepingCapacity: true)
         order.removeAll(keepingCapacity: true)
         for (offset, row) in result.rows.enumerated() {
@@ -72,5 +101,10 @@ struct HistoryPanelState {
     func row(_ id: String?) -> HistoryTimelineRow? {
         guard let id, let i = order[id] else { return nil }
         return result.rows[positions[i]]
+    }
+
+    func rowIndex(for id: String?) -> Int? {
+        guard let id, let i = order[id] else { return nil }
+        return positions[i]
     }
 }

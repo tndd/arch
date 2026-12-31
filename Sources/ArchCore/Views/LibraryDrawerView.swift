@@ -14,8 +14,8 @@ internal struct LibraryDrawerSurfacePalette {
     let accentColor: Color
 
     static func forSpace(_ space: Space) -> LibraryDrawerSurfacePalette {
-        let primary = space.primaryColor
-        let secondary = space.secondaryColor
+        let primary = space.themeColor.darkPrimary
+        let secondary = space.themeColor.darkSecondary
         let accent = HistorySpaceBadge.vividAccent(for: space).color
 
         func mixDark(_ c: RGBAColor, base: (Double, Double, Double), tintWeight: Double) -> Color {
@@ -25,7 +25,7 @@ internal struct LibraryDrawerSurfacePalette {
             return Color(.sRGB, red: min(1, max(0, r)), green: min(1, max(0, g)), blue: min(1, max(0, b)), opacity: 0.985)
         }
 
-        let isAchromatic = primary.chroma <= 0.06 && secondary.chroma <= 0.06
+        let isAchromatic = space.themeColor == .gray
         let tintWeight = isAchromatic ? 0.14 : 0.34
 
         return LibraryDrawerSurfacePalette(
@@ -43,13 +43,15 @@ internal struct LibraryDrawerSurfacePalette {
 
 public struct LibraryDrawerView: View {
     @Bindable public var store: BrowserStore
+    public var drawerGestureState: LibraryDrawerGestureState?
     @State internal var showArchivedSpaces: Bool = false
     @State private var isHistoryOrganizeMode: Bool = false
     @State private var historyKeyboardSelectedID: String? = nil
     @State private var escapeMonitor = LibraryDrawerEscapeMonitor()
 
-    public init(store: BrowserStore) {
+    public init(store: BrowserStore, drawerGestureState: LibraryDrawerGestureState? = nil) {
         self.store = store
+        self.drawerGestureState = drawerGestureState
     }
 
     private var drawerWidth: CGFloat {
@@ -72,7 +74,6 @@ public struct LibraryDrawerView: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            .shadow(color: .black.opacity(0.42), radius: 22, x: 6)
 
             HStack(spacing: 0) {
                 leftNavRail(surface: surface)
@@ -106,10 +107,39 @@ public struct LibraryDrawerView: View {
             }
         }
         .frame(width: drawerWidth)
+        .background(
+            LibraryDrawerSwipeHostRepresentable(
+                isSuspendedProvider: { [store] in
+                    !store.isHistoryDrawerPresented
+                        || store.isSpaceEditorPresented
+                        || store.isCommandBarPresented
+                },
+                onInteractiveSwipe: { event in
+                    handleDrawerDismissSwipe(event)
+                }
+            )
+        )
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(.white.opacity(0.11))
                 .frame(width: 1)
+                // オフスクリーン `.shadow(radius: 22)` を使わずにガウス減衰を再現する多段ストップ影 (#157)
+                .overlay(alignment: .trailing) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.black.opacity(0.36), location: 0.0),
+                            .init(color: Color.black.opacity(0.20), location: 0.22),
+                            .init(color: Color.black.opacity(0.08), location: 0.52),
+                            .init(color: Color.black.opacity(0.02), location: 0.78),
+                            .init(color: Color.clear, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 32)
+                    .offset(x: 32)
+                    .allowsHitTesting(false)
+                }
         }
         .environment(\.colorScheme, .dark)
         .onAppear {
@@ -252,7 +282,46 @@ public struct LibraryDrawerView: View {
     }
 
     internal func closeDrawer() {
+        drawerGestureState?.interactiveDismissProgress = 0
+        drawerGestureState?.interactivePullProgress = 0
         store.isHistoryDrawerPresented = false
+    }
+
+    private func handleDrawerDismissSwipe(_ event: SidebarSpaceSwipeEvent) {
+        switch event {
+        case .changed(let progress):
+            // 左スワイプ（progress < 0）のみを指追従で反映する
+            let dismissAmount = max(0, min(1, -progress))
+            drawerGestureState?.interactiveDismissProgress = dismissAmount
+
+        case .ended(let targetOffset):
+            if targetOffset > 0 {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                withAnimation(LibraryDrawerAnimation.curve) {
+                    drawerGestureState?.interactiveDismissProgress = 1.0
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard store.isHistoryDrawerPresented,
+                          (drawerGestureState?.interactiveDismissProgress ?? 0) >= 0.99 else { return }
+                    var noAnim = Transaction(animation: nil)
+                    noAnim.disablesAnimations = true
+                    withTransaction(noAnim) {
+                        store.isHistoryDrawerPresented = false
+                        drawerGestureState?.interactiveDismissProgress = 0
+                    }
+                }
+            } else {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                    drawerGestureState?.interactiveDismissProgress = 0
+                }
+            }
+
+        case .cancelled:
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                drawerGestureState?.interactiveDismissProgress = 0
+            }
+        }
     }
 }
 

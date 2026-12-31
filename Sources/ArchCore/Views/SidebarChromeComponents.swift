@@ -321,7 +321,6 @@ internal struct SidebarURLBarView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .buttonStyle(.plain)
                 .help(isTranslated ? L10n.string("sidebar.help.translated") : L10n.string("sidebar.help.translate"))
                 .popover(isPresented: $store.isTranslationPopoverPresented, arrowEdge: .bottom) {
                     TranslationPopoverView(store: store)
@@ -472,14 +471,19 @@ internal struct FavoriteTileCardView: View {
 
 internal struct SidebarSpaceHeaderRowView: View {
     let store: BrowserStore
+    var spaceOverride: Space? = nil
     let fontSize: CGFloat
     let uiScale: CGFloat
     let palette: SidebarThemePalette
 
     @State private var isHovered: Bool = false
 
+    private var space: Space {
+        spaceOverride ?? store.activeSpace
+    }
+
     private var isCollapsed: Bool {
-        store.activeSpace.isPinnedSectionCollapsed
+        space.isPinnedSectionCollapsed
     }
 
     private var showChevron: Bool {
@@ -489,11 +493,12 @@ internal struct SidebarSpaceHeaderRowView: View {
     var body: some View {
         HStack(spacing: 4) {
             Button {
+                guard spaceOverride == nil else { return }
                 withAnimation(.easeInOut(duration: 0.16)) {
                     store.toggleActiveSpacePinnedCollapsed()
                 }
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     if showChevron {
                         Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                             .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize - 4.0), role: .label))
@@ -502,7 +507,11 @@ internal struct SidebarSpaceHeaderRowView: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.85)))
                     }
 
-                    Text(store.activeSpace.name)
+                    Circle()
+                        .fill(space.themeColor.accentColor(isDarkTheme: palette.isDarkTheme))
+                        .frame(width: 7, height: 7)
+
+                    Text(space.name)
                         .font(store.appearanceSettings.uiFont(size: max(11, fontSize - 1.5), role: .label))
                         .foregroundStyle(palette.secondaryText)
                         .lineLimit(1)
@@ -514,16 +523,18 @@ internal struct SidebarSpaceHeaderRowView: View {
             .buttonStyle(.plain)
             .help(isCollapsed ? "Expand Stock Tabs" : "Collapse Stock Tabs")
 
-            ArchMenu(store: store, entries: { SpaceMenu.entries(store: store, header: true) }) { open in
-                Image(systemName: "ellipsis")
-                    .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
-                    .foregroundStyle(palette.secondaryText)
-                    .frame(width: 22, height: 18)
-                    .contentShape(Rectangle())
-                    .opacity(open || isHovered ? 1 : 0.45)
+            if spaceOverride == nil {
+                ArchMenu(store: store, entries: { SpaceMenu.entries(store: store, header: true) }) { open in
+                    Image(systemName: "ellipsis")
+                        .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
+                        .foregroundStyle(palette.secondaryText)
+                        .frame(width: 22, height: 18)
+                        .contentShape(Rectangle())
+                        .opacity(open || isHovered ? 1 : 0.45)
+                }
+                .accessibilityLabel("スペースの操作")
+                .help("スペースの操作")
             }
-            .accessibilityLabel("スペースの操作")
-            .help("スペースの操作")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4.5)
