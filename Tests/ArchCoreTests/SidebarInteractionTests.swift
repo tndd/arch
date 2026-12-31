@@ -73,8 +73,17 @@ struct SidebarInteractionTests {
         #expect(panel.bounds.width == 760)
         #expect(panel.convert(panel.bounds, to: host).maxX <= 0.5)
         #expect(panel.isSuspendedProvider?() == true)
+        // インデックスを差分更新できる場合は、次の準備まで待たず同じパネルを利用する。
+        store.recordHistory(title: "追加", urlString: "https://new.example/")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(drawer() === panel)
+        #expect(store.historyTimelineCaches[.history]?.key.revision == store.historyRevision)
         store.openHistoryDrawer(initialQuery: "履歴 20")
-        try await Task.sleep(for: .milliseconds(400))
+        let opened = ContinuousClock.now + .seconds(3)
+        while abs(panel.convert(panel.bounds, to: host).maxX - 760) >= 0.5 && ContinuousClock.now < opened {
+            try await Task.sleep(for: .milliseconds(16))
+            host.layoutSubtreeIfNeeded()
+        }
         #expect(drawer() === panel)
         #expect(store.activeLibrarySection == .history)
         #expect(store.pendingHistorySearchQuery == nil)

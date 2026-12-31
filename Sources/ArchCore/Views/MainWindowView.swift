@@ -548,7 +548,7 @@ private struct EmptyCanvasView: View {
 /// ライブラリドロワーとサイドバーの入れ違いアニメーションで共有するイージング。
 internal enum LibraryDrawerAnimation {
     // 履歴は幅760pt。初速を抑え、終端は跳ね返らずに減速する。閉じる速度は変えない。
-    static let historyOpening = Animation.timingCurve(0.20, 0.68, 0.32, 1.0, duration: 0.28)
+    static let historyOpening = Animation.timingCurve(0.20, 0.68, 0.32, 1.0, duration: 0.24)
     static let curve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20)
 
     static func transition(for section: LibrarySection, opening: Bool) -> Animation {
@@ -647,7 +647,10 @@ private struct LibraryDrawerOverlayView: View {
         let source = isVisible || store.history.isEmpty || store.systemPowerProfile.isConstrainedPower
             || store.suppressedHistoryPreparationRevision == store.historyRevision
             ? nil : HistorySourceKey(revision: store.historyRevision, tab: .history, spacesRevision: store.spacesThemeRevision)
-        let prepared = source != nil && preparedHistory == source
+        // 差分追加で解析済みなら、既存のパネルを更新し、破棄と再マウントを避ける。
+        // 未解析の場合は画面外で同期解析が走らないよう一度外す。
+        let prepared = source != nil && preparedHistory != nil
+            && (preparedHistory == source || store.historyTimelineCaches[.history]?.key == source)
 
         ZStack(alignment: .leading) {
             if isVisible {
@@ -679,6 +682,10 @@ private struct LibraryDrawerOverlayView: View {
             value: isVisible
         )
         .task(id: source) {
+            if prepared, let source {
+                preparedHistory = source
+                return
+            }
             preparedHistory = nil
             guard let source else { return }
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
