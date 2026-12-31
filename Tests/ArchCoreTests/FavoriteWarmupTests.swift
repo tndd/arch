@@ -1,0 +1,123 @@
+import Foundation
+import Testing
+import WebKit
+@testable import ArchCore
+
+@MainActor
+@Suite("タイル暖気", .serialized)
+struct FavoriteWarmupTests {
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+    private func makeStore() -> BrowserStore {
+        let store = BrowserStore(stateFileURL: directory.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        store.sharedFavorites.removeAll()
+        store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
+        return store
+    }
+
+    private func add(_ name: String, to store: BrowserStore) -> UUID {
+        store.openTab(url: URL(string: "https://\(name).example")!, activate: false, isFavorite: true).id
+    }
+
+    @Test("常に暖気、遅い順、通常の順で選び、オフとロード済みを除外する")
+    func candidates() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        let normal = add("normal", to: store)
+        let slow = add("slow", to: store)
+        let slower = add("slower", to: store)
+        let always = add("always", to: store)
+        let off = add("off", to: store)
+        store.recordInitialLoadDuration(tabID: slow, elapsedMs: 2000)
+        store.recordInitialLoadDuration(tabID: slower, elapsedMs: 6000)
+        store.recordInitialLoadDuration(tabID: slower, elapsedMs: 3000)
+        store.setFavoriteWarmupPolicy(.always, forTabID: always)
+        store.setFavoriteWarmupPolicy(.off, forTabID: off)
+        let candidates = store.plannedFavoritePrewarmCandidates(maxCount: 6)
+        #expect(candidates.map(\.id) == [always, slower, slow, normal])
+        #expect(candidates.first(where: { $0.id == slower })?.lastInitialLoadDurationMs == 5000)
+        store.selectTab(always)
+        #expect(store.plannedFavoritePrewarmCandidates(maxCount: 1).map(\.id) == [slower])
+        let data = try JSONEncoder().encode(store.sharedFavorites)
+        #expect(try JSONDecoder().decode([BrowserTab].self, from: data).first { $0.id == off }?.resolvedWarmupPolicy == .off)
+    }
+
+    @Test("短いホバーと低電力・高温時の先読みを抑制し、暖気中のオフで解放する")
+    func hoverCancellation() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        let id = add("hover", to: store)
+        store.handleFavoriteTileHoverChanged(tabID: id, isHovered: true)
+        #expect(store.hoveredFavoriteTabID == id)
+        store.handleFavoriteTileHoverChanged(tabID: id, isHovered: false)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(!store.isTabLoaded(id))
+        for profile in [SystemPowerProfile(powerSource: .battery, isLowPowerMode: true, thermalState: .nominal),
+                        .init(powerSource: .ac, isLowPowerMode: false, thermalState: .serious)] {
+            store.applySystemPowerProfile(profile)
+            #expect(await store.hoverPrewarmFavoriteTab(id, perTabTimeout: .zero) == false)
+        }
+        store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
+        store.hoverPrewarmDelay = .zero
+        store.handleFavoriteTileHoverChanged(tabID: id, isHovered: true)
+        for _ in 0..<50 where !store.isTabLoaded(id) { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(store.prewarmingFavoriteTabIDs.contains(id))
+        store.setFavoriteWarmupPolicy(.off, forTabID: id)
+        #expect(!store.isTabLoaded(id))
+        #expect(!store.prewarmingFavoriteTabIDs.contains(id))
+        #expect(await store.hoverPrewarmFavoriteTab(id, perTabTimeout: .zero) == false)
+    }
+
+    @Test("電源切替では保持し、メモリ警告は古い自動タイルから、重大時は常に暖気も解放する")
+    func pressure() {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        let old = add("old", to: store)
+        let recent = add("recent", to: store)
+        let always = add("always", to: store)
+        let newest = add("newest", to: store)
+        store.setFavoriteWarmupPolicy(.always, forTabID: always)
+        for (index, id) in [always, old, recent, newest].enumerated() {
+            guard let i = store.sharedFavorites.firstIndex(where: { $0.id == id }) else { Issue.record("タイルなし"); return }
+            store.sharedFavorites[i].lastAccessedAt = Date(timeIntervalSince1970: Double(index))
+            store.ensureManagedTab(for: store.sharedFavorites[i], in: store.activeSpace)
+            store.warmFrozenTabIDs.insert(id)
+        }
+        store.applySystemPowerProfile(.init(powerSource: .battery, isLowPowerMode: false, thermalState: .nominal))
+        #expect(store.warmFrozenTabIDs.count == 4)
+        #expect(store.handleMemoryPressure(level: .warning) == 2)
+        #expect(store.warmFrozenTabIDs == [always, newest])
+        #expect(store.handleMemoryPressure(level: .critical) == 2)
+        #expect(store.warmFrozenTabIDs.isEmpty)
+    }
+
+    @Test("未操作の暖気タイルは凍結から復帰し、操作後は表示中の生成停止ボタンを検出する")
+    func freezeAndResume() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        let tab = store.openTab(url: URL(string: "about:blank")!, activate: false, isFavorite: true)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        var finished = false
+        managed.onDidFinishLoad = { _, _ in finished = true }
+        managed.webView.loadHTMLString("""
+            <button hidden data-testid="stop-button"></button>
+            <button style="position:fixed" data-testid="stop-button">Stop</button>
+            """, baseURL: URL(string: "https://chatgpt.com/"))
+        for _ in 0..<100 where !finished { try await Task.sleep(for: .milliseconds(30)) }
+        try #require(finished)
+        #expect(await managed.isLikelyGeneratingInteractiveResponse() == false)
+        await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
+        try #require(store.isTabWarmFrozen(tab.id))
+        store.selectTab(tab.id)
+        #expect(!store.isTabWarmFrozen(tab.id))
+        for _ in 0..<100 where WebKitSPI.isSuspendedOrSuspending(managed.webView) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(!WebKitSPI.isSuspendedOrSuspending(managed.webView))
+        #expect(managed.hasBeenActivatedByUser)
+        #expect(await managed.isLikelyGeneratingInteractiveResponse())
+        store.openTab(url: URL(string: "about:blank")!, activate: true)
+        #expect(await store.refreezeIdleFavoriteTabsIfNeeded(now: Date().addingTimeInterval(300)) == 0)
+        #expect(!store.isTabWarmFrozen(tab.id))
+    }
+}
