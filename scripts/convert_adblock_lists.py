@@ -36,9 +36,9 @@ EasyPrivacy, Fanboy Annoyances) before running. Conversion notes:
     differs and they need manual review.
   * WebKit's url-filter dialect rejects "$" anywhere except as the
     final character of the whole pattern (a "(...|$)" group included),
-    so the ABP separator "^" becomes an optional separator group
-    "([^...])?" at the end of a pattern and a plain separator group
-    when more pattern follows. Every emitted url-filter is validated
+    so a final ABP separator "^" becomes "[/:]" after a bare host, or
+    two rules (separator, or end of URL) otherwise; "^" followed by more
+    pattern is a plain separator group. Every emitted url-filter is validated
     against that rule and dropped with a catalogue entry when it
     cannot be represented. Domain entries with wildcards (e.g.
     "google.*") or non-ASCII names are likewise dropped and counted,
@@ -99,8 +99,21 @@ def escape_regex_literal(text: str) -> str:
     return "".join(out)
 
 
+def expand_trailing_separator(base: str, host_only: bool):
+    """Express a final ABP "^" (separator or end of URL) as url-filters.
+
+    An optional group would also match any continuation ("/log^" would
+    block "/logos/..."). WebKit has no "(...|$)", so a host is followed by
+    "/" or ":" (URLs always carry one after the host), and everything else
+    needs one rule for the separator and one for the end of the URL.
+    """
+    if host_only:
+        return [base + "[/:]"]
+    return [base + SEPARATOR, base + "$"]
+
+
 def convert_pattern(pattern: str):
-    """Convert an ABP network pattern to a WebKit url-filter regex.
+    """Convert an ABP network pattern to WebKit url-filter regexes.
 
     Returns None when the pattern cannot be represented.
     """
@@ -109,7 +122,7 @@ def convert_pattern(pattern: str):
     if any(ord(c) > 127 for c in pattern):
         return None
     result = ""
-    i = 0
+    host_only = False
     anchored_start = False
     if pattern.startswith("||"):
         # Host-anchored: scheme + optional subdomain + host...
@@ -125,6 +138,7 @@ def convert_pattern(pattern: str):
             host_re = escape_regex_literal(host)
         result = r"^https?://([^/]+\.)?" + host_re
         pattern_tail = tail
+        host_only = tail == "^" and "*" not in host
         anchored_start = True
     elif pattern.startswith("|"):
         result = "^"
@@ -133,6 +147,9 @@ def convert_pattern(pattern: str):
     else:
         pattern_tail = pattern
 
+    ends_with_separator = pattern_tail.endswith("^")
+    if ends_with_separator:
+        pattern_tail = pattern_tail[:-1]
     tail_re = ""
     tail_chars = list(pattern_tail)
     for idx, ch in enumerate(tail_chars):
@@ -140,16 +157,8 @@ def convert_pattern(pattern: str):
         if ch == "*":
             tail_re += ".*"
         elif ch == "^":
-            # ABP separator: a separator character or end of string.
-            # WebKit's url-filter dialect rejects "$" anywhere except as
-            # the final character of the whole pattern (groups with "|$"
-            # included), so separator-or-end is expressed as an optional
-            # separator group at the end, and as a plain separator group
-            # when more pattern follows (end is impossible there).
-            if is_last:
-                tail_re += "(" + SEPARATOR + ")?"
-            else:
-                tail_re += "(" + SEPARATOR + ")"
+            # More pattern follows, so the URL cannot end here.
+            tail_re += "(" + SEPARATOR + ")"
         elif ch == "|":
             if not is_last:
                 return None
@@ -157,10 +166,9 @@ def convert_pattern(pattern: str):
         else:
             tail_re += escape_regex_literal(ch)
     result += tail_re
-    if not anchored_start:
-        # Unanchored patterns match anywhere in the URL.
-        pass
-    return result
+    if ends_with_separator:
+        return expand_trailing_separator(result, host_only)
+    return [result]
 
 
 def parse_options(option_text: str):
@@ -246,7 +254,7 @@ def is_valid_webkit_url_filter(url_filter: str) -> bool:
     return "$" not in core
 
 def convert_network_rule(line: str):
-    """Returns (rule_dict, is_exception, drop_reason, notes)."""
+    """Returns (rule_dicts, is_exception, drop_reason, notes)."""
     is_exception = line.startswith("@@")
     body = line[2:] if is_exception else line
     if "$" in body:
@@ -255,20 +263,20 @@ def convert_network_rule(line: str):
         pattern, option_text = body, ""
     if pattern.startswith("/") and pattern.endswith("/") and len(pattern) > 2:
         return None, is_exception, "regex filter", []
-    url_filter = convert_pattern(pattern)
-    if url_filter is None:
+    url_filters = convert_pattern(pattern)
+    if url_filters is None:
         return None, is_exception, "unconvertible pattern", []
-    if not is_valid_webkit_url_filter(url_filter):
+    if not all(is_valid_webkit_url_filter(f) for f in url_filters):
         return None, is_exception, "invalid WebKit url-filter", []
-    trigger = {"url-filter": url_filter}
+    extras = {}
     notes = []
     if option_text:
         extras, reason, notes = parse_options(option_text)
         if reason:
             return None, is_exception, reason, []
-        trigger.update(extras)
     action = {"type": "ignore-previous-rules"} if is_exception else {"type": "block"}
-    return {"trigger": trigger, "action": action}, is_exception, None, notes
+    rules = [{"trigger": {"url-filter": f, **extras}, "action": dict(action)} for f in url_filters]
+    return rules, is_exception, None, notes
 
 
 def split_cosmetic(line: str):
@@ -348,17 +356,17 @@ def convert_source(name: str, text: str):
                 note_drop("cosmetic with exception domains only", line)
             continue
 
-        rule, is_exception, reason, notes = convert_network_rule(line)
+        rules, is_exception, reason, notes = convert_network_rule(line)
         if reason:
             note_drop(reason, line)
             continue
         for note in notes:
             note_drop(note, line)
         if is_exception:
-            exception_rules.append(rule)
+            exception_rules.extend(rules)
             stats["network_exceptions"] += 1
         else:
-            block_rules.append(rule)
+            block_rules.extend(rules)
             stats["network_block"] += 1
 
     # Apply cosmetic exceptions by subtraction.

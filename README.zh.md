@@ -30,7 +30,7 @@ Arch 是一款兼顾 Arc 风格操作体验与 WebKit 轻量省电特性的 macO
   - 支持直接输入 URL、搜索建议、跨空间切换标签页，以及输入 `>` 执行内置命令
 - **内置广告与追踪器拦截**
   - 结合 WebKit 原生 `WKContentRuleList` 与 CSS 元素隐藏规则，高效且低开销
-  - 构建期转换并内置 EasyList、EasyPrivacy、Fanboy Annoyances 及日本补充列表（`japan-ads` / `japan-trackers`）——合计 111,310 条网络拦截规则、40,933 条全局元素隐藏选择器与 27,673 条按域名限定的选择器
+  - 构建期转换并内置 EasyList、EasyPrivacy、Fanboy Annoyances 及日本补充列表（`japan-ads` / `japan-trackers`）——合计 111,396 条网络拦截规则、40,933 条全局元素隐藏选择器与 27,673 条按域名限定的选择器
   - 包含 YouTube 广告规则、按站点暂停/恢复（`⌘⇧B`），以及 uBlock / ABP 风格自定义规则（`||domain.com^`、`##.selector`、`domain.com##.selector`）
 - **内置强制深色模式**
   - 亮度、对比度、棕褐色、灰度、渲染策略（Dynamic / Filter）与自定义 CSS 实时生效，无需刷新页面

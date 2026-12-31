@@ -400,4 +400,16 @@ struct AdBlockBundledRulesTests {
             != AdBlockEngine.settingsFingerprint(for: settings, buildStamp: after))
         #expect(BundledAdBlockLists.resourceURLs().contains { $0.lastPathComponent == "easylist-webkit.json" })
     }
+
+    @Test("末尾の区切りは長いパスやホストに一致しない (#176)")
+    func bundledRulesDoNotBlockGoogleLogos() throws {
+        let logo = "https://www.google.com/logos/doodles/2027/new-years-day-s2x.png"
+        let rules = ["easylist", "easyprivacy", "annoyances", "japan-ads", "japan-trackers"]
+            .flatMap { BundledAdBlockLists.networkRules($0) }
+        let filters = rules.compactMap { ($0["trigger"] as? [String: Any])?["url-filter"] as? String }
+        #expect(!filters.contains { $0.hasSuffix(#"%])?"#) })
+        for filter in filters where filter.contains(#"google\.com/log"#) {
+            #expect(logo.range(of: filter, options: .regularExpression) == nil)
+        }
+    }
 }
