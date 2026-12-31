@@ -548,6 +548,8 @@ private struct EmptyCanvasView: View {
 /// ライブラリドロワーとサイドバーの入れ違いアニメーションで共有するイージング。
 internal enum LibraryDrawerAnimation {
     static let historyDuration = 0.28
+    /// 履歴は全幅を滑らせず、短い移動とフェードで開閉する (#172)。
+    static let historyTravel: CGFloat = 40
     // 最高速を端点から約27ms内側に置き、最初・最後の端数フレームに依存させない。
     private static let first = (x: 0.24, y: 0.72)
     private static let second = (x: 0.17, y: 1.0)
@@ -597,25 +599,17 @@ public final class LibraryDrawerGestureState {
 }
 
 /// 履歴ドロワー開閉時にレイアウト幅（および WKWebView サイズ）を一切変えず、
-/// グループ透明度合成を伴わない純粋な GPU `offset` のみでサイドバーを右へ退避・左から復帰させる観測分離ラッパー (#157)。
+/// 履歴ドロワーが重なる間、下のサイドバーの操作を止める観測分離ラッパー。
+/// サイドバーは動かさない。パネルと別々に動かすと、途中で止まって見えるため (#172)。
 private struct SidebarDrawerSwapWrapper<Content: View>: View {
     let store: BrowserStore
     let gestureState: LibraryDrawerGestureState
     @ViewBuilder let content: () -> Content
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let progress = gestureState.effectiveProgress(isPresented: store.isHistoryDrawerPresented)
-        let isInteracting = gestureState.isInteracting
         content()
-            .offset(x: store.sidebarWidth * 0.45 * progress)
             .allowsHitTesting(progress < 0.01)
-            // 条件分岐によるサイドバー全体の破棄・再生成を避け、開閉中も同じビューを使う。
-            .clipShape(Rectangle().inset(by: progress > 0.001 ? 0 : -store.sidebarWidth))
-            .animation(
-                reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(for: store.activeLibrarySection, opening: store.isHistoryDrawerPresented),
-                value: store.isHistoryDrawerPresented
-            )
     }
 }
 
@@ -627,6 +621,27 @@ internal extension View {
         } else {
             self
         }
+    }
+}
+
+/// ドロワーの移動とフェード。準備中の見えないパネルは、サイドバーの操作を奪わないよう画面外に置く。
+/// 退避位置は補間しないため、表示の瞬間は移動距離の始点から動き出す。
+private struct DrawerMotion: ViewModifier, @preconcurrency Animatable {
+    var progress: CGFloat
+    let travel: CGFloat
+    let fades: Bool
+    let parked: Bool
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: parked ? -760 : -travel * (1 - progress))
+            .animation(nil, value: parked)
+            .opacity(fades ? Double(progress) : 1)
     }
 }
 
@@ -655,6 +670,9 @@ private struct LibraryDrawerOverlayView: View {
         let source = isVisible ? nil : store.historyPreparationSource
         let prepared = historyPanelMounted && source != nil && store.historyTimelineCaches[.history]?.key == source
 
+        let fades = prepared || store.activeLibrarySection == .history
+        let travel = fades ? LibraryDrawerAnimation.historyTravel : drawerWidth
+
         ZStack(alignment: .leading) {
             if isVisible {
                 Color.black.opacity(0.24 * Double(progress))
@@ -667,22 +685,21 @@ private struct LibraryDrawerOverlayView: View {
             }
 
             if isVisible || closingHistory || prepared {
-                // 巨大なパネル全体へのグループ透明度合成を避けるため、純粋な GPU スライドのみにする (#157)
                 LibraryDrawerView(store: store, drawerGestureState: gestureState, preparingHistory: prepared)
                     .ignoresSafeArea(.container, edges: .top)
                     .environment(\.faviconCacheOnly, prepared)
-                    .offset(x: -(prepared ? 760 : drawerWidth) * (1 - progress))
-                    .id(prepared || store.activeLibrarySection == .history)
+                    .modifier(DrawerMotion(progress: progress, travel: travel, fades: fades, parked: prepared))
+                    .id(fades)
                     .allowsHitTesting(isPresented)
                     .accessibilityHidden(!isPresented)
-                    .transition(.move(edge: .leading))
+                    .transition(fades ? .offset(x: -travel).combined(with: .opacity) : .move(edge: .leading))
             }
         }
         .animation(
             reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(for: store.activeLibrarySection, opening: isVisible),
             value: isVisible
         )
-        // 閉じるときも同じパネルの offset を 0 から -760 まで動かす。
+        // 閉じるときも同じパネルを終端まで動かして消す。
         // 退場トランジションに任せず、終端を描いてから検索・選択状態ごと破棄する。
         .task(id: showingHistory) {
             if showingHistory {
