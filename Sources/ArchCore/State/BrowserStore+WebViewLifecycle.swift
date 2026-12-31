@@ -150,6 +150,7 @@ extension BrowserStore {
             self?.handleCredentialsSubmitted(url: url, host: host, title: title, username: username, password: password)
         }
 
+        if tab.id == activeTab?.id { managed.markActivatedByUser() }
         managedTabs[tab.id] = managed
         loadedTabIDs.insert(tab.id)
         syncIdleSleepMonitorState()

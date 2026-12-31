@@ -1262,15 +1262,18 @@ public final class ManagedWebTab: NSObject {
         )
     }
 
+    private var isActivatedInteractiveSite: Bool {
+        guard hasBeenActivatedByUser else { return false }
+        let host = (webView.url ?? runtime.url)?.host?.lowercased() ?? ""
+        let interactiveHosts = ["chatgpt.com", "gemini.google.com", "claude.ai", "muse.ai"]
+        return interactiveHosts.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
     /// AI チャット等の対話型 SPA が現在ストリーミング応答を生成中かを軽量 DOM 検査で判定する (#162)。
     /// 未操作の暖気タブでは生成中になり得ないため即座に `false` を返し、
     /// 判定不能（JS 評価失敗等）な場合は応答中断を防ぐため安全側（`true`）へ倒す。
     public func isLikelyGeneratingInteractiveResponse() async -> Bool {
-        guard hasBeenActivatedByUser else { return false }
-        let host = (webView.url ?? runtime.url)?.host?.lowercased() ?? ""
-        let interactiveHosts = ["chatgpt.com", "gemini.google.com", "claude.ai", "muse.ai"]
-        let isInteractive = interactiveHosts.contains { host == $0 || host.hasSuffix("." + $0) }
-        guard isInteractive else { return false }
+        guard isActivatedInteractiveSite else { return false }
         if webView.isLoading { return true }
         if WebKitSPI.isSuspendedOrSuspending(webView) { return false }
 
@@ -1285,8 +1288,9 @@ public final class ManagedWebTab: NSObject {
                 '[aria-busy="true"]'
             ];
             for (const sel of selectors) {
-                const el = document.querySelector(sel);
-                if (el && el.offsetParent !== null) return true;
+                for (const el of document.querySelectorAll(sel)) {
+                    if (el.getClientRects().length && getComputedStyle(el).visibility !== "hidden") return true;
+                }
             }
             return false;
         })();
@@ -1363,10 +1367,7 @@ public final class ManagedWebTab: NSObject {
         latestExperimentalSettings = settings
         var effective = settings
         // 生成中の応答やWebSocketをタブ切替で中断しない（未操作の暖気専用タブは対象外）。
-        let host = webView.url?.host?.lowercased() ?? ""
-        let interactive = hasBeenActivatedByUser && ["chatgpt.com", "gemini.google.com"].contains {
-            host == $0 || host.hasSuffix("." + $0)
-        }
+        let interactive = isActivatedInteractiveSite
         if interactive { effective.enableBackgroundAnimationFreeze = false }
         if interactive || !allowDeepPageSuspend || (isBackground && webView.isLoading) {
             effective.enableDeepPageSuspend = false
