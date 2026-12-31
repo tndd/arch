@@ -156,6 +156,8 @@ public final class BrowserStore {
     internal var historyTimelineCaches: [HistoryPanelSubTab: CachedHistoryTimeline] = [:]
     @ObservationIgnored
     internal var historyPrewarmTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var historyPreparation: (key: HistorySourceKey, task: Task<Void, Never>)?
     /// LIFO stack of recently closed tabs for `⌘⇧T` Reopen Closed Tab (#81). Runtime-only.
     public var closedTabStack: [ClosedTabRecord] = []
     public static let maxClosedTabStackCount = 30

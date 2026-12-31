@@ -43,7 +43,7 @@ extension BrowserStore {
     /// 履歴・スペース更新後にデバウンス付きでバックグラウンド先読みを再実行し、
     /// 閲覧直後の Cmd+Y でもメインスレッド同期パースに落ちないようにする (#157)。
     internal func scheduleHistoryPrewarm(delay: Duration = .milliseconds(250)) {
-        historyPrewarmTask?.cancel()
+        cancelHistoryPreparation()
         historyPrewarmTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
@@ -57,41 +57,66 @@ extension BrowserStore {
     }
 
     internal func prepareHistoryTimelineIfNeeded() async {
-        let key = HistorySourceKey(revision: historyRevision, tab: .history, spacesRevision: spacesThemeRevision)
-        if historyTimelineCaches[.history]?.key == key { return }
+        await historyPreparationTask()?.value
+    }
+
+    private var historyPreparationKey: HistorySourceKey {
+        HistorySourceKey(revision: historyRevision, tab: .history, spacesRevision: spacesThemeRevision)
+    }
+
+    internal func cancelHistoryPreparation() {
+        historyPrewarmTask?.cancel()
+        historyPreparation?.task.cancel()
+        historyPreparation = nil
+    }
+
+    // アイドル時の先読みとパネル準備で同じ解析処理を共有する。
+    internal func historyPreparationTask() -> Task<Void, Never>? {
+        let key = historyPreparationKey
+        guard suppressedHistoryPreparationRevision != key.revision,
+              !systemPowerProfile.isConstrainedPower,
+              historyTimelineCaches[.history]?.key != key else { return nil }
+        if let existing = historyPreparation, existing.key == key { return existing.task }
+        historyPreparation?.task.cancel()
         let entriesSnapshot = history
         let spacesSnapshot = spaces
-        let built = await Task.detached(priority: .utility) { () -> (CachedHistoryTimeline, [String]) in
-            let index = HistoryTimelineBuilder.prepare(entries: entriesSnapshot, spaces: spacesSnapshot)
-            let defaultResult = index.result(query: "", filter: .all, bundle: true, expanded: [])
-            let archivedCount = entriesSnapshot.reduce(into: 0) { if $1.isArchived { $0 += 1 } }
-            let cached = CachedHistoryTimeline(
-                key: key,
-                index: index,
-                defaultResult: defaultResult,
-                archivedCount: archivedCount
-            )
-            // 直近履歴の上位 60 ユニークドメインをディスク先読み対象として抽出
-            var hosts: [String] = []
-            hosts.reserveCapacity(60)
-            var seen = Set<String>()
-            for item in index.items {
-                guard let host = item.host, !host.isEmpty else { continue }
-                if seen.insert(host).inserted {
-                    hosts.append(host)
-                    if hosts.count >= 60 { break }
-                }
+        let task = Task { [weak self] in
+            defer {
+                if !Task.isCancelled { self?.historyPreparation = nil }
             }
-            return (cached, hosts)
-        }.value
+            guard !Task.isCancelled else { return }
+            let built = await Task.detached(priority: .utility) { () -> (CachedHistoryTimeline, [String]) in
+                let index = HistoryTimelineBuilder.prepare(entries: entriesSnapshot, spaces: spacesSnapshot)
+                let defaultResult = index.result(query: "", filter: .all, bundle: true, expanded: [])
+                let archivedCount = entriesSnapshot.reduce(into: 0) { if $1.isArchived { $0 += 1 } }
+                let cached = CachedHistoryTimeline(
+                    key: key,
+                    index: index,
+                    defaultResult: defaultResult,
+                    archivedCount: archivedCount
+                )
+                // 直近履歴の上位 60 ユニークドメインをディスク先読み対象として抽出
+                var hosts: [String] = []
+                hosts.reserveCapacity(60)
+                var seen = Set<String>()
+                for item in index.items {
+                    guard let host = item.host, !host.isEmpty else { continue }
+                    if seen.insert(host).inserted {
+                        hosts.append(host)
+                        if hosts.count >= 60 { break }
+                    }
+                }
+                return (cached, hosts)
+            }.value
 
-        let currentKey = HistorySourceKey(revision: self.historyRevision, tab: .history, spacesRevision: self.spacesThemeRevision)
-        if currentKey == built.0.key {
+            guard let self, !Task.isCancelled, self.historyPreparationKey == key else { return }
             self.historyTimelineCaches[.history] = built.0
+            if !built.1.isEmpty {
+                await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: built.1, isDarkBackground: false)
+            }
         }
-        if !built.1.isEmpty {
-            await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: built.1, isDarkBackground: false)
-        }
+        historyPreparation = (key, task)
+        return task
     }
 
     public func recordHistory(title: String, urlString: String, spaceID: UUID? = nil) {
@@ -140,8 +165,12 @@ extension BrowserStore {
                 defaultResult: updatedResult,
                 archivedCount: existing.archivedCount
             )
+            cancelHistoryPreparation()
             if let host = URLResolver.host(for: entry.url), !host.isEmpty {
-                Task {
+                historyPrewarmTask = Task { [weak self] in
+                    guard let self, !Task.isCancelled, self.historyPreparationKey == nextKey,
+                          !self.systemPowerProfile.isConstrainedPower,
+                          self.suppressedHistoryPreparationRevision != nextKey.revision else { return }
                     await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: [host], isDarkBackground: false)
                 }
             }

@@ -524,6 +524,35 @@ extension HistoryTimelineTests {
         #expect(TimelineNodeMetrics.childStrokeWidth == 2.0)
     }
 
+    @MainActor @Test("同一履歴の先読みを共有し、更新・メモリ圧迫で古い結果を破棄する")
+    func sharedHistoryPreparation() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
+        store.history = [HistoryEntry(title: "Alpha", urlString: "https://alpha.example")]
+        store.historyRevision += 1
+        let first = try #require(store.historyPreparationTask())
+        #expect(store.historyPreparationTask() == first)
+        store.historyRevision += 1
+        let next = try #require(store.historyPreparationTask())
+        #expect(first.isCancelled)
+        await first.value
+        await next.value
+        #expect(store.historyTimelineCaches[.history]?.key.revision == store.historyRevision)
+        #expect(store.historyPreparation == nil)
+        store.historyRevision += 1
+        let pending = try #require(store.historyPreparationTask())
+        store.handleMemoryPressure(level: .warning)
+        await pending.value
+        #expect(pending.isCancelled)
+        #expect(store.historyTimelineCaches.isEmpty)
+        #expect(store.historyPreparationTask() == nil)
+        store.historyRevision += 1
+        await store.prepareHistoryTimelineIfNeeded()
+        #expect(store.historyTimelineCaches[.history]?.key.revision == store.historyRevision)
+    }
+
     @MainActor @Test("履歴キャッシュは同一revision/spacesで再利用され、履歴変更時に自動更新される (#157)")
     func historyTimelineCacheLifecycle() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
