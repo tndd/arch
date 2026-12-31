@@ -33,6 +33,71 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
+    @Test("⌘Y の履歴パネルは幅760ptで開き、背後のタブ一覧を作り直さずに閉じる")
+    func historyDrawerPresentation() async throws {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.isCommandBarPresented = false
+        store.isSidebarVisible = true
+        store.history = (0..<2000).map {
+            HistoryEntry(title: "履歴 \($0)", urlString: "https://example.test/\($0)")
+        }
+        store.historyRevision += 1
+        let window = UnconstrainedTestWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 720),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        let host = NSHostingView(rootView: MainWindowView(store: store))
+        window.contentView = host
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        window.orderFront(nil)
+        host.layoutSubtreeIfNeeded()
+        let sidebar = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
+        func drawer() -> LibraryDrawerSwipeHostNSView? {
+            host.layoutSubtreeIfNeeded()
+            return findViews(of: LibraryDrawerSwipeHostNSView.self, in: host).first
+        }
+        let originalResponder = window.firstResponder
+        // 一度も開いていない状態で準備され、現在のセクションや入力先を奪わない。
+        let ready = ContinuousClock.now + .seconds(3)
+        while drawer() == nil && ContinuousClock.now < ready {
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        let panel = try #require(drawer())
+        #expect(!store.isHistoryDrawerPresented)
+        #expect(window.firstResponder === originalResponder)
+        #expect(store.activeLibrarySection == .spaces)
+        #expect(panel.bounds.width == 760)
+        #expect(panel.convert(panel.bounds, to: host).maxX <= 0.5)
+        #expect(panel.isSuspendedProvider?() == true)
+        store.openHistoryDrawer(initialQuery: "履歴 20")
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(drawer() === panel)
+        #expect(store.activeLibrarySection == .history)
+        #expect(store.pendingHistorySearchQuery == nil)
+        #expect(panel.isSuspendedProvider?() == false)
+        #expect(abs(panel.convert(panel.bounds, to: host).maxX - 760) < 0.5)
+        #expect(findViews(of: SidebarDragHostNSView.self, in: host).first === sidebar)
+        store.toggleHistoryDrawer()
+        store.applySystemPowerProfile(.init(powerSource: .battery, isLowPowerMode: true, thermalState: .nominal))
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(drawer() == nil)
+        store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
+        let restored = ContinuousClock.now + .seconds(3)
+        while drawer() == nil && ContinuousClock.now < restored {
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        try #require(drawer() != nil)
+        store.handleMemoryPressure(level: .warning)
+        try await Task.sleep(for: .milliseconds(650))
+        #expect(drawer() == nil)
+        #expect(findViews(of: SidebarDragHostNSView.self, in: host).first === sidebar)
+    }
+
+    @MainActor
     private func configureGeometry(on session: SidebarDragSession) {
         session.gridColumns = 2
         session.gridSpacing = 7
