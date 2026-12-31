@@ -242,6 +242,8 @@ public final class ManagedWebTab: NSObject {
     private var pendingInitialURL: URL?
     internal var initialRequestURL: URL?
     public private(set) var didStartInitialLoad: Bool = false
+    /// ユーザーが一度でもこのタブを前面で表示・操作したか（未操作の暖気専用タブの安全な即時凍結判定に使用、#162）。
+    public private(set) var hasBeenActivatedByUser: Bool = false
     internal var initialLoadStartedAt: ContinuousClock.Instant?
     internal var lastCommittedHost: String?
     internal var crossHostProtectionResetCount: Int = 0
@@ -1243,6 +1245,108 @@ public final class ManagedWebTab: NSObject {
         )
     }
 
+    /// ユーザーがタブを前面で選択・操作したことを記録する (#162)。
+    public func markActivatedByUser() {
+        hasBeenActivatedByUser = true
+    }
+
+    /// 暖気・ハイドレーション待機が完了した際に、残りの猶予タイマーを前倒し完了する (#162)。
+    public func finishHydrationGraceEarlyForWarmFreeze() {
+        suspendPolicyPromotionTask?.cancel()
+        suspendPolicyPromotionTask = nil
+        hasCompletedHydrationGrace = true
+        WebKitSPI.applyLivePreferences(
+            to: webView,
+            settings: latestExperimentalSettings,
+            isInitialLoadSettled: isReadyForBackgroundThrottling
+        )
+    }
+
+    /// AI チャット等の対話型 SPA が現在ストリーミング応答を生成中かを軽量 DOM 検査で判定する (#162)。
+    /// 未操作の暖気タブでは生成中になり得ないため即座に `false` を返し、
+    /// 判定不能（JS 評価失敗等）な場合は応答中断を防ぐため安全側（`true`）へ倒す。
+    public func isLikelyGeneratingInteractiveResponse() async -> Bool {
+        guard hasBeenActivatedByUser else { return false }
+        let host = (webView.url ?? runtime.url)?.host?.lowercased() ?? ""
+        let interactiveHosts = ["chatgpt.com", "gemini.google.com", "claude.ai", "muse.ai"]
+        let isInteractive = interactiveHosts.contains { host == $0 || host.hasSuffix("." + $0) }
+        guard isInteractive else { return false }
+        if webView.isLoading { return true }
+        if WebKitSPI.isSuspendedOrSuspending(webView) { return false }
+
+        let probeJS = """
+        (() => {
+            const selectors = [
+                'button[data-testid="stop-button"]',
+                'button[aria-label*="Stop" i]',
+                'button[aria-label*="停止"]',
+                '.result-streaming',
+                '[data-is-streaming="true"]',
+                '[aria-busy="true"]'
+            ];
+            for (const sel of selectors) {
+                const el = document.querySelector(sel);
+                if (el && el.offsetParent !== null) return true;
+            }
+            return false;
+        })();
+        """
+        return await withCheckedContinuation { continuation in
+            let dispatched = WebKitSPI.performSafely("isLikelyGeneratingInteractiveResponse") {
+                webView.evaluateJavaScript(probeJS, in: nil, in: .defaultClient) { result in
+                    switch result {
+                    case .success(let value):
+                        continuation.resume(returning: (value as? Bool) ?? false)
+                    case .failure:
+                        // 判定に失敗した場合は安全側（生成中扱い）にして応答中断を防ぐ
+                        continuation.resume(returning: true)
+                    }
+                }
+            }
+            if !dispatched {
+                continuation.resume(returning: true)
+            }
+        }
+    }
+
+    /// Warm-and-Freeze (#162): 暖気・ハイドレーション完了済みの非表示タブを
+    /// WebKit `_suspendPage:` で完全凍結し、CPU 起床ゼロ・タイル VRAM 解放のまま即復帰可能にする。
+    @discardableResult
+    public func freezeForWarmStandby(settings: ExperimentalEngineSettings) async -> Bool {
+        guard settings.masterSPIEnabled,
+              !WebKitSPI.isSafeModeActive,
+              hasSettledInitialLoad,
+              !webView.isLoading,
+              !isPlayingAudioNow() else {
+            return false
+        }
+
+        finishHydrationGraceEarlyForWarmFreeze()
+
+        var standbySettings = settings
+        standbySettings.disableAggressiveTileRetention = true
+        standbySettings.enableBackgroundAnimationFreeze = true
+        WebKitSPI.applyLivePreferences(
+            to: webView,
+            settings: standbySettings,
+            isInitialLoadSettled: true
+        )
+        // アニメーションを止めてから `_suspendPage:` を実行（ホスト退避は WebKitSPI 側で自動実施）
+        WebKitSPI.setBackgroundState(
+            isBackground: true,
+            for: webView,
+            settings: {
+                var animOnly = standbySettings
+                animOnly.enableDeepPageSuspend = false
+                return animOnly
+            }(),
+            isAudible: false,
+            isInitialLoadSettled: true,
+            deepSuspendGrace: .zero
+        )
+        return await WebKitSPI.suspendPage(webView)
+    }
+
     /// Delegates background animation freeze & optional deep page suspend to `WebKitSPI`.
     /// `isAudible` carries BrowserStore's grace-aware audible judgment so Deep Page Suspend
     /// honors the same exemption as every other power-saving path.
@@ -1258,9 +1362,9 @@ public final class ManagedWebTab: NSObject {
     ) {
         latestExperimentalSettings = settings
         var effective = settings
-        // 生成中の応答やWebSocketをタブ切替で中断しない。
+        // 生成中の応答やWebSocketをタブ切替で中断しない（未操作の暖気専用タブは対象外）。
         let host = webView.url?.host?.lowercased() ?? ""
-        let interactive = ["chatgpt.com", "gemini.google.com"].contains {
+        let interactive = hasBeenActivatedByUser && ["chatgpt.com", "gemini.google.com"].contains {
             host == $0 || host.hasSuffix("." + $0)
         }
         if interactive { effective.enableBackgroundAnimationFreeze = false }

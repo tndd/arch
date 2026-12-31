@@ -205,6 +205,8 @@ public final class BrowserStore {
     /// Favorite tabs currently being prewarmed in-window behind the visible canvas.
     /// Runtime only, never persisted.
     public var prewarmingFavoriteTabIDs: Set<UUID> = []
+    /// Warm-and-Freeze (#162) により `_suspendPage:` で凍結待機中のタイル ID 集合（実行時のみ）。
+    public var warmFrozenTabIDs: Set<UUID> = []
     /// The most recent active tab known to have content to show. `displayedManagedTab`
     /// keeps it on screen while a newly selected tab's WebView is still loading its first
     /// page. Runtime only, never persisted.
@@ -216,6 +218,16 @@ public final class BrowserStore {
     internal var displayHoldReleaseTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored
     internal var favoritePrewarmTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var hoverPrewarmTask: Task<Void, Never>?
+    @ObservationIgnored
+    internal var hoveredFavoriteTabID: UUID?
+    /// ホバー先読みが発火するまでの連続ホバー滞在時間 (#162)。
+    internal var hoverPrewarmDelay: Duration = .milliseconds(100)
+    /// 暖気時の `didFinish` 後に SPA ハイドレーション完了を待つ標準猶予時間 (#162)。
+    internal var postFinishHydrationSettleDelay: Duration = .seconds(3)
+    /// 使用済みタイルを非表示にしてから凍結待機へ戻すまでの待機時間（秒、#162）。
+    internal var favoriteRefreezeIdleInterval: TimeInterval = 2 * 60
     @ObservationIgnored
     internal let allowsAutomaticFavoritePrewarm: Bool
     /// Brief paint grace after `didCommit` before revealing a newly loaded tab.
@@ -742,6 +754,7 @@ public final class BrowserStore {
         activationVisibilityRecoveryTask?.cancel()
         activationVisibilityRecoveryTask = nil
         cancelFavoritePrewarm()
+        cancelHoverPrewarm()
         guard powerSettings.quitOnSystemSleep else {
             // 終了しない設定の場合も、スリープ前に状態を書き出し保留タスクを整理して復帰時の不整合を抑える (#122)。
             saveImmediately()
@@ -889,6 +902,7 @@ public final class BrowserStore {
         activationVisibilityRecoveryTask?.cancel()
         activationVisibilityRecoveryTask = nil
         cancelFavoritePrewarm()
+        cancelHoverPrewarm()
         endBackgroundVideo()
         stoppedTabsForWindowClose = true
         lastForegroundVisible = false

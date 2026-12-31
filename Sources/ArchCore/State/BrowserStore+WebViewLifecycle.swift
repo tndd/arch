@@ -95,6 +95,9 @@ extension BrowserStore {
         }
         managed.onInitialLoadMilestone = { [weak self] tabID, milestone, elapsedMs, url, detail in
             guard let self else { return }
+            if milestone == "didFinish", elapsedMs > 0 {
+                self.recordInitialLoadDuration(tabID: tabID, elapsedMs: elapsedMs)
+            }
             self.logBehavior(
                 "tabLoadTiming",
                 tabID: tabID,
@@ -188,6 +191,12 @@ extension BrowserStore {
             heldDisplayTabID = nil
         }
         prewarmingFavoriteTabIDs.remove(tabID)
+        warmFrozenTabIDs.remove(tabID)
+        if hoveredFavoriteTabID == tabID {
+            hoverPrewarmTask?.cancel()
+            hoverPrewarmTask = nil
+            hoveredFavoriteTabID = nil
+        }
         loadedTabIDs.remove(tabID)
         mutedTabIDs.remove(tabID)
         contentReadyTabIDs.remove(tabID)
@@ -204,6 +213,8 @@ extension BrowserStore {
         guard let id = activeTab?.id else { return }
         silentBackgroundedTabIDs.remove(id)
         stagedAnimationFrozenTabIDs.remove(id)
+        warmFrozenTabIDs.remove(id)
+        managedTabs[id]?.markActivatedByUser()
         touchLastAccessed(tabID: id, at: Date())
         recordDiagnosticBreadcrumb("resumeTab.powerState")
         managedTabs[id]?.setBackgroundPowerState(false, settings: effectiveExperimentalSettings)

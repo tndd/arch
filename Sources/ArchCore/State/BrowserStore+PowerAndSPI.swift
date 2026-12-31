@@ -199,13 +199,19 @@ extension BrowserStore {
 
     internal func startSystemPowerMonitor() {
         systemPowerProfile = SystemPowerProfile.current()
-        systemPowerMonitor = SystemPowerMonitor { [weak self] profile in
-            self?.applySystemPowerProfile(profile)
-        }
+        systemPowerMonitor = SystemPowerMonitor(
+            onChange: { [weak self] profile in
+                self?.applySystemPowerProfile(profile)
+            },
+            onMemoryPressure: { [weak self] level in
+                self?.handleMemoryPressure(level: level)
+            }
+        )
     }
 
     /// Applies a new macOS power/thermal profile (from `SystemPowerMonitor` or unit tests),
-    /// dynamically stepping WebKit power settings up or down without discarding loaded tabs.
+    /// dynamically stepping WebKit power settings up or down without discarding loaded or
+    /// warm-frozen tabs (dropping already-frozen tabs only forces an expensive cold reload later).
     public func applySystemPowerProfile(_ profile: SystemPowerProfile) {
         guard systemPowerProfile != profile else { return }
         systemPowerProfile = profile
@@ -213,6 +219,7 @@ extension BrowserStore {
         applyEffectiveExperimentalSettingsToAllTabs()
         if effectiveMaxAutoPrewarmFavoriteCount == 0 {
             cancelFavoritePrewarm()
+            cancelHoverPrewarm()
         }
     }
 
@@ -220,6 +227,10 @@ extension BrowserStore {
         let effective = effectiveExperimentalSettings
         let currentID = activeTab?.id
         for (tabID, managed) in managedTabs {
+            // すでに Warm-and-Freeze で完全凍結済みのタイルは不要に起こさずそのまま維持する (#162)。
+            if warmFrozenTabIDs.contains(tabID), tabID != currentID {
+                continue
+            }
             managed.applyExperimentalSettings(effective)
             if tabID != backgroundVideoID && (tabID != currentID || !isBrowserForegroundVisible) {
                 managed.setBackgroundPowerState(true, settings: tabID == currentID ? inactiveWindowSettings : effective, isAudible: isAudibleTab(tabID))
@@ -275,6 +286,8 @@ extension BrowserStore {
     public func updatePowerSettings(_ mutate: (inout PowerSettings) -> Void) {
         let previousPauseMedia = powerSettings.pauseMediaInBackgroundTabs
         let previousPrewarmFavorites = powerSettings.prewarmFavoriteTabs
+        let previousFreezePrewarmed = powerSettings.freezePrewarmedFavorites
+        let previousHoverPrewarm = powerSettings.hoverPrewarmFavorites
         let previousAdaptive = powerSettings.adaptiveBatteryPowerSaving
         let previousBehaviorLog = powerSettings.behaviorLogEnabled
         mutate(&powerSettings)
@@ -289,6 +302,7 @@ extension BrowserStore {
             applyEffectiveExperimentalSettingsToAllTabs()
             if effectiveMaxAutoPrewarmFavoriteCount == 0 {
                 cancelFavoritePrewarm()
+                cancelHoverPrewarm()
             }
         }
 
@@ -297,6 +311,30 @@ extension BrowserStore {
                 scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(250))
             } else {
                 cancelFavoritePrewarm()
+            }
+        }
+
+        if previousHoverPrewarm != powerSettings.hoverPrewarmFavorites, !powerSettings.hoverPrewarmFavorites {
+            cancelHoverPrewarm()
+        }
+
+        if previousFreezePrewarmed != powerSettings.freezePrewarmedFavorites {
+            if powerSettings.freezePrewarmedFavorites {
+                Task { @MainActor [weak self] in
+                    _ = await self?.refreezeIdleFavoriteTabsIfNeeded()
+                }
+            } else {
+                let frozen = Array(warmFrozenTabIDs)
+                warmFrozenTabIDs.removeAll()
+                let effective = effectiveExperimentalSettings
+                for tabID in frozen {
+                    guard let managed = managedTabs[tabID] else { continue }
+                    if WebKitSPI.isSuspendedOrSuspending(managed.webView) {
+                        WebKitSPI.ensureResumed(managed.webView) { [weak managed] in
+                            managed?.setBackgroundPowerState(true, settings: effective, isAudible: false, allowDeepPageSuspend: false)
+                        }
+                    }
+                }
             }
         }
 
@@ -375,7 +413,9 @@ extension BrowserStore {
                 // media state can no longer be observed (the query reports "not playing" for suspended
                 // pages), so never escalate it to a full unload — that two-stage fall killed background
                 // playback that the suspend step itself had frozen by mistake.
-                if WebKitSPI.isSuspendedOrSuspending(managed.webView) {
+                // ただし Warm-and-Freeze で明示的に無音確認後に凍結したタイルは、`excludeFavoritesFromIdleSleep == false`
+                // の場合にユーザーの休止設定を尊重して解放対象とする (#162)。
+                if !warmFrozenTabIDs.contains(tabID), WebKitSPI.isSuspendedOrSuspending(managed.webView) {
                     // Log a kept-awake decision once per tab (the monitor re-evaluates
                     // every minute; `powerKeptLoggedTabIDs` suppresses the repeats).
                     if powerKeptLoggedTabIDs.insert(tabID).inserted {
@@ -383,7 +423,7 @@ extension BrowserStore {
                     }
                     continue
                 }
-                if await isAudibleTabAsync(tabID, now: now) {
+                if !warmFrozenTabIDs.contains(tabID), await isAudibleTabAsync(tabID, now: now) {
                     if powerKeptLoggedTabIDs.insert(tabID).inserted {
                         logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: "idleKeptAudible")
                     }
@@ -403,14 +443,135 @@ extension BrowserStore {
         return sleptCount
     }
 
-    // MARK: - Favorite Grid Prewarm (Arc-style Instant Switch)
+    // MARK: - Favorite Grid Prewarm & Warm-and-Freeze (Arc-style Instant Switch, #162)
 
     public static let maxAutoPrewarmFavoriteCount = 6
+    /// この所要時間（ms）以上の初回コールドロードを記録したタイルを「重いサイト」として優先暖気する (#162)。
+    public static let slowTileLoadThresholdMs = 2000
+    public static let maxWarmFrozenFavoriteCountAC = 8
+    public static let maxWarmFrozenFavoriteCountBattery = 4
+    public static let maxWarmFrozenFavoriteCountConstrained = 2
+
+    public var effectiveMaxWarmFrozenFavoriteCount: Int {
+        guard powerSettings.adaptiveBatteryPowerSaving else {
+            return Self.maxWarmFrozenFavoriteCountAC
+        }
+        if systemPowerProfile.isConstrainedPower {
+            return Self.maxWarmFrozenFavoriteCountConstrained
+        }
+        if systemPowerProfile.powerSource == .battery {
+            return Self.maxWarmFrozenFavoriteCountBattery
+        }
+        return Self.maxWarmFrozenFavoriteCountAC
+    }
+
+    public func isTabWarmFrozen(_ tabID: UUID) -> Bool {
+        warmFrozenTabIDs.contains(tabID)
+    }
+
+    /// タイル単位の暖気ポリシーを更新する (#162)。
+    public func setFavoriteWarmupPolicy(_ policy: FavoriteWarmupPolicy, forTabID tabID: UUID) {
+        guard let idx = sharedFavorites.firstIndex(where: { $0.id == tabID }) else { return }
+        let stored: FavoriteWarmupPolicy? = (policy == .automatic) ? nil : policy
+        guard sharedFavorites[idx].warmupPolicy != stored else { return }
+        sharedFavorites[idx].warmupPolicy = stored
+        let tabTitle = sharedFavorites[idx].displayTitle
+        logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: "warmupPolicy=\(policy.rawValue)")
+        scheduleSave()
+
+        switch policy {
+        case .always:
+            showToast("「\(tabTitle)」を常に暖気（凍結待機）に設定しました")
+            if powerSettings.prewarmFavoriteTabs && !loadedTabIDs.contains(tabID) {
+                scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(100))
+            }
+        case .automatic:
+            showToast("「\(tabTitle)」の暖気を自動（遅いサイト優先）に設定しました")
+            if powerSettings.prewarmFavoriteTabs && !loadedTabIDs.contains(tabID) {
+                scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(250))
+            }
+        case .off:
+            showToast("「\(tabTitle)」のバックグラウンド暖気をオフにしました")
+            prewarmingFavoriteTabIDs.remove(tabID)
+            if hoveredFavoriteTabID == tabID {
+                cancelHoverPrewarm()
+            }
+            if warmFrozenTabIDs.contains(tabID),
+               activeTab?.id != tabID,
+               managedTabs[tabID]?.hasBeenActivatedByUser == false {
+                unloadWebView(for: tabID, reason: "warmupPolicyOff")
+            }
+        }
+    }
+
+    /// 初回コールドロード時間（ms）を指数移動平均で記録し、重い SPA（muse.ai, ChatGPT 等）の優先選出に活かす (#162)。
+    internal func recordInitialLoadDuration(tabID: UUID, elapsedMs: Int) {
+        guard elapsedMs > 0 else { return }
+        let clamped = min(120_000, elapsedMs)
+        guard let idx = sharedFavorites.firstIndex(where: { $0.id == tabID }) else { return }
+        let updated: Int
+        if let prev = sharedFavorites[idx].lastInitialLoadDurationMs, prev > 0 {
+            updated = (prev * 2 + clamped) / 3
+        } else {
+            updated = clamped
+        }
+        if sharedFavorites[idx].lastInitialLoadDurationMs != updated {
+            sharedFavorites[idx].lastInitialLoadDurationMs = updated
+            scheduleSave()
+        }
+    }
+
+    /// 優先度付きで自動暖気候補タイルを選出する (#162):
+    /// 1. ユーザー明示の `.always` タイル（グリッド順）
+    /// 2. 過去の初回ロードが `slowTileLoadThresholdMs` (2000ms) 以上の `.automatic` タイル（遅い順）
+    /// 3. その他の `.automatic` タイル（グリッド順）
+    /// `.off` 指定のタイルは常に除外する。
+    public func plannedFavoritePrewarmCandidates(
+        maxCount: Int,
+        allowAlwaysOverflowOnBattery: Bool = false
+    ) -> [BrowserTab] {
+        guard maxCount > 0 else { return [] }
+        let activeID = activeTab?.id
+        let eligible = sharedFavorites.enumerated().filter { _, tab in
+            tab.url != nil
+                && !loadedTabIDs.contains(tab.id)
+                && tab.id != activeID
+                && tab.resolvedWarmupPolicy != .off
+        }
+        guard !eligible.isEmpty else { return [] }
+
+        let alwaysItems = eligible.filter { $0.element.resolvedWarmupPolicy == .always }
+        let autoItems = eligible.filter { $0.element.resolvedWarmupPolicy == .automatic }
+        let slowAuto = autoItems
+            .filter { ($0.element.lastInitialLoadDurationMs ?? 0) >= Self.slowTileLoadThresholdMs }
+            .sorted { lhs, rhs in
+                let lMs = lhs.element.lastInitialLoadDurationMs ?? 0
+                let rMs = rhs.element.lastInitialLoadDurationMs ?? 0
+                if lMs != rMs { return lMs > rMs }
+                return lhs.offset < rhs.offset
+            }
+        let regularAuto = autoItems.filter { ($0.element.lastInitialLoadDurationMs ?? 0) < Self.slowTileLoadThresholdMs }
+
+        let ordered = (alwaysItems + slowAuto + regularAuto).map(\.element)
+        let effectiveCap: Int
+        if allowAlwaysOverflowOnBattery {
+            effectiveCap = min(Self.maxAutoPrewarmFavoriteCount, max(maxCount, alwaysItems.count))
+        } else {
+            effectiveCap = maxCount
+        }
+        return Array(ordered.prefix(effectiveCap))
+    }
 
     internal func cancelFavoritePrewarm() {
         favoritePrewarmTask?.cancel()
         favoritePrewarmTask = nil
         prewarmingFavoriteTabIDs.removeAll()
+    }
+
+    internal func cancelHoverPrewarm() {
+        hoverPrewarmTask?.cancel()
+        hoverPrewarmTask = nil
+        hoveredFavoriteTabID = nil
     }
 
     internal func scheduleFavoritePrewarmIfNeeded(initialDelay: Duration = .milliseconds(350)) {
@@ -430,6 +591,104 @@ extension BrowserStore {
         }
     }
 
+    /// 起動直後など前面タブが初回読み込み中の場合、リソース競合を避けるため短時間だけ先行を譲る (#162)。
+    private func waitForActiveTabInitialLoadBriefly(maxWait: Duration = .milliseconds(2500)) async {
+        guard let activeID = activeTab?.id,
+              let activeManaged = managedTabs[activeID],
+              !activeManaged.hasSettledInitialLoad else {
+            return
+        }
+        let deadline = ContinuousClock.now + maxWait
+        while !Task.isCancelled
+            && activeTab?.id == activeID
+            && managedTabs[activeID]?.hasSettledInitialLoad == false
+            && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+    }
+
+    /// 単一タイルの暖気ロードと SPA ハイドレーション待機を完走させ、未選択のままなら凍結待機へ移行する (#162)。
+    private func awaitPrewarmSettlementAndPark(
+        tabID: UUID,
+        managed: ManagedWebTab,
+        spaceID: UUID,
+        perTabTimeout: Duration,
+        hydrationSettleDelay: Duration
+    ) async {
+        let deadline = ContinuousClock.now + perTabTimeout
+
+        // クロスホスト認証リダイレクト (#130) で `hasSettledInitialLoad` が再リセットされた場合も含め、
+        // 最終ページの初回ロード完了＋SPA ハイドレーション安定化まで背面フルサイズ・非スロットルで待機する。
+        while !Task.isCancelled
+            && activeTab?.id != tabID
+            && loadedTabIDs.contains(tabID)
+            && ContinuousClock.now < deadline {
+            if !managed.hasSettledInitialLoad {
+                try? await Task.sleep(for: .milliseconds(80))
+                continue
+            }
+            if hydrationSettleDelay > .zero {
+                let settleDeadline = min(deadline, ContinuousClock.now + hydrationSettleDelay)
+                var redirectedDuringSettle = false
+                while !Task.isCancelled
+                    && activeTab?.id != tabID
+                    && loadedTabIDs.contains(tabID)
+                    && ContinuousClock.now < settleDeadline {
+                    if !managed.hasSettledInitialLoad {
+                        redirectedDuringSettle = true
+                        break
+                    }
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+                if redirectedDuringSettle {
+                    continue
+                }
+            }
+            break
+        }
+
+        prewarmingFavoriteTabIDs.remove(tabID)
+
+        if activeTab?.id != tabID, loadedTabIDs.contains(tabID) {
+            await parkPrewarmedFavoriteTab(tabID: tabID, spaceID: spaceID)
+        }
+    }
+
+    /// 暖気完了後の未選択タイルを Warm-and-Freeze（`_suspendPage:` 凍結待機）または通常の背景省電力状態へ移行する (#162)。
+    internal func parkPrewarmedFavoriteTab(tabID: UUID, spaceID: UUID) async {
+        guard activeTab?.id != tabID,
+              tabID != backgroundVideoID,
+              let managed = managedTabs[tabID] else {
+            return
+        }
+        silentBackgroundedTabIDs.insert(tabID)
+
+        let effective = effectiveExperimentalSettings
+        if powerSettings.freezePrewarmedFavorites,
+           effective.masterSPIEnabled,
+           !WebKitSPI.isSafeModeActive,
+           managed.hasSettledInitialLoad,
+           !managed.webView.isLoading,
+           !isAudibleTab(tabID) {
+            let frozen = await managed.freezeForWarmStandby(settings: effective)
+            if frozen, activeTab?.id != tabID, loadedTabIDs.contains(tabID) {
+                warmFrozenTabIDs.insert(tabID)
+                logBehavior("powerDecision", tabID: tabID, spaceID: spaceID, detail: "prewarmFrozen")
+                evictExcessWarmFrozenFavoritesIfNeeded(protecting: tabID)
+                return
+            }
+        }
+
+        var prewarmParkSettings = effective
+        prewarmParkSettings.enableBackgroundAnimationFreeze = false
+        managed.setBackgroundPowerState(
+            true,
+            settings: prewarmParkSettings,
+            isAudible: false,
+            allowDeepPageSuspend: false
+        )
+    }
+
     /// Sequentially prewarms unloaded tabs in the cross-Space shared Favorites grid behind
     /// the visible canvas so clicking any grid tile from any Space opens instantaneously.
     /// Background media is muted during prewarm so sites like YouTube never play audio until selected.
@@ -437,8 +696,9 @@ extension BrowserStore {
     public func prewarmFavoriteTabs(
         inSpaceID spaceID: UUID? = nil,
         maxCount: Int? = nil,
-        perTabTimeout: Duration = .milliseconds(4500),
+        perTabTimeout: Duration = .seconds(15),
         interTabCooldown: Duration = .milliseconds(250),
+        postFinishHydrationDelay: Duration? = nil,
         requireOpenWindow: Bool = false
     ) async -> Int {
         let defaultCap = requireOpenWindow ? effectiveMaxAutoPrewarmFavoriteCount : Self.maxAutoPrewarmFavoriteCount
@@ -452,9 +712,29 @@ extension BrowserStore {
             return 0
         }
 
-        let candidates = sharedFavorites
-            .filter { $0.url != nil && !loadedTabIDs.contains($0.id) && $0.id != activeTab?.id }
-            .prefix(max(0, resolvedMaxCount))
+        if requireOpenWindow {
+            await waitForActiveTabInitialLoadBriefly()
+            guard !Task.isCancelled, !stoppedTabsForWindowClose, openMainWindowCount > 0 else { return 0 }
+        }
+
+        let allowBatteryAlwaysOverflow = requireOpenWindow
+            && maxCount == nil
+            && powerSettings.adaptiveBatteryPowerSaving
+            && systemPowerProfile.powerSource == .battery
+            && !systemPowerProfile.isConstrainedPower
+        let candidates = plannedFavoritePrewarmCandidates(
+            maxCount: resolvedMaxCount,
+            allowAlwaysOverflowOnBattery: allowBatteryAlwaysOverflow
+        )
+
+        let effectiveHydrationDelay: Duration
+        if let explicit = postFinishHydrationDelay {
+            effectiveHydrationDelay = explicit
+        } else if perTabTimeout < .seconds(1) {
+            effectiveHydrationDelay = .zero
+        } else {
+            effectiveHydrationDelay = postFinishHydrationSettleDelay
+        }
 
         var prewarmedCount = 0
         for tab in candidates {
@@ -467,7 +747,8 @@ extension BrowserStore {
                 break
             }
             guard !loadedTabIDs.contains(tab.id),
-                  let liveTab = sharedFavorites.first(where: { $0.id == tab.id }) else {
+                  let liveTab = sharedFavorites.first(where: { $0.id == tab.id }),
+                  liveTab.resolvedWarmupPolicy != .off else {
                 continue
             }
 
@@ -479,40 +760,210 @@ extension BrowserStore {
             }
             prewarmedCount += 1
 
-            let deadline = ContinuousClock.now + perTabTimeout
-            // Wait for `hasSettledInitialLoad` (didFinish / didFail), NOT early `contentReadyTabIDs`
-            // (which fires 120ms after didCommit), so heavy SPAs like Muse aren't hidden and
-            // timer-throttled mid-bootstrap causing client-side "timed out" errors (#90).
-            while !Task.isCancelled
-                && !managed.hasSettledInitialLoad
-                && activeTab?.id != liveTab.id
-                && loadedTabIDs.contains(liveTab.id)
-                && ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(80))
-            }
-
-            prewarmingFavoriteTabIDs.remove(liveTab.id)
-
-            // Once settled (or timed out), park in background power state if still unselected.
-            // Skip immediate Deep Page Suspend and animation freeze during prewarm so heavy SPAs
-            // (e.g. Muse #64, #90) finish client-side fetch/WebSocket hydration cleanly.
-            if activeTab?.id != liveTab.id, loadedTabIDs.contains(liveTab.id) {
-                silentBackgroundedTabIDs.insert(liveTab.id)
-                var prewarmParkSettings = effectiveExperimentalSettings
-                prewarmParkSettings.enableBackgroundAnimationFreeze = false
-                managed.setBackgroundPowerState(
-                    true,
-                    settings: prewarmParkSettings,
-                    isAudible: false,
-                    allowDeepPageSuspend: false
-                )
-            }
+            await awaitPrewarmSettlementAndPark(
+                tabID: liveTab.id,
+                managed: managed,
+                spaceID: resolvedSpaceID,
+                perTabTimeout: perTabTimeout,
+                hydrationSettleDelay: effectiveHydrationDelay
+            )
 
             if interTabCooldown > .zero {
                 try? await Task.sleep(for: interTabCooldown)
             }
         }
         return prewarmedCount
+    }
+
+    // MARK: - Hover Speculation Prewarm (#162)
+
+    /// タイルへのカーソルホバーに応じて未読み込みタブを先読みする (#162)。
+    /// 一瞬横切るだけの誤爆を防ぐため `hoverPrewarmDelay`（既定 100ms）連続滞在後に開始する。
+    public func handleFavoriteTileHoverChanged(tabID: UUID, isHovered: Bool) {
+        if !isHovered {
+            if hoveredFavoriteTabID == tabID {
+                cancelHoverPrewarm()
+            }
+            return
+        }
+
+        guard powerSettings.hoverPrewarmFavorites,
+              !stoppedTabsForWindowClose,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              !systemPowerProfile.isUnderThermalPressure,
+              activeTab?.id != tabID,
+              !loadedTabIDs.contains(tabID),
+              let tab = sharedFavorites.first(where: { $0.id == tabID }),
+              tab.url != nil,
+              tab.resolvedWarmupPolicy != .off else {
+            return
+        }
+
+        hoveredFavoriteTabID = tabID
+        hoverPrewarmTask?.cancel()
+        let delay = hoverPrewarmDelay
+        hoverPrewarmTask = Task { @MainActor [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled, let self, self.hoveredFavoriteTabID == tabID else { return }
+            await self.hoverPrewarmFavoriteTab(tabID)
+        }
+    }
+
+    @discardableResult
+    public func hoverPrewarmFavoriteTab(
+        _ tabID: UUID,
+        perTabTimeout: Duration = .seconds(12),
+        postFinishHydrationDelay: Duration? = nil
+    ) async -> Bool {
+        guard powerSettings.hoverPrewarmFavorites,
+              !stoppedTabsForWindowClose,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              !systemPowerProfile.isUnderThermalPressure,
+              activeTab?.id != tabID,
+              !loadedTabIDs.contains(tabID),
+              let liveTab = sharedFavorites.first(where: { $0.id == tabID }),
+              liveTab.url != nil,
+              liveTab.resolvedWarmupPolicy != .off else {
+            return false
+        }
+
+        let space = activeSpace
+        prewarmingFavoriteTabIDs.insert(liveTab.id)
+        let managed = ensureManagedTab(for: liveTab, in: space)
+        if activeTab?.id != liveTab.id {
+            managed.setMediaPlaybackSuspended(true)
+        }
+        logBehavior("powerDecision", tabID: liveTab.id, spaceID: space.id, detail: "hoverPrewarmStarted")
+
+        let hydrationDelay = postFinishHydrationDelay ?? (perTabTimeout < .seconds(1) ? .zero : postFinishHydrationSettleDelay)
+        await awaitPrewarmSettlementAndPark(
+            tabID: liveTab.id,
+            managed: managed,
+            spaceID: space.id,
+            perTabTimeout: perTabTimeout,
+            hydrationSettleDelay: hydrationDelay
+        )
+        return true
+    }
+
+    // MARK: - Idle Favorite Re-Freeze & Memory Pressure Guard (#162)
+
+    /// 使用後にバックグラウンドへ回ったタイルが一定時間アイドルになったら、再び凍結待機へ戻す (#162)。
+    /// 音声再生中や AI ストリーミング生成中は安全に除外する。
+    @discardableResult
+    public func refreezeIdleFavoriteTabsIfNeeded(now: Date = Date()) async -> Int {
+        let effective = effectiveExperimentalSettings
+        guard powerSettings.freezePrewarmedFavorites,
+              effective.masterSPIEnabled,
+              !WebKitSPI.isSafeModeActive else {
+            return 0
+        }
+        let currentID = activeTab?.id
+        var frozenCount = 0
+
+        for tab in sharedFavorites {
+            let tabID = tab.id
+            guard tabID != currentID,
+                  tabID != backgroundVideoID,
+                  !prewarmingFavoriteTabIDs.contains(tabID),
+                  !warmFrozenTabIDs.contains(tabID),
+                  let managed = managedTabs[tabID],
+                  managed.hasSettledInitialLoad,
+                  !managed.webView.isLoading,
+                  !WebKitSPI.isSuspendedOrSuspending(managed.webView),
+                  now.timeIntervalSince(tab.lastAccessedAt) >= favoriteRefreezeIdleInterval else {
+                continue
+            }
+            if await isAudibleTabAsync(tabID, now: now) { continue }
+            if await managed.isLikelyGeneratingInteractiveResponse() { continue }
+            guard !Task.isCancelled,
+                  activeTab?.id != tabID,
+                  backgroundVideoID != tabID,
+                  managedTabs[tabID] === managed else {
+                continue
+            }
+            if await managed.freezeForWarmStandby(settings: effective) {
+                warmFrozenTabIDs.insert(tabID)
+                silentBackgroundedTabIDs.insert(tabID)
+                logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: "favoriteRefrozen")
+                frozenCount += 1
+            }
+        }
+        if frozenCount > 0 {
+            evictExcessWarmFrozenFavoritesIfNeeded()
+        }
+        return frozenCount
+    }
+
+    /// 凍結待機タイル数が電源状態ごとの上限を超えた場合、最も古い非 `.always` タイルから LRU で解放する (#162)。
+    @discardableResult
+    internal func evictExcessWarmFrozenFavoritesIfNeeded(protecting protectedTabID: UUID? = nil) -> Int {
+        let cap = effectiveMaxWarmFrozenFavoriteCount
+        guard warmFrozenTabIDs.count > cap else { return 0 }
+        let currentID = activeTab?.id
+
+        let candidates = sharedFavorites
+            .filter { tab in
+                warmFrozenTabIDs.contains(tab.id)
+                    && tab.id != currentID
+                    && tab.id != protectedTabID
+                    && tab.id != backgroundVideoID
+                    && tab.resolvedWarmupPolicy != .always
+            }
+            .sorted { $0.lastAccessedAt < $1.lastAccessedAt }
+
+        var evicted = 0
+        for victim in candidates where warmFrozenTabIDs.count > cap {
+            unloadWebView(for: victim.id, reason: "warmFrozenCapEvicted")
+            evicted += 1
+        }
+        return evicted
+    }
+
+    /// macOS カーネルのメモリ圧迫通知に応じて、凍結待機中の裏タイルを LRU 順で安全に解放する (#162)。
+    /// `warning`: 非 `.always` を優先して凍結タイルの半数（最低 1 件）を解放。
+    /// `critical`: アクティブ・音声再生中を除く全凍結タイルを解放。
+    @discardableResult
+    public func handleMemoryPressure(level: SystemMemoryPressureLevel) -> Int {
+        let currentID = activeTab?.id
+        let frozenTabs = sharedFavorites
+            .filter { tab in
+                warmFrozenTabIDs.contains(tab.id)
+                    && tab.id != currentID
+                    && tab.id != backgroundVideoID
+                    && !isAudibleTab(tab.id)
+            }
+            .sorted { lhs, rhs in
+                let lAlways = lhs.resolvedWarmupPolicy == .always
+                let rAlways = rhs.resolvedWarmupPolicy == .always
+                if lAlways != rAlways { return !lAlways }
+                return lhs.lastAccessedAt < rhs.lastAccessedAt
+            }
+
+        guard !frozenTabs.isEmpty else { return 0 }
+
+        let targetCount: Int
+        switch level {
+        case .warning:
+            targetCount = max(1, (frozenTabs.count + 1) / 2)
+        case .critical:
+            targetCount = frozenTabs.count
+        }
+
+        var evicted = 0
+        for victim in frozenTabs.prefix(targetCount) {
+            if level == .warning && victim.resolvedWarmupPolicy == .always && evicted > 0 {
+                break
+            }
+            unloadWebView(for: victim.id, reason: "memoryPressure_\(level.rawValue)")
+            evicted += 1
+        }
+        if evicted > 0 {
+            logBehavior("powerDecision", detail: "memoryPressureEvicted count=\(evicted) level=\(level.rawValue)")
+        }
+        return evicted
     }
 
     internal func sleepTabs(inSpaceID spaceID: UUID, preservingTabID: UUID?) {
@@ -577,6 +1028,7 @@ extension BrowserStore {
                 self.sampleAudibleTabs()
                 self.rebackgroundInactiveVisibleTabIfNeeded()
                 _ = self.freezeStaleBackgroundTabAnimationsIfNeeded()
+                _ = await self.refreezeIdleFavoriteTabsIfNeeded()
                 if self.powerSettings.autoSleepIdleTabs {
                     _ = await self.sleepIdleBackgroundTabs()
                 }
