@@ -130,13 +130,15 @@ internal struct HistoryTimelinePanelView: View {
                     searchQuery = pending
                 }
             }
-            // ドロワーのスライド展開完了後（220ms 後）に検索欄へフォーカスし、
-            // 1 フレーム目の IME / TextInput 初期化スパイクを完全に回避する (#157)
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(220))
-                guard store.isHistoryDrawerPresented, store.activeLibrarySection == .history else { return }
-                isSearchFocused = true
+        }
+        // 開き直しやスワイプ中断で前回のフォーカス処理が残らないよう表示状態に紐づける。
+        .task(id: store.isHistoryDrawerPresented) {
+            guard store.isHistoryDrawerPresented else { return }
+            if !reduceMotion {
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             }
+            guard !Task.isCancelled, store.activeLibrarySection == .history else { return }
+            isSearchFocused = true
         }
         .onChange(of: store.pendingHistorySearchQuery) { _, pending in
             guard let pending else { return }

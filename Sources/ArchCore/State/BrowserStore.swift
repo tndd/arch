@@ -147,6 +147,8 @@ public final class BrowserStore {
     public var history: [HistoryEntry] = []
     /// Monotonic counter incremented whenever `history` changes so UI indices rebuild in O(1) trigger checks (#145).
     public var historyRevision: Int = 0
+    /// メモリ圧迫時は履歴が更新されるまで非表示パネルを再構築しない。
+    internal var suppressedHistoryPreparationRevision: Int?
     /// スペースの追加・削除・名前変更・色変更でのみ増加するカウンタ（タブ更新による履歴ビュー再評価を遮断、#157）。
     public var spacesThemeRevision: Int = 0
     /// ドロワーを閉じても保持されるタブ別の履歴タイムライン解析キャッシュ（Cmd+Y 即時展開＆タブ切替揮発防止、#157）。

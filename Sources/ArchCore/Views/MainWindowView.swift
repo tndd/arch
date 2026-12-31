@@ -547,7 +547,13 @@ private struct EmptyCanvasView: View {
 
 /// ライブラリドロワーとサイドバーの入れ違いアニメーションで共有するイージング。
 internal enum LibraryDrawerAnimation {
+    // 履歴は幅760pt。初速を抑え、終端は跳ね返らずに減速する。閉じる速度は変えない。
+    static let historyOpening = Animation.timingCurve(0.20, 0.68, 0.32, 1.0, duration: 0.28)
     static let curve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20)
+
+    static func transition(for section: LibrarySection, opening: Bool) -> Animation {
+        opening && section == .history ? historyOpening : curve
+    }
 }
 
 /// サイドバー右スワイプ引き出し・履歴ドロワー左スワイプ閉じのリアルタイム進捗を
@@ -597,8 +603,14 @@ private struct SidebarDrawerSwapWrapper<Content: View>: View {
         content()
             .offset(x: store.sidebarWidth * 0.45 * progress)
             .allowsHitTesting(progress < 0.01)
-            .clippedIf(progress > 0.001)
-            .animation(reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.curve, value: store.isHistoryDrawerPresented)
+            // 条件分岐によるサイドバー全体の破棄・再生成を避け、開閉中も同じビューを使う。
+            .clipShape(Rectangle().inset(by: progress > 0.001 ? 0 : -store.sidebarWidth))
+            .animation(
+                reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(
+                    for: store.activeLibrarySection, opening: store.isHistoryDrawerPresented
+                ),
+                value: store.isHistoryDrawerPresented
+            )
     }
 }
 
@@ -614,6 +626,7 @@ internal extension View {
 }
 
 private struct LibraryDrawerOverlayView: View {
+    @State private var preparedHistory: HistorySourceKey?
     let store: BrowserStore
     let gestureState: LibraryDrawerGestureState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -630,13 +643,11 @@ private struct LibraryDrawerOverlayView: View {
         let isVisible = isPresented || gestureState.isInteractivePulling
         let progress = gestureState.effectiveProgress(isPresented: isPresented)
         let isInteracting = gestureState.isInteracting
-        // 引き出し中／押し戻し中のみリアルタイム offset を適用し、通常開閉は遷移に任せる
-        let interactiveOffsetX: CGFloat = {
-            if isPresented {
-                return -drawerWidth * gestureState.interactiveDismissProgress
-            }
-            return -drawerWidth * (1 - gestureState.interactivePullProgress)
-        }()
+        // 閉じたパネルは破棄し、履歴更新が落ち着いたら次の初回表示用に新しいパネルを準備する。
+        let source = isVisible || store.history.isEmpty || store.systemPowerProfile.isConstrainedPower
+            || store.suppressedHistoryPreparationRevision == store.historyRevision
+            ? nil : HistorySourceKey(revision: store.historyRevision, tab: .history, spacesRevision: store.spacesThemeRevision)
+        let prepared = source != nil && preparedHistory == source
 
         ZStack(alignment: .leading) {
             if isVisible {
@@ -647,15 +658,36 @@ private struct LibraryDrawerOverlayView: View {
                         store.isHistoryDrawerPresented = false
                     }
                     .transition(.opacity)
+            }
 
+            if isVisible || prepared {
                 // 巨大なパネル全体へのグループ透明度合成を避けるため、純粋な GPU スライドのみにする (#157)
-                LibraryDrawerView(store: store, drawerGestureState: gestureState)
+                LibraryDrawerView(store: store, drawerGestureState: gestureState, preparingHistory: prepared)
                     .ignoresSafeArea(.container, edges: .top)
-                    .offset(x: isInteracting ? interactiveOffsetX : 0)
+                    .environment(\.faviconCacheOnly, prepared)
+                    .offset(x: -(prepared ? 760 : drawerWidth) * (1 - progress))
+                    .id(prepared || store.activeLibrarySection == .history)
+                    .allowsHitTesting(isPresented)
+                    .accessibilityHidden(!isPresented)
                     .transition(.move(edge: .leading))
             }
         }
-        .animation(reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.curve, value: isVisible)
+        .animation(
+            reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(
+                for: store.activeLibrarySection, opening: isVisible
+            ),
+            value: isVisible
+        )
+        .task(id: source) {
+            preparedHistory = nil
+            guard let source else { return }
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            guard !Task.isCancelled else { return }
+            await store.prepareHistoryTimelineIfNeeded()
+            guard !Task.isCancelled, !store.isHistoryDrawerPresented,
+                  store.historyTimelineCaches[.history]?.key == source else { return }
+            preparedHistory = source
+        }
     }
 }
 

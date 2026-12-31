@@ -52,45 +52,45 @@ extension BrowserStore {
     }
 
     /// 起動後アイドル時や履歴更新後に、タイムラインキャッシュと直近 Favicon のディスク先読みをバックグラウンド実行する。
-    /// View 常駐やネットワーク通信を伴わないため、待機電力ゼロで初回・再展開ディレイを解消する (#157)。
     internal func prewarmHistoryTimelineCache() {
+        Task { [weak self] in await self?.prepareHistoryTimelineIfNeeded() }
+    }
+
+    internal func prepareHistoryTimelineIfNeeded() async {
         let key = HistorySourceKey(revision: historyRevision, tab: .history, spacesRevision: spacesThemeRevision)
         if historyTimelineCaches[.history]?.key == key { return }
         let entriesSnapshot = history
         let spacesSnapshot = spaces
-        Task { [weak self] in
-            let built = await Task.detached(priority: .utility) { () -> (CachedHistoryTimeline, [String]) in
-                let index = HistoryTimelineBuilder.prepare(entries: entriesSnapshot, spaces: spacesSnapshot)
-                let defaultResult = index.result(query: "", filter: .all, bundle: true, expanded: [])
-                let archivedCount = entriesSnapshot.reduce(into: 0) { if $1.isArchived { $0 += 1 } }
-                let cached = CachedHistoryTimeline(
-                    key: key,
-                    index: index,
-                    defaultResult: defaultResult,
-                    archivedCount: archivedCount
-                )
-                // 直近履歴の上位 60 ユニークドメインをディスク先読み対象として抽出
-                var hosts: [String] = []
-                hosts.reserveCapacity(60)
-                var seen = Set<String>()
-                for item in index.items {
-                    guard let host = item.host, !host.isEmpty else { continue }
-                    if seen.insert(host).inserted {
-                        hosts.append(host)
-                        if hosts.count >= 60 { break }
-                    }
+        let built = await Task.detached(priority: .utility) { () -> (CachedHistoryTimeline, [String]) in
+            let index = HistoryTimelineBuilder.prepare(entries: entriesSnapshot, spaces: spacesSnapshot)
+            let defaultResult = index.result(query: "", filter: .all, bundle: true, expanded: [])
+            let archivedCount = entriesSnapshot.reduce(into: 0) { if $1.isArchived { $0 += 1 } }
+            let cached = CachedHistoryTimeline(
+                key: key,
+                index: index,
+                defaultResult: defaultResult,
+                archivedCount: archivedCount
+            )
+            // 直近履歴の上位 60 ユニークドメインをディスク先読み対象として抽出
+            var hosts: [String] = []
+            hosts.reserveCapacity(60)
+            var seen = Set<String>()
+            for item in index.items {
+                guard let host = item.host, !host.isEmpty else { continue }
+                if seen.insert(host).inserted {
+                    hosts.append(host)
+                    if hosts.count >= 60 { break }
                 }
-                return (cached, hosts)
-            }.value
+            }
+            return (cached, hosts)
+        }.value
 
-            guard let self else { return }
-            let currentKey = HistorySourceKey(revision: self.historyRevision, tab: .history, spacesRevision: self.spacesThemeRevision)
-            if currentKey == built.0.key {
-                self.historyTimelineCaches[.history] = built.0
-            }
-            if !built.1.isEmpty {
-                await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: built.1, isDarkBackground: false)
-            }
+        let currentKey = HistorySourceKey(revision: self.historyRevision, tab: .history, spacesRevision: self.spacesThemeRevision)
+        if currentKey == built.0.key {
+            self.historyTimelineCaches[.history] = built.0
+        }
+        if !built.1.isEmpty {
+            await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: built.1, isDarkBackground: false)
         }
     }
 
