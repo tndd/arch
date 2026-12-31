@@ -66,6 +66,10 @@ struct HistoryMeasurement {
         func panel() -> NSView? {
             find(in: view) { String(describing: type(of: $0)) == "LibraryDrawerSwipeHostNSView" }
         }
+        if CommandLine.arguments.contains("motion") {
+            await measureMotion(store: store, view: view, panel: panel, rounds: Int(CommandLine.arguments[4])!)
+            return
+        }
         let idle = footprint()
         var drawer = panel()
         print("memory initial", idle, "prepared", drawer != nil, view.bounds.size)
@@ -104,6 +108,57 @@ struct HistoryMeasurement {
         try? await Task.sleep(for: .milliseconds(90))
         print("memory open", footprint())
         if CommandLine.arguments.contains("scroll") { await scroll(view) }
+    }
+
+    // 各回の閉じ後にパネルの再準備を待ち、更新のタイミングだけを変える。
+    // 座標は presentation layer のサンプル。描画完了を直接測るものではない。
+    static func measureMotion(store: BrowserStore, view: NSView, panel: () -> NSView?, rounds: Int) async {
+        for i in 0..<rounds {
+            for mode in ["idle", "insert", "title", "during", "closing"] {
+                if mode == "insert" {
+                    store.recordHistory(title: "新規", urlString: "https://added.example/\(i)")
+                } else if mode == "title" {
+                    store.recordHistory(title: "変更", urlString: store.history[0].urlString)
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+                let ready = panel() != nil
+                for opening in [true, false] {
+                    let start = CACurrentMediaTime()
+                    let monitor = FrameMonitor()
+                    let link = view.displayLink(target: monitor, selector: #selector(FrameMonitor.tick))
+                    link.add(to: .main, forMode: .common)
+                    store.toggleHistoryDrawer()
+                    var first = -1, end = -1, gap = 0, last = 0, change = -1
+                    var previous = opening ? 0 : 760
+                    var host = panel()
+                    while CACurrentMediaTime() - start < 0.6 {
+                        try? await Task.sleep(for: .milliseconds(2))
+                        let ms = Int((CACurrentMediaTime() - start) * 1000)
+                        if change < 0, ms >= 90, mode == (opening ? "during" : "closing") {
+                            store.recordHistory(title: "\(mode) \(i)", urlString: store.history[0].urlString)
+                            change = Int((CACurrentMediaTime() - start) * 1000) - ms
+                        }
+                        if host == nil { host = panel() }
+                        guard let layer = host?.layer?.presentation(), host?.window != nil,
+                              let root = view.layer?.presentation() else {
+                            if first >= 0 && !opening { end = ms; break }
+                            continue
+                        }
+                        let x = Int(layer.convert(layer.bounds, to: root).maxX.rounded())
+                        if x != previous {
+                            if first < 0 { first = ms } else { gap = max(gap, ms - last) }
+                            last = ms
+                            previous = x
+                        }
+                        if opening ? x >= 759 : x <= 1 { end = ms; break }
+                    }
+                    link.invalidate()
+                    precondition(first >= 0 && end >= first, "開閉を検出できません: \(mode)")
+                    print(mode, opening ? "open" : "close", ready, first, end, gap, monitor.maximum, change)
+                    try? await Task.sleep(for: .milliseconds(opening ? 120 : 650))
+                }
+            }
+        }
     }
 
     // 60Hz 相当の入力を送り、メインアクターで次の入力を処理できるまでの間隔を測る。
@@ -151,6 +206,7 @@ private final class FrameMonitor: NSObject {
         last = now
     }
 
+    var maximum: Int { Int(intervals.max() ?? 0) }
     func report() {
         intervals.sort()
         let n = intervals.count
