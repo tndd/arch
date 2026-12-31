@@ -137,7 +137,11 @@ extension BrowserStore {
             if !title.isEmpty && history[firstIdx].title != title {
                 history[firstIdx].title = title
                 let entry = history[firstIdx]
-                updateRecordedHistory { $0.replacingTitle(at: firstIdx, entry: entry, spaces: spaces) }
+                updateRecordedHistory { cached in
+                    guard let index = cached.index.replacingTitle(at: firstIdx, entry: entry, spaces: spaces),
+                          let result = cached.defaultResult.replacingTitle(with: index.items[firstIdx]) else { return nil }
+                    return (index, result)
+                }
             }
             return
         }
@@ -158,27 +162,26 @@ extension BrowserStore {
             return activeCount > 2000
         }
         updateRecordedHistory(newHost: URLResolver.host(for: entry.url)) {
-            $0.prepending(entry: entry, spaces: spaces)
+            let index = $0.index.prepending(entry: entry, spaces: spaces)
+            return (index, index.result(query: "", filter: .all, bundle: true, expanded: []))
         }
     }
 
     private func updateRecordedHistory(
         newHost: String? = nil,
-        update: (HistoryTimelineBuilder.Index) -> HistoryTimelineBuilder.Index?
+        update: (CachedHistoryTimeline) -> (HistoryTimelineBuilder.Index, HistoryTimelineBuilder.Result)?
     ) {
         let previousKey = historyPreparationKey
         historyRevision += 1
         scheduleHistorySave()
         guard let cached = historyTimelineCaches[.history], cached.key == previousKey,
-              let index = update(cached.index) else {
+              let (index, result) = update(cached) else {
             scheduleHistoryPrewarm()
             return
         }
         let key = historyPreparationKey
         historyTimelineCaches[.history] = CachedHistoryTimeline(
-            key: key, index: index,
-            defaultResult: index.result(query: "", filter: .all, bundle: true, expanded: []),
-            archivedCount: cached.archivedCount
+            key: key, index: index, defaultResult: result, archivedCount: cached.archivedCount
         )
         guard let host = newHost, !host.isEmpty else { return }
         cancelHistoryPreparation()

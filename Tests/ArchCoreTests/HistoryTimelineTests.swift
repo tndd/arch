@@ -552,6 +552,25 @@ extension HistoryTimelineTests {
         }
     }
 
+    @Test("単独行と束の先頭・途中のタイトル更新は全件再構築と一致する")
+    func patchDefaultHistoryResult() throws {
+        let now = Date()
+        let entries = ["a", "b", "b"].enumerated().map { offset, host in
+            HistoryEntry(title: "旧", urlString: "https://\(host).example/\(offset)", visitedAt: now)
+        }
+        let index = HistoryTimelineBuilder.prepare(entries: entries, spaces: [])
+        let original = index.result(query: "", filter: .all, bundle: true, expanded: [])
+        for offset in entries.indices {
+            var changed = entries
+            changed[offset].title = " 更新後 "
+            let rebuilt = HistoryTimelineBuilder.prepare(entries: changed, spaces: [])
+            let expected = rebuilt.result(query: "", filter: .all, bundle: true, expanded: [])
+            let patched = try #require(original.replacingTitle(with: rebuilt.items[offset]))
+            #expect(patched.rows == expected.rows)
+            #expect(patched.counts == expected.counts)
+        }
+    }
+
     @Test("履歴解析は開始後のキャンセルで残りの項目を解析しない")
     func interruptHistoryParsing() async {
         let checked = await Task.detached {

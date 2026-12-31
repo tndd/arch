@@ -109,10 +109,10 @@ public struct HistoryTimelineDayHeader: Identifiable, Equatable, Sendable {
 /// Google Inbox-style bundle grouping 2+ consecutive history visits to the same domain within `dashedGapThreshold` (10m) (#145).
 public struct HistoryTimelineBundleItem: Identifiable, Equatable, Sendable {
     public let id: String
-    public let entries: [HistoryEntry]
+    public fileprivate(set) var entries: [HistoryEntry]
     public let host: String?
     public let displayDomain: String
-    public let leadTitle: String
+    public fileprivate(set) var leadTitle: String
     public let latestTimeLabel: String
     public let timeRangeLabel: String
     public let spaceBadge: HistorySpaceBadge
@@ -128,12 +128,12 @@ public struct HistoryTimelineBundleItem: Identifiable, Equatable, Sendable {
 
 public struct HistoryTimelineEntryItem: Identifiable, Equatable, Sendable {
     public var id: UUID { entry.id }
-    public let entry: HistoryEntry
+    public fileprivate(set) var entry: HistoryEntry
     public let timeLabel: String
     public let host: String?
     public let displayDomain: String
     public let displayPath: String
-    public let displayTitle: String
+    public fileprivate(set) var displayTitle: String
     public let spaceBadge: HistorySpaceBadge
     public let bundleID: String?
     public let isLastInBundle: Bool
@@ -294,6 +294,28 @@ public enum HistoryTimelineBuilder {
     struct Result {
         var rows: [HistoryTimelineRow] = []
         var counts: [HistorySpaceFilter: Int] = [:]
+
+        // 既定表示は検索なし・全スペース・束を折り畳んだ状態。タイトルだけなら並びと件数は不変。
+        func replacingTitle(with item: PreparedEntry) -> Result? {
+            var updated = self
+            for (position, row) in rows.enumerated() {
+                switch row {
+                case .entry(var single) where single.id == item.entry.id:
+                    single.entry = item.entry
+                    single.displayTitle = item.displayTitle
+                    updated.rows[position] = .entry(single)
+                case .bundle(var bundle):
+                    guard let index = bundle.entries.firstIndex(where: { $0.id == item.entry.id }) else { continue }
+                    bundle.entries[index] = item.entry
+                    if index == 0 { bundle.leadTitle = item.displayTitle }
+                    updated.rows[position] = .bundle(bundle)
+                default:
+                    continue
+                }
+                return updated
+            }
+            return nil
+        }
 
         func visibleSelection(_ ids: Set<UUID>) -> Set<UUID> {
             guard !ids.isEmpty else { return [] }
