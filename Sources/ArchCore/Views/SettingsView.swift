@@ -584,6 +584,12 @@ public struct SettingsView: View {
                     get: { store.powerSettings.freezePrewarmedFavorites },
                     set: { enabled in store.updatePowerSettings { $0.freezePrewarmedFavorites = enabled } }
                 ))
+                .disabled(!store.isFavoriteFreezeAvailable)
+                if !store.isFavoriteFreezeAvailable {
+                    Text("凍結は現在使えません。「分離された WebKit Private SPI を有効化」がオフか、セーフモードです。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 LabeledContent("凍結待機中のタイル", value: "\(store.warmFrozenTabIDs.count) 件")
                 Toggle("ポインタを重ねたタイルを先読み", isOn: Binding(
                     get: { store.powerSettings.hoverPrewarmFavorites },
