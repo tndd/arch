@@ -34,7 +34,12 @@ struct CachedHistoryTimeline {
 
 struct HistoryPanelState {
     private(set) var index: HistoryTimelineBuilder.Index?
-    private(set) var result = HistoryTimelineBuilder.Result()
+    private(set) var result = HistoryTimelineBuilder.Result() {
+        didSet {
+            positions.removeAll(keepingCapacity: true)
+            order.removeAll(keepingCapacity: true)
+        }
+    }
     private(set) var archivedCount = 0
     private var positions: [Int] = []
     private var order: [String: Int] = [:]
@@ -48,7 +53,6 @@ struct HistoryPanelState {
         self.index = cached.index
         self.archivedCount = cached.archivedCount
         self.result = cached.defaultResult
-        rebuildOrderIndex()
     }
 
     mutating func apply(cached: CachedHistoryTimeline) {
@@ -58,7 +62,6 @@ struct HistoryPanelState {
         self.filter = .all
         self.organize = false
         self.result = cached.defaultResult
-        rebuildOrderIndex()
     }
 
     mutating func reload(entries: [HistoryEntry], spaces: [Space]) {
@@ -73,12 +76,11 @@ struct HistoryPanelState {
         self.organize = organize
         let bundle = !organize && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         result = index.result(query: query, filter: filter, bundle: bundle, expanded: expanded)
-        rebuildOrderIndex()
     }
 
-    private mutating func rebuildOrderIndex() {
-        positions.removeAll(keepingCapacity: true)
-        order.removeAll(keepingCapacity: true)
+    // キーボード操作が始まるまでは全行の ID 文字列と逆引き辞書を作らない。
+    private mutating func prepareOrderIfNeeded() {
+        guard positions.isEmpty else { return }
         for (offset, row) in result.rows.enumerated() {
             if case .dayHeader = row { continue }
             order[row.id] = positions.count
@@ -91,20 +93,23 @@ struct HistoryPanelState {
         return result.visibleSelection(selection)
     }
 
-    func next(after id: String?, offset: Int) -> String? {
+    mutating func next(after id: String?, offset: Int) -> String? {
+        prepareOrderIfNeeded()
         guard !positions.isEmpty else { return nil }
         let start = id.flatMap { order[$0] } ?? (offset >= 0 ? -1 : positions.count)
         let next = min(max(start + offset, 0), positions.count - 1)
         return result.rows[positions[next]].id
     }
 
-    func row(_ id: String?) -> HistoryTimelineRow? {
-        guard let id, let i = order[id] else { return nil }
-        return result.rows[positions[i]]
+    mutating func row(_ id: String?) -> HistoryTimelineRow? {
+        guard let index = rowIndex(for: id) else { return nil }
+        return result.rows[index]
     }
 
-    func rowIndex(for id: String?) -> Int? {
-        guard let id, let i = order[id] else { return nil }
+    mutating func rowIndex(for id: String?) -> Int? {
+        guard let id else { return nil }
+        prepareOrderIfNeeded()
+        guard let i = order[id] else { return nil }
         return positions[i]
     }
 }

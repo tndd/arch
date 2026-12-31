@@ -469,10 +469,12 @@ extension HistoryTimelineTests {
         var state = HistoryPanelState()
         state.reload(entries: entries, spaces: [])
         state.update(query: "", filter: .all, organize: false, expanded: [])
-        let id = try #require(state.next(after: nil, offset: 1))
+        let first = state.next(after: nil, offset: 1)
+        let id = try #require(first)
         guard case .bundle = state.row(id) else { Issue.record("束が未選択"); return }
         state.update(query: "", filter: .all, organize: false, expanded: [id])
-        let child = try #require(state.next(after: id, offset: 1))
+        let next = state.next(after: id, offset: 1)
+        let child = try #require(next)
         #expect(child == "entry:\(entries[0].id.uuidString)")
         #expect(state.next(after: child, offset: -1) == id)
     }
