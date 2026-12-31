@@ -97,14 +97,14 @@ public struct CommandBarView: View {
             return modes.map { .selectMode(mode: $0) }
 
         case .historyMode(let historyQuery):
-            return historySuggestions(for: historyQuery, source: store.history)
+            return historySuggestions(for: historyQuery, tab: .history)
 
         case .specialMode(let mode, let modeQuery):
             switch mode {
             case .history:
-                return historySuggestions(for: modeQuery, source: store.history)
+                return historySuggestions(for: modeQuery, tab: .history)
             case .archive:
-                return historySuggestions(for: modeQuery, source: store.archivedHistory)
+                return historySuggestions(for: modeQuery, tab: .archive)
             case .stock:
                 return tabModeSuggestions(for: modeQuery, stockOnly: true)
             case .tabs:
@@ -239,30 +239,86 @@ public struct CommandBarView: View {
         }
     }
 
-    private func historySuggestions(for rawQuery: String, source: [HistoryEntry]) -> [CommandSuggestion] {
-        var lookup: [UUID: HistoryEntry] = [:]
-        lookup.reserveCapacity(source.count)
-        let candidates: [CommandBarHistoryCandidate] = source.map { entry in
-            lookup[entry.id] = entry
-            return CommandBarHistoryCandidate(
-                id: entry.id,
-                title: entry.title,
-                customTitle: entry.customTitle,
-                urlString: entry.urlString,
-                visitedAt: entry.visitedAt
+    /// `BrowserStore` のメモ化済み `HistoryTimelineBuilder.Index` を共用し、
+    /// 2,000 件の履歴でも毎回 lowercased / バッジ解決を走らせず高速検索する (#157, #158)。
+    private func historySuggestions(for rawQuery: String, tab: HistoryPanelSubTab) -> [CommandSuggestion] {
+        let cached = store.cachedHistoryTimeline(for: tab)
+        let items = cached.index.items
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        var seenURLKeys = Set<String>()
+        var results: [CommandSuggestion] = []
+
+        if trimmed.isEmpty {
+            results.reserveCapacity(Self.maxVisibleModeResults)
+            for item in items {
+                let key = CommandBarSuggestionPlanner.normalizedURLKey(item.entry.urlString)
+                guard !key.isEmpty, seenURLKeys.insert(key).inserted else { continue }
+                results.append(.openHistory(entry: item.entry, spaceBadge: item.badge.name.isEmpty ? nil : item.badge))
+                if results.count >= Self.maxVisibleModeResults { break }
+            }
+            return results
+        }
+
+        let tokens = trimmed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !tokens.isEmpty else { return [] }
+
+        var scored: [(item: HistoryTimelineBuilder.PreparedEntry, score: Int)] = []
+        for item in items {
+            var totalScore = 0
+            var matchedAll = true
+            for token in tokens {
+                var tokenBest = 0
+                if item.searchTitle == token {
+                    tokenBest = max(tokenBest, 120)
+                } else if item.searchTitle.hasPrefix(token) {
+                    tokenBest = max(tokenBest, 96)
+                } else if item.searchTitle.contains(token) {
+                    tokenBest = max(tokenBest, 72)
+                }
+                if item.lowercasedDomain.hasPrefix(token) {
+                    tokenBest = max(tokenBest, 84)
+                } else if item.searchURL.contains(token) {
+                    tokenBest = max(tokenBest, 54)
+                }
+                if !item.searchSpace.isEmpty && item.searchSpace.contains(token) {
+                    tokenBest = max(tokenBest, 42)
+                }
+                if tokenBest == 0 {
+                    matchedAll = false
+                    break
+                }
+                totalScore += tokenBest
+            }
+            if matchedAll {
+                scored.append((item, totalScore))
+            }
+        }
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.item.entry.visitedAt > rhs.item.entry.visitedAt
+        }
+
+        let maxItems = (tab == .history) ? max(1, Self.maxVisibleModeResults - 1) : Self.maxVisibleModeResults
+        for hit in scored {
+            let key = CommandBarSuggestionPlanner.normalizedURLKey(hit.item.entry.urlString)
+            guard !key.isEmpty, seenURLKeys.insert(key).inserted else { continue }
+            results.append(.openHistory(entry: hit.item.entry, spaceBadge: hit.item.badge.name.isEmpty ? nil : hit.item.badge))
+            if results.count >= maxItems { break }
+        }
+
+        // 履歴モードで検索語があるときはフル履歴ドロワーへ検索語を引き継げる導線を末尾に用意 (#158)
+        if tab == .history {
+            results.append(
+                .action(
+                    id: "open-full-history:\(trimmed)",
+                    title: "履歴ドロワーで「\(trimmed)」をすべて表示 (⌘↩)",
+                    icon: "clock.arrow.circlepath"
+                ) {
+                    store.openHistoryDrawer(initialQuery: trimmed)
+                }
             )
         }
-        let hits = CommandBarSuggestionPlanner.filterHistoryForMode(
-            rawQuery: rawQuery,
-            history: candidates,
-            limit: Self.maxVisibleModeResults
-        )
-        let spacesByID = Dictionary(uniqueKeysWithValues: store.spaces.map { ($0.id, $0) })
-        return hits.compactMap { hit in
-            guard let entry = lookup[hit.id] else { return nil }
-            let badge = HistorySpaceBadge.resolve(spaceID: entry.spaceID, spacesByID: spacesByID)
-            return .openHistory(entry: entry, spaceBadge: badge.name.isEmpty ? nil : badge)
-        }
+        return results
     }
 
     private func matchedLocalSuggestions(for rawQuery: String, maxTabs: Int, maxHistory: Int) -> [CommandSuggestion] {
@@ -755,9 +811,24 @@ public struct CommandBarView: View {
     }
 
     private func executeSelected(items: [CommandSuggestion]) {
+        // 履歴モード中に ⌘↩ で検索語を引き継いだままフル履歴ドロワーへ遷移 (#158)
+        if targetFolderID == nil, NSEvent.modifierFlags.contains(.command) {
+            if activeMode == .history {
+                let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                dismiss()
+                store.openHistoryDrawer(initialQuery: q)
+                return
+            }
+            if case .history(let q) = CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(query) {
+                dismiss()
+                store.openHistoryDrawer(initialQuery: q)
+                return
+            }
+        }
+
         guard !items.isEmpty else {
-            // 特殊モード中・先頭スペースモード中は誤って Google 検索を開かない
-            if activeMode != nil || CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(query) != nil {
+            // 特殊モード中・先頭スペースモード中は誤って Google 検索を開かない（フォルダ内新規タブ時は通常解釈）
+            if targetFolderID == nil && (activeMode != nil || CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(query) != nil) {
                 return
             }
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)

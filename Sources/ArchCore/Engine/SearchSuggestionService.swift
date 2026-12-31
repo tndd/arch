@@ -183,10 +183,22 @@ public enum QuickCalculator {
         return value
     }
 
+    private static func cleanDouble(_ value: Double) -> Double {
+        guard value.isFinite else { return value }
+        // 0.1 + 0.2 のような二進浮動小数点誤差のみを安全に除去し、大数でのオーバーフロー・仮数部劣化を防ぐ
+        if abs(value) < 1e12 {
+            let rounded = (value * 1_000_000_000_000).rounded() / 1_000_000_000_000
+            return rounded == 0 ? 0 : rounded
+        }
+        return value == 0 ? 0 : value
+    }
+
     public static func format(_ value: Double) -> String {
         guard value.isFinite else { return "" }
-        let rounded = (value * 1_000_000_000_000).rounded() / 1_000_000_000_000
-        let cleaned = rounded == 0 ? 0 : rounded
+        let cleaned = cleanDouble(value)
+        if abs(cleaned) >= 1e15 || (abs(cleaned) > 0 && abs(cleaned) < 1e-9) {
+            return String(cleaned)
+        }
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.numberStyle = .decimal
@@ -198,9 +210,11 @@ public enum QuickCalculator {
 
     public static func rawCopyString(_ value: Double) -> String {
         guard value.isFinite else { return "" }
-        let rounded = (value * 1_000_000_000_000).rounded() / 1_000_000_000_000
-        let cleaned = rounded == 0 ? 0 : rounded
-        if cleaned.truncatingRemainder(dividingBy: 1) == 0 && abs(cleaned) < Double(Int64.max) {
+        let cleaned = cleanDouble(value)
+        if abs(cleaned) >= 1e15 || (abs(cleaned) > 0 && abs(cleaned) < 1e-9) {
+            return String(cleaned)
+        }
+        if cleaned.truncatingRemainder(dividingBy: 1) == 0 && abs(cleaned) < 9_007_199_254_740_992 {
             return String(Int64(cleaned))
         }
         let formatter = NumberFormatter()
@@ -257,10 +271,10 @@ public enum QuickCalculator {
         }
 
         mutating func parseTerm() -> Double? {
-            guard var left = parsePower() else { return nil }
+            guard var left = parseUnary() else { return nil }
             while let ch = current, ch == "*" || ch == "/" || ch == "%" {
                 idx += 1
-                guard let right = parsePower() else { return nil }
+                guard let right = parseUnary() else { return nil }
                 if ch == "*" {
                     left *= right
                 } else if ch == "/" {
@@ -274,23 +288,24 @@ public enum QuickCalculator {
             return left
         }
 
-        mutating func parsePower() -> Double? {
-            guard let base = parseUnary() else { return nil }
-            if current == "^" {
-                idx += 1
-                guard let exp = parsePower() else { return nil }
-                return pow(base, exp)
-            }
-            return base
-        }
-
         mutating func parseUnary() -> Double? {
             if let ch = current, ch == "+" || ch == "-" {
                 idx += 1
                 guard let operand = parseUnary() else { return nil }
                 return ch == "-" ? -operand : operand
             }
-            return parsePrimary()
+            return parsePower()
+        }
+
+        mutating func parsePower() -> Double? {
+            guard let base = parsePrimary() else { return nil }
+            if current == "^" {
+                idx += 1
+                // 右辺は単項符号を許す（例: 2^-3 = 0.125）一方、-2^2 は -(2^2) = -4 になる標準数学の優先順位
+                guard let exp = parseUnary() else { return nil }
+                return pow(base, exp)
+            }
+            return base
         }
 
         mutating func parsePrimary() -> Double? {
@@ -699,7 +714,7 @@ public enum CommandBarSuggestionPlanner {
         return total
     }
 
-    private static func normalizedURLKey(_ raw: String) -> String {
+    internal static func normalizedURLKey(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: trimmed) else {
             return trimmed.lowercased()
