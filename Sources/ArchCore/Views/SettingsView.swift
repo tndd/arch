@@ -615,7 +615,7 @@ public struct SettingsView: View {
                     set: { enabled in store.updatePowerSettings { $0.quitOnSystemSleep = enabled } }
                 ))
 
-                Text("電源アダプタ接続時は軽快さを優先し、バッテリー駆動・低電力モード・発熱時のみ裏タブのアニメーション凍結や事前読み込み上限を自動調整します。音声再生中のタブは常に保護されます。")
+                Text("電源アダプタ接続時は軽快さを優先し、バッテリー駆動・低電力モード・発熱時のみ裏タブのアニメーション凍結や事前読み込み上限を自動調整します。低電力モード中の暖気は「常に暖気」のタイルとホバー時だけになります。音声再生中のタブは常に保護されます。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -42,7 +42,7 @@ struct FavoriteWarmupTests {
         #expect(try JSONDecoder().decode([BrowserTab].self, from: data).first { $0.id == off }?.resolvedWarmupPolicy == .off)
     }
 
-    @Test("短いホバーと低電力・高温時の先読みを抑制し、暖気中のオフで解放する")
+    @Test("短いホバーと高温時の先読みを抑制し、暖気中のオフで解放する")
     func hoverCancellation() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = makeStore()
@@ -52,11 +52,8 @@ struct FavoriteWarmupTests {
         store.handleFavoriteTileHoverChanged(tabID: id, isHovered: false)
         try await Task.sleep(for: .milliseconds(150))
         #expect(!store.isTabLoaded(id))
-        for profile in [SystemPowerProfile(powerSource: .battery, isLowPowerMode: true, thermalState: .nominal),
-                        .init(powerSource: .ac, isLowPowerMode: false, thermalState: .serious)] {
-            store.applySystemPowerProfile(profile)
-            #expect(await store.hoverPrewarmFavoriteTab(id, perTabTimeout: .zero) == false)
-        }
+        store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .serious))
+        #expect(await store.hoverPrewarmFavoriteTab(id, perTabTimeout: .zero) == false)
         store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
         store.hoverPrewarmDelay = .zero
         store.handleFavoriteTileHoverChanged(tabID: id, isHovered: true)
@@ -66,6 +63,29 @@ struct FavoriteWarmupTests {
         #expect(!store.isTabLoaded(id))
         #expect(!store.prewarmingFavoriteTabIDs.contains(id))
         #expect(await store.hoverPrewarmFavoriteTab(id, perTabTimeout: .zero) == false)
+    }
+
+    @Test("低電力モードでは「常に暖気」のタイルとホバー時だけ暖気する (#173)")
+    func lowPowerWarmsOnlyExplicitTiles() async {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        let automatic = add("auto", to: store)
+        let always = add("always", to: store)
+        let hovered = add("hovered", to: store)
+        store.setFavoriteWarmupPolicy(.always, forTabID: always)
+        store.applySystemPowerProfile(.init(powerSource: .battery, isLowPowerMode: true, thermalState: .nominal))
+        #expect(store.prewarmsOnlyExplicitTiles)
+
+        store.handleMainWindowAppeared()
+        let count = await store.prewarmFavoriteTabs(
+            perTabTimeout: .zero, interTabCooldown: .zero, requireOpenWindow: true)
+        #expect(count == 1)
+        #expect(store.isTabLoaded(always))
+        #expect(!store.isTabLoaded(automatic))
+        #expect(await store.hoverPrewarmFavoriteTab(hovered, perTabTimeout: .zero))
+
+        store.updatePowerSettings { $0.adaptiveBatteryPowerSaving = false }
+        #expect(!store.prewarmsOnlyExplicitTiles)
     }
 
     @Test("電源切替では保持し、メモリ警告は古い自動タイルから、重大時は常に暖気も解放する")
