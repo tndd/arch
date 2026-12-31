@@ -14,6 +14,7 @@ on:
       - "scripts/bundle_app.sh"
       - "scripts/ci_build_cache.py"
       - "scripts/run_ci_tests.sh"
+      - "scripts/print_crash_reports.py"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
     inputs:
@@ -82,6 +83,9 @@ jobs:
       - name: Test (full suite)
         if: github.event_name != 'workflow_dispatch' || inputs.test_mode != 'fast'
         run: ./scripts/run_ci_tests.sh --full
+      - name: Print crash reports
+        if: failure()
+        run: python3 scripts/print_crash_reports.py
       - name: Release bundle
         if: github.event_name != 'workflow_dispatch' || inputs.build_release_bundle
         run: ./scripts/bundle_app.sh release
