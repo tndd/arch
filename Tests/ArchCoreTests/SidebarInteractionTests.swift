@@ -33,6 +33,51 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
+    @Test("左端のパネルは非表示中も再利用し、幅変更後も画面外に収まりスワイプを拾わない")
+    func floatingSidebarReuse() async throws {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.isSidebarVisible = false
+        store.isCommandBarPresented = false
+        let window = UnconstrainedTestWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 640),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        let host = NSHostingView(rootView: MainWindowView(store: store))
+        window.contentView = host
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        window.orderFront(nil)
+        host.layoutSubtreeIfNeeded()
+        let panel = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
+        // 画面外に隠すときもウィンドウ幅に依存せず、右端をちょうど左端に合わせる。
+        func checkPosition(visible: Bool) async throws {
+            let rightEdge = visible ? store.sidebarWidth + 4 : 0
+            let deadline = ContinuousClock.now + .seconds(1)
+            while ContinuousClock.now < deadline {
+                host.layoutSubtreeIfNeeded()
+                if abs(panel.convert(panel.bounds, to: host).maxX - rightEdge) < 0.5 { break }
+                try await Task.sleep(for: .milliseconds(16))
+            }
+            #expect(findViews(of: SidebarDragHostNSView.self, in: host).first === panel)
+            #expect(abs(panel.convert(panel.bounds, to: host).maxX - rightEdge) < 0.5)
+            #expect(panel.isSwipeSuspendedProvider?() == !visible)
+        }
+        try await checkPosition(visible: false)
+        store.isSidebarPeekVisible = true
+        try await checkPosition(visible: true)
+        store.isSidebarPeekVisible = false
+        try await checkPosition(visible: false)
+        store.setSidebarWidth(380)
+        host.layoutSubtreeIfNeeded()
+        try await checkPosition(visible: false)
+        store.isSidebarPeekVisible = true
+        try await checkPosition(visible: true)
+    }
+
+    @MainActor
     private func configureGeometry(on session: SidebarDragSession) {
         session.gridColumns = 2
         session.gridSpacing = 7
