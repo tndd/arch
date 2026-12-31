@@ -33,6 +33,37 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
+    @Test("履歴開閉中はタブごとに最後のタイトルだけ反映し、遷移先には持ち越さない")
+    func historyDrawerDefersTitles() async {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = BrowserTab(title: "元", urlString: "https://one.example/")
+        let second = BrowserTab(title: "別", urlString: "https://two.example/")
+        store.spaces[0].tabs = [first, second]
+        store.toggleLibraryDrawer(section: .history)
+        let revision = store.historyRevision
+        store.updateTabMetadata(tabID: first.id, title: "途中", urlString: nil)
+        store.updateTabMetadata(tabID: first.id, title: "確定", urlString: nil)
+        store.updateTabMetadata(tabID: second.id, title: "古い", urlString: nil)
+        #expect(store.tab(withID: first.id)?.title == "元")
+        #expect(store.historyRevision == revision)
+        store.updateTabMetadata(tabID: second.id, title: nil, urlString: "https://next.example/")
+        #expect(store.tab(withID: second.id)?.urlString == "https://next.example/")
+        await store.drawerTitleTask?.value
+        #expect(store.tab(withID: first.id)?.title == "確定")
+        #expect(store.tab(withID: second.id)?.title == "別")
+        #expect(store.history.first?.title == "確定")
+        store.toggleHistoryDrawer()
+        store.updateTabMetadata(tabID: first.id, title: "閉じる", urlString: nil)
+        #expect(store.tab(withID: first.id)?.title == "確定")
+        await store.drawerTitleTask?.value
+        #expect(store.tab(withID: first.id)?.title == "閉じる")
+        store.toggleLibraryDrawer(section: .downloads)
+        store.updateTabMetadata(tabID: first.id, title: "即時", urlString: nil)
+        #expect(store.tab(withID: first.id)?.title == "即時")
+    }
+
+    @MainActor
     @Test("⌘Y の履歴パネルは幅760ptで開き、背後のタブ一覧を作り直さずに閉じる")
     func historyDrawerPresentation() async throws {
         let (store, directory) = makeTestStore()

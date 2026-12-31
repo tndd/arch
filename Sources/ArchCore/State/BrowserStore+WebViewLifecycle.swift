@@ -177,6 +177,7 @@ extension BrowserStore {
     /// ("idleSleep", "manualSleepAll", "spaceSwitchSleep", "tabDeleted", …) and is
     /// recorded in the behavior log, so power decisions can be audited afterwards.
     internal func unloadWebView(for tabID: UUID, reason: String = "other") {
+        deferredDrawerTitles.removeValue(forKey: tabID)
         stopResponseTiming(for: tabID)
         pendingNavigationKindByTabID.removeValue(forKey: tabID)
         if loadedTabIDs.contains(tabID) {
@@ -234,7 +235,34 @@ extension BrowserStore {
         }
     }
 
+    // 指追従中は期限だけを延長し、イベントごとのタスク生成を避ける。
+    internal func deferHistoryDrawerTitles() {
+        drawerTitleDeadline = .now + .seconds(LibraryDrawerAnimation.historyDuration) + .milliseconds(60)
+        guard drawerTitleTask == nil else { return }
+        drawerTitleTask = Task { @MainActor [weak self] in
+            while let deadline = self?.drawerTitleDeadline, deadline > .now {
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            }
+            guard let self else { return }
+            drawerTitleTask = nil
+            let titles = deferredDrawerTitles
+            deferredDrawerTitles.removeAll()
+            for (id, title) in titles {
+                updateTabMetadata(tabID: id, title: title, urlString: nil)
+            }
+        }
+    }
+
     internal func updateTabMetadata(tabID: UUID, title: String?, urlString: String?) {
+        // URL変更は即時に処理し、前のページのタイトルが遅れて反映されるのを防ぐ。
+        if let urlString, !urlString.isEmpty {
+            if title != nil || tab(withID: tabID)?.urlString != urlString {
+                deferredDrawerTitles.removeValue(forKey: tabID)
+            }
+        } else if drawerTitleTask != nil, let title, !title.isEmpty {
+            deferredDrawerTitles[tabID] = title
+            return
+        }
         var didChange = false
         var didChangeHost = false
         var didChangeURL = false

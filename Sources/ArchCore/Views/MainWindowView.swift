@@ -547,12 +547,15 @@ private struct EmptyCanvasView: View {
 
 /// ライブラリドロワーとサイドバーの入れ違いアニメーションで共有するイージング。
 internal enum LibraryDrawerAnimation {
-    // ⌘Y は開閉とも同じ速度で減速する。指追従後の閉じ処理は従来の短い曲線を使う。
-    static let historySlide = Animation.timingCurve(0.20, 0.68, 0.32, 1.0, duration: 0.28)
+    static let historyDuration = 0.28
+    static let historySlide = Animation.timingCurve(0.20, 0.68, 0.32, 1.0, duration: historyDuration)
+    // 開く曲線の制御点を逆順にして反転し、閉じ始めはゆっくり、終端で加速する。
+    static let historyClose = Animation.timingCurve(0.68, 0, 0.80, 0.32, duration: historyDuration)
     static let curve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20)
 
-    static func transition(for section: LibrarySection) -> Animation {
-        section == .history ? historySlide : curve
+    static func transition(for section: LibrarySection, opening: Bool) -> Animation {
+        guard section == .history else { return curve }
+        return opening ? historySlide : historyClose
     }
 }
 
@@ -606,7 +609,7 @@ private struct SidebarDrawerSwapWrapper<Content: View>: View {
             // 条件分岐によるサイドバー全体の破棄・再生成を避け、開閉中も同じビューを使う。
             .clipShape(Rectangle().inset(by: progress > 0.001 ? 0 : -store.sidebarWidth))
             .animation(
-                reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(for: store.activeLibrarySection),
+                reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(for: store.activeLibrarySection, opening: store.isHistoryDrawerPresented),
                 value: store.isHistoryDrawerPresented
             )
     }
@@ -670,7 +673,7 @@ private struct LibraryDrawerOverlayView: View {
             }
         }
         .animation(
-            reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(for: store.activeLibrarySection),
+            reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(for: store.activeLibrarySection, opening: isVisible),
             value: isVisible
         )
         .task(id: source) {

@@ -47,6 +47,7 @@ public struct LibraryDrawerView: View {
     @State internal var showArchivedSpaces: Bool = false
     @State private var isHistoryOrganizeMode: Bool = false
     @State private var historyKeyboardSelectedID: String? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var escapeMonitor = LibraryDrawerEscapeMonitor()
 
     public init(store: BrowserStore, drawerGestureState: LibraryDrawerGestureState? = nil) {
@@ -306,16 +307,19 @@ public struct LibraryDrawerView: View {
         case .changed(let progress):
             // 左スワイプ（progress < 0）のみを指追従で反映する
             let dismissAmount = max(0, min(1, -progress))
+            if displayedSection == .history && dismissAmount > 0 {
+                store.deferHistoryDrawerTitles()
+            }
             drawerGestureState?.interactiveDismissProgress = dismissAmount
 
         case .ended(let targetOffset):
             if targetOffset > 0 {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-                withAnimation(LibraryDrawerAnimation.curve) {
+                let animation = LibraryDrawerAnimation.transition(for: displayedSection, opening: false)
+                if displayedSection == .history { store.deferHistoryDrawerTitles() }
+                withAnimation(reduceMotion ? nil : animation, completionCriteria: .removed) {
                     drawerGestureState?.interactiveDismissProgress = 1.0
-                }
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(200))
+                } completion: {
                     guard store.isHistoryDrawerPresented,
                           (drawerGestureState?.interactiveDismissProgress ?? 0) >= 0.99 else { return }
                     var noAnim = Transaction(animation: nil)
