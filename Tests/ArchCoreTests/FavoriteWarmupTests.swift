@@ -98,13 +98,23 @@ struct FavoriteWarmupTests {
         let tab = store.openTab(url: URL(string: "about:blank")!, activate: false, isFavorite: true)
         let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
         var finished = false
-        managed.onDidFinishLoad = { _, _ in finished = true }
+        // 初期の about:blank の完了と検証用 HTML の完了を区別する。
+        managed.onDidFinishLoad = { _, url in
+            if url?.host == "chatgpt.com" { finished = true }
+        }
         managed.webView.loadHTMLString("""
             <button hidden data-testid="stop-button"></button>
             <button style="position:fixed" data-testid="stop-button">Stop</button>
             """, baseURL: URL(string: "https://chatgpt.com/"))
-        for _ in 0..<100 where !finished { try await Task.sleep(for: .milliseconds(30)) }
+        for _ in 0..<100 {
+            if finished && !managed.webView.isLoading && managed.hasSettledInitialLoad { break }
+            try await Task.sleep(for: .milliseconds(30))
+        }
         try #require(finished)
+        try #require(!managed.webView.isLoading)
+        try #require(managed.hasSettledInitialLoad)
+        try #require(store.effectiveExperimentalSettings.masterSPIEnabled)
+        try #require(!WebKitSPI.isSafeModeActive)
         #expect(await managed.isLikelyGeneratingInteractiveResponse() == false)
         await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
         try #require(store.isTabWarmFrozen(tab.id))
