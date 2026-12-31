@@ -114,17 +114,29 @@ public struct SystemPowerProfile: Equatable, Sendable {
     }
 }
 
+/// macOS カーネルから通知されるシステムメモリ圧迫レベル (#162)。
+public enum SystemMemoryPressureLevel: String, Equatable, Sendable {
+    case warning
+    case critical
+}
+
 /// Event-driven (zero-polling) observer for macOS AC/battery switches, Low Power Mode,
-/// and thermal state changes.
+/// thermal state changes, and system memory pressure events.
 @MainActor
 public final class SystemPowerMonitor {
     private let onChange: @MainActor (SystemPowerProfile) -> Void
+    private let onMemoryPressure: (@MainActor (SystemMemoryPressureLevel) -> Void)?
     private var lastProfile: SystemPowerProfile
     nonisolated(unsafe) private var notificationObservers: [NSObjectProtocol] = []
     nonisolated(unsafe) private var powerSourceRunLoopSource: CFRunLoopSource?
+    nonisolated(unsafe) private var memoryPressureSource: DispatchSourceMemoryPressure?
 
-    public init(onChange: @escaping @MainActor (SystemPowerProfile) -> Void) {
+    public init(
+        onChange: @escaping @MainActor (SystemPowerProfile) -> Void,
+        onMemoryPressure: (@MainActor (SystemMemoryPressureLevel) -> Void)? = nil
+    ) {
         self.onChange = onChange
+        self.onMemoryPressure = onMemoryPressure
         self.lastProfile = SystemPowerProfile.current()
         start()
     }
@@ -168,6 +180,23 @@ public final class SystemPowerMonitor {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             powerSourceRunLoopSource = source
         }
+
+        if onMemoryPressure != nil {
+            let source = DispatchSource.makeMemoryPressureSource(
+                eventMask: [.warning, .critical],
+                queue: .main
+            )
+            source.setEventHandler { [weak self, weak source] in
+                guard let self, let source else { return }
+                let event = source.data
+                let level: SystemMemoryPressureLevel = event.contains(.critical) ? .critical : .warning
+                Task { @MainActor [weak self] in
+                    self?.onMemoryPressure?(level)
+                }
+            }
+            source.resume()
+            memoryPressureSource = source
+        }
     }
 
     nonisolated public func stop() {
@@ -178,6 +207,10 @@ public final class SystemPowerMonitor {
         if let source = powerSourceRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
             powerSourceRunLoopSource = nil
+        }
+        if let source = memoryPressureSource {
+            source.cancel()
+            memoryPressureSource = nil
         }
     }
 

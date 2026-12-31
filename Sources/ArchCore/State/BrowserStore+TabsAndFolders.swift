@@ -627,6 +627,8 @@ extension BrowserStore {
                 }
                 tab.pinnedFaviconURLString = record.pinnedFaviconURLString
                 tab.faviconURLString = record.faviconURLString
+                tab.warmupPolicy = record.warmupPolicy
+                tab.lastInitialLoadDurationMs = record.lastInitialLoadDurationMs
             }
             scheduleSave()
             showToast("閉じたタブを復元しました")

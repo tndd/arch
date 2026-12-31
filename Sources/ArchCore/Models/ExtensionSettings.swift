@@ -606,6 +606,11 @@ public struct PowerSettings: Codable, Equatable, Sendable {
     /// Prewarm unloaded Favorite grid tabs sequentially in the background after launch/space switch
     /// so clicking a favorite tile opens immediately like Arc. Skipped in macOS Low Power Mode.
     public var prewarmFavoriteTabs: Bool
+    /// Warm-and-Freeze (#162): 暖気・ハイドレーション完了直後に未選択タイルを WebKit `_suspendPage:` で
+    /// 完全凍結し、CPU 起床ゼロの超省電力状態のまま即座に復帰できるようにする。
+    public var freezePrewarmedFavorites: Bool
+    /// ホバー予測プリウォーム (#162): 未読み込みのタイルにカーソルを一定時間乗せた瞬間に先読みを開始する。
+    public var hoverPrewarmFavorites: Bool
     /// Keep loaded Favorite grid tabs exempt from automatic idle sleep (manual sleep & Cmd+W still work).
     public var excludeFavoritesFromIdleSleep: Bool
     /// Automatically step up non-intrusive power saving (animation freeze, tile retention reduction,
@@ -623,6 +628,8 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         quitOnSystemSleep: Bool = true,
         behaviorLogEnabled: Bool = true,
         prewarmFavoriteTabs: Bool = true,
+        freezePrewarmedFavorites: Bool = true,
+        hoverPrewarmFavorites: Bool = true,
         excludeFavoritesFromIdleSleep: Bool = true,
         adaptiveBatteryPowerSaving: Bool = true
     ) {
@@ -633,12 +640,14 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         self.quitOnSystemSleep = quitOnSystemSleep
         self.behaviorLogEnabled = behaviorLogEnabled
         self.prewarmFavoriteTabs = prewarmFavoriteTabs
+        self.freezePrewarmedFavorites = freezePrewarmedFavorites
+        self.hoverPrewarmFavorites = hoverPrewarmFavorites
         self.excludeFavoritesFromIdleSleep = excludeFavoritesFromIdleSleep
         self.adaptiveBatteryPowerSaving = adaptiveBatteryPowerSaving
     }
 
     private enum CodingKeys: String, CodingKey {
-        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep, behaviorLogEnabled, prewarmFavoriteTabs, excludeFavoritesFromIdleSleep, adaptiveBatteryPowerSaving
+        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep, behaviorLogEnabled, prewarmFavoriteTabs, freezePrewarmedFavorites, hoverPrewarmFavorites, excludeFavoritesFromIdleSleep, adaptiveBatteryPowerSaving
     }
 
     /// Custom decoder so state.json files written before a field existed still load,
@@ -652,6 +661,8 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         quitOnSystemSleep = try c.decodeIfPresent(Bool.self, forKey: .quitOnSystemSleep) ?? true
         behaviorLogEnabled = try c.decodeIfPresent(Bool.self, forKey: .behaviorLogEnabled) ?? true
         prewarmFavoriteTabs = try c.decodeIfPresent(Bool.self, forKey: .prewarmFavoriteTabs) ?? true
+        freezePrewarmedFavorites = try c.decodeIfPresent(Bool.self, forKey: .freezePrewarmedFavorites) ?? true
+        hoverPrewarmFavorites = try c.decodeIfPresent(Bool.self, forKey: .hoverPrewarmFavorites) ?? true
         excludeFavoritesFromIdleSleep = try c.decodeIfPresent(Bool.self, forKey: .excludeFavoritesFromIdleSleep) ?? true
         adaptiveBatteryPowerSaving = try c.decodeIfPresent(Bool.self, forKey: .adaptiveBatteryPowerSaving) ?? true
     }
