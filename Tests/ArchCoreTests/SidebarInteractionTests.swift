@@ -33,6 +33,37 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
+    @Test("履歴開閉中はタブごとに最後のタイトルだけ反映し、遷移先には持ち越さない")
+    func historyDrawerDefersTitles() async {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = BrowserTab(title: "元", urlString: "https://one.example/")
+        let second = BrowserTab(title: "別", urlString: "https://two.example/")
+        store.spaces[0].tabs = [first, second]
+        store.toggleLibraryDrawer(section: .history)
+        let revision = store.historyRevision
+        store.updateTabMetadata(tabID: first.id, title: "途中", urlString: nil)
+        store.updateTabMetadata(tabID: first.id, title: "確定", urlString: nil)
+        store.updateTabMetadata(tabID: second.id, title: "古い", urlString: nil)
+        #expect(store.tab(withID: first.id)?.title == "元")
+        #expect(store.historyRevision == revision)
+        store.updateTabMetadata(tabID: second.id, title: nil, urlString: "https://next.example/")
+        #expect(store.tab(withID: second.id)?.urlString == "https://next.example/")
+        await store.drawerTitleTask?.value
+        #expect(store.tab(withID: first.id)?.title == "確定")
+        #expect(store.tab(withID: second.id)?.title == "別")
+        #expect(store.history.first?.title == "確定")
+        store.toggleHistoryDrawer()
+        store.updateTabMetadata(tabID: first.id, title: "閉じる", urlString: nil)
+        #expect(store.tab(withID: first.id)?.title == "確定")
+        await store.drawerTitleTask?.value
+        #expect(store.tab(withID: first.id)?.title == "閉じる")
+        store.toggleLibraryDrawer(section: .downloads)
+        store.updateTabMetadata(tabID: first.id, title: "即時", urlString: nil)
+        #expect(store.tab(withID: first.id)?.title == "即時")
+    }
+
+    @MainActor
     @Test("⌘Y の履歴パネルは幅760ptで開き、背後のタブ一覧を作り直さずに閉じる")
     func historyDrawerPresentation() async throws {
         let (store, directory) = makeTestStore()
@@ -95,6 +126,19 @@ struct SidebarInteractionTests {
         #expect(abs(panel.convert(panel.bounds, to: host).maxX - 760) < 0.5)
         #expect(findViews(of: SidebarDragHostNSView.self, in: host).first === sidebar)
         store.toggleHistoryDrawer()
+        // 500ms の準備待ちより短い間隔でタイトル変更が続いても次のパネルが用意される。
+        let deadline = ContinuousClock.now + .seconds(3)
+        var revision = 0
+        repeat {
+            store.recordHistory(title: "連続更新 \(revision)", urlString: "https://new.example/")
+            revision += 1
+            try await Task.sleep(for: .milliseconds(100))
+            if let next = drawer(), next !== panel { break }
+        } while ContinuousClock.now < deadline
+        let next = try #require(drawer())
+        #expect(next !== panel)
+        #expect(next.convert(next.bounds, to: host).maxX <= 0.5)
+        #expect(store.historyTimelineCaches[.history]?.key.revision == store.historyRevision)
         store.applySystemPowerProfile(.init(powerSource: .battery, isLowPowerMode: true, thermalState: .nominal))
         try await Task.sleep(for: .milliseconds(800))
         #expect(drawer() == nil)

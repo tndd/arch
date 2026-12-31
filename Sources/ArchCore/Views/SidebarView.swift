@@ -323,6 +323,7 @@ public struct SidebarView: View {
                 }
                 isInteractiveSwiping = false
                 spaceSwipeProgress = 0
+                store.deferHistoryDrawerTitles()
                 drawerGestureState?.interactivePullProgress = min(1.0, max(0.0, progress))
                 return
             }

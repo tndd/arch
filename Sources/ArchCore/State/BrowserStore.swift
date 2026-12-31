@@ -138,7 +138,16 @@ public final class BrowserStore {
     /// Anchor tab ID used as the starting point for Shift-click range selection (#73).
     public var selectionAnchorTabID: UUID?
 
-    public var isHistoryDrawerPresented: Bool = false
+    public var isHistoryDrawerPresented: Bool = false {
+        didSet {
+            if oldValue != isHistoryDrawerPresented && activeLibrarySection == .history {
+                deferHistoryDrawerTitles()
+            }
+        }
+    }
+    @ObservationIgnored internal var deferredDrawerTitles: [UUID: String] = [:]
+    @ObservationIgnored internal var drawerTitleTask: Task<Void, Never>?
+    @ObservationIgnored internal var drawerTitleDeadline = ContinuousClock.now
     public var activeLibrarySection: LibrarySection = .spaces
     /// コマンドバーの履歴モードからフル履歴ドロワーへ検索語を引き継ぐためのワンショット初期クエリ (#158)。
     public var pendingHistorySearchQuery: String? = nil
