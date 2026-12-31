@@ -4,6 +4,7 @@ import SwiftUI
 public struct SidebarView: View {
     @Bindable public var store: BrowserStore
     public var isFloatingOverlay: Bool
+    public var drawerGestureState: LibraryDrawerGestureState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var tabFlightNamespace
     @State private var dragSession = SidebarDragSession()
@@ -18,9 +19,14 @@ public struct SidebarView: View {
     @State private var lastObservedSpaceIndex: Int = 0
     @State private var transitionCleanupTask: Task<Void, Never>? = nil
 
-    public init(store: BrowserStore, isFloatingOverlay: Bool = false) {
+    public init(
+        store: BrowserStore,
+        isFloatingOverlay: Bool = false,
+        drawerGestureState: LibraryDrawerGestureState? = nil
+    ) {
         self.store = store
         self.isFloatingOverlay = isFloatingOverlay
+        self.drawerGestureState = drawerGestureState
     }
 
     private var appearance: AppearanceSettings {
@@ -186,6 +192,13 @@ public struct SidebarView: View {
                 dragSession: dragSession,
                 canSwipePrev: canSwipeToPreviousSpace,
                 canSwipeNext: canSwipeToNextSpace,
+                canPullLeadingDrawer: !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil,
+                isSwipeSuspendedProvider: { [store] in
+                    store.isHistoryDrawerPresented
+                        || store.isCommandBarPresented
+                        || store.isSpaceEditorPresented
+                        || store.isSiteControlPresented
+                },
                 onInteractiveSwipe: { event in
                     handleInteractiveSwipe(event)
                 }
@@ -295,15 +308,52 @@ public struct SidebarView: View {
     }
 
     private func handleInteractiveSwipe(_ event: SidebarSpaceSwipeEvent) {
+        let canPullDrawer = !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil
+
         switch event {
         case .changed(let progress):
             transitionCleanupTask?.cancel()
             transitionCleanupTask = nil
             transitionSourceSpace = nil
+
+            // 左端スペースからさらに右方向へスワイプしたときは履歴ドロワーを指追従で引き出す
+            if canPullDrawer && progress > 0 {
+                if store.activeLibrarySection != .history {
+                    store.activeLibrarySection = .history
+                }
+                isInteractiveSwiping = false
+                spaceSwipeProgress = 0
+                drawerGestureState?.interactivePullProgress = min(1.0, max(0.0, progress))
+                return
+            }
+
+            if drawerGestureState?.isInteractivePulling == true {
+                drawerGestureState?.interactivePullProgress = 0
+            }
             isInteractiveSwiping = true
             spaceSwipeProgress = progress
 
         case .ended(let targetOffset):
+            let wasPullingDrawer = drawerGestureState?.isInteractivePulling == true
+            if canPullDrawer && (wasPullingDrawer || targetOffset < 0) {
+                isInteractiveSwiping = false
+                spaceSwipeProgress = 0
+                if targetOffset < 0 {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                    store.dismissTransientPopovers()
+                    store.activeLibrarySection = .history
+                    withAnimation(reduceMotion ? nil : LibraryDrawerAnimation.curve) {
+                        store.isHistoryDrawerPresented = true
+                        drawerGestureState?.interactivePullProgress = 0
+                    }
+                } else {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
+                        drawerGestureState?.interactivePullProgress = 0
+                    }
+                }
+                return
+            }
+
             let currentProgress = spaceSwipeProgress
             isInteractiveSwiping = false
 
@@ -347,6 +397,7 @@ public struct SidebarView: View {
             isInteractiveSwiping = false
             withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
                 spaceSwipeProgress = 0
+                drawerGestureState?.interactivePullProgress = 0
             }
         }
     }
@@ -1067,7 +1118,11 @@ private struct SidebarLibraryDrawerButtonView: View {
 
     var body: some View {
         Button {
-            store.toggleLibraryDrawer()
+            if store.isHistoryDrawerPresented {
+                store.isHistoryDrawerPresented = false
+            } else {
+                store.toggleHistoryDrawer()
+            }
         } label: {
             Image(systemName: "archivebox")
                 .font(store.appearanceSettings.uiSymbolFont(size: 12.5 * uiScale, role: .emphasis))

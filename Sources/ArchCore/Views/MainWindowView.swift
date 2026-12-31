@@ -4,6 +4,7 @@ import SwiftUI
 public struct MainWindowView: View {
     @Bindable public var store: BrowserStore
     @Environment(\.colorScheme) private var colorScheme
+    @State private var drawerGestureState = LibraryDrawerGestureState()
 
     public init(store: BrowserStore) {
         self.store = store
@@ -16,8 +17,8 @@ public struct MainWindowView: View {
 
             HStack(spacing: 0) {
                 if store.isSidebarVisible {
-                    SidebarDrawerSwapWrapper(store: store) {
-                        SidebarView(store: store)
+                    SidebarDrawerSwapWrapper(store: store, gestureState: drawerGestureState) {
+                        SidebarView(store: store, drawerGestureState: drawerGestureState)
                             .onDisappear { store.refreshVideoPanel() }
                             // 右の余白に重ね、リサイズ領域の6ptを片側だけに加算しない。
                             .overlay(alignment: .trailing) {
@@ -49,7 +50,7 @@ public struct MainWindowView: View {
             }
 
             // Isolated Library drawer overlay so opening/closing Cmd+Y does not re-evaluate MainWindowView (#145).
-            LibraryDrawerOverlayView(store: store)
+            LibraryDrawerOverlayView(store: store, gestureState: drawerGestureState)
                 .zIndex(15)
 
             // Visual dimming for Command Bar — purely passive, never blocks clicks anywhere.
@@ -545,24 +546,59 @@ private struct EmptyCanvasView: View {
 }
 
 /// ライブラリドロワーとサイドバーの入れ違いアニメーションで共有するイージング。
-private enum LibraryDrawerAnimation {
+internal enum LibraryDrawerAnimation {
     static let curve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20)
 }
 
+/// サイドバー右スワイプ引き出し・履歴ドロワー左スワイプ閉じのリアルタイム進捗を
+/// `MainWindowView` 本体を再評価せずに共有するための軽量観測状態。
+@Observable
+@MainActor
+public final class LibraryDrawerGestureState {
+    /// 左端スペースから右スワイプで履歴を引き出している進捗（`0.0`〜`1.0`）。
+    public var interactivePullProgress: CGFloat = 0
+    /// 履歴ドロワー上で左スワイプして閉じている進捗（`0.0`〜`1.0`）。
+    public var interactiveDismissProgress: CGFloat = 0
+
+    public init() {}
+
+    public var isInteractivePulling: Bool {
+        interactivePullProgress > 0.001
+    }
+
+    public var isInteractiveDismissing: Bool {
+        interactiveDismissProgress > 0.001
+    }
+
+    public var isInteracting: Bool {
+        isInteractivePulling || isInteractiveDismissing
+    }
+
+    /// ドロワーの表示進捗（`0.0` = 完全閉、`1.0` = 完全開）。
+    public func effectiveProgress(isPresented: Bool) -> CGFloat {
+        if isPresented {
+            return max(0, min(1, 1 - interactiveDismissProgress))
+        }
+        return max(0, min(1, interactivePullProgress))
+    }
+}
+
 /// 履歴ドロワー開閉時にレイアウト幅（および WKWebView サイズ）を一切変えず、
-/// グループ透明度合成を伴わない純粋な GPU `offset` のみでサイドバーを退避させる観測分離ラッパー (#157)。
+/// グループ透明度合成を伴わない純粋な GPU `offset` のみでサイドバーを右へ退避・左から復帰させる観測分離ラッパー (#157)。
 private struct SidebarDrawerSwapWrapper<Content: View>: View {
     let store: BrowserStore
+    let gestureState: LibraryDrawerGestureState
     @ViewBuilder let content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let hiddenForDrawer = store.isHistoryDrawerPresented
+        let progress = gestureState.effectiveProgress(isPresented: store.isHistoryDrawerPresented)
+        let isInteracting = gestureState.isInteracting
         content()
-            .offset(x: hiddenForDrawer ? store.sidebarWidth * 0.35 : 0)
-            .allowsHitTesting(!hiddenForDrawer)
-            .clippedIf(hiddenForDrawer)
-            .animation(reduceMotion ? nil : LibraryDrawerAnimation.curve, value: hiddenForDrawer)
+            .offset(x: store.sidebarWidth * 0.45 * progress)
+            .allowsHitTesting(progress < 0.01)
+            .clippedIf(progress > 0.001)
+            .animation(reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.curve, value: store.isHistoryDrawerPresented)
     }
 }
 
@@ -579,25 +615,47 @@ internal extension View {
 
 private struct LibraryDrawerOverlayView: View {
     let store: BrowserStore
+    let gestureState: LibraryDrawerGestureState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var drawerWidth: CGFloat {
+        switch store.activeLibrarySection {
+        case .downloads: return 460
+        case .spaces, .history, .activity: return 760
+        }
+    }
+
     var body: some View {
+        let isPresented = store.isHistoryDrawerPresented
+        let isVisible = isPresented || gestureState.isInteractivePulling
+        let progress = gestureState.effectiveProgress(isPresented: isPresented)
+        let isInteracting = gestureState.isInteracting
+        // 引き出し中／押し戻し中のみリアルタイム offset を適用し、通常開閉は遷移に任せる
+        let interactiveOffsetX: CGFloat = {
+            if isPresented {
+                return -drawerWidth * gestureState.interactiveDismissProgress
+            }
+            return -drawerWidth * (1 - gestureState.interactivePullProgress)
+        }()
+
         ZStack(alignment: .leading) {
-            if store.isHistoryDrawerPresented {
-                Color.black.opacity(0.24)
+            if isVisible {
+                Color.black.opacity(0.24 * Double(progress))
                     .ignoresSafeArea()
+                    .allowsHitTesting(isPresented && !gestureState.isInteractiveDismissing)
                     .onTapGesture {
                         store.isHistoryDrawerPresented = false
                     }
                     .transition(.opacity)
 
                 // 巨大なパネル全体へのグループ透明度合成を避けるため、純粋な GPU スライドのみにする (#157)
-                LibraryDrawerView(store: store)
+                LibraryDrawerView(store: store, drawerGestureState: gestureState)
                     .ignoresSafeArea(.container, edges: .top)
+                    .offset(x: isInteracting ? interactiveOffsetX : 0)
                     .transition(.move(edge: .leading))
             }
         }
-        .animation(reduceMotion ? nil : LibraryDrawerAnimation.curve, value: store.isHistoryDrawerPresented)
+        .animation(reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.curve, value: isVisible)
     }
 }
 
