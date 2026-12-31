@@ -20,10 +20,10 @@ extension BrowserStore {
         }
     }
 
-    /// 履歴ドロワーの初回・再展開を 0ms にするための軽量データキャッシュ (#157)。
+    /// 履歴ドロワーの初回・再展開を 0ms にするためのタブ別軽量データキャッシュ (#157)。
     internal func cachedHistoryTimeline(for tab: HistoryPanelSubTab) -> CachedHistoryTimeline {
-        let key = HistorySourceKey(revision: historyRevision, tab: tab, spaces: spaces)
-        if let cached = historyTimelineCache, cached.key == key {
+        let key = HistorySourceKey(revision: historyRevision, tab: tab, spacesRevision: spacesThemeRevision)
+        if let cached = historyTimelineCaches[tab], cached.key == key {
             return cached
         }
         let entries = (tab == .history) ? history : archivedHistory
@@ -36,15 +36,26 @@ extension BrowserStore {
             defaultResult: defaultResult,
             archivedCount: archivedCount
         )
-        historyTimelineCache = built
+        historyTimelineCaches[tab] = built
         return built
     }
 
-    /// 起動後アイドル時に履歴タイムラインキャッシュと直近 Favicon のディスク先読みをバックグラウンド実行する。
-    /// View 常駐やネットワーク通信を伴わないため、待機電力ゼロで初回 Cmd+Y ディレイを解消する (#157)。
+    /// 履歴・スペース更新後にデバウンス付きでバックグラウンド先読みを再実行し、
+    /// 閲覧直後の Cmd+Y でもメインスレッド同期パースに落ちないようにする (#157)。
+    internal func scheduleHistoryPrewarm(delay: Duration = .milliseconds(250)) {
+        historyPrewarmTask?.cancel()
+        historyPrewarmTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.prewarmHistoryTimelineCache()
+        }
+    }
+
+    /// 起動後アイドル時や履歴更新後に、タイムラインキャッシュと直近 Favicon のディスク先読みをバックグラウンド実行する。
+    /// View 常駐やネットワーク通信を伴わないため、待機電力ゼロで初回・再展開ディレイを解消する (#157)。
     internal func prewarmHistoryTimelineCache() {
-        let key = HistorySourceKey(revision: historyRevision, tab: .history, spaces: spaces)
-        if historyTimelineCache?.key == key { return }
+        let key = HistorySourceKey(revision: historyRevision, tab: .history, spacesRevision: spacesThemeRevision)
+        if historyTimelineCaches[.history]?.key == key { return }
         let entriesSnapshot = history
         let spacesSnapshot = spaces
         Task { [weak self] in
@@ -58,24 +69,24 @@ extension BrowserStore {
                     defaultResult: defaultResult,
                     archivedCount: archivedCount
                 )
-                // 直近履歴の上位 24 ユニークドメインをディスク先読み対象として抽出
+                // 直近履歴の上位 60 ユニークドメインをディスク先読み対象として抽出
                 var hosts: [String] = []
-                hosts.reserveCapacity(24)
+                hosts.reserveCapacity(60)
                 var seen = Set<String>()
                 for item in index.items {
                     guard let host = item.host, !host.isEmpty else { continue }
                     if seen.insert(host).inserted {
                         hosts.append(host)
-                        if hosts.count >= 24 { break }
+                        if hosts.count >= 60 { break }
                     }
                 }
                 return (cached, hosts)
             }.value
 
             guard let self else { return }
-            let currentKey = HistorySourceKey(revision: self.historyRevision, tab: .history, spaces: self.spaces)
+            let currentKey = HistorySourceKey(revision: self.historyRevision, tab: .history, spacesRevision: self.spacesThemeRevision)
             if currentKey == built.0.key {
-                self.historyTimelineCache = built.0
+                self.historyTimelineCaches[.history] = built.0
             }
             if !built.1.isEmpty {
                 await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: built.1, isDarkBackground: false)
@@ -95,6 +106,7 @@ extension BrowserStore {
                 history[firstIdx].title = title
                 historyRevision += 1
                 scheduleHistorySave()
+                scheduleHistoryPrewarm()
             }
             return
         }
@@ -114,7 +126,28 @@ extension BrowserStore {
             activeCount += 1
             return activeCount > 2000
         }
+        let previousKey = HistorySourceKey(revision: historyRevision, tab: .history, spacesRevision: spacesThemeRevision)
         historyRevision += 1
+
+        // キャッシュが最新だった場合は O(1) で先頭へ 1 件差し込み、次回の Cmd+Y 同期再構築を回避する (#157)
+        if let existing = historyTimelineCaches[.history], existing.key == previousKey {
+            let nextKey = HistorySourceKey(revision: historyRevision, tab: .history, spacesRevision: spacesThemeRevision)
+            let updatedIndex = existing.index.prepending(entry: entry, spaces: spaces)
+            let updatedResult = updatedIndex.result(query: "", filter: .all, bundle: true, expanded: [])
+            historyTimelineCaches[.history] = CachedHistoryTimeline(
+                key: nextKey,
+                index: updatedIndex,
+                defaultResult: updatedResult,
+                archivedCount: existing.archivedCount
+            )
+            if let host = URLResolver.host(for: entry.url), !host.isEmpty {
+                Task {
+                    await FaviconCache.shared.warmMemoryCacheFromDisk(forHosts: [host], isDarkBackground: false)
+                }
+            }
+        } else {
+            scheduleHistoryPrewarm()
+        }
         scheduleHistorySave()
     }
 
@@ -133,6 +166,7 @@ extension BrowserStore {
         history[idx].archivedAt = Date()
         historyRevision += 1
         scheduleHistorySave()
+        scheduleHistoryPrewarm()
         showToast("アーカイブにマークしました", actionTitle: "元に戻す") { [weak self] in
             self?.unarchiveHistoryEntry(id)
         }
@@ -150,6 +184,7 @@ extension BrowserStore {
         guard changed > 0 else { return }
         historyRevision += 1
         scheduleHistorySave()
+        scheduleHistoryPrewarm()
         showToast("\(changed) 件をアーカイブに追加しました")
     }
 
@@ -168,6 +203,7 @@ extension BrowserStore {
         guard changed else { return }
         historyRevision += 1
         scheduleHistorySave()
+        scheduleHistoryPrewarm()
     }
 
     public func deleteHistoryEntry(_ id: UUID) {
@@ -176,6 +212,7 @@ extension BrowserStore {
         guard history.count != before else { return }
         historyRevision += 1
         scheduleHistorySave()
+        scheduleHistoryPrewarm()
     }
 
     public func deleteHistoryEntries(_ ids: Set<UUID>) {
@@ -186,6 +223,7 @@ extension BrowserStore {
         guard removed > 0 else { return }
         historyRevision += 1
         scheduleHistorySave()
+        scheduleHistoryPrewarm()
         showToast("\(removed) 件の履歴を削除しました")
     }
 
@@ -197,6 +235,7 @@ extension BrowserStore {
         }
         historyRevision += 1
         scheduleHistorySave()
+        scheduleHistoryPrewarm()
         showToast("履歴を消去しました")
     }
 
@@ -206,7 +245,15 @@ extension BrowserStore {
         guard history.count != before else { return }
         historyRevision += 1
         scheduleHistorySave()
+        scheduleHistoryPrewarm()
         showToast("アーカイブを消去しました")
+    }
+
+    public func openHistoryDrawer(initialQuery: String) {
+        dismissTransientPopovers()
+        pendingHistorySearchQuery = initialQuery
+        activeLibrarySection = .history
+        isHistoryDrawerPresented = true
     }
 
     public func toggleHistoryDrawer() {
@@ -328,6 +375,7 @@ extension BrowserStore {
         let name = spaces[idx].name
         spaces[idx].isArchived = true
         spaces[idx].archivedAt = Date()
+        spacesThemeRevision += 1
         logBehavior("spaceArchived", spaceID: spaceID, detail: name)
 
         if activeSpaceID == spaceID {
@@ -337,6 +385,7 @@ extension BrowserStore {
             }
         }
         scheduleSave()
+        scheduleHistoryPrewarm()
         showToast("Archived space \"\(name)\"")
     }
 
@@ -345,6 +394,7 @@ extension BrowserStore {
               spaces[idx].isArchived else { return }
         spaces[idx].isArchived = false
         spaces[idx].archivedAt = nil
+        spacesThemeRevision += 1
         logBehavior("spaceRestored", spaceID: spaceID, detail: spaces[idx].name)
         if activate {
             dismissTransientPopovers()
@@ -352,6 +402,7 @@ extension BrowserStore {
             resumeActiveTabIfNeeded()
         }
         scheduleSave()
+        scheduleHistoryPrewarm()
         showToast("Restored space \"\(spaces[idx].name)\"")
     }
 
@@ -369,6 +420,7 @@ extension BrowserStore {
         guard let srcIdx = spaces.firstIndex(where: { $0.id == spaceID }),
               let dstIdx = spaces.firstIndex(where: { $0.id == targetID }) else { return }
         spaces.swapAt(srcIdx, dstIdx)
+        spacesThemeRevision += 1
         scheduleSave()
     }
 
@@ -395,9 +447,11 @@ extension BrowserStore {
             sidebarThemeOpacity: sidebarThemeOpacity
         )
         spaces.append(space)
+        spacesThemeRevision += 1
         activeSpaceID = space.id
         logBehavior("spaceCreated", spaceID: space.id, detail: space.name)
         scheduleSave()
+        scheduleHistoryPrewarm()
         return space
     }
 
@@ -412,6 +466,8 @@ extension BrowserStore {
         sidebarThemeOpacity: Double? = nil
     ) {
         guard let idx = spaces.firstIndex(where: { $0.id == id }) else { return }
+        let oldName = spaces[idx].name
+        let oldColor = spaces[idx].themeColor
         spaces[idx].name = name.isEmpty ? spaces[idx].name : name
         if let themeColor {
             spaces[idx].themeColor = themeColor
@@ -426,6 +482,10 @@ extension BrowserStore {
         }
         if let sidebarThemeOpacity {
             spaces[idx].sidebarThemeOpacity = max(0.0, min(1.0, sidebarThemeOpacity))
+        }
+        if spaces[idx].name != oldName || spaces[idx].themeColor != oldColor {
+            spacesThemeRevision += 1
+            scheduleHistoryPrewarm()
         }
         scheduleSave()
     }
@@ -447,12 +507,14 @@ extension BrowserStore {
         }
         logBehavior("spaceDeleted", spaceID: spaceID, detail: spaces[idx].name)
         spaces.remove(at: idx)
+        spacesThemeRevision += 1
         closedTabStack.removeAll { $0.spaceID == spaceID && !$0.isFavorite }
         if activeSpaceID == spaceID {
             activeSpaceID = activeSpaces.first?.id ?? spaces[0].id
             resumeActiveTabIfNeeded()
         }
         scheduleSave()
+        scheduleHistoryPrewarm()
     }
 
     // MARK: - UI Controls

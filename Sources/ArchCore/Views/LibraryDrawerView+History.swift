@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-internal enum HistoryPanelSubTab: Equatable {
+internal enum HistoryPanelSubTab: Hashable {
     case history
     case archive
 }
@@ -59,7 +59,13 @@ internal struct HistoryTimelinePanelView: View {
         self.onClose = onClose
         // フレーム1から空画面なしで即描画するため、BrowserStore のメモ化キャッシュから同期初期化 (#157)
         let cached = store.cachedHistoryTimeline(for: .history)
-        _timeline = State(initialValue: HistoryPanelState(cached: cached))
+        var initialState = HistoryPanelState(cached: cached)
+        let initialQuery = store.pendingHistorySearchQuery ?? ""
+        if !initialQuery.isEmpty {
+            initialState.update(query: initialQuery, filter: .all, organize: false, expanded: [])
+        }
+        _searchQuery = State(initialValue: initialQuery)
+        _timeline = State(initialValue: initialState)
     }
 
     private var displayedRows: ArraySlice<HistoryTimelineRow> {
@@ -78,13 +84,16 @@ internal struct HistoryTimelinePanelView: View {
                     ScrollView(.vertical, showsIndicators: true) {
                         let slice = displayedRows
                         let totalCount = timeline.result.rows.count
-                        let prefetchThreshold = max(0, slice.count - 25)
+                        let prefetchTriggerID: String? = (visibleRowLimit < totalCount && !slice.isEmpty)
+                            ? slice[slice.index(slice.startIndex, offsetBy: max(0, slice.count - 25))].id
+                            : nil
+                        let tailTriggerID: String? = (visibleRowLimit < totalCount) ? slice.last?.id : nil
 
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(slice.enumerated()), id: \.element.id) { index, row in
+                            ForEach(slice) { row in
                                 rowView(for: row)
                                     .onAppear {
-                                        if index >= prefetchThreshold && visibleRowLimit < totalCount {
+                                        if (row.id == prefetchTriggerID || row.id == tailTriggerID) && visibleRowLimit < totalCount {
                                             visibleRowLimit = min(totalCount, visibleRowLimit + HistoryTimelineStyle.visibleRowBatchIncrement)
                                         }
                                     }
@@ -115,11 +124,27 @@ internal struct HistoryTimelinePanelView: View {
             }
         }
         .onAppear {
-            DispatchQueue.main.async {
+            if let pending = store.pendingHistorySearchQuery {
+                store.pendingHistorySearchQuery = nil
+                if searchQuery != pending {
+                    searchQuery = pending
+                }
+            }
+            // ドロワーのスライド展開完了後（220ms 後）に検索欄へフォーカスし、
+            // 1 フレーム目の IME / TextInput 初期化スパイクを完全に回避する (#157)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard store.isHistoryDrawerPresented, store.activeLibrarySection == .history else { return }
                 isSearchFocused = true
             }
         }
-        .onChange(of: HistorySourceKey(revision: store.historyRevision, tab: activeTab, spaces: store.spaces)) { old, new in
+        .onChange(of: store.pendingHistorySearchQuery) { _, pending in
+            guard let pending else { return }
+            store.pendingHistorySearchQuery = nil
+            activeTab = .history
+            searchQuery = pending
+        }
+        .onChange(of: HistorySourceKey(revision: store.historyRevision, tab: activeTab, spacesRevision: store.spacesThemeRevision)) { old, new in
             if old.tab != new.tab {
                 isOrganizeMode = false
                 selectedIDs.removeAll()

@@ -12,7 +12,7 @@ public final class FaviconCache {
         qos: .utility
     )
 
-    private struct CacheKey: Hashable {
+    private struct CacheKey: Hashable, Sendable {
         let host: String
         let iconURLString: String?
         let isDark: Bool
@@ -204,16 +204,65 @@ public final class FaviconCache {
         return images[key]
     }
 
-    /// ネットワーク通信を一切行わず、ディスクキャッシュ済み Favicon のみをバックグラウンドで
+    /// ネットワーク通信を一切行わず、ディスクキャッシュ済み Favicon のみをバックグラウンド並列で
     /// メモリへ先読みし、履歴ドロワー展開 1 フレーム目のアイコン即描画を実現する (#157)。
     public func warmMemoryCacheFromDisk(forHosts hosts: [String], isDarkBackground: Bool) async {
+        var missing: [(key: CacheKey, identifier: String)] = []
+        missing.reserveCapacity(hosts.count)
         for rawHost in hosts {
             let host = rawHost.lowercased()
             guard !host.isEmpty else { continue }
             let key = normalizedKey(host: host, iconURL: nil, isDarkBackground: isDarkBackground)
             if images[key] != nil { continue }
-            if let disk = await loadDiskImageAsync(for: key) {
-                images[key] = disk
+            missing.append((key: key, identifier: diskIdentifier(for: key)))
+        }
+        guard !missing.isEmpty else { return }
+
+        let dir = imagesDirectory
+        let maxConcurrency = 6
+        let loadedPairs = await withTaskGroup(of: (CacheKey, InFlightIconResult)?.self) { group in
+            var results: [(CacheKey, InFlightIconResult)] = []
+            results.reserveCapacity(missing.count)
+            var nextIdx = 0
+
+            for _ in 0..<min(maxConcurrency, missing.count) {
+                let entry = missing[nextIdx]
+                nextIdx += 1
+                group.addTask(priority: .utility) {
+                    let fileURL = Self.diskFileURL(in: dir, forCacheIdentifier: entry.identifier)
+                    guard let data = try? Data(contentsOf: fileURL),
+                          let image = NSImage(data: data),
+                          image.size.width > 1, image.size.height > 1 else {
+                        return nil
+                    }
+                    return (entry.key, InFlightIconResult(image: image))
+                }
+            }
+
+            while let pair = await group.next() {
+                if let pair {
+                    results.append(pair)
+                }
+                if nextIdx < missing.count {
+                    let entry = missing[nextIdx]
+                    nextIdx += 1
+                    group.addTask(priority: .utility) {
+                        let fileURL = Self.diskFileURL(in: dir, forCacheIdentifier: entry.identifier)
+                        guard let data = try? Data(contentsOf: fileURL),
+                              let image = NSImage(data: data),
+                              image.size.width > 1, image.size.height > 1 else {
+                            return nil
+                        }
+                        return (entry.key, InFlightIconResult(image: image))
+                    }
+                }
+            }
+            return results
+        }
+
+        for (key, boxed) in loadedPairs {
+            if images[key] == nil, let img = boxed.image {
+                images[key] = img
             }
         }
     }

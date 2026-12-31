@@ -216,6 +216,7 @@ public enum HistoryTimelineBuilder {
         let timeLabel: String
         let host: String?
         let displayDomain: String
+        let lowercasedDomain: String
         let displayPath: String
         let displayTitle: String
         let searchTitle: String
@@ -235,6 +236,37 @@ public enum HistoryTimelineBuilder {
             case .deletedSpaces where !hasDeleted: return .all
             default: return filter
             }
+        }
+
+        /// 新規履歴 1 件を全件再パースなしで先頭へ O(1) 差し込みする差分更新ヘルパー (#157)。
+        func prepending(
+            entry: HistoryEntry,
+            spaces: [Space],
+            maxActiveCount: Int = 2000,
+            calendar: Calendar = .current
+        ) -> Index {
+            let spacesByID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
+            let newItem = HistoryTimelineBuilder.prepareSingle(
+                entry: entry,
+                spacesByID: spacesByID,
+                calendar: calendar
+            )
+            var nextItems: [PreparedEntry] = []
+            nextItems.reserveCapacity(min(items.count + 1, maxActiveCount + 64))
+            nextItems.append(newItem)
+            var activeCount = entry.isArchived ? 0 : 1
+            for existing in items {
+                if !existing.entry.isArchived {
+                    activeCount += 1
+                    if activeCount > maxActiveCount { continue }
+                }
+                nextItems.append(existing)
+            }
+            return Index(
+                items: nextItems,
+                knownIDs: knownIDs,
+                hasDeleted: hasDeleted || newItem.badge.isDeletedSpace
+            )
         }
 
         func result(query: String, filter: HistorySpaceFilter, bundle: Bool, expanded: Set<String>) -> Result {
@@ -267,6 +299,68 @@ public enum HistoryTimelineBuilder {
                 return nil
             })
         }
+    }
+
+    static func prepareSingle(
+        entry: HistoryEntry,
+        spacesByID: [UUID: Space],
+        calendar: Calendar = .current
+    ) -> PreparedEntry {
+        let activeDayHeaderFormatter: DateFormatter
+        if calendar.timeZone == TimeZone.current && calendar.identifier == Calendar.current.identifier {
+            activeDayHeaderFormatter = dayHeaderFormatter
+        } else {
+            let headerF = DateFormatter()
+            headerF.locale = Locale(identifier: "ja_JP")
+            headerF.calendar = calendar
+            headerF.timeZone = calendar.timeZone
+            headerF.dateFormat = "M/d EEEE"
+            activeDayHeaderFormatter = headerF
+        }
+        let badge = HistorySpaceBadge.resolve(spaceID: entry.spaceID, spacesByID: spacesByID)
+        let parsedURL = URL(string: entry.urlString)
+        let host = URLResolver.host(for: parsedURL)
+        let domain = host ?? strippedScheme(entry.urlString)
+        let trimmedTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = trimmedTitle.isEmpty ? domain : trimmedTitle
+
+        let pathSuffix: String
+        if let path = parsedURL?.path, !path.isEmpty, path != "/" {
+            if let queryPart = parsedURL?.query, !queryPart.isEmpty {
+                pathSuffix = "\(domain)\(path)?\(queryPart)"
+            } else {
+                pathSuffix = "\(domain)\(path)"
+            }
+        } else {
+            pathSuffix = domain
+        }
+
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: entry.visitedAt)
+        let year = comps.year ?? 1970
+        let month = comps.month ?? 1
+        let day = comps.day ?? 1
+        let hour = comps.hour ?? 0
+        let minute = comps.minute ?? 0
+
+        let dayKey = "\(year)-\(month < 10 ? "0" : "")\(month)-\(day < 10 ? "0" : "")\(day)"
+        let timeLabel = "\(hour < 10 ? "0" : "")\(hour):\(minute < 10 ? "0" : "")\(minute)"
+        let dayTitle = activeDayHeaderFormatter.string(from: entry.visitedAt)
+
+        return PreparedEntry(
+            entry: entry,
+            dayKey: dayKey,
+            dayTitle: dayTitle,
+            timeLabel: timeLabel,
+            host: host,
+            displayDomain: domain,
+            lowercasedDomain: domain.lowercased(),
+            displayPath: pathSuffix,
+            displayTitle: displayTitle,
+            searchTitle: displayTitle.lowercased(),
+            searchURL: entry.urlString.lowercased(),
+            searchSpace: badge.name.lowercased(),
+            badge: badge
+        )
     }
 
     static func prepare(entries: [HistoryEntry], spaces: [Space], calendar: Calendar = .current) -> Index {
@@ -338,6 +432,7 @@ public enum HistoryTimelineBuilder {
                 timeLabel: timeLabel,
                 host: host,
                 displayDomain: domain,
+                lowercasedDomain: domain.lowercased(),
                 displayPath: pathSuffix,
                 displayTitle: displayTitle,
                 searchTitle: displayTitle.lowercased(),
@@ -422,7 +517,7 @@ public enum HistoryTimelineBuilder {
                     while end < bucket.items.count {
                         let prev = bucket.items[end - 1]
                         let candidate = bucket.items[end]
-                        let sameDomain = candidate.displayDomain.lowercased() == start.displayDomain.lowercased()
+                        let sameDomain = candidate.lowercasedDomain == start.lowercasedDomain
                         let sameSpace = candidate.badge.spaceID == start.badge.spaceID
                             && candidate.badge.isDeletedSpace == start.badge.isDeletedSpace
                         let withinGapThreshold = abs(prev.entry.visitedAt.timeIntervalSince(candidate.entry.visitedAt)) < dashedGapThreshold
@@ -433,8 +528,8 @@ public enum HistoryTimelineBuilder {
                         }
                     }
 
-                    let run = Array(bucket.items[idx..<end])
-                    if run.count >= 2 {
+                    if end - idx >= 2 {
+                        let run = Array(bucket.items[idx..<end])
                         let bundleID = "bundle:\(run[0].entry.id.uuidString)"
                         let isExpanded = expandedBundleIDs.contains(bundleID)
                         units.append(.bundle(id: bundleID, items: run, isExpanded: isExpanded))

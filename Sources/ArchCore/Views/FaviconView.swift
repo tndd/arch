@@ -71,6 +71,14 @@ public struct FaviconView: View {
                 image = nil
                 return
             }
+            // すでにメモリキャッシュに存在する場合は非同期ロードを即スキップ (#157)
+            if FaviconCache.shared.memoryCachedImage(
+                forHost: resolvedHost,
+                iconURL: iconURL,
+                isDarkBackground: isDarkBackground
+            ) != nil {
+                return
+            }
             let loaded = await FaviconCache.shared.loadImage(forHost: resolvedHost, iconURL: iconURL, isDarkBackground: isDarkBackground)
             guard !Task.isCancelled, key == loadKey else { return }
             imageKey = key
