@@ -153,6 +153,7 @@ struct HistoryMeasurement {
                     store.toggleHistoryDrawer()
                     var first = -1, end = -1, gap = 0, last = 0, change = -1
                     var previous = opening ? 0 : 760
+                    var largestStep = 0
                     var host = panel()
                     while CACurrentMediaTime() - start < 0.6 {
                         try? await Task.sleep(for: .milliseconds(2))
@@ -171,13 +172,14 @@ struct HistoryMeasurement {
                         if x != previous {
                             if first < 0 { first = ms } else { gap = max(gap, ms - last) }
                             last = ms
+                            largestStep = max(largestStep, abs(x - previous))
                             previous = x
                         }
                         if opening ? x >= 759 : x <= 1 { end = ms; break }
                     }
                     link.invalidate()
                     precondition(first >= 0 && end >= first, "開閉を検出できません: \(mode)")
-                    print(mode, opening ? "open" : "close", ready, first, end, gap, monitor.maximum, change)
+                    print(mode, opening ? "open" : "close", ready, first, end, gap, monitor.maximum, change, largestStep, previous)
                     try? await Task.sleep(for: .milliseconds(opening ? 120 : 650))
                 }
             }
