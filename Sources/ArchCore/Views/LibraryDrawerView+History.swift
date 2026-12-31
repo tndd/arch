@@ -28,7 +28,6 @@ internal final class HoveredHistoryEntryBox {
 internal struct HistoryTimelinePanelView: View {
     @Bindable var store: BrowserStore
     let surface: LibraryDrawerSurfacePalette
-    let preparingHistory: Bool
     @Binding var isOrganizeMode: Bool
     @Binding var keyboardSelectedID: String?
     let onClose: () -> Void
@@ -49,14 +48,12 @@ internal struct HistoryTimelinePanelView: View {
     init(
         store: BrowserStore,
         surface: LibraryDrawerSurfacePalette,
-        preparingHistory: Bool,
         isOrganizeMode: Binding<Bool>,
         keyboardSelectedID: Binding<String?>,
         onClose: @escaping () -> Void
     ) {
         self.store = store
         self.surface = surface
-        self.preparingHistory = preparingHistory
         _isOrganizeMode = isOrganizeMode
         _keyboardSelectedID = keyboardSelectedID
         self.onClose = onClose
@@ -73,8 +70,7 @@ internal struct HistoryTimelinePanelView: View {
 
     private var displayedRows: ArraySlice<HistoryTimelineRow> {
         let rows = timeline.result.rows
-        // 画面外では先頭のみを準備し、表示開始時に通常の範囲を同期的に復元する。
-        return rows.prefix(preparingHistory ? 2 : visibleRowLimit)
+        return rows.prefix(visibleRowLimit)
     }
 
     var body: some View {
@@ -97,7 +93,7 @@ internal struct HistoryTimelinePanelView: View {
                             ForEach(slice) { row in
                                 rowView(for: row)
                                     .onAppear {
-                                        if !preparingHistory && (row.id == prefetchTriggerID || row.id == tailTriggerID) && visibleRowLimit < totalCount {
+                                        if (row.id == prefetchTriggerID || row.id == tailTriggerID) && visibleRowLimit < totalCount {
                                             visibleRowLimit = min(totalCount, visibleRowLimit + HistoryTimelineStyle.visibleRowBatchIncrement)
                                         }
                                     }

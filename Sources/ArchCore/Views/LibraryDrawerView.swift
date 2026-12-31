@@ -100,7 +100,6 @@ public struct LibraryDrawerView: View {
                         HistoryTimelinePanelView(
                             store: store,
                             surface: surface,
-                            preparingHistory: preparingHistory,
                             isOrganizeMode: $isHistoryOrganizeMode,
                             keyboardSelectedID: $historyKeyboardSelectedID,
                             onClose: { closeDrawer() }
