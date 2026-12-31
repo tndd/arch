@@ -604,7 +604,7 @@ public final class BrowserStore {
             startSystemAppearanceObserver()
             startSystemPowerMonitor()
             let restoredTabCount = sharedFavorites.count + spaces.reduce(0) { $0 + $1.tabs.count }
-            logBehavior("appLaunched", detail: "spaces=\(spaces.count) tabs=\(restoredTabCount) lowPower=\(ProcessInfo.processInfo.isLowPowerModeEnabled)")
+            logBehavior("appLaunched", detail: "spaces=\(spaces.count) tabs=\(restoredTabCount) lowPower=\(ProcessInfo.processInfo.isLowPowerModeEnabled) masterSPI=\(experimentalSettings.masterSPIEnabled)")
         }
     }
 
