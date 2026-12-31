@@ -47,6 +47,15 @@ struct AdBlockEngineTests {
         return adSettings
     }
 
+    @Test("Google 検索のスポンサー枠を隠すルールを広告ブロック時に含める (#176)")
+    func hidesGoogleSponsoredResults() {
+        let rules = AdBlockEngine.buildRules(from: AdBlockSettings(blockAds: true, blockTrackers: false, blockAnnoyances: false))
+        #expect(rules.contentRuleListJSON.contains("#tads"))
+        let off = AdBlockEngine.buildRules(from: AdBlockSettings(
+            blockAds: true, blockTrackers: false, blockAnnoyances: false, disabledDomains: ["google.com"]))
+        #expect(!off.contentRuleListJSON.contains("#tads"))
+    }
+
     @Test("AdBlock parses global cosmetic filter")
     func parsesGlobalCosmeticFilter() {
         let compiled = Self.lightRules

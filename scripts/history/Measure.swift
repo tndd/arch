@@ -175,7 +175,8 @@ struct HistoryMeasurement {
                             largestStep = max(largestStep, abs(x - previous))
                             previous = x
                         }
-                        if opening ? x >= 759 : x <= 1 { end = ms; break }
+                        // 閉じる終端は、全幅から移動距離40ptを引いた位置 (#172)。
+                        if opening ? x >= 759 : x <= 721 { end = ms; break }
                     }
                     link.invalidate()
                     precondition(first >= 0 && end >= first, "開閉を検出できません: \(mode)")

@@ -32,7 +32,9 @@ extension AdBlockEngine {
             String(decoding: settingsData, as: UTF8.self),
             excludedBundledNetworkURLFilterSubstrings.joined(separator: ","),
             overrideSignature,
-            globalCosmeticExemptDomains.joined(separator: ",")
+            globalCosmeticExemptDomains.joined(separator: ","),
+            // コードで足したルールを変えたときも、起動時の高速キャッシュを作り直させる。
+            googleSponsoredSelector
         ].joined(separator: "|")
         return contentHash(of: payload)
     }

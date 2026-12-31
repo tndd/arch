@@ -183,6 +183,14 @@ extension BrowserStore {
         return systemPowerProfile.effectiveExperimentalSettings(from: experimentalSettings)
     }
 
+    /// 低電力モードでは自動の暖気を止め、「常に暖気」のタイルとホバー時だけを暖気する (#173)。
+    /// 本体が高温のときはそれらも止め、適応型省電力がオフなら制限しない。
+    public var prewarmsOnlyExplicitTiles: Bool {
+        powerSettings.adaptiveBatteryPowerSaving
+            && systemPowerProfile.isLowPowerMode
+            && !systemPowerProfile.isUnderThermalPressure
+    }
+
     public var effectiveMaxAutoPrewarmFavoriteCount: Int {
         guard powerSettings.adaptiveBatteryPowerSaving else {
             return Self.maxAutoPrewarmFavoriteCount
@@ -220,7 +228,8 @@ extension BrowserStore {
         applyEffectiveExperimentalSettingsToAllTabs()
         if effectiveMaxAutoPrewarmFavoriteCount == 0 {
             cancelFavoritePrewarm()
-            cancelHoverPrewarm()
+            if profile.isUnderThermalPressure { cancelHoverPrewarm() }
+            if prewarmsOnlyExplicitTiles { scheduleFavoritePrewarmIfNeeded() }
         }
     }
 
@@ -582,8 +591,7 @@ extension BrowserStore {
         guard allowsAutomaticFavoritePrewarm,
               powerSettings.prewarmFavoriteTabs,
               !stoppedTabsForWindowClose,
-              effectiveMaxAutoPrewarmFavoriteCount > 0,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+              effectiveMaxAutoPrewarmFavoriteCount > 0 || prewarmsOnlyExplicitTiles else {
             return
         }
         let targetSpaceID = activeSpaceID
@@ -725,7 +733,10 @@ extension BrowserStore {
         postFinishHydrationDelay: Duration? = nil,
         requireOpenWindow: Bool = false
     ) async -> Int {
-        let defaultCap = requireOpenWindow ? effectiveMaxAutoPrewarmFavoriteCount : Self.maxAutoPrewarmFavoriteCount
+        let explicitOnly = requireOpenWindow && prewarmsOnlyExplicitTiles
+        let defaultCap = requireOpenWindow && !explicitOnly
+            ? effectiveMaxAutoPrewarmFavoriteCount
+            : Self.maxAutoPrewarmFavoriteCount
         let resolvedMaxCount = maxCount ?? defaultCap
         guard powerSettings.prewarmFavoriteTabs, !stoppedTabsForWindowClose, resolvedMaxCount > 0 else { return 0 }
         if requireOpenWindow && openMainWindowCount == 0 {
@@ -749,7 +760,7 @@ extension BrowserStore {
         let candidates = plannedFavoritePrewarmCandidates(
             maxCount: resolvedMaxCount,
             allowAlwaysOverflowOnBattery: allowBatteryAlwaysOverflow
-        )
+        ).filter { !explicitOnly || $0.resolvedWarmupPolicy == .always }
 
         let effectiveHydrationDelay: Duration
         if let explicit = postFinishHydrationDelay {
@@ -767,7 +778,8 @@ extension BrowserStore {
                   !stoppedTabsForWindowClose else {
                 break
             }
-            if requireOpenWindow && (ProcessInfo.processInfo.isLowPowerModeEnabled || effectiveMaxAutoPrewarmFavoriteCount == 0) {
+            if requireOpenWindow && effectiveMaxAutoPrewarmFavoriteCount == 0
+                && !(prewarmsOnlyExplicitTiles && tab.resolvedWarmupPolicy == .always) {
                 break
             }
             if requireOpenWindow, prewarmedCount >= effectiveMaxAutoPrewarmFavoriteCount,
@@ -815,7 +827,7 @@ extension BrowserStore {
 
         guard powerSettings.hoverPrewarmFavorites,
               !stoppedTabsForWindowClose,
-              !systemPowerProfile.isConstrainedPower,
+              !systemPowerProfile.isUnderThermalPressure,
               activeTab?.id != tabID,
               !loadedTabIDs.contains(tabID),
               let tab = sharedFavorites.first(where: { $0.id == tabID }),
@@ -844,7 +856,7 @@ extension BrowserStore {
     ) async -> Bool {
         guard powerSettings.hoverPrewarmFavorites,
               !stoppedTabsForWindowClose,
-              !systemPowerProfile.isConstrainedPower,
+              !systemPowerProfile.isUnderThermalPressure,
               activeTab?.id != tabID,
               !loadedTabIDs.contains(tabID),
               let liveTab = sharedFavorites.first(where: { $0.id == tabID }),

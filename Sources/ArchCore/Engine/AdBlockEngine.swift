@@ -50,7 +50,10 @@ internal enum ParsedCustomFilter: Equatable {
 }
 
 public enum AdBlockEngine {
-    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v9"
+    public static let ruleListIdentifier = "dev.arch.adblocker.rules.v10"
+
+    /// 同梱リストには Google 検索のスポンサー枠を対象にした指定がないため、ここで補う (#176)。
+    internal static let googleSponsoredSelector = "#tads, #tadsb, #bottomads, [data-text-ad]"
 
     /// Bundled EasyPrivacy rules known to break authentication / initialization flows on
     /// web apps (e.g. Muse auth events) without blocking user-facing ads.
@@ -365,6 +368,10 @@ public enum AdBlockEngine {
             collectBundledNetwork("easylist")
             collectBundledNetwork("japan-ads")
             collectBundledCosmetic("easylist", includeGlobal: true)
+
+            if !settings.isDomainDisabled("google.com") {
+                appendCSSHide(googleSponsoredSelector, ifDomains: ["*google.com", "*google.co.jp"])
+            }
 
             if !settings.isDomainDisabled("youtube.com") {
                 let ytSelectors = youtubeCosmeticSelectors
