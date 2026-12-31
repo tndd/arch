@@ -537,8 +537,34 @@ extension HistoryTimelineTests {
         #expect(first.defaultResult.rows == second.defaultResult.rows)
 
         store.recordHistory(title: "Beta", urlString: "https://beta.example")
+        // recordHistory が O(1) で先頭差分挿入しているため、再構築なしで最新キャッシュがヒットする
+        #expect(store.historyTimelineCaches[.history]?.key.revision == first.key.revision + 1)
         let third = store.cachedHistoryTimeline(for: .history)
         #expect(third.key.revision == first.key.revision + 1)
         #expect(third.index.items.count == 2)
+        #expect(third.index.items.first?.entry.title == "Beta")
+
+        // アーカイブタブのキャッシュを構築しても、履歴タブ側キャッシュが揮発しない（2スロット保持）
+        _ = store.cachedHistoryTimeline(for: .archive)
+        #expect(store.historyTimelineCaches[.history]?.key == third.key)
+        #expect(store.historyTimelineCaches[.archive] != nil)
+
+        // コマンドバーから履歴ドロワーへの検索語引き継ぎ
+        store.openHistoryDrawer(initialQuery: "beta")
+        #expect(store.isHistoryDrawerPresented)
+        #expect(store.activeLibrarySection == .history)
+        #expect(store.pendingHistorySearchQuery == "beta")
+    }
+
+    @Test("7色テーマカラーはDarkで上暗→下明・Lightで明背景となり、両モードで色調が分離される (#159)")
+    func spaceThemeColorsDarkAndLightTones() {
+        for color in SpaceThemeColor.paletteOrder {
+            #expect(color.darkPrimary.isDark)
+            #expect(color.darkSecondary.isDark)
+            #expect(color.darkSecondary.luminance > color.darkPrimary.luminance)
+            #expect(!color.lightPrimary.isDark)
+            #expect(!color.lightSecondary.isDark)
+            #expect(color.darkPrimary != color.lightPrimary)
+        }
     }
 }

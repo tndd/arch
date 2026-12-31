@@ -709,6 +709,41 @@ struct SidebarInteractionTests {
         #expect(abs(Layout.interpolatedDotOpacity(at: 1, continuousActiveIndex: 0.5) - 0.5) < 0.001)
         #expect(Layout.interpolatedDotOpacity(at: 2, continuousActiveIndex: 0.5) == 1.0)
     }
+
+    @MainActor @Test("横スワイプ状態マシンは縦スクロール中にisHorizontalActiveを立てず、左端右スワイプとドロワー左スワイプ閉じを判定できる")
+    func drawerSwipeAndHorizontalActiveGuard() {
+        var tracker = HorizontalTrackpadSwipeTracker(horizontalThreshold: 36, dominanceRatio: 1.4, commitProgressThreshold: 0.22)
+        // 縦スクロールでは水平ロックされない
+        _ = tracker.consumeInteractive(deltaX: 1, deltaY: 20, phase: .began, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+        #expect(!tracker.isHorizontalActive)
+        _ = tracker.consumeInteractive(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+
+        // 左端スペースから右スワイプ（履歴引き出し方向: deltaX > 0）→ 確定 -1
+        let pull1 = tracker.consumeInteractive(deltaX: 30, deltaY: 0, phase: .began, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+        #expect(tracker.isHorizontalActive)
+        #expect(pull1.shouldConsumeEvent)
+        _ = tracker.consumeInteractive(deltaX: 40, deltaY: 0, phase: .changed, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+        let pullEnd = tracker.consumeInteractive(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: true, canSwipeNext: false, pageWidth: 200)
+        #expect(pullEnd.event == .ended(targetOffset: -1))
+        #expect(!tracker.isHorizontalActive)
+
+        // 履歴ドロワー上で左スワイプ（閉じ方向: deltaX < 0）→ 確定 +1
+        _ = tracker.consumeInteractive(deltaX: -30, deltaY: 0, phase: .began, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 260)
+        #expect(tracker.isHorizontalActive)
+        _ = tracker.consumeInteractive(deltaX: -50, deltaY: 0, phase: .changed, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 260)
+        let dismissEnd = tracker.consumeInteractive(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 260)
+        #expect(dismissEnd.event == .ended(targetOffset: 1))
+
+        // LibraryDrawerGestureState の進捗計算
+        let gesture = LibraryDrawerGestureState()
+        #expect(gesture.effectiveProgress(isPresented: false) == 0)
+        #expect(gesture.effectiveProgress(isPresented: true) == 1)
+        gesture.interactivePullProgress = 0.4
+        #expect(abs(gesture.effectiveProgress(isPresented: false) - 0.4) < 0.001)
+        gesture.interactivePullProgress = 0
+        gesture.interactiveDismissProgress = 0.3
+        #expect(abs(gesture.effectiveProgress(isPresented: true) - 0.7) < 0.001)
+    }
 }
 
 extension SidebarInteractionTests {

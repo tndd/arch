@@ -223,4 +223,21 @@ struct SearchSuggestionTests {
         #expect(QuickCalculator.evaluate("((1+2)") == nil)
         #expect(QuickCalculator.evaluate("") == nil)
     }
+
+    @Test("QuickCalculatorは単項符号と累乗の優先順位および大数を安全に処理する (#158)")
+    func quickCalculatorPrecedenceAndLargeNumbers() {
+        #expect(QuickCalculator.evaluate("-2^2") == -4)
+        #expect(QuickCalculator.evaluate("(-2)^2") == 4)
+        #expect(QuickCalculator.evaluate("2^-3") == 0.125)
+        #expect(QuickCalculator.evaluate("2^3^2") == 512)
+
+        if let huge = QuickCalculator.evaluate("10^20") {
+            let formatted = QuickCalculator.format(huge)
+            let copied = QuickCalculator.rawCopyString(huge)
+            #expect(!formatted.isEmpty && !formatted.contains("inf"))
+            #expect(!copied.isEmpty && !copied.contains("inf"))
+        } else {
+            Issue.record("10^20 の評価に失敗")
+        }
+    }
 }
