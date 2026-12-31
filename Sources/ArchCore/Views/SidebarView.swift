@@ -342,7 +342,7 @@ public struct SidebarView: View {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                     store.dismissTransientPopovers()
                     store.activeLibrarySection = .history
-                    withAnimation(reduceMotion ? nil : LibraryDrawerAnimation.curve) {
+                    withAnimation(reduceMotion ? nil : LibraryDrawerAnimation.historyOpening) {
                         store.isHistoryDrawerPresented = true
                         drawerGestureState?.interactivePullProgress = 0
                     }

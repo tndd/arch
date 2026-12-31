@@ -547,7 +547,13 @@ private struct EmptyCanvasView: View {
 
 /// ライブラリドロワーとサイドバーの入れ違いアニメーションで共有するイージング。
 internal enum LibraryDrawerAnimation {
+    // 履歴は幅760pt。初速を抑え、終端は跳ね返らずに減速する。閉じる速度は変えない。
+    static let historyOpening = Animation.timingCurve(0.20, 0.68, 0.32, 1.0, duration: 0.28)
     static let curve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20)
+
+    static func transition(for section: LibrarySection, opening: Bool) -> Animation {
+        opening && section == .history ? historyOpening : curve
+    }
 }
 
 /// サイドバー右スワイプ引き出し・履歴ドロワー左スワイプ閉じのリアルタイム進捗を
@@ -597,8 +603,14 @@ private struct SidebarDrawerSwapWrapper<Content: View>: View {
         content()
             .offset(x: store.sidebarWidth * 0.45 * progress)
             .allowsHitTesting(progress < 0.01)
-            .clippedIf(progress > 0.001)
-            .animation(reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.curve, value: store.isHistoryDrawerPresented)
+            // 条件分岐によるサイドバー全体の破棄・再生成を避け、開閉中も同じビューを使う。
+            .clipShape(Rectangle().inset(by: progress > 0.001 ? 0 : -store.sidebarWidth))
+            .animation(
+                reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(
+                    for: store.activeLibrarySection, opening: store.isHistoryDrawerPresented
+                ),
+                value: store.isHistoryDrawerPresented
+            )
     }
 }
 
@@ -655,7 +667,12 @@ private struct LibraryDrawerOverlayView: View {
                     .transition(.move(edge: .leading))
             }
         }
-        .animation(reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.curve, value: isVisible)
+        .animation(
+            reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(
+                for: store.activeLibrarySection, opening: isVisible
+            ),
+            value: isVisible
+        )
     }
 }
 
