@@ -1,6 +1,31 @@
 import AppKit
 import SwiftUI
 
+internal struct SidebarTabTitleLabel: View {
+    let parts: (origin: String, navigatedCurrent: String?)
+    let emphasized: Bool
+    let dimmed: Bool
+    let palette: SidebarThemePalette
+    let appearance: AppearanceSettings
+    let fontSize: CGFloat
+
+    var body: some View {
+        Group {
+            if let current = parts.navigatedCurrent {
+                Text(parts.origin).foregroundStyle(palette.secondaryText)
+                    + Text("/").foregroundStyle(palette.secondaryText.opacity(0.72))
+                    + Text(current).foregroundStyle(palette.primaryText.opacity(emphasized ? 1 : 0.88))
+            } else {
+                Text(parts.origin)
+                    .foregroundStyle(palette.primaryText.opacity(emphasized ? 1 : (dimmed ? 0.68 : 0.86)))
+            }
+        }
+        .font(appearance.uiFont(size: fontSize, role: emphasized ? .emphasis : .body))
+        .lineLimit(1)
+        .truncationMode(.tail)
+    }
+}
+
 // MARK: - Isolated Tab Row View (Local Hover State — Hovering 1 Row Never Diffs Siblings)
 
 internal struct SidebarTabRowView: View {
@@ -140,31 +165,12 @@ internal struct SidebarTabRowView: View {
                     }
                 )
                 .frame(height: fontSize + 6)
-            } else if let navigatedCurrent = titleParts.navigatedCurrent {
-                let primaryColor: Color = (selected || multiSelected)
-                    ? palette.primaryText
-                    : palette.primaryText.opacity(0.88)
-                (
-                    Text(titleParts.origin)
-                        .foregroundStyle(palette.secondaryText)
-                    + Text("/")
-                        .foregroundStyle(palette.secondaryText.opacity(0.72))
-                    + Text(navigatedCurrent)
-                        .foregroundStyle(primaryColor)
-                )
-                .font(store.appearanceSettings.uiFont(size: fontSize, role: (selected || multiSelected) ? .emphasis : .body))
-                .lineLimit(1)
-                .truncationMode(.tail)
             } else {
-                Text(titleParts.origin)
-                    .font(store.appearanceSettings.uiFont(size: fontSize, role: (selected || multiSelected) ? .emphasis : .body))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(
-                        (selected || multiSelected)
-                            ? palette.primaryText
-                            : palette.primaryText.opacity((tab.isPinned && !loaded) ? 0.68 : 0.86)
-                    )
+                SidebarTabTitleLabel(
+                    parts: titleParts, emphasized: selected || multiSelected,
+                    dimmed: tab.isPinned && !loaded, palette: palette,
+                    appearance: store.appearanceSettings, fontSize: fontSize
+                )
             }
 
             Spacer(minLength: 4)
@@ -413,6 +419,15 @@ internal enum SidebarTabContextMenuBuilder {
                 store.toggleFavorite(tabID: tab.id)
             }
         )
+
+        if tab.isFavorite {
+            let policies = FavoriteWarmupPolicy.allCases.map { policy in
+                ThemedContextMenuEntry.item(policy.localizedTitle, isChecked: tab.resolvedWarmupPolicy == policy) {
+                    store.setFavoriteWarmupPolicy(policy, forTabID: tab.id)
+                }
+            }
+            entries.append(.submenu("バックグラウンド暖気", systemImage: "flame", items: policies))
+        }
 
         var folderItems: [ThemedContextMenuEntry] = []
         if tab.folderID != nil {

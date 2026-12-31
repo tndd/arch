@@ -580,6 +580,16 @@ public struct SettingsView: View {
                     set: { enabled in store.updatePowerSettings { $0.prewarmFavoriteTabs = enabled } }
                 ))
 
+                Toggle("事前読み込み後にタイルを凍結して待機", isOn: Binding(
+                    get: { store.powerSettings.freezePrewarmedFavorites },
+                    set: { enabled in store.updatePowerSettings { $0.freezePrewarmedFavorites = enabled } }
+                ))
+                LabeledContent("凍結待機中のタイル", value: "\(store.warmFrozenTabIDs.count) 件")
+                Toggle("ポインタを重ねたタイルを先読み", isOn: Binding(
+                    get: { store.powerSettings.hoverPrewarmFavorites },
+                    set: { enabled in store.updatePowerSettings { $0.hoverPrewarmFavorites = enabled } }
+                ))
+
                 Toggle("グリッドのタイルを自動休止の対象外にする", isOn: Binding(
                     get: { store.powerSettings.excludeFavoritesFromIdleSleep },
                     set: { enabled in store.updatePowerSettings { $0.excludeFavoritesFromIdleSleep = enabled } }

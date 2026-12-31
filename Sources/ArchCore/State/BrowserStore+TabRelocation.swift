@@ -96,6 +96,7 @@ extension BrowserStore {
             if let fIdx = sharedFavorites.firstIndex(where: { $0.id == id }) {
                 var tab = sharedFavorites.remove(at: fIdx)
                 prewarmingFavoriteTabIDs.remove(id)
+                warmFrozenTabIDs.remove(id)
                 for otherIdx in spaces.indices where otherIdx != sIdx && spaces[otherIdx].activeTabID == id {
                     spaces[otherIdx].activeTabID = nil
                 }
@@ -252,6 +253,11 @@ extension BrowserStore {
         }
         for id in seen {
             prewarmingFavoriteTabIDs.remove(id)
+            if case .favorites = target {
+                // グリッド内並べ替えでは凍結状態を維持
+            } else {
+                warmFrozenTabIDs.remove(id)
+            }
         }
 
         switch target {

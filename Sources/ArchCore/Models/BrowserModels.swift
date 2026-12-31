@@ -524,6 +524,8 @@ public struct ClosedTabRecord: Identifiable, Equatable, Sendable {
     public let faviconURLString: String?
     public let isPinned: Bool
     public let isFavorite: Bool
+    public let warmupPolicy: FavoriteWarmupPolicy?
+    public let lastInitialLoadDurationMs: Int?
     public let folderID: UUID?
     public let sessionProfileID: UUID?
     public let spaceID: UUID
@@ -540,10 +542,40 @@ public struct ClosedTabRecord: Identifiable, Equatable, Sendable {
         self.faviconURLString = tab.faviconURLString
         self.isPinned = tab.isPinned
         self.isFavorite = tab.isFavorite
+        self.warmupPolicy = tab.warmupPolicy
+        self.lastInitialLoadDurationMs = tab.lastInitialLoadDurationMs
         self.folderID = tab.folderID
         self.sessionProfileID = tab.sessionProfileID
         self.spaceID = spaceID
         self.closedAt = closedAt
+    }
+}
+
+/// タイル（共有お気に入り）単位のバックグラウンド暖気ポリシー (#162)。
+/// - `automatic`: グローバル設定と過去の初回ロード時間（自動学習）に応じて優先暖気
+/// - `always`: バッテリー駆動時も含めて最優先で暖気＆凍結待機（muse.ai 等の重い SPA 向け）
+/// - `off`: 自動暖気・ホバー先読みの対象外（クリック時のみ読み込み）
+public enum FavoriteWarmupPolicy: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case automatic
+    case always
+    case off
+
+    public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .automatic: return "自動（遅いサイトを優先）"
+        case .always: return "常に暖気（凍結待機）"
+        case .off: return "オフ"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .automatic: return "自動"
+        case .always: return "常に暖気"
+        case .off: return "オフ"
+        }
     }
 }
 
@@ -563,6 +595,10 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     public var faviconURLString: String?
     public var isPinned: Bool
     public var isFavorite: Bool
+    /// タイル単位のバックグラウンド暖気ポリシー（未設定時は `.automatic`、#162）。
+    public var warmupPolicy: FavoriteWarmupPolicy?
+    /// 最近の初回コールドロード所要時間（ミリ秒）。重い SPA（例: muse.ai, ChatGPT）の優先暖気学習に利用する (#162)。
+    public var lastInitialLoadDurationMs: Int?
     /// When set, this pinned tab belongs inside a Space folder.
     public var folderID: UUID?
     /// Optional per-tab isolated `WKWebsiteDataStore` container ID overriding the Space/Grid default (#92).
@@ -581,6 +617,8 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         faviconURLString: String? = nil,
         isPinned: Bool = false,
         isFavorite: Bool = false,
+        warmupPolicy: FavoriteWarmupPolicy? = nil,
+        lastInitialLoadDurationMs: Int? = nil,
         folderID: UUID? = nil,
         sessionProfileID: UUID? = nil,
         createdAt: Date = Date(),
@@ -598,6 +636,8 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         self.faviconURLString = faviconURLString
         self.isPinned = resolvedPinned
         self.isFavorite = isFavorite
+        self.warmupPolicy = warmupPolicy
+        self.lastInitialLoadDurationMs = lastInitialLoadDurationMs
         self.folderID = folderID
         self.sessionProfileID = sessionProfileID
         self.createdAt = createdAt
@@ -605,7 +645,7 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, customTitle, urlString, pinnedURLString, pinnedTitle, pinnedFaviconURLString, faviconURLString, isPinned, isFavorite, folderID, sessionProfileID, createdAt, lastAccessedAt
+        case id, title, customTitle, urlString, pinnedURLString, pinnedTitle, pinnedFaviconURLString, faviconURLString, isPinned, isFavorite, warmupPolicy, lastInitialLoadDurationMs, folderID, sessionProfileID, createdAt, lastAccessedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -616,6 +656,8 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         urlString = try c.decode(String.self, forKey: .urlString)
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+        warmupPolicy = try c.decodeIfPresent(FavoriteWarmupPolicy.self, forKey: .warmupPolicy)
+        lastInitialLoadDurationMs = try c.decodeIfPresent(Int.self, forKey: .lastInitialLoadDurationMs)
         folderID = try c.decodeIfPresent(UUID.self, forKey: .folderID)
         sessionProfileID = try c.decodeIfPresent(UUID.self, forKey: .sessionProfileID)
         let isPersistent = isPinned || isFavorite
@@ -628,6 +670,11 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
             ?? (isPersistent ? faviconURLString : nil)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         lastAccessedAt = try c.decodeIfPresent(Date.self, forKey: .lastAccessedAt) ?? Date()
+    }
+
+    /// タイル単位の有効な暖気ポリシー（未設定時は `.automatic`）。
+    public var resolvedWarmupPolicy: FavoriteWarmupPolicy {
+        warmupPolicy ?? .automatic
     }
 
     public var url: URL? {

@@ -186,9 +186,16 @@ extension BrowserStore {
         // Start loading immediately on tab selection instead of waiting for the next SwiftUI
         // `.onChange` layout pass, and hand off any in-flight favorite prewarm seamlessly.
         prewarmingFavoriteTabIDs.remove(tabID)
+        warmFrozenTabIDs.remove(tabID)
+        if hoveredFavoriteTabID == tabID {
+            hoverPrewarmTask?.cancel()
+            hoverPrewarmTask = nil
+            hoveredFavoriteTabID = nil
+        }
         if let selectedTab, managedTabs[tabID] == nil {
             _ = ensureManagedTab(for: selectedTab, in: spaces[sIdx])
         }
+        managedTabs[tabID]?.markActivatedByUser()
         if contentReadyTabIDs.contains(tabID) {
             heldDisplayTabID = tabID
         } else {
@@ -627,6 +634,8 @@ extension BrowserStore {
                 }
                 tab.pinnedFaviconURLString = record.pinnedFaviconURLString
                 tab.faviconURLString = record.faviconURLString
+                tab.warmupPolicy = record.warmupPolicy
+                tab.lastInitialLoadDurationMs = record.lastInitialLoadDurationMs
             }
             scheduleSave()
             showToast("閉じたタブを復元しました")

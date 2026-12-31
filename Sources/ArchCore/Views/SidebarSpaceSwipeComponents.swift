@@ -173,11 +173,11 @@ internal struct SidebarSpacePreviewColumnView: View {
                 size: rowIconSize,
                 isDarkBackground: palette.isDarkTheme
             )
-            Text(tab.sidebarRowTitle())
-                .font(store.appearanceSettings.uiFont(size: fontSize, role: isSelected ? .emphasis : .body))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .foregroundStyle(isSelected ? palette.primaryText : palette.primaryText.opacity(0.86))
+            SidebarTabTitleLabel(
+                parts: tab.sidebarTitleDisplay(), emphasized: isSelected,
+                dimmed: tab.isPinned && !store.isTabLoaded(tab.id), palette: palette,
+                appearance: store.appearanceSettings, fontSize: fontSize
+            )
             Spacer(minLength: 4)
         }
         .padding(.leading, CGFloat(8 + indent * 14))
