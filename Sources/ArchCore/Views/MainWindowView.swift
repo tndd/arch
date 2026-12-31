@@ -42,10 +42,9 @@ public struct MainWindowView: View {
             .ignoresSafeArea(.container, edges: .top)
 
             // Left-edge hover floating sidebar shown in compact (collapsed) mode and fullscreen.
-            if store.isCompactSidebarMode && store.isSidebarPeekVisible {
+            if store.isCompactSidebarMode {
                 FloatingSidebarOverlayView(store: store)
                     .ignoresSafeArea(.container, edges: .top)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
                     .zIndex(12)
             }
 
@@ -119,9 +118,7 @@ public struct MainWindowView: View {
                     }
                 },
                 onSidebarPeekChanged: { isPeekVisible in
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        store.isSidebarPeekVisible = isPeekVisible
-                    }
+                    store.isSidebarPeekVisible = isPeekVisible
                 },
                 onDiagnostic: { kind, detail in
                     store.logDiagnostic(kind, detail: detail)
@@ -238,8 +235,10 @@ private struct SidebarVibrancyBackdropView: NSViewRepresentable {
     }
 }
 
-private struct FloatingSidebarOverlayView: View {
+struct FloatingSidebarOverlayView: View {
     let store: BrowserStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let inset: CGFloat = 4
 
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
@@ -255,37 +254,39 @@ private struct FloatingSidebarOverlayView: View {
         )
         let floatingOpacity = max(0.76, min(1.0, activeSpace.sidebarThemeOpacity))
 
-        HStack(spacing: 0) {
-            SidebarView(store: store, isFloatingOverlay: true)
-                .background(
-                    ZStack {
-                        if activeSpace.isSidebarBlurEnabled {
-                            SidebarVibrancyBackdropView(
-                                material: activeSpace.sidebarBlurMaterial,
-                                blendingMode: .withinWindow
-                            )
-                            themeGradient.opacity(floatingOpacity)
-                        } else {
-                            themeGradient
-                        }
-                    }
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(
-                            isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.14),
-                            lineWidth: 0.75
+        // コンパクト表示中は同じパネルを保持し、画面外の移動距離を左余白とパネル幅に限定する。
+        let visible = store.isSidebarPeekVisible
+        SidebarView(store: store, isFloatingOverlay: true)
+            .background(
+                ZStack {
+                    if activeSpace.isSidebarBlurEnabled {
+                        SidebarVibrancyBackdropView(
+                            material: activeSpace.sidebarBlurMaterial,
+                            blendingMode: .withinWindow
                         )
-                        .allowsHitTesting(false)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: .black.opacity(0.28), radius: 18, x: 4, y: 6)
-                .padding(.leading, 4)
-                .padding(.vertical, 4)
-
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        themeGradient.opacity(floatingOpacity)
+                    } else {
+                        themeGradient
+                    }
+                }
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.14),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(visible ? 0.28 : 0), radius: 18, x: 4, y: 6)
+            .padding(.leading, inset)
+            .padding(.vertical, inset)
+            .offset(x: visible ? 0 : -(store.sidebarWidth + inset))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: visible)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+            .disabled(!visible)
     }
 }
 

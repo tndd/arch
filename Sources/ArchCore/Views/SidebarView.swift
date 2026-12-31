@@ -193,8 +193,9 @@ public struct SidebarView: View {
                 canSwipePrev: canSwipeToPreviousSpace,
                 canSwipeNext: canSwipeToNextSpace,
                 canPullLeadingDrawer: !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil,
-                isSwipeSuspendedProvider: { [store] in
-                    store.isHistoryDrawerPresented
+                isSwipeSuspendedProvider: { [store, isFloatingOverlay] in
+                    (isFloatingOverlay && !store.isSidebarPeekVisible)
+                        || store.isHistoryDrawerPresented
                         || store.isCommandBarPresented
                         || store.isSpaceEditorPresented
                         || store.isSiteControlPresented
@@ -411,7 +412,7 @@ public struct SidebarView: View {
         lastObservedSpaceID = newID
         lastObservedSpaceIndex = newIndex
 
-        guard !reduceMotion,
+        guard !reduceMotion, (!isFloatingOverlay || store.isSidebarPeekVisible),
               let oldID,
               let oldSpace = store.spaces.first(where: { $0.id == oldID }),
               oldIndex != newIndex else {
