@@ -70,7 +70,7 @@ internal struct HistoryTimelinePanelView: View {
 
     private var displayedRows: ArraySlice<HistoryTimelineRow> {
         let rows = timeline.result.rows
-        return rows.prefix(min(rows.count, visibleRowLimit))
+        return rows.prefix(visibleRowLimit)
     }
 
     var body: some View {
@@ -160,10 +160,8 @@ internal struct HistoryTimelinePanelView: View {
                 && spaceFilter == .all
                 && !isOrganizeMode
                 && expandedBundleIDs.isEmpty
-            if isDefaultFilter {
-                timeline.apply(cached: cached)
-            } else {
-                timeline.reload(entries: activeTab == .history ? store.history : store.archivedHistory, spaces: store.spaces)
+            timeline.apply(cached: cached)
+            if !isDefaultFilter {
                 let normalized = timeline.index?.normalized(spaceFilter) ?? .all
                 if normalized != spaceFilter {
                     spaceFilter = normalized

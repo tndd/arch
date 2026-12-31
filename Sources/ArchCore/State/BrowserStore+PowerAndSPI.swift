@@ -215,6 +215,7 @@ extension BrowserStore {
     public func applySystemPowerProfile(_ profile: SystemPowerProfile) {
         guard systemPowerProfile != profile else { return }
         systemPowerProfile = profile
+        if profile.isConstrainedPower { cancelHistoryPreparation() }
         logBehavior("powerProfileChanged", detail: profile.localizedSummary)
         applyEffectiveExperimentalSettingsToAllTabs()
         if effectiveMaxAutoPrewarmFavoriteCount == 0 {
@@ -953,6 +954,8 @@ extension BrowserStore {
     @discardableResult
     public func handleMemoryPressure(level: SystemMemoryPressureLevel) -> Int {
         suppressedHistoryPreparationRevision = historyRevision
+        cancelHistoryPreparation()
+        historyTimelineCaches.removeAll()
         let currentID = activeTab?.id
         let frozenTabs = sharedFavorites
             .filter { tab in

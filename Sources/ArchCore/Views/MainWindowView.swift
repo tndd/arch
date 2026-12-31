@@ -547,12 +547,12 @@ private struct EmptyCanvasView: View {
 
 /// ライブラリドロワーとサイドバーの入れ違いアニメーションで共有するイージング。
 internal enum LibraryDrawerAnimation {
-    // 履歴は幅760pt。初速を抑え、終端は跳ね返らずに減速する。閉じる速度は変えない。
-    static let historyOpening = Animation.timingCurve(0.20, 0.68, 0.32, 1.0, duration: 0.28)
+    // ⌘Y は開閉とも同じ速度で減速する。指追従後の閉じ処理は従来の短い曲線を使う。
+    static let historySlide = Animation.timingCurve(0.20, 0.68, 0.32, 1.0, duration: 0.28)
     static let curve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20)
 
-    static func transition(for section: LibrarySection, opening: Bool) -> Animation {
-        opening && section == .history ? historyOpening : curve
+    static func transition(for section: LibrarySection) -> Animation {
+        section == .history ? historySlide : curve
     }
 }
 
@@ -606,9 +606,7 @@ private struct SidebarDrawerSwapWrapper<Content: View>: View {
             // 条件分岐によるサイドバー全体の破棄・再生成を避け、開閉中も同じビューを使う。
             .clipShape(Rectangle().inset(by: progress > 0.001 ? 0 : -store.sidebarWidth))
             .animation(
-                reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(
-                    for: store.activeLibrarySection, opening: store.isHistoryDrawerPresented
-                ),
+                reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(for: store.activeLibrarySection),
                 value: store.isHistoryDrawerPresented
             )
     }
@@ -626,7 +624,7 @@ internal extension View {
 }
 
 private struct LibraryDrawerOverlayView: View {
-    @State private var preparedHistory: HistorySourceKey?
+    @State private var historyPanelMounted = false
     let store: BrowserStore
     let gestureState: LibraryDrawerGestureState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -644,10 +642,9 @@ private struct LibraryDrawerOverlayView: View {
         let progress = gestureState.effectiveProgress(isPresented: isPresented)
         let isInteracting = gestureState.isInteracting
         // 閉じたパネルは破棄し、履歴更新が落ち着いたら次の初回表示用に新しいパネルを準備する。
-        let source = isVisible || store.history.isEmpty || store.systemPowerProfile.isConstrainedPower
-            || store.suppressedHistoryPreparationRevision == store.historyRevision
-            ? nil : HistorySourceKey(revision: store.historyRevision, tab: .history, spacesRevision: store.spacesThemeRevision)
-        let prepared = source != nil && preparedHistory == source
+        let source = isVisible ? nil : store.historyPreparationSource
+        // 差分更新では同じパネルを保ち、同期解析が必要な場合だけ外す。
+        let prepared = historyPanelMounted && source != nil && store.historyTimelineCaches[.history]?.key == source
 
         ZStack(alignment: .leading) {
             if isVisible {
@@ -673,20 +670,19 @@ private struct LibraryDrawerOverlayView: View {
             }
         }
         .animation(
-            reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(
-                for: store.activeLibrarySection, opening: isVisible
-            ),
+            reduceMotion || isInteracting ? nil : LibraryDrawerAnimation.transition(for: store.activeLibrarySection),
             value: isVisible
         )
         .task(id: source) {
-            preparedHistory = nil
+            guard !prepared else { return }
+            historyPanelMounted = false
             guard let source else { return }
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             guard !Task.isCancelled else { return }
             await store.prepareHistoryTimelineIfNeeded()
             guard !Task.isCancelled, !store.isHistoryDrawerPresented,
                   store.historyTimelineCaches[.history]?.key == source else { return }
-            preparedHistory = source
+            historyPanelMounted = true
         }
     }
 }

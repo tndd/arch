@@ -240,6 +240,7 @@ public final class FaviconCache {
             }
 
             while let pair = await group.next() {
+                if Task.isCancelled { break }
                 if let pair {
                     results.append(pair)
                 }
@@ -260,6 +261,7 @@ public final class FaviconCache {
             return results
         }
 
+        guard !Task.isCancelled else { return }
         for (key, boxed) in loadedPairs {
             if images[key] == nil, let img = boxed.image {
                 images[key] = img
