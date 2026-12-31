@@ -21,6 +21,12 @@ public enum BundledAdBlockLists {
 
     private static let cache = Cache()
 
+    /// 同梱リストのファイル一覧（起動時キャッシュの作り直し判定に使う）。
+    internal static func resourceURLs() -> [URL] {
+        let enumerator = FileManager.default.enumerator(at: Bundle.module.bundleURL, includingPropertiesForKeys: nil)
+        return (enumerator?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "json" }
+    }
+
     private static func resourceData(_ name: String) -> Data? {
         if let url = Bundle.module.url(
             forResource: name,

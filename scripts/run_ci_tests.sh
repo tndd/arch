@@ -33,6 +33,10 @@ esac
 pure_suites='AdBlockEngineTests|CommandBarModeStateTests|DarkModeTests|LocalizationTests|MediaCompatibilityTests|ScriptEngineTests|SearchSuggestionTests|SettingsDecodingTests|ThemedContextMenuTests|URLResolverTests|UpdateCheckServiceTests|WebAuthnAndCBORTests'
 pure_filter="^ArchCoreTests\.(${pure_suites})/"
 
+# パイプ先では出力がまとめて書き出され、異常終了の行がテスト出力より前に出る。
+# どのテストの実行中に落ちたかを追えるよう、都度書き出させる (#180)。
+export NSUnbufferedIO=YES
+
 # 同じビルド済みバイナリを使う。SwiftPM のロックを避けるためグループ同士は順番に実行する。
 status=0
 /usr/bin/time -p swift test --skip-build --parallel --filter "$pure_filter" || status=$?

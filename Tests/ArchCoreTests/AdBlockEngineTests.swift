@@ -385,4 +385,31 @@ struct AdBlockBundledRulesTests {
         #expect(secondCompiled.ruleCount == firstCompiled.ruleCount)
         #expect(secondCompiled.contentRuleListJSONChunks.isEmpty)
     }
+
+    @Test("ビルドの内容が変わると起動時キャッシュの判定キーが変わる (#181)")
+    func fingerprintFollowsBuildContents() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("arch-stamp-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("a".utf8).write(to: file)
+        let before = AdBlockEngine.buildStamp(for: [file])
+        try Data("ab".utf8).write(to: file)
+        let after = AdBlockEngine.buildStamp(for: [file])
+        let settings = AdBlockSettings()
+        #expect(before != after)
+        #expect(AdBlockEngine.settingsFingerprint(for: settings, buildStamp: before)
+            != AdBlockEngine.settingsFingerprint(for: settings, buildStamp: after))
+        #expect(BundledAdBlockLists.resourceURLs().contains { $0.lastPathComponent == "easylist-webkit.json" })
+    }
+
+    @Test("末尾の区切りは長いパスやホストに一致しない (#176)")
+    func bundledRulesDoNotBlockGoogleLogos() throws {
+        let logo = "https://www.google.com/logos/doodles/2027/new-years-day-s2x.png"
+        let rules = ["easylist", "easyprivacy", "annoyances", "japan-ads", "japan-trackers"]
+            .flatMap { BundledAdBlockLists.networkRules($0) }
+        let filters = rules.compactMap { ($0["trigger"] as? [String: Any])?["url-filter"] as? String }
+        #expect(!filters.contains { $0.hasSuffix(#"%])?"#) })
+        for filter in filters where filter.contains(#"google\.com/log"#) {
+            #expect(logo.range(of: filter, options: .regularExpression) == nil)
+        }
+    }
 }

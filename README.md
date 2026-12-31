@@ -30,7 +30,7 @@ Arch は、Arc に着想を得た操作感と WebKit の軽量さ・省電力性
   - URL の直接入力、検索サジェスト、スペース横断でのタブ切り替え、`>` プレフィックスによる組み込みアクション実行に対応
 - **組み込み広告・トラッカーブロッカー**
   - WebKit ネイティブの `WKContentRuleList` とコスメティックフィルタ（CSS 非表示）を併用し、軽量かつ高速に遮断
-  - EasyList・EasyPrivacy・Fanboy Annoyances および日本向け補足リスト（`japan-ads` / `japan-trackers`）をビルド時変換して同梱（合計 111,310 件のネットワーク遮断ルール、40,933 件のグローバルコスメティックセレクタ、27,673 件のドメイン別セレクタ）
+  - EasyList・EasyPrivacy・Fanboy Annoyances および日本向け補足リスト（`japan-ads` / `japan-trackers`）をビルド時変換して同梱（合計 111,396 件のネットワーク遮断ルール、40,933 件のグローバルコスメティックセレクタ、27,673 件のドメイン別セレクタ）
   - YouTube 向けルール、サイト単位の一時停止 / 再開（`⌘⇧B`）、uBlock / ABP 形式のカスタムフィルタ（`||domain.com^`、`##.selector`、`domain.com##.selector`）に対応
 - **組み込み強制ダークモード**
   - 明るさ・コントラスト・セピア・グレースケール・方式（Dynamic / Filter）・カスタム CSS をリロードなしでリアルタイム反映

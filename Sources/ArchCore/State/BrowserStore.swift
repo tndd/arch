@@ -426,6 +426,9 @@ public final class BrowserStore {
     internal let stateFileURL: URL
     @ObservationIgnored
     internal let historyFileURL: URL
+    /// 広告ルールの起動時キャッシュの保存先。nil はアプリ共通の置き場。
+    @ObservationIgnored
+    public let adBlockManifestCacheURL: URL?
     @ObservationIgnored
     internal var saveWorkItem: DispatchWorkItem?
     @ObservationIgnored
@@ -454,6 +457,9 @@ public final class BrowserStore {
         let resolvedURL = stateFileURL ?? Self.defaultStateFileURL()
         self.stateFileURL = resolvedURL
         self.historyFileURL = resolvedURL.deletingLastPathComponent().appendingPathComponent("history.json")
+        // 保存先を差し替えた起動（テストや検証）は、アプリのキャッシュを上書きしない (#182)。
+        self.adBlockManifestCacheURL = stateFileURL?.deletingLastPathComponent()
+            .appendingPathComponent("adblock-manifest.json")
         self.history = Self.loadHistory(from: self.historyFileURL)
 
         if enableWebKitCompilation {

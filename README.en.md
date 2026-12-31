@@ -30,7 +30,7 @@ Arch is a native macOS browser that pairs an Arc-inspired workflow with WebKit's
   - Open URLs, search with suggestions, jump to open tabs across Spaces, or prefix with `>` to run built-in actions
 - **Built-in Ad & Tracker Blocker**
   - Native WebKit `WKContentRuleList` engine combined with cosmetic CSS element hiding
-  - Bundled build-time converted lists: EasyList, EasyPrivacy, Fanboy Annoyances, and Japanese supplements (`japan-ads` / `japan-trackers`) — totaling 111,310 network block rules, 40,933 global cosmetic selectors, and 27,673 domain-scoped selectors
+  - Bundled build-time converted lists: EasyList, EasyPrivacy, Fanboy Annoyances, and Japanese supplements (`japan-ads` / `japan-trackers`) — totaling 111,396 network block rules, 40,933 global cosmetic selectors, and 27,673 domain-scoped selectors
   - Includes YouTube ad rules, per-site pause/resume (`⌘⇧B`), and custom uBlock/ABP-style filters (`||domain.com^`, `##.selector`, `domain.com##.selector`)
 - **Built-in Forced Dark Mode**
   - Real-time live updates (no reload required) for Brightness, Contrast, Sepia, Grayscale, Dynamic/Filter strategy, and Custom CSS

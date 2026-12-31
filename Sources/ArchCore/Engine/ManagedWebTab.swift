@@ -273,6 +273,8 @@ public final class ManagedWebTab: NSObject {
     public internal(set) var openPopups: [PopupWebViewController] = []
     /// Headless staging WebViews capturing URLs from `window.open('', '_blank')` + `location = ...` on Cmd/middle-click.
     internal var pendingBackgroundTabCaptures: [BackgroundTabRedirectCapture] = []
+    /// 子窓から届いたパスキー依頼。返答は依頼元の窓へ返す (#179)。
+    internal var childWebAuthnOrigins: [String: WeakWebViewReference] = [:]
     /// Controls whether child popups order their `NSWindow` to the front; tests set `false` to avoid stealing focus.
     public var presentPopupsVisibly: Bool = true
     nonisolated(unsafe) private var powerStateObserver: NSObjectProtocol?

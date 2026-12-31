@@ -99,7 +99,26 @@ extension ManagedWebTab {
         guard let idData = try? JSONEncoder().encode(requestId),
               let idLiteral = String(data: idData, encoding: .utf8) else { return }
         let js = "window.__archWebAuthnResolve && window.__archWebAuthnResolve(\(idLiteral), \(resultJSON));"
-        evaluateClientScriptWhenResumed(js)
+        guard let origin = childWebAuthnOrigins.removeValue(forKey: requestId) else {
+            evaluateClientScriptWhenResumed(js)
+            return
+        }
+        // 依頼元の窓が閉じられていたら返答は捨てる。このタブへは送らない。
+        guard let child = origin.webView else { return }
+        WebKitSPI.ensureResumed(child) { [weak child] in
+            child?.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+        }
+        if presentPopupsVisibly {
+            child.window?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// 確認画面はブラウザ本体の窓に出るため、子窓に隠れないよう本体を前に出す。
+    internal func registerChildWebAuthnRequest(_ requestId: String, from child: WKWebView) {
+        childWebAuthnOrigins[requestId] = WeakWebViewReference(webView: child)
+        if presentPopupsVisibly {
+            webView.window?.makeKeyAndOrderFront(nil)
+        }
     }
 
     public func fillCredentials(username: String, password: String) {
@@ -160,4 +179,8 @@ extension ManagedWebTab {
         ]
     }
 
+}
+
+internal struct WeakWebViewReference {
+    weak var webView: WKWebView?
 }

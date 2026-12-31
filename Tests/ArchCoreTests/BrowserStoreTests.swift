@@ -15,6 +15,15 @@ import ArchCore
 struct BrowserStoreTests {
 
     @MainActor
+    @Test("状態ファイルを差し替えた起動は広告ルールのキャッシュもその隣に置く (#182)")
+    func customStateFileKeepsAdBlockManifestBesideIt() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        #expect(store.adBlockManifestCacheURL?.deletingLastPathComponent().path == dir.path)
+    }
+
+    @MainActor
     @Test("BrowserStore Cmd+D Pin, Folders, Drag Reorder, History, Zoom, Appearance, and Persistence")
     func storeComposite() {
         let tempDir = FileManager.default.temporaryDirectory
