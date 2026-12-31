@@ -414,6 +414,15 @@ internal enum SidebarTabContextMenuBuilder {
             }
         )
 
+        if tab.isFavorite {
+            let policies = FavoriteWarmupPolicy.allCases.map { policy in
+                ThemedContextMenuEntry.item(policy.localizedTitle, isChecked: tab.resolvedWarmupPolicy == policy) {
+                    store.setFavoriteWarmupPolicy(policy, forTabID: tab.id)
+                }
+            }
+            entries.append(.submenu("バックグラウンド暖気", systemImage: "flame", items: policies))
+        }
+
         var folderItems: [ThemedContextMenuEntry] = []
         if tab.folderID != nil {
             folderItems.append(

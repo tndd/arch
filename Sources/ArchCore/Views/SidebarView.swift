@@ -588,6 +588,12 @@ public struct SidebarView: View {
                             }
                         }
                         .contentShape(RoundedRectangle(cornerRadius: 10))
+                        .onHover { hovered in
+                            store.handleFavoriteTileHoverChanged(tabID: tab.id, isHovered: hovered)
+                        }
+                        .onDisappear {
+                            store.handleFavoriteTileHoverChanged(tabID: tab.id, isHovered: false)
+                        }
                         .help(tab.displayTitle)
                         .themedContextMenu(
                             theme: { ThemedContextMenuTheme.from(store: store) },
