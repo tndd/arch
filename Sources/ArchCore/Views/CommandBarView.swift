@@ -26,7 +26,7 @@ private enum CommandSuggestion: Identifiable {
 public struct CommandBarView: View {
     @Bindable public var store: BrowserStore
     @State private var query: String = ""
-    @State private var activeMode: CommandBarSpecialMode? = nil
+    @State private var modeState: CommandBarModeState = .search
     @State private var keyboardPointer = NSEvent.mouseLocation
     @State private var selectedIndex: Int = 0
     @State private var remoteSuggestions: [String] = []
@@ -50,17 +50,7 @@ public struct CommandBarView: View {
         return nil
     }
 
-    /// 確定済みピルまたは先頭スペース 1 回による暗黙の履歴モード。
-    private var displayedModePill: (mode: CommandBarSpecialMode, isImplicit: Bool)? {
-        if let activeMode {
-            return (activeMode, false)
-        }
-        if targetFolderID == nil,
-           case .history = CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(query) {
-            return (.history, true)
-        }
-        return nil
-    }
+    private var activeMode: CommandBarSpecialMode? { modeState.activeMode }
 
     private func modeAccentColor(_ mode: CommandBarSpecialMode) -> Color {
         switch mode {
@@ -74,6 +64,10 @@ public struct CommandBarView: View {
     }
 
     private func buildSuggestions() -> [CommandSuggestion] {
+        if modeState == .picker {
+            let filter = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            return CommandBarSpecialMode.pickerModes.filter { $0.matches(filter: filter) }.map { .selectMode(mode: $0) }
+        }
         let plan = CommandBarSuggestionPlanner.plan(
             rawQuery: query,
             remoteSuggestions: remoteSuggestions,
@@ -425,8 +419,11 @@ public struct CommandBarView: View {
     }
 
     private var placeholderText: String {
-        if let pill = displayedModePill {
-            return pill.mode.placeholder
+        if let activeMode {
+            return activeMode.placeholder
+        }
+        if modeState == .picker {
+            return "モードを選択…"
         }
         switch store.commandBarMode {
         case .newTab:
@@ -442,13 +439,12 @@ public struct CommandBarView: View {
     public var body: some View {
         // 1描画あたり1回だけ計算し、二重スコアリング・ソートを防ぐ (#158 / リファクタ)
         let currentSuggestions = buildSuggestions()
-        let currentPill = displayedModePill
 
         VStack(spacing: 0) {
             // Arc-style generous single-row search input
             HStack(spacing: 12) {
-                if let pill = currentPill {
-                    modePillBadge(pill.mode, isImplicit: pill.isImplicit)
+                if let activeMode {
+                    modePillBadge(activeMode)
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
                 } else {
                     Image(systemName: "magnifyingglass")
@@ -463,20 +459,23 @@ public struct CommandBarView: View {
                     .onSubmit {
                         executeSelected(items: currentSuggestions)
                     }
-                    .onChange(of: query) { _, newValue in
+                    .onChange(of: query) { oldValue, newValue in
+                        // フォルダ内への新規タブでは特殊モードを使わないため、入力をそのまま扱う。
+                        if targetFolderID == nil,
+                           let next = modeState.consumingSpaces(oldQuery: oldValue, newQuery: newValue) {
+                            withAnimation(.easeOut(duration: 0.14)) { modeState = next.state }
+                            selectedIndex = 0
+                            query = next.query
+                            return
+                        }
                         keyboardPointer = NSEvent.mouseLocation
                         selectedIndex = 0
                         scheduleSuggestionFetch(for: newValue)
                     }
                     .onKeyPress(.delete) {
-                        if query.isEmpty, activeMode != nil {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                activeMode = nil
-                                selectedIndex = 0
-                            }
-                            return .handled
-                        }
-                        return .ignored
+                        guard let previous = modeState.deletingBackward(query: query) else { return .ignored }
+                        returnToMode(previous)
+                        return .handled
                     }
 
                 if !query.isEmpty {
@@ -523,7 +522,7 @@ public struct CommandBarView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 22)
                     .padding(.vertical, 16)
-            } else if let mode = activeMode ?? currentPill?.mode, mode != .calc {
+            } else if let mode = activeMode, mode != .calc {
                 Divider()
                     .opacity(0.45)
                 Text("\(mode.title)に一致する項目がありません")
@@ -558,7 +557,7 @@ public struct CommandBarView: View {
             } else {
                 query = ""
             }
-            activeMode = nil
+            modeState = .search
             selectedIndex = 0
             remoteSuggestions = []
             DispatchQueue.main.async {
@@ -575,6 +574,10 @@ public struct CommandBarView: View {
             }
         }
         .onKeyPress(.escape) {
+            if let previous = modeState.escaping() {
+                returnToMode(previous)
+                return .handled
+            }
             dismiss()
             return .handled
         }
@@ -594,35 +597,37 @@ public struct CommandBarView: View {
         }
     }
 
-    private func modePillBadge(_ mode: CommandBarSpecialMode, isImplicit: Bool) -> some View {
+    private func returnToMode(_ state: CommandBarModeState) {
+        withAnimation(.easeOut(duration: 0.14)) {
+            modeState = state
+            query = ""
+            selectedIndex = 0
+        }
+    }
+
+    private func modePillBadge(_ mode: CommandBarSpecialMode) -> some View {
         let accent = modeAccentColor(mode)
         return HStack(spacing: 6) {
             Image(systemName: mode.iconName)
                 .font(.system(size: 12, weight: .semibold))
             Text(mode.title)
                 .font(store.appearanceSettings.uiFont(size: 13, role: .emphasis))
-            if !isImplicit {
-                Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        activeMode = nil
-                        query = ""
-                        selectedIndex = 0
-                    }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .opacity(0.75)
-                }
-                .buttonStyle(.plain)
+            Button {
+                returnToMode(.search)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .opacity(0.75)
             }
+            .buttonStyle(.plain)
         }
         .foregroundStyle(accent)
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(accent.opacity(isImplicit ? 0.16 : 0.22), in: Capsule())
+        .background(accent.opacity(0.22), in: Capsule())
         .overlay(
             Capsule()
-                .strokeBorder(accent.opacity(isImplicit ? 0.38 : 0.62), lineWidth: 0.9)
+                .strokeBorder(accent.opacity(0.62), lineWidth: 0.9)
         )
     }
 
@@ -819,16 +824,11 @@ public struct CommandBarView: View {
                 store.openHistoryDrawer(initialQuery: q)
                 return
             }
-            if case .history(let q) = CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(query) {
-                dismiss()
-                store.openHistoryDrawer(initialQuery: q)
-                return
-            }
         }
 
         guard !items.isEmpty else {
             // 特殊モード中・先頭スペースモード中は誤って Google 検索を開かない（フォルダ内新規タブ時は通常解釈）
-            if targetFolderID == nil && (activeMode != nil || CommandBarSuggestionPlanner.detectLeadingSpaceTrigger(query) != nil) {
+            if targetFolderID == nil && modeState != .search {
                 return
             }
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -844,7 +844,7 @@ public struct CommandBarView: View {
         switch chosen {
         case .selectMode(let mode):
             withAnimation(.easeOut(duration: 0.14)) {
-                activeMode = mode
+                modeState = .mode(mode)
                 query = ""
                 selectedIndex = 0
                 remoteSuggestions = []
@@ -888,7 +888,7 @@ public struct CommandBarView: View {
         suggestTask?.cancel()
         suggestTask = nil
 
-        guard CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(
+        guard modeState != .picker, CommandBarSuggestionPlanner.shouldFetchRemoteSuggestions(
             for: rawQuery,
             activeMode: targetFolderID == nil ? activeMode : nil
         ) else {
