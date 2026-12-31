@@ -1,6 +1,7 @@
 import AppKit
 import ArchCore
 import SwiftUI
+import WebKit
 
 @main @MainActor
 struct HistoryMeasurement {
@@ -66,6 +67,24 @@ struct HistoryMeasurement {
         func panel() -> NSView? {
             find(in: view) { String(describing: type(of: $0)) == "LibraryDrawerSwipeHostNSView" }
         }
+        if CommandLine.arguments.contains("titles") {
+            // about:blank は履歴の対象外。WebKitからのタイトル変更だけを連続させる。
+            window.makeKeyAndOrderFront(nil)
+            store.openTab(url: URL(string: "about:blank")!)
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let web = store.displayedManagedTab?.webView else { fatalError("ページがありません") }
+            web.loadHTMLString("""
+                <title>Local</title><script>setInterval(()=>document.title='tick'+Date.now(),100)</script>
+                """ + String(repeating: "<div style='padding:12px;background:linear-gradient(90deg,cyan,white)'>Test</div>", count: 300),
+                baseURL: nil)
+            try? await Task.sleep(for: .milliseconds(1800))
+            let revision = store.historyRevision
+            let initialTitle = web.title
+            precondition(web.window != nil && initialTitle?.hasPrefix("tick") == true)
+            await measureMotion(store: store, view: view, panel: panel, rounds: Int(CommandLine.arguments[4])!, modes: ["titles"])
+            precondition(store.historyRevision == revision && web.title != initialTitle)
+            return
+        }
         if CommandLine.arguments.contains("motion") {
             await measureMotion(store: store, view: view, panel: panel, rounds: Int(CommandLine.arguments[4])!)
             return
@@ -112,9 +131,13 @@ struct HistoryMeasurement {
 
     // 各回の閉じ後にパネルの再準備を待ち、更新のタイミングだけを変える。
     // 座標は presentation layer のサンプル。描画完了を直接測るものではない。
-    static func measureMotion(store: BrowserStore, view: NSView, panel: () -> NSView?, rounds: Int) async {
+    static func measureMotion(store: BrowserStore, view: NSView, panel: () -> NSView?, rounds: Int,
+                              modes: [String] = ["idle", "insert", "title", "during", "closing"]) async {
         for i in 0..<rounds {
-            for mode in ["idle", "insert", "title", "during", "closing"] {
+            for mode in modes {
+                if mode == "titles", let web = store.displayedManagedTab?.webView {
+                    view.window?.makeFirstResponder(web)
+                }
                 if mode == "insert" {
                     store.recordHistory(title: "新規", urlString: "https://added.example/\(i)")
                 } else if mode == "title" {
