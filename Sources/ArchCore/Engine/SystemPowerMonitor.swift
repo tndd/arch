@@ -55,18 +55,18 @@ public struct SystemPowerProfile: Equatable, Sendable {
 
     /// Human-readable Japanese status summary for Settings -> Power.
     public var localizedSummary: String {
-        let sourceText = (powerSource == .battery) ? "バッテリー駆動" : "電源アダプタ接続"
+        let sourceText = (powerSource == .battery) ? L10n.tr("バッテリー駆動") : L10n.tr("電源アダプタ接続")
         var flags: [String] = []
-        if isLowPowerMode { flags.append("低電力モード") }
+        if isLowPowerMode { flags.append(L10n.tr("低電力モード")) }
         switch thermalState {
-        case .serious: flags.append("本体温度上昇")
-        case .critical: flags.append("高発熱")
+        case .serious: flags.append(L10n.tr("本体温度上昇"))
+        case .critical: flags.append(L10n.tr("高発熱"))
         default: break
         }
         if flags.isEmpty {
             return sourceText
         }
-        return "\(sourceText)（\(flags.joined(separator: "・"))）"
+        return "\(sourceText)（\(flags.joined(separator: L10n.tr("・")))）"
     }
 
     /// Favorite prewarm count tuned by power state:

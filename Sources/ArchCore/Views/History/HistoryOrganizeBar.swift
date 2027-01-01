@@ -22,7 +22,7 @@ extension HistoryTimelinePanelView {
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.58))
             if activeTab == .archive && searchQuery.isEmpty && spaceFilter == .all {
-                Text("履歴の各行にあるアーカイブボタンを押すとマークが付き、ここに一覧表示されます。")
+                Text(L10n.tr("履歴の各行にあるアーカイブボタンを押すとマークが付き、ここに一覧表示されます。"))
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.40))
                     .multilineTextAlignment(.center)
@@ -35,37 +35,37 @@ extension HistoryTimelinePanelView {
 
     private var emptyMessage: String {
         if !searchQuery.isEmpty || spaceFilter != .all {
-            return activeTab == .history ? "一致する履歴がありません" : "一致するアーカイブがありません"
+            return activeTab == .history ? L10n.tr("一致する履歴がありません") : L10n.tr("一致するアーカイブがありません")
         }
-        return activeTab == .history ? "履歴はまだありません" : "アーカイブはまだありません"
+        return activeTab == .history ? L10n.tr("履歴はまだありません") : L10n.tr("アーカイブはまだありません")
     }
 
     var organizeFooterBar: some View {
         HStack(spacing: 8) {
-            Text("\(selectedIDs.count)件を選択中")
+            Text(L10n.tr("\(selectedIDs.count)件を選択中"))
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.80))
 
             Spacer(minLength: 6)
 
             if activeTab == .history {
-                Button("履歴をすべて消去") {
-                    store.clearHistory(includeArchived: false)
+                Button(L10n.tr("履歴をすべて消去")) {
+                    store.history.clear(includeArchived: false)
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }
                 .buttonStyle(.plain)
                 .disabled(!searchQuery.isEmpty || spaceFilter != .all)
-                .help("絞り込みを解除すると使用できます")
+                .help(L10n.tr("絞り込みを解除すると使用できます"))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.72))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-                Button("アーカイブ") {
+                Button(L10n.tr("アーカイブ")) {
                     let targets = actionTargets
-                    store.archiveHistoryEntries(targets)
+                    store.history.archive(targets)
                     triggerArchivePulse()
                     selectedIDs.removeAll()
                     isOrganizeMode = false
@@ -81,8 +81,8 @@ extension HistoryTimelinePanelView {
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
 
-                Button("削除") {
-                    store.deleteHistoryEntries(actionTargets)
+                Button(L10n.tr("削除")) {
+                    store.history.delete(actionTargets)
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }
@@ -97,22 +97,22 @@ extension HistoryTimelinePanelView {
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
             } else {
-                Button("すべて解除") {
-                    store.unarchiveHistoryEntries(Set(store.archivedHistory.map(\.id)))
+                Button(L10n.tr("すべて解除")) {
+                    store.history.unarchive(Set(store.history.archivedEntries.map(\.id)))
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }
                 .buttonStyle(.plain)
                 .disabled(!searchQuery.isEmpty || spaceFilter != .all)
-                .help("絞り込みを解除すると使用できます")
+                .help(L10n.tr("絞り込みを解除すると使用できます"))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.72))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
-                Button("マーク解除") {
-                    store.unarchiveHistoryEntries(actionTargets)
+                Button(L10n.tr("マーク解除")) {
+                    store.history.unarchive(actionTargets)
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }
@@ -127,8 +127,8 @@ extension HistoryTimelinePanelView {
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
 
-                Button("完全削除") {
-                    store.deleteHistoryEntries(actionTargets)
+                Button(L10n.tr("完全削除")) {
+                    store.history.delete(actionTargets)
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }

@@ -45,4 +45,13 @@ struct LocalizationTests {
         #expect(L10n.format("menu.switchToTab", locale: "ja", 3) == "タブ 3 へ切替")
         #expect(L10n.format("menu.switchToTab", locale: "en", 3) == "Switch to Tab 3")
     }
+
+    @Test("値を埋め込んだ文は、翻訳側の順序で値が入る")
+    func interpolatedMessages() {
+        let name = "a%@b"
+        #expect(L10n.tr("「\(name)」を削除しました", locale: "ja") == "「a%@b」を削除しました")
+        #expect(L10n.tr("「\(name)」を削除しました", locale: "en") == "Deleted “a%@b”")
+        #expect(L10n.tr("翻訳中… (\(3)/\(10))", locale: "en") == "Translating… (3/10)")
+        #expect(L10n.tr("翻訳表にない文 \(1)", locale: "en") == "翻訳表にない文 1")
+    }
 }

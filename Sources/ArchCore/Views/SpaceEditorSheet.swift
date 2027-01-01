@@ -31,23 +31,23 @@ public struct SpaceEditorSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(editingSpace == nil ? "新しいスペース" : "スペースを編集")
+            Text(editingSpace == nil ? L10n.tr("新しいスペース") : L10n.tr("スペースを編集"))
                 .font(.title3.bold())
 
-            Text("各スペースは独立した WKWebsiteDataStore（Cookie・ログイン状態）を持ちます。")
+            Text(L10n.tr("各スペースは独立した WKWebsiteDataStore（Cookie・ログイン状態）を持ちます。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("名前")
+                Text(L10n.tr("名前"))
                     .font(.caption.weight(.semibold))
-                TextField("例: 仕事、リサーチ、個人", text: $name)
+                TextField(L10n.tr("例: 仕事、リサーチ、個人"), text: $name)
                     .textFieldStyle(.roundedBorder)
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("カラー")
+                    Text(L10n.tr("カラー"))
                         .font(.caption.weight(.semibold))
                     Spacer()
                     Text(selectedColor.localizedName)
@@ -107,7 +107,7 @@ public struct SpaceEditorSheet: View {
                             .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .help("\(option.localizedName)（ダーク / ライト両対応）")
+                        .help(L10n.tr("\(option.localizedName)（ダーク / ライト両対応）"))
                         .accessibilityLabel(option.localizedName)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
@@ -115,13 +115,13 @@ public struct SpaceEditorSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("サイドバーのぼかし")
+                Text(L10n.tr("サイドバーのぼかし"))
                     .font(.caption.weight(.semibold))
 
-                Toggle("macOS すりガラス（ぼかし）を有効にする", isOn: $isSidebarBlurEnabled)
+                Toggle(L10n.tr("macOS すりガラス（ぼかし）を有効にする"), isOn: $isSidebarBlurEnabled)
                     .font(.callout)
 
-                Picker("マテリアル（質感）", selection: $sidebarBlurMaterial) {
+                Picker(L10n.tr("マテリアル（質感）"), selection: $sidebarBlurMaterial) {
                     ForEach(SidebarBlurMaterial.allCases) { material in
                         Text(material.displayName).tag(material)
                     }
@@ -130,7 +130,7 @@ public struct SpaceEditorSheet: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("テーマ色の濃さ")
+                        Text(L10n.tr("テーマ色の濃さ"))
                             .font(.callout)
                         Spacer()
                         Text("\(Int((sidebarThemeOpacity * 100).rounded()))%")
@@ -145,13 +145,13 @@ public struct SpaceEditorSheet: View {
 
             HStack {
                 Spacer()
-                Button("キャンセル") {
+                Button(L10n.tr("キャンセル")) {
                     restoreOriginalIfEditing()
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button(editingSpace == nil ? "スペースを作成" : "保存") {
+                Button(editingSpace == nil ? L10n.tr("スペースを作成") : L10n.tr("保存")) {
                     if let existing = editingSpace {
                         store.updateSpace(
                             id: existing.id,

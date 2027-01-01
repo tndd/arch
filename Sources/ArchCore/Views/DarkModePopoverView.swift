@@ -73,10 +73,10 @@ public struct DarkModePopoverView: View {
                 modePicker
 
                 VStack(alignment: .leading, spacing: 10) {
-                    adjustmentRow("明るさ", \.brightness, in: 50...150)
-                    adjustmentRow("コントラスト", \.contrast, in: 50...150)
-                    adjustmentRow("セピア", \.sepia, in: 0...100)
-                    adjustmentRow("グレースケール", \.grayscale, in: 0...100)
+                    adjustmentRow(L10n.tr("明るさ"), \.brightness, in: 50...150)
+                    adjustmentRow(L10n.tr("コントラスト"), \.contrast, in: 50...150)
+                    adjustmentRow(L10n.tr("セピア"), \.sepia, in: 0...100)
+                    adjustmentRow(L10n.tr("グレースケール"), \.grayscale, in: 0...100)
                 }
 
                 detailsHeader
@@ -107,8 +107,8 @@ public struct DarkModePopoverView: View {
     }
 
     private var switchLabel: String {
-        let target = (isEditingSite ? activeHost : nil) ?? "すべてのサイト"
-        return "\(target)のページの配色"
+        let target = (isEditingSite ? activeHost : nil) ?? L10n.tr("すべてのサイト")
+        return L10n.tr("\(target)のページの配色")
     }
 
     private var header: some View {
@@ -116,7 +116,7 @@ public struct DarkModePopoverView: View {
             Image(systemName: currentConfig.lastMode.symbolName)
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(currentConfig.isEnabled ? .yellow : .secondary)
-            Text("ページの配色")
+            Text(L10n.tr("ページの配色"))
                 .font(.system(size: 13.5, weight: .semibold))
             Spacer(minLength: 6)
             PanelToggleSwitch(
@@ -136,7 +136,7 @@ public struct DarkModePopoverView: View {
                 }
             }
         )
-        let title: (Scope) -> String = { $0.isSite ? "\(host) だけ" : "すべてのサイト" }
+        let title: (Scope) -> String = { $0.isSite ? L10n.tr("\(host) だけ") : L10n.tr("すべてのサイト") }
 
         return VStack(alignment: .leading, spacing: 7) {
             PanelSegmentedControl(
@@ -147,14 +147,14 @@ public struct DarkModePopoverView: View {
 
             if store.darkModeSettings.hasSiteRule(forHost: host) {
                 HStack(spacing: 8) {
-                    Text(isEditingSite ? "ここでの変更は、このサイトだけに効きます" : "このサイトには専用設定があります")
+                    Text(isEditingSite ? L10n.tr("ここでの変更は、このサイトだけに効きます") : L10n.tr("このサイトには専用設定があります"))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 6)
                     Button {
                         editingGlobalFor = nil
                         store.setDarkModeUsesSiteTheme(false)
                     } label: {
-                        Label("共通に戻す", systemImage: "arrow.uturn.backward")
+                        Label(L10n.tr("共通に戻す"), systemImage: "arrow.uturn.backward")
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -177,7 +177,7 @@ public struct DarkModePopoverView: View {
                 symbol: \.symbolName
             )
             if currentConfig.lastMode == .auto {
-                Text("macOS の外観に合わせます（いまは\(store.isSystemDarkMode ? "ダーク" : "ライト")）")
+                Text(L10n.tr("macOS の外観に合わせます（いまは\(store.isSystemDarkMode ? L10n.tr("ダーク") : L10n.tr("ライト"))）"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -199,10 +199,10 @@ public struct DarkModePopoverView: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
                         .rotationEffect(.degrees(showsDetails ? 90 : 0))
-                    Text("詳細")
+                    Text(L10n.tr("詳細"))
                         .font(.system(size: 12, weight: .medium))
                     if !showsDetails, hasHiddenChanges {
-                        Text("変更あり")
+                        Text(L10n.tr("変更あり"))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.primary)
                     }
@@ -212,9 +212,9 @@ public struct DarkModePopoverView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(showsDetails ? "開いています" : "閉じています")
+            .accessibilityValue(showsDetails ? L10n.tr("開いています") : L10n.tr("閉じています"))
 
-            Button("値をリセット") {
+            Button(L10n.tr("値をリセット")) {
                 mutateCurrent {
                     $0.brightness = 100
                     $0.contrast = 100
@@ -223,14 +223,14 @@ public struct DarkModePopoverView: View {
                 }
             }
             .buttonStyle(PanelButtonStyle(compact: true))
-            .help("明るさ・コントラスト・セピア・グレースケールを既定に戻す")
+            .help(L10n.tr("明るさ・コントラスト・セピア・グレースケールを既定に戻す"))
         }
     }
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("変換方式")
+                Text(L10n.tr("変換方式"))
                     .font(.system(size: 12))
                 Spacer()
                 PanelSegmentedControl(
@@ -247,11 +247,11 @@ public struct DarkModePopoverView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("カスタム CSS")
+                    Text(L10n.tr("カスタム CSS"))
                         .font(.system(size: 12))
                     Spacer()
                     if currentConfig.lastMode == .auto {
-                        Text("ダーク表示中のみ")
+                        Text(L10n.tr("ダーク表示中のみ"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                     }
@@ -260,7 +260,7 @@ public struct DarkModePopoverView: View {
                     get: { currentConfig.customCSS },
                     set: { store.updateCustomCSSForCurrentContext($0, sharedOnly: !isEditingSite) }
                 ))
-                .accessibilityLabel("カスタム CSS")
+                .accessibilityLabel(L10n.tr("カスタム CSS"))
                 .font(.system(size: 11, design: .monospaced))
                 .scrollContentBackground(.hidden)
                 .frame(height: embeddedInSettings ? 110 : 72)
@@ -277,7 +277,7 @@ public struct DarkModePopoverView: View {
     /// 全体と異なる設定を持つサイトの一覧。
     private var siteList: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("サイト別の設定")
+            Text(L10n.tr("サイト別の設定"))
                 .font(.system(size: 12, weight: .medium))
             ForEach(store.darkModeSettings.configuredHosts, id: \.self) { host in
                 HStack(spacing: 8) {
@@ -296,8 +296,8 @@ public struct DarkModePopoverView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("このサイトの設定を消して、全体に合わせる")
-                    .accessibilityLabel("\(host) の設定を削除")
+                    .help(L10n.tr("このサイトの設定を消して、全体に合わせる"))
+                    .accessibilityLabel(L10n.tr("\(host) の設定を削除"))
                 }
             }
         }
@@ -305,8 +305,8 @@ public struct DarkModePopoverView: View {
 
     private func siteSummary(_ host: String) -> String {
         let settings = store.darkModeSettings
-        let state = settings.siteStates[host].map { $0 ? "オン" : "オフ" }
-        return [state, settings.hasOverride(forHost: host) ? "専用の色調" : nil].compactMap { $0 }.joined(separator: "・")
+        let state = settings.siteStates[host].map { $0 ? L10n.tr("オン") : L10n.tr("オフ") }
+        return [state, settings.hasOverride(forHost: host) ? L10n.tr("専用の色調") : nil].compactMap { $0 }.joined(separator: L10n.tr("・"))
     }
 
     private func adjustmentRow(

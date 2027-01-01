@@ -116,7 +116,7 @@ struct HistoryTimelineTests {
         #expect(items[0].spaceBadge.accentColor != HistorySpaceBadge.deletedGray)
 
         #expect(items[1].spaceBadge.isDeletedSpace == true)
-        #expect(items[1].spaceBadge.name == "削除済み")
+        #expect(items[1].spaceBadge.name == L10n.tr("削除済み"))
         #expect(items[1].spaceBadge.accentColor == HistorySpaceBadge.deletedGray)
 
         #expect(items[2].spaceBadge.isDeletedSpace == true)
@@ -162,35 +162,35 @@ struct HistoryTimelineTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
-        store.recordHistory(title: "Keep Me", urlString: "https://keep.example")
-        store.recordHistory(title: "Regular", urlString: "https://regular.example")
+        store.history.record(title: "Keep Me", urlString: "https://keep.example")
+        store.history.record(title: "Regular", urlString: "https://regular.example")
 
-        let keepID = store.history.first(where: { $0.urlString == "https://keep.example" })!.id
-        store.toggleArchiveHistoryEntry(keepID)
+        let keepID = store.history.entries.first(where: { $0.urlString == "https://keep.example" })!.id
+        store.history.toggleArchive(keepID)
 
         // Archived entry remains in full history (with isArchived = true) and appears in archivedHistory
-        #expect(store.history.count == 2)
-        #expect(store.history.first(where: { $0.id == keepID })?.isArchived == true)
-        #expect(store.activeHistory.count == 1)
-        #expect(store.archivedHistory.count == 1)
-        #expect(store.archivedHistory.first?.id == keepID)
-        #expect(store.archivedHistoryCount == 1)
+        #expect(store.history.entries.count == 2)
+        #expect(store.history.entries.first(where: { $0.id == keepID })?.isArchived == true)
+        #expect(store.history.activeEntries.count == 1)
+        #expect(store.history.archivedEntries.count == 1)
+        #expect(store.history.archivedEntries.first?.id == keepID)
+        #expect(store.history.archivedCount == 1)
 
         // Clearing active history keeps archived entries intact
-        store.clearHistory()
-        #expect(store.activeHistory.isEmpty)
-        #expect(store.archivedHistory.count == 1)
+        store.history.clear()
+        #expect(store.history.activeEntries.isEmpty)
+        #expect(store.history.archivedEntries.count == 1)
 
         // Persist and reload
         store.saveImmediately()
         let reloaded = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
-        #expect(reloaded.archivedHistory.count == 1)
-        #expect(reloaded.archivedHistory.first?.id == keepID)
+        #expect(reloaded.history.archivedEntries.count == 1)
+        #expect(reloaded.history.archivedEntries.first?.id == keepID)
 
         // Toggle again removes archive mark
-        reloaded.toggleArchiveHistoryEntry(keepID)
-        #expect(reloaded.archivedHistory.isEmpty)
-        #expect(reloaded.activeHistory.first?.id == keepID)
+        reloaded.history.toggleArchive(keepID)
+        #expect(reloaded.history.archivedEntries.isEmpty)
+        #expect(reloaded.history.activeEntries.first?.id == keepID)
     }
 
     @Test("Flattened timeline handles 2,000 entries cleanly")
@@ -200,7 +200,7 @@ struct HistoryTimelineTests {
             primaryColor: RGBAColor.presets[4].primary,
             secondaryColor: RGBAColor.presets[4].secondary
         )
-        let now = Date()
+        let now = stableNow
         let entries = (0..<2000).map { i in
             HistoryEntry(
                 title: "Page \(i)",
@@ -231,7 +231,7 @@ struct HistoryTimelineTests {
             secondaryColor: RGBAColor.presets[2].secondary
         )
 
-        let now = Date()
+        let now = stableNow
         let e1 = HistoryEntry(title: "Dev1", urlString: "https://a.example", visitedAt: now, spaceID: devSpace.id)
         let e2 = HistoryEntry(title: "Personal1", urlString: "https://b.example", visitedAt: now.addingTimeInterval(-300), spaceID: personalSpace.id)
         let e3 = HistoryEntry(title: "Personal2", urlString: "https://c.example", visitedAt: now.addingTimeInterval(-600), spaceID: personalSpace.id)
@@ -316,10 +316,10 @@ struct HistoryTimelineTests {
         #expect(snapshot.hourBuckets[10].warningCount == 1)
 
         // Japanese labels
-        #expect(snapshot.rows[0].localizedLabel == "読み込み失敗")
-        #expect(snapshot.rows[1].localizedLabel == "広告ブロック")
-        #expect(snapshot.rows[2].localizedLabel == "タブ省電力停止")
-        #expect(snapshot.rows[3].localizedLabel == "UI一時停止")
+        #expect(snapshot.rows[0].localizedLabel == L10n.tr("読み込み失敗"))
+        #expect(snapshot.rows[1].localizedLabel == L10n.tr("広告ブロック"))
+        #expect(snapshot.rows[2].localizedLabel == L10n.tr("タブ省電力停止"))
+        #expect(snapshot.rows[3].localizedLabel == L10n.tr("UI一時停止"))
 
         // 11:48 (red error) -> 11:45 (amber adBlock) is 3m gap with differing colors -> solid + gradient
         #expect(snapshot.rows[0].bottomConnector == .solid)
@@ -338,7 +338,7 @@ struct HistoryTimelineTests {
             calendar: cal
         )
         #expect(issuesOnly.rows.count == 2)
-        #expect(issuesOnly.rows.map(\.localizedLabel) == ["読み込み失敗", "UI一時停止"])
+        #expect(issuesOnly.rows.map(\.localizedLabel) == [L10n.tr("読み込み失敗"), L10n.tr("UI一時停止")])
 
         // Filtering by hour 11 isolates 11h events
         let hour11 = ActivityTimelineBuilder.build(
@@ -357,7 +357,7 @@ struct HistoryTimelineTests {
             primaryColor: RGBAColor.presets[1].primary,
             secondaryColor: RGBAColor.presets[1].secondary
         )
-        let now = Date()
+        let now = stableNow
         let e1 = HistoryEntry(title: "PR #153", urlString: "https://github.com/tndd/arch/pull/153", visitedAt: now, spaceID: space.id)
         let e2 = HistoryEntry(title: "Issue #145", urlString: "https://github.com/tndd/arch/issues/145", visitedAt: now.addingTimeInterval(-120), spaceID: space.id)
         let e3 = HistoryEntry(title: "Repo Home", urlString: "https://github.com/tndd/arch", visitedAt: now.addingTimeInterval(-240), spaceID: space.id)
@@ -421,7 +421,7 @@ struct HistoryTimelineTests {
             return
         }
         #expect(bundle.count == 3)
-        #expect(bundle.localizedLabel == "ページJSエラー")
+        #expect(bundle.localizedLabel == L10n.tr("ページJSエラー"))
 
         let expanded = ActivityTimelineBuilder.build(
             events: events,
@@ -484,16 +484,16 @@ extension HistoryTimelineTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
-        for i in 0..<3 { store.recordHistory(title: "Page", urlString: "https://arch.example/\(i)") }
-        let all = Set(store.history.map(\.id))
-        store.archiveHistoryEntries(all)
-        let revision = store.historyRevision
+        for i in 0..<3 { store.history.record(title: "Page", urlString: "https://arch.example/\(i)") }
+        let all = Set(store.history.entries.map(\.id))
+        store.history.archive(all)
+        let revision = store.history.revision
         let targets = Set(all.prefix(2))
-        store.unarchiveHistoryEntries(targets)
-        store.unarchiveHistoryEntries(targets)
-        #expect(store.historyRevision == revision + 1)
-        #expect(store.archivedHistoryCount == 1)
-        #expect(store.history.filter { targets.contains($0.id) }.allSatisfy { !$0.isArchived && $0.archivedAt == nil })
+        store.history.unarchive(targets)
+        store.history.unarchive(targets)
+        #expect(store.history.revision == revision + 1)
+        #expect(store.history.archivedCount == 1)
+        #expect(store.history.entries.filter { targets.contains($0.id) }.allSatisfy { !$0.isArchived && $0.archivedAt == nil })
     }
 
     @Test("ActivityTimelineBuilderはcalendarのタイムゾーンをtimeLabelにも反映する")
@@ -532,19 +532,19 @@ extension HistoryTimelineTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
         let url = "https://alpha.example/page"
-        store.history = [
+        store.history.entries = [
             HistoryEntry(title: "固定", urlString: "https://saved.example/", isArchived: true),
             HistoryEntry(title: "仮題", urlString: url),
             HistoryEntry(title: "前", urlString: "https://alpha.example/other")
         ]
-        store.historyRevision += 1
-        let previous = store.cachedHistoryTimeline(for: .history)
-        store.recordHistory(title: "確定", urlString: url)
-        let current = try #require(store.historyTimelineCaches[.history])
+        store.history.revision += 1
+        let previous = store.history.cachedTimeline(for: .history)
+        store.history.record(title: "確定", urlString: url)
+        let current = try #require(store.history.timelineCaches[.history])
         #expect(current.key.revision == previous.key.revision + 1)
         #expect(current.archivedCount == 1)
-        #expect(current.index.items.map(\.entry) == store.history)
-        let rebuilt = HistoryTimelineBuilder.prepare(entries: store.history, spaces: store.spaces)
+        #expect(current.index.items.map(\.entry) == store.history.entries)
+        let rebuilt = HistoryTimelineBuilder.prepare(entries: store.history.entries, spaces: store.spaces)
         #expect(current.defaultResult.rows == rebuilt.result(query: "", filter: .all, bundle: true, expanded: []).rows)
         for term in ["仮題", "確定"] {
             let filtered = current.index.result(query: term, filter: .all, bundle: false, expanded: [])
@@ -554,7 +554,7 @@ extension HistoryTimelineTests {
 
     @Test("単独行と束の先頭・途中のタイトル更新は全件再構築と一致する")
     func patchDefaultHistoryResult() throws {
-        let now = Date()
+        let now = stableNow
         let entries = ["a", "b", "b"].enumerated().map { offset, host in
             HistoryEntry(title: "旧", urlString: "https://\(host).example/\(offset)", visitedAt: now)
         }
@@ -592,27 +592,27 @@ extension HistoryTimelineTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
         store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
-        store.history = [HistoryEntry(title: "Alpha", urlString: "https://alpha.example")]
-        store.historyRevision += 1
-        let first = try #require(store.historyPreparationTask())
-        #expect(store.historyPreparationTask() == first)
-        store.historyRevision += 1
-        let next = try #require(store.historyPreparationTask())
+        store.history.entries = [HistoryEntry(title: "Alpha", urlString: "https://alpha.example")]
+        store.history.revision += 1
+        let first = try #require(store.history.preparationTask())
+        #expect(store.history.preparationTask() == first)
+        store.history.revision += 1
+        let next = try #require(store.history.preparationTask())
         #expect(first.isCancelled)
         await first.value
         await next.value
-        #expect(store.historyTimelineCaches[.history]?.key.revision == store.historyRevision)
-        #expect(store.historyPreparation == nil)
-        store.historyRevision += 1
-        let pending = try #require(store.historyPreparationTask())
+        #expect(store.history.timelineCaches[.history]?.key.revision == store.history.revision)
+        #expect(store.history.preparation == nil)
+        store.history.revision += 1
+        let pending = try #require(store.history.preparationTask())
         store.handleMemoryPressure(level: .warning)
         await pending.value
         #expect(pending.isCancelled)
-        #expect(store.historyTimelineCaches.isEmpty)
-        #expect(store.historyPreparationTask() == nil)
-        store.historyRevision += 1
-        await store.prepareHistoryTimelineIfNeeded()
-        #expect(store.historyTimelineCaches[.history]?.key.revision == store.historyRevision)
+        #expect(store.history.timelineCaches.isEmpty)
+        #expect(store.history.preparationTask() == nil)
+        store.history.revision += 1
+        await store.history.prepareIfNeeded()
+        #expect(store.history.timelineCaches[.history]?.key.revision == store.history.revision)
     }
 
     @MainActor @Test("履歴キャッシュは同一revision/spacesで再利用され、履歴変更時に自動更新される (#157)")
@@ -620,25 +620,25 @@ extension HistoryTimelineTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
-        store.recordHistory(title: "Alpha", urlString: "https://alpha.example")
+        store.history.record(title: "Alpha", urlString: "https://alpha.example")
 
-        let first = store.cachedHistoryTimeline(for: .history)
-        let second = store.cachedHistoryTimeline(for: .history)
+        let first = store.history.cachedTimeline(for: .history)
+        let second = store.history.cachedTimeline(for: .history)
         #expect(first.key == second.key)
         #expect(first.defaultResult.rows == second.defaultResult.rows)
 
-        store.recordHistory(title: "Beta", urlString: "https://beta.example")
+        store.history.record(title: "Beta", urlString: "https://beta.example")
         // recordHistory が O(1) で先頭差分挿入しているため、再構築なしで最新キャッシュがヒットする
-        #expect(store.historyTimelineCaches[.history]?.key.revision == first.key.revision + 1)
-        let third = store.cachedHistoryTimeline(for: .history)
+        #expect(store.history.timelineCaches[.history]?.key.revision == first.key.revision + 1)
+        let third = store.history.cachedTimeline(for: .history)
         #expect(third.key.revision == first.key.revision + 1)
         #expect(third.index.items.count == 2)
         #expect(third.index.items.first?.entry.title == "Beta")
 
         // アーカイブタブのキャッシュを構築しても、履歴タブ側キャッシュが揮発しない（2スロット保持）
-        _ = store.cachedHistoryTimeline(for: .archive)
-        #expect(store.historyTimelineCaches[.history]?.key == third.key)
-        #expect(store.historyTimelineCaches[.archive] != nil)
+        _ = store.history.cachedTimeline(for: .archive)
+        #expect(store.history.timelineCaches[.history]?.key == third.key)
+        #expect(store.history.timelineCaches[.archive] != nil)
 
         // コマンドバーから履歴ドロワーへの検索語引き継ぎ
         store.openHistoryDrawer(initialQuery: "beta")
@@ -658,4 +658,9 @@ extension HistoryTimelineTests {
             #expect(color.darkPrimary != color.lightPrimary)
         }
     }
+}
+
+/// 日付をまたがない基準時刻。実行時刻が 0 時過ぎでも、数十分前の項目が同じ日に収まる。
+private var stableNow: Date {
+    Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
 }

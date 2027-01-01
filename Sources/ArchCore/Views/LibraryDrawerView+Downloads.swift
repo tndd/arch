@@ -7,12 +7,12 @@ extension LibraryDrawerView {
     internal var downloadsLibraryPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("ダウンロード")
+                Text(L10n.tr("ダウンロード"))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.94))
 
                 if store.activeDownloadCount > 0 {
-                    Text("\(store.activeDownloadCount) 件進行中")
+                    Text(L10n.tr("\(store.activeDownloadCount) 件進行中"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Color(red: 0.56, green: 0.72, blue: 1.0))
                         .padding(.horizontal, 8)
@@ -23,7 +23,7 @@ extension LibraryDrawerView {
                 Spacer()
 
                 if store.downloads.contains(where: { $0.status.isTerminal }) {
-                    Button("完了済みをクリア") {
+                    Button(L10n.tr("完了済みをクリア")) {
                         store.clearCompletedDownloads()
                     }
                     .buttonStyle(.plain)
@@ -44,10 +44,10 @@ extension LibraryDrawerView {
                     Image(systemName: "arrow.down.circle")
                         .font(.system(size: 32, weight: .light))
                         .foregroundStyle(.white.opacity(0.32))
-                    Text("ダウンロード履歴はまだありません")
+                    Text(L10n.tr("ダウンロード履歴はまだありません"))
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.62))
-                    Text("Web ページ上の PDF・ZIP・画像などのリンクをクリックすると ~/Downloads へ保存されます。")
+                    Text(L10n.tr("Web ページ上の PDF・ZIP・画像などのリンクをクリックすると ~/Downloads へ保存されます。"))
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.42))
                         .multilineTextAlignment(.center)
@@ -151,7 +151,7 @@ extension LibraryDrawerView {
                         .background(Color.white.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help("ダウンロードを中止")
+                .help(L10n.tr("ダウンロードを中止"))
 
             case .completed:
                 Button {
@@ -164,7 +164,7 @@ extension LibraryDrawerView {
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
-                .help("ファイルを開く")
+                .help(L10n.tr("ファイルを開く"))
 
                 Button {
                     store.revealDownloadInFinder(id: item.id)
@@ -176,7 +176,7 @@ extension LibraryDrawerView {
                         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
-                .help("Finderで表示")
+                .help(L10n.tr("Finderで表示"))
 
             case .failed, .cancelled:
                 if item.canRetry {
@@ -190,7 +190,7 @@ extension LibraryDrawerView {
                             .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
-                    .help("再試行")
+                    .help(L10n.tr("再試行"))
                 }
 
                 Button {
@@ -202,7 +202,7 @@ extension LibraryDrawerView {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help("一覧から削除")
+                .help(L10n.tr("一覧から削除"))
             }
         }
     }
@@ -220,19 +220,19 @@ extension LibraryDrawerView {
                 let pct = Int((item.fractionCompleted * 100).rounded())
                 return "\(recv) / \(total) (\(pct)%)"
             }
-            return "\(recv) ダウンロード中…"
+            return L10n.tr("\(recv) ダウンロード中…")
         case .completed:
             let sizeText = item.totalBytes > 0
                 ? formatter.string(fromByteCount: item.totalBytes)
-                : (item.receivedBytes > 0 ? formatter.string(fromByteCount: item.receivedBytes) : "完了")
+                : (item.receivedBytes > 0 ? formatter.string(fromByteCount: item.receivedBytes) : L10n.tr("完了"))
             if let host = item.sourceURL?.host {
-                return "\(sizeText) ・ \(host)"
+                return L10n.tr("\(sizeText) ・ \(host)")
             }
             return sizeText
         case .failed(let reason):
-            return "失敗: \(reason)"
+            return L10n.tr("失敗: \(reason)")
         case .cancelled:
-            return "中断されました"
+            return L10n.tr("中断されました")
         }
     }
 }

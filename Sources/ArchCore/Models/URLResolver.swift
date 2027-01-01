@@ -18,6 +18,8 @@ public enum URLResolver {
             }
         }
 
+        if trimmed.lowercased() == "about:blank" { return URL(string: "about:blank") }
+
         // Localhost or IP or domain-like input without whitespace
         if !trimmed.contains(where: { $0.isWhitespace }) {
             let lower = trimmed.lowercased()
@@ -36,6 +38,17 @@ public enum URLResolver {
             let hostPart = trimmed.split(separator: "/").first.map(String.init) ?? trimmed
             let hostWithoutPort = hostPart.split(separator: ":").first.map(String.init) ?? hostPart
             let labels = hostWithoutPort.split(separator: ".")
+            if labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) {
+                // `3.14` のような数値は検索する。LAN 内の機器は https を持たないことが多いので http で開く。
+                guard let octets = ipv4Octets(hostWithoutPort) else { return searchURL(trimmed, searchEngineTemplate) }
+                return URL(string: "\(isPrivateIPv4(octets) ? "http" : "https")://\(trimmed)")
+            }
+            if hostPart.contains("@") || (trimmed == hostWithoutPort && labels.last.map(isSourceFileExtension) == true) {
+                return searchURL(trimmed, searchEngineTemplate)
+            }
+            if labels.count >= 2, labels.last?.lowercased() == "local" {
+                return URL(string: "http://\(trimmed)")
+            }
             if labels.count >= 2,
                !hostWithoutPort.hasPrefix("."),
                !hostWithoutPort.hasSuffix("."),
@@ -46,7 +59,32 @@ public enum URLResolver {
             }
         }
 
-        // Fallback to web search
+        return searchURL(trimmed, searchEngineTemplate)
+    }
+
+    private static func ipv4Octets(_ host: String) -> [Int]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+        guard parts.count == 4, parts.allSatisfy({ $0.map { (0...255).contains($0) } == true }) else { return nil }
+        return parts.compactMap { $0 }
+    }
+
+    private static func isPrivateIPv4(_ octets: [Int]) -> Bool {
+        switch (octets[0], octets[1]) {
+        case (10, _), (127, _), (192, 168), (169, 254), (172, 16...31): return true
+        default: return false
+        }
+    }
+
+    /// トップレベルドメインに存在せず、ファイル名やライブラリ名として検索されることが多い末尾。
+    private static func isSourceFileExtension(_ label: Substring) -> Bool {
+        [
+            "js", "ts", "jsx", "tsx", "mjs", "cjs", "json", "swift", "java", "kt", "cpp", "hpp", "css", "scss",
+            "html", "htm", "xml", "yml", "yaml", "toml", "txt", "csv", "log", "pdf", "png", "jpg", "jpeg", "gif", "svg",
+            "exe", "dmg", "pkg", "plist", "vue", "php", "rb", "lua", "sql", "ini", "conf"
+        ].contains(label.lowercased())
+    }
+
+    private static func searchURL(_ trimmed: String, _ searchEngineTemplate: String) -> URL? {
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "&+=?")
         let query = trimmed.addingPercentEncoding(withAllowedCharacters: allowed) ?? trimmed

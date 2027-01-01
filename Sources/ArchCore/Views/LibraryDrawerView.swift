@@ -14,25 +14,20 @@ internal struct LibraryDrawerSurfacePalette {
     let accentColor: Color
 
     static func forSpace(_ space: Space) -> LibraryDrawerSurfacePalette {
+        // サイドバーと同じスペース色をそのまま土台にする。別の色を混ぜると、どのスペースでも同じ色味に寄る。
         let primary = space.themeColor.darkPrimary
         let secondary = space.themeColor.darkSecondary
         let accent = HistorySpaceBadge.vividAccent(for: space).color
 
-        func mixDark(_ c: RGBAColor, base: (Double, Double, Double), tintWeight: Double) -> Color {
-            let r = base.0 * (1 - tintWeight) + c.red * tintWeight
-            let g = base.1 * (1 - tintWeight) + c.green * tintWeight
-            let b = base.2 * (1 - tintWeight) + c.blue * tintWeight
-            return Color(.sRGB, red: min(1, max(0, r)), green: min(1, max(0, g)), blue: min(1, max(0, b)), opacity: 0.985)
+        func surface(_ c: RGBAColor, brightness: Double = 1) -> Color {
+            Color(.sRGB, red: c.red * brightness, green: c.green * brightness, blue: c.blue * brightness, opacity: 0.985)
         }
 
-        let isAchromatic = space.themeColor == .gray
-        let tintWeight = isAchromatic ? 0.14 : 0.34
-
         return LibraryDrawerSurfacePalette(
-            backgroundTop: mixDark(secondary, base: (0.11, 0.12, 0.17), tintWeight: tintWeight),
-            backgroundBottom: mixDark(primary, base: (0.085, 0.095, 0.14), tintWeight: tintWeight * 0.9),
-            railBackground: mixDark(primary, base: (0.075, 0.082, 0.12), tintWeight: tintWeight * 0.78),
-            cardFill: Color.white.opacity(isAchromatic ? 0.068 : 0.082),
+            backgroundTop: surface(secondary),
+            backgroundBottom: surface(primary),
+            railBackground: surface(primary, brightness: 0.8),
+            cardFill: Color.white.opacity(0.082),
             cardHoverFill: Color.white.opacity(0.125),
             cardSelectedFill: accent.opacity(0.20),
             searchBackground: Color.black.opacity(0.30),
@@ -204,21 +199,21 @@ public struct LibraryDrawerView: View {
             railButton(
                 section: .spaces,
                 icon: "rectangle.on.rectangle",
-                label: "スペース",
+                label: L10n.tr("スペース"),
                 accentColor: surface.accentColor
             )
 
             railButton(
                 section: .history,
                 icon: "clock.arrow.circlepath",
-                label: "履歴",
+                label: L10n.tr("履歴"),
                 accentColor: surface.accentColor
             )
 
             railButton(
                 section: .activity,
                 icon: "waveform.path.ecg",
-                label: "アクティビティ",
+                label: L10n.tr("アクティビティ"),
                 accentColor: surface.accentColor
             )
 
@@ -227,7 +222,7 @@ public struct LibraryDrawerView: View {
             railButton(
                 section: .downloads,
                 icon: "arrow.down.circle",
-                label: "ダウンロード",
+                label: L10n.tr("ダウンロード"),
                 badgeCount: store.activeDownloadCount,
                 accentColor: surface.accentColor
             )
@@ -243,7 +238,7 @@ public struct LibraryDrawerView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("閉じる (Esc)")
+                .help(L10n.tr("閉じる (Esc)"))
             }
             .padding(.bottom, 12)
         }

@@ -58,7 +58,7 @@ internal struct HistoryTimelinePanelView: View {
         _keyboardSelectedID = keyboardSelectedID
         self.onClose = onClose
         // フレーム1から空画面なしで即描画するため、BrowserStore のメモ化キャッシュから同期初期化 (#157)
-        let cached = store.cachedHistoryTimeline(for: .history)
+        let cached = store.history.cachedTimeline(for: .history)
         var initialState = HistoryPanelState(cached: cached)
         let initialQuery = store.pendingHistorySearchQuery ?? ""
         if !initialQuery.isEmpty {
@@ -146,7 +146,7 @@ internal struct HistoryTimelinePanelView: View {
             activeTab = .history
             searchQuery = pending
         }
-        .onChange(of: HistorySourceKey(revision: store.historyRevision, tab: activeTab, spacesRevision: store.spacesThemeRevision)) { old, new in
+        .onChange(of: HistorySourceKey(revision: store.history.revision, tab: activeTab, spacesRevision: store.spacesThemeRevision)) { old, new in
             if old.tab != new.tab {
                 isOrganizeMode = false
                 selectedIDs.removeAll()
@@ -155,7 +155,7 @@ internal struct HistoryTimelinePanelView: View {
                 hoveredEntryBox.item = nil
                 visibleRowLimit = HistoryTimelineStyle.initialVisibleRowLimit
             }
-            let cached = store.cachedHistoryTimeline(for: activeTab)
+            let cached = store.history.cachedTimeline(for: activeTab)
             let isDefaultFilter = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && spaceFilter == .all
                 && !isOrganizeMode
@@ -211,7 +211,7 @@ internal struct HistoryTimelinePanelView: View {
                 },
                 onArchiveAll: {
                     let ids = Set(bundle.entries.map(\.id))
-                    store.archiveHistoryEntries(ids)
+                    store.history.archive(ids)
                     triggerArchivePulse()
                 }
             )
@@ -241,7 +241,7 @@ internal struct HistoryTimelinePanelView: View {
                     toggleArchive(item.entry)
                 },
                 onDelete: {
-                    store.deleteHistoryEntry(item.id)
+                    store.history.delete(item.id)
                 },
                 onCopyURL: {
                     copyURL(item.entry.urlString)
@@ -254,28 +254,28 @@ internal struct HistoryTimelinePanelView: View {
     private func contextMenuEntriesForHoveredRow() -> [ThemedContextMenuEntry] {
         guard let item = hoveredEntryBox.item else { return [] }
         var entries: [ThemedContextMenuEntry] = [
-            .item("新しいタブで開く", systemImage: "plus.rectangle") {
+            .item(L10n.tr("新しいタブで開く"), systemImage: "plus.rectangle") {
                 openEntry(item.entry, activate: true)
             },
-            .item("バックグラウンドで開く", systemImage: "rectangle.stack") {
+            .item(L10n.tr("バックグラウンドで開く"), systemImage: "rectangle.stack") {
                 openEntry(item.entry, activate: false)
             },
-            .item("URL をコピー", systemImage: "link") {
+            .item(L10n.tr("URL をコピー"), systemImage: "link") {
                 copyURL(item.entry.urlString)
             },
             .divider
         ]
         if item.entry.isArchived {
-            entries.append(.item("アーカイブを解除", systemImage: "archivebox") {
+            entries.append(.item(L10n.tr("アーカイブを解除"), systemImage: "archivebox") {
                 toggleArchive(item.entry)
             })
         } else {
-            entries.append(.item("アーカイブに追加", systemImage: "archivebox.fill") {
+            entries.append(.item(L10n.tr("アーカイブに追加"), systemImage: "archivebox.fill") {
                 toggleArchive(item.entry)
             })
         }
-        entries.append(.item("履歴から削除", systemImage: "trash", isDestructive: true) {
-            store.deleteHistoryEntry(item.id)
+        entries.append(.item(L10n.tr("履歴から削除"), systemImage: "trash", isDestructive: true) {
+            store.history.delete(item.id)
         })
         return entries
     }
@@ -320,7 +320,7 @@ internal struct HistoryTimelinePanelView: View {
 
     private func toggleArchive(_ entry: HistoryEntry) {
         let wasArchived = entry.isArchived
-        store.toggleArchiveHistoryEntry(entry.id)
+        store.history.toggleArchive(entry.id)
         if !wasArchived {
             triggerArchivePulse()
         }
@@ -353,7 +353,7 @@ internal struct HistoryTimelinePanelView: View {
     private func copyURL(_ urlString: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(urlString, forType: .string)
-        store.showToast("URL をコピーしました")
+        store.showToast(L10n.tr("URL をコピーしました"))
     }
 
     private func moveKeyboardSelection(offset: Int) {

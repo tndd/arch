@@ -24,13 +24,13 @@ public struct SiteControlPopoverView: View {
     private var darkModeStatusSubtitle: String {
         switch effectiveDarkConfig.activation {
         case .off:
-            return store.darkModeSettings.global.isEnabled ? "このサイトではオフ" : "オフ"
+            return store.darkModeSettings.global.isEnabled ? L10n.tr("このサイトではオフ") : L10n.tr("オフ")
         case .auto:
-            return store.isSystemDarkMode ? "ダークで表示中" : "ライトで表示中"
+            return store.isSystemDarkMode ? L10n.tr("ダークで表示中") : L10n.tr("ライトで表示中")
         case .light:
-            return "白を和らげる"
+            return L10n.tr("白を和らげる")
         case .on:
-            return "常にダーク"
+            return L10n.tr("常にダーク")
         }
     }
 
@@ -41,23 +41,23 @@ public struct SiteControlPopoverView: View {
 
     private var connectionSubtitle: String {
         if store.activeURLString.isEmpty {
-            return "ページを開いていません"
+            return L10n.tr("ページを開いていません")
         }
-        return store.activeURLString.hasPrefix("https://") ? "安全な接続（HTTPS）" : "標準接続"
+        return store.activeURLString.hasPrefix("https://") ? L10n.tr("安全な接続（HTTPS）") : L10n.tr("標準接続")
     }
 
     private static func localizedLanguageLabel(for code: String) -> String {
         switch code {
-        case "ja": return "日本語"
-        case "en": return "英語"
-        case "zh-Hans": return "中国語（簡体）"
-        case "zh-Hant": return "中国語（繁体）"
-        case "ko": return "韓国語"
-        case "fr": return "フランス語"
-        case "de": return "ドイツ語"
-        case "es": return "スペイン語"
-        case "it": return "イタリア語"
-        case "pt": return "ポルトガル語"
+        case "ja": return L10n.tr("日本語")
+        case "en": return L10n.tr("英語")
+        case "zh-Hans": return L10n.tr("中国語（簡体）")
+        case "zh-Hant": return L10n.tr("中国語（繁体）")
+        case "ko": return L10n.tr("韓国語")
+        case "fr": return L10n.tr("フランス語")
+        case "de": return L10n.tr("ドイツ語")
+        case "es": return L10n.tr("スペイン語")
+        case "it": return L10n.tr("イタリア語")
+        case "pt": return L10n.tr("ポルトガル語")
         default:
             return PageTranslationEngine.languageDisplayName(for: code)
         }
@@ -166,7 +166,7 @@ public struct SiteControlPopoverView: View {
                 .frame(width: 30, height: 30)
 
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text(activeHost ?? "開いているサイトなし")
+                    Text(activeHost ?? L10n.tr("開いているサイトなし"))
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -188,7 +188,7 @@ public struct SiteControlPopoverView: View {
                     }
                     .buttonStyle(PanelButtonStyle(compact: true))
                     .disabled(store.activeURLString.isEmpty)
-                    .help("URL をコピー (⌘⇧C)")
+                    .help(L10n.tr("URL をコピー (⌘⇧C)"))
 
                     Button {
                         store.openCurrentInSafari()
@@ -199,7 +199,7 @@ public struct SiteControlPopoverView: View {
                     }
                     .buttonStyle(PanelButtonStyle(compact: true))
                     .disabled(store.activeURL == nil)
-                    .help("Safari で開く (⌘⇧O)")
+                    .help(L10n.tr("Safari で開く (⌘⇧O)"))
                 }
             }
 
@@ -211,7 +211,7 @@ public struct SiteControlPopoverView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 18, height: 18)
-                    Text("ページ拡大率")
+                    Text(L10n.tr("ページ拡大率"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -227,7 +227,7 @@ public struct SiteControlPopoverView: View {
                             .frame(width: 14, height: 14)
                     }
                     .buttonStyle(PanelButtonStyle(compact: true))
-                    .help("縮小 (⌘-)")
+                    .help(L10n.tr("縮小 (⌘-)"))
 
                     Button {
                         store.resetZoomActiveTab()
@@ -237,7 +237,7 @@ public struct SiteControlPopoverView: View {
                             .frame(minWidth: 40)
                     }
                     .buttonStyle(PanelButtonStyle(compact: true))
-                    .help("標準サイズに戻す (⌘0)")
+                    .help(L10n.tr("標準サイズに戻す (⌘0)"))
 
                     Button {
                         store.zoomInActiveTab()
@@ -247,7 +247,7 @@ public struct SiteControlPopoverView: View {
                             .frame(width: 14, height: 14)
                     }
                     .buttonStyle(PanelButtonStyle(compact: true))
-                    .help("拡大 (⌘+)")
+                    .help(L10n.tr("拡大 (⌘+)"))
                 }
             }
             .padding(.horizontal, 11)
@@ -257,7 +257,7 @@ public struct SiteControlPopoverView: View {
 
             // サイト機能グループ（全行でアイコンと右端の操作部品の位置を揃える）
             VStack(alignment: .leading, spacing: 6) {
-                Text("サイト機能")
+                Text(L10n.tr("サイト機能"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 2)
@@ -269,7 +269,7 @@ public struct SiteControlPopoverView: View {
 
                     adBlockControlRow
 
-                    if store.bitwardenSettings.isEnabled {
+                    if store.vault.settings.isEnabled {
                         rowDivider
                         bitwardenControlRow
                     }
@@ -339,9 +339,9 @@ public struct SiteControlPopoverView: View {
             icon: isAdBlockActive ? "shield.lefthalf.filled" : "shield.slash",
             iconColor: .green,
             iconTintActive: isAdBlockActive,
-            title: "Arch 広告ブロック",
-            subtitle: isAdBlockActive ? "有効・\(blockedOnPage) 件ブロック" : "このサイトで一時停止中",
-            detailHelp: "広告ブロックの詳細設定",
+            title: L10n.tr("Arch 広告ブロック"),
+            subtitle: isAdBlockActive ? L10n.tr("有効・\(blockedOnPage) 件ブロック") : L10n.tr("このサイトで一時停止中"),
+            detailHelp: L10n.tr("広告ブロックの詳細設定"),
             onOpenDetail: {
                 selectTab(.adBlock)
             }
@@ -352,7 +352,7 @@ public struct SiteControlPopoverView: View {
                     set: { _ in store.toggleAdBlockForCurrentSite() }
                 ),
                 tint: .green,
-                accessibilityLabel: "広告ブロック"
+                accessibilityLabel: L10n.tr("広告ブロック")
             )
         }
     }
@@ -362,9 +362,9 @@ public struct SiteControlPopoverView: View {
             icon: effectiveDarkConfig.lastMode.symbolName,
             iconColor: .yellow,
             iconTintActive: effectiveDarkConfig.isEnabled,
-            title: "ページの配色",
+            title: L10n.tr("ページの配色"),
             subtitle: darkModeStatusSubtitle,
-            detailHelp: "ページの配色の詳細調整",
+            detailHelp: L10n.tr("ページの配色の詳細調整"),
             onOpenDetail: {
                 selectTab(.darkMode)
             }
@@ -390,36 +390,36 @@ public struct SiteControlPopoverView: View {
                         set: { isOn in store.setDarkModeEnabledForCurrentSite(isOn) }
                     ),
                     tint: .green,
-                    accessibilityLabel: "このサイトのページの配色"
+                    accessibilityLabel: L10n.tr("このサイトのページの配色")
                 )
             }
         }
     }
 
     private var bitwardenControlRow: some View {
-        let matchedCount = store.matchingBitwardenItemsForActiveSite.count
+        let matchedCount = store.vault.itemsForActiveSite.count
         let subtitle: String = {
-            if store.isBitwardenUnlocked {
-                return matchedCount > 0 ? "このサイトに \(matchedCount) 件一致" : "解錠中・全 \(store.bitwardenItems.count) 件"
+            if store.vault.isUnlocked {
+                return matchedCount > 0 ? L10n.tr("このサイトに \(matchedCount) 件一致") : L10n.tr("解錠中・全 \(store.vault.items.count) 件")
             }
-            return store.hasStoredBitwardenKeychainSession ? "ロック中・Touch ID 対応" : "ロック中"
+            return store.vault.hasStoredSession ? L10n.tr("ロック中・Touch ID 対応") : L10n.tr("ロック中")
         }()
 
         return extensionRow(
-            icon: store.isBitwardenUnlocked ? "key.fill" : "key",
+            icon: store.vault.isUnlocked ? "key.fill" : "key",
             iconColor: Color.accentColor,
-            iconTintActive: store.isBitwardenUnlocked,
+            iconTintActive: store.vault.isUnlocked,
             title: "Bitwarden",
             subtitle: subtitle,
-            detailHelp: "パスワードとパスキーを開く",
+            detailHelp: L10n.tr("パスワードとパスキーを開く"),
             onOpenDetail: {
                 selectTab(.passwords)
             }
         ) {
-            if !store.isBitwardenUnlocked && store.hasStoredBitwardenKeychainSession {
+            if !store.vault.isUnlocked && store.vault.hasStoredSession {
                 Button {
                     Task {
-                        await store.unlockBitwardenWithTouchID(reopenSiteControlOnPasswords: true)
+                        await store.vault.unlockWithTouchID(reopenSiteControlOnPasswords: true)
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -429,13 +429,13 @@ public struct SiteControlPopoverView: View {
                     }
                 }
                 .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
-                .disabled(store.isBitwardenBusy)
+                .disabled(store.vault.isBusy)
             }
         }
     }
 
     private var translationControlRow: some View {
-        let status = store.activeTabTranslationStatus
+        let status = store.translator.activeStatus
         let isTranslated: Bool = {
             if case .translated = status { return true }
             return false
@@ -446,20 +446,20 @@ public struct SiteControlPopoverView: View {
             default: return false
             }
         }()
-        let targetCode = store.translationSettings.targetLanguage
+        let targetCode = store.translator.settings.targetLanguage
         let targetLabel = Self.localizedLanguageLabel(for: targetCode)
         let subtitle: String = {
             switch status {
             case .idle:
-                return "オンデバイス翻訳"
+                return L10n.tr("オンデバイス翻訳")
             case .extracting:
-                return "ページを解析中…"
+                return L10n.tr("ページを解析中…")
             case .translating(let done, let total, _, _):
-                return "翻訳中… (\(done)/\(total))"
+                return L10n.tr("翻訳中… (\(done)/\(total))")
             case .translated:
-                return "\(targetLabel)に翻訳済み"
+                return L10n.tr("\(targetLabel)に翻訳済み")
             case .failed:
-                return "翻訳に失敗しました"
+                return L10n.tr("翻訳に失敗しました")
             }
         }()
 
@@ -467,13 +467,13 @@ public struct SiteControlPopoverView: View {
             icon: "translate",
             iconColor: .blue,
             iconTintActive: isTranslated,
-            title: "ページ翻訳",
+            title: L10n.tr("ページ翻訳"),
             subtitle: subtitle,
-            detailHelp: "翻訳の詳細オプションを開く",
+            detailHelp: L10n.tr("翻訳の詳細オプションを開く"),
             onOpenDetail: {
                 store.isSiteControlPresented = false
                 DispatchQueue.main.async {
-                    store.isTranslationPopoverPresented = true
+                    store.translator.isPopoverPresented = true
                 }
             }
         ) {
@@ -483,10 +483,10 @@ public struct SiteControlPopoverView: View {
                     title: targetLabel,
                     options: Self.languageMenuOptions,
                     selection: Binding(
-                        get: { store.translationSettings.targetLanguage },
-                        set: { code in store.updateTranslationSettings { $0.targetLanguage = code } }
+                        get: { store.translator.settings.targetLanguage },
+                        set: { code in store.translator.updateSettings { $0.targetLanguage = code } }
                     ),
-                    helpText: "翻訳先の言語を選択"
+                    helpText: L10n.tr("翻訳先の言語を選択")
                 )
 
                 if isBusy {
@@ -494,18 +494,18 @@ public struct SiteControlPopoverView: View {
                         .controlSize(.small)
                         .frame(width: 48, height: 26)
                 } else if isTranslated {
-                    Button("原文") {
-                        store.restoreOriginalActiveTab()
+                    Button(L10n.tr("原文")) {
+                        store.translator.restoreActiveTab()
                     }
                     .buttonStyle(PanelButtonStyle(compact: true))
-                    .help("原文に戻す")
+                    .help(L10n.tr("原文に戻す"))
                 } else {
-                    Button("翻訳") {
-                        store.requestPageTranslation()
+                    Button(L10n.tr("翻訳")) {
+                        store.translator.translatePage()
                     }
                     .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
                     .disabled(store.activeURL == nil)
-                    .help("このページを翻訳 (⌘⌥T)")
+                    .help(L10n.tr("このページを翻訳 (⌘⌥T)"))
                 }
             }
         }

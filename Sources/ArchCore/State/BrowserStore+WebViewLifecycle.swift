@@ -16,7 +16,7 @@ extension BrowserStore {
             useOverlayScrollbars: appearanceSettings.useOverlayScrollbars,
             webFontConfig: appearanceSettings.webFontConfig,
             experimentalSettings: effectiveExperimentalSettings,
-            bitwardenSettings: bitwardenSettings
+            bitwardenSettings: vault.settings
         )
     }
 
@@ -53,18 +53,22 @@ extension BrowserStore {
             autoStartLoad: false
         )
         managed.hydrationGraceDelay = deepSuspendGraceDelay
+        managed.restorableState = suspendedPages.take(tab.id, matching: tab.urlString)
 
         managed.onMetadataChanged = { [weak self] tabID, title, urlString in
             self?.updateTabMetadata(tabID: tabID, title: title, urlString: urlString)
         }
-        managed.onOpenNewTab = { [weak self] url, spaceID in
+        // タイルは全スペース共通で、タブも移動できる。作成時のスペースではなく、いまの所属先で開く。
+        managed.onOpenNewTab = { [weak self, id = managed.tabID] url, _ in
             guard let self else { return }
+            let spaceID = self.spaceID(ofTab: id) ?? self.activeSpaceID
             withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
                 _ = self.openTab(url: url, inSpaceID: spaceID, activate: true, sessionProfileID: inheritedSessionID)
             }
         }
-        managed.onOpenBackgroundTab = { [weak self] url, spaceID in
+        managed.onOpenBackgroundTab = { [weak self, id = managed.tabID] url, _ in
             guard let self else { return }
+            let spaceID = self.spaceID(ofTab: id) ?? self.activeSpaceID
             withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
                 _ = self.openTab(url: url, inSpaceID: spaceID, activate: false, sessionProfileID: inheritedSessionID)
             }
@@ -85,7 +89,7 @@ extension BrowserStore {
         }
         managed.onDidFailLoad = { [weak self] tabID in
             if self?.managedTabs[tabID]?.webView.isLoading != true {
-                self?.pendingNavigationKindByTabID.removeValue(forKey: tabID)
+                self?.tabActivity[tabID].pendingNavigation = nil
             }
             self?.handleTabDidFailLoad(tabID: tabID)
         }
@@ -141,13 +145,13 @@ extension BrowserStore {
             self.endBackgroundVideo()
         }
         managed.onWebAuthnCreate = { [weak self] req in
-            self?.handleWebAuthnCreate(req)
+            self?.vault.handleWebAuthnCreate(req)
         }
         managed.onWebAuthnGet = { [weak self] req in
-            self?.handleWebAuthnGet(req)
+            self?.vault.handleWebAuthnGet(req)
         }
         managed.onCredentialsSubmitted = { [weak self] url, host, title, username, password in
-            self?.handleCredentialsSubmitted(url: url, host: host, title: title, username: username, password: password)
+            self?.vault.handleCredentialsSubmitted(url: url, host: host, title: title, username: username, password: password)
         }
 
         if tab.id == activeTab?.id { managed.markActivatedByUser() }
@@ -182,46 +186,43 @@ extension BrowserStore {
     /// recorded in the behavior log, so power decisions can be audited afterwards.
     internal func unloadWebView(for tabID: UUID, reason: String = "other") {
         deferredDrawerTitles.removeValue(forKey: tabID)
+        vault.dismissWebAuthnPrompt(forTab: tabID)
         stopResponseTiming(for: tabID)
-        pendingNavigationKindByTabID.removeValue(forKey: tabID)
         if loadedTabIDs.contains(tabID) {
             let tab = tabForLog(tabID)
             logBehavior("tabWebViewDetached", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title, detail: reason)
         }
         if backgroundVideoID == tabID { endBackgroundVideo() }
         if let managed = managedTabs.removeValue(forKey: tabID) {
+            if SuspendedPageStates.keepsState(for: reason), let page = managed.capturePageState() {
+                suspendedPages.store(page.state, urlString: page.urlString, for: tabID)
+            } else {
+                suspendedPages.remove(tabID)
+            }
             managed.teardown()
         }
-        displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()
         if heldDisplayTabID == tabID {
             heldDisplayTabID = nil
         }
         prewarmingFavoriteTabIDs.remove(tabID)
         warmFrozenTabIDs.remove(tabID)
-        favoriteSettleTasks.removeValue(forKey: tabID)?.cancel()
-        favoriteSettleFailedAt.removeValue(forKey: tabID)
-        tileLoadMeasureTasks.removeValue(forKey: tabID)?.cancel()
         if hoveredFavoriteTabID == tabID {
             hoverPrewarmTask?.cancel()
             hoverPrewarmTask = nil
             hoveredFavoriteTabID = nil
         }
+        tabActivity.discard(tabID)
         loadedTabIDs.remove(tabID)
         mutedTabIDs.remove(tabID)
         contentReadyTabIDs.remove(tabID)
-        lastAudibleAtByTabID.removeValue(forKey: tabID)
-        silentBackgroundedTabIDs.remove(tabID)
-        audibleSnapshotTabIDs.remove(tabID)
-        sleepDisablerSnapshotTabIDs.remove(tabID)
-        powerKeptLoggedTabIDs.remove(tabID)
-        stagedAnimationFrozenTabIDs.remove(tabID)
         syncIdleSleepMonitorState()
     }
 
     internal func resumeActiveTabIfNeeded() {
         guard let id = activeTab?.id else { return }
-        silentBackgroundedTabIDs.remove(id)
-        stagedAnimationFrozenTabIDs.remove(id)
+        if let partner = activeSplit?.partner(of: id) { wakeSplitPartner(partner) }
+        tabActivity[id].isSilentlyBackgrounded = false
+        tabActivity[id].isAnimationFrozen = false
         warmFrozenTabIDs.remove(id)
         managedTabs[id]?.markActivatedByUser()
         touchLastAccessed(tabID: id, at: Date())
@@ -305,10 +306,12 @@ extension BrowserStore {
         }
         if let urlString, !urlString.isEmpty {
             // Clear stale translation state when tab navigates to another URL
-            if case .translated = tabTranslationStates[tabID] {
-                tabTranslationStates[tabID] = .idle
+            if case .translated = translator.statuses[tabID] {
+                translator.statuses[tabID] = .idle
+            } else if didChangeURL {
+                translator.cancel(forTab: tabID)
             }
-            tabDetectedLanguages.removeValue(forKey: tabID)
+            translator.detectedLanguages.removeValue(forKey: tabID)
             if didChangeHost && activeTab?.id == tabID {
                 dismissTransientPopovers()
             }
@@ -319,11 +322,16 @@ extension BrowserStore {
                 let targetZoom = effectivePageZoom(forHost: URLResolver.host(for: URL(string: finalURL)))
                 managed.setPageZoom(targetZoom)
             }
-            recordHistory(
-                title: updatedTitle ?? finalURL,
-                urlString: finalURL,
-                spaceID: tabSpaceID
-            )
+            if urlString?.isEmpty == false {
+                // 別サイトへ移った直後の題名は前のページのもの。新しい題名が届くまで URL を仮の題名にする。
+                history.record(
+                    title: didChangeHost ? (title ?? finalURL) : (updatedTitle ?? finalURL),
+                    urlString: finalURL,
+                    spaceID: tabSpaceID
+                )
+            } else if let title, !title.isEmpty {
+                history.updateTitle(title, urlString: finalURL)
+            }
         }
 
         if didChangeURL, let finalURL = updatedURL, !finalURL.isEmpty {
@@ -335,7 +343,9 @@ extension BrowserStore {
             // (back / forward / reload / typed); anything else arrived through the
             // page itself (link click, script, redirect chain).
             var transitionKind = "linkOrScript"
-            if let pending = pendingNavigationKindByTabID.removeValue(forKey: tabID),
+            let pending = tabActivity[tabID].pendingNavigation
+            tabActivity[tabID].pendingNavigation = nil
+            if let pending,
                Date().timeIntervalSince(pending.at) < 10 {
                 transitionKind = pending.kind
             }

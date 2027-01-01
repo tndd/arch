@@ -16,7 +16,7 @@ public struct TranslationPopoverView: View {
     }
 
     private var status: PageTranslationStatus {
-        store.activeTabTranslationStatus
+        store.translator.activeStatus
     }
 
     private var isTranslated: Bool {
@@ -34,15 +34,15 @@ public struct TranslationPopoverView: View {
     private var headerTitle: String {
         switch status {
         case .idle:
-            return "このページを翻訳しますか？"
+            return L10n.tr("このページを翻訳しますか？")
         case .extracting:
-            return "ページを解析中…"
+            return L10n.tr("ページを解析中…")
         case .translating(let completed, let total, _, _):
-            return "翻訳中… (\(completed)/\(total))"
+            return L10n.tr("翻訳中… (\(completed)/\(total))")
         case .translated:
-            return "このページは翻訳済みです"
+            return L10n.tr("このページは翻訳済みです")
         case .failed:
-            return "翻訳できませんでした"
+            return L10n.tr("翻訳できませんでした")
         }
     }
 
@@ -70,8 +70,8 @@ public struct TranslationPopoverView: View {
 
             // Modern full-width language selector fields matching reference screenshot
             VStack(alignment: .leading, spacing: 14) {
-                modernLanguageDropdown(label: "翻訳元", selection: $selectedSource)
-                modernLanguageDropdown(label: "翻訳先", selection: $selectedTarget)
+                modernLanguageDropdown(label: L10n.tr("翻訳元"), selection: $selectedSource)
+                modernLanguageDropdown(label: L10n.tr("翻訳先"), selection: $selectedTarget)
             }
 
             // Bottom right-aligned modern rounded action buttons
@@ -80,10 +80,10 @@ public struct TranslationPopoverView: View {
 
                 if isTranslated {
                     Button {
-                        store.restoreOriginalActiveTab()
-                        store.isTranslationPopoverPresented = false
+                        store.translator.restoreActiveTab()
+                        store.translator.isPopoverPresented = false
                     } label: {
-                        Text("原文に戻す")
+                        Text(L10n.tr("原文に戻す"))
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.92))
                             .padding(.horizontal, 18)
@@ -97,14 +97,14 @@ public struct TranslationPopoverView: View {
                     .onHover { isCancelHovered = $0 }
 
                     Button {
-                        store.updateTranslationSettings { $0.targetLanguage = selectedTarget }
-                        store.requestPageTranslation(
+                        store.translator.updateSettings { $0.targetLanguage = selectedTarget }
+                        store.translator.translatePage(
                             sourceLanguageCode: selectedSource,
                             targetLanguageCode: selectedTarget
                         )
-                        store.isTranslationPopoverPresented = false
+                        store.translator.isPopoverPresented = false
                     } label: {
-                        Text("再翻訳")
+                        Text(L10n.tr("再翻訳"))
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Color(.sRGB, red: 0.08, green: 0.10, blue: 0.14, opacity: 1.0))
                             .padding(.horizontal, 20)
@@ -119,9 +119,9 @@ public struct TranslationPopoverView: View {
                     .onHover { isPrimaryHovered = $0 }
                 } else {
                     Button {
-                        store.cancelTranslationPrompt()
+                        store.translator.dismissPrompt()
                     } label: {
-                        Text("キャンセル")
+                        Text(L10n.tr("キャンセル"))
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.9))
                             .padding(.horizontal, 18)
@@ -136,14 +136,14 @@ public struct TranslationPopoverView: View {
 
                     let canTranslate = !isBusy && selectedSource.lowercased() != selectedTarget.lowercased()
                     Button {
-                        store.updateTranslationSettings { $0.targetLanguage = selectedTarget }
-                        store.requestPageTranslation(
+                        store.translator.updateSettings { $0.targetLanguage = selectedTarget }
+                        store.translator.translatePage(
                             sourceLanguageCode: selectedSource,
                             targetLanguageCode: selectedTarget
                         )
-                        store.isTranslationPopoverPresented = false
+                        store.translator.isPopoverPresented = false
                     } label: {
-                        Text("翻訳")
+                        Text(L10n.tr("翻訳"))
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Color(.sRGB, red: 0.08, green: 0.10, blue: 0.14, opacity: 1.0))
                             .padding(.horizontal, 22)
@@ -192,48 +192,48 @@ public struct TranslationPopoverView: View {
 
     private func displayLabel(for code: String) -> String {
         switch code {
-        case "ja": return "日本語"
-        case "en": return "英語"
-        case "zh-Hans": return "中国語（簡体字）"
-        case "zh-Hant": return "中国語（繁体字）"
-        case "ko": return "韓国語"
-        case "fr": return "フランス語"
-        case "de": return "ドイツ語"
-        case "es": return "スペイン語"
-        case "it": return "イタリア語"
-        case "pt": return "ポルトガル語"
+        case "ja": return L10n.tr("日本語")
+        case "en": return L10n.tr("英語")
+        case "zh-Hans": return L10n.tr("中国語（簡体字）")
+        case "zh-Hant": return L10n.tr("中国語（繁体字）")
+        case "ko": return L10n.tr("韓国語")
+        case "fr": return L10n.tr("フランス語")
+        case "de": return L10n.tr("ドイツ語")
+        case "es": return L10n.tr("スペイン語")
+        case "it": return L10n.tr("イタリア語")
+        case "pt": return L10n.tr("ポルトガル語")
         default:
             return PageTranslationEngine.languageDisplayName(for: code)
         }
     }
 
     private var settingsGearMenu: some View {
-        let currentRule = store.translationSettings.rule(forHost: activeHost)
+        let currentRule = store.translator.settings.rule(forHost: activeHost)
 
         return ArchMenu(store: store, entries: {
             var items: [ThemedContextMenuEntry] = []
             if let host = activeHost {
                 items += [
-                    .heading("\(host) の設定"),
-                    .item("常に翻訳する", isChecked: currentRule == .alwaysTranslate) {
-                        store.setSiteTranslationRule(.alwaysTranslate, forHost: host)
+                    .heading(L10n.tr("\(host) の設定")),
+                    .item(L10n.tr("常に翻訳する"), isChecked: currentRule == .alwaysTranslate) {
+                        store.translator.setRule(.alwaysTranslate, forHost: host)
                     },
-                    .item("このサイトは翻訳しない", isChecked: currentRule == .neverTranslate) {
-                        store.setSiteTranslationRule(.neverTranslate, forHost: host)
+                    .item(L10n.tr("このサイトは翻訳しない"), isChecked: currentRule == .neverTranslate) {
+                        store.translator.setRule(.neverTranslate, forHost: host)
                     }
                 ]
                 if currentRule != .inheritDefault {
-                    items.append(.item("デフォルト設定に戻す", systemImage: "arrow.uturn.backward") {
-                        store.setSiteTranslationRule(.inheritDefault, forHost: host)
+                    items.append(.item(L10n.tr("デフォルト設定に戻す"), systemImage: "arrow.uturn.backward") {
+                        store.translator.setRule(.inheritDefault, forHost: host)
                     })
                 }
                 items.append(.divider)
             }
-            items.append(.heading("全体の動作モード"))
+            items.append(.heading(L10n.tr("全体の動作モード")))
             for mode in TranslationBehavior.allCases {
-                items.append(.item(mode.label, isChecked: store.translationSettings.behavior == mode) {
-                    store.updateTranslationSettings { $0.behavior = mode }
-                    store.showToast("翻訳モードを「\(mode.label)」に変更しました")
+                items.append(.item(mode.label, isChecked: store.translator.settings.behavior == mode) {
+                    store.translator.updateSettings { $0.behavior = mode }
+                    store.showToast(L10n.tr("翻訳モードを「\(mode.label)」に変更しました"))
                 })
             }
             return items
@@ -245,14 +245,14 @@ public struct TranslationPopoverView: View {
                 .contentShape(Rectangle())
         }
         .fixedSize()
-        .help("翻訳設定")
+        .help(L10n.tr("翻訳設定"))
     }
 
     private func syncInitialLanguages() {
-        let target = store.translationSettings.targetLanguage
+        let target = store.translator.settings.targetLanguage
         selectedTarget = TranslationLanguageOption.supportedTargets.contains(where: { $0.code == target }) ? target : "ja"
 
-        if let detected = store.activeTabDetectedLanguage,
+        if let detected = store.translator.activeDetectedLanguage,
            let match = TranslationLanguageOption.supportedTargets.first(where: { $0.code.lowercased() == detected.lowercased() }) {
             selectedSource = match.code
         } else {

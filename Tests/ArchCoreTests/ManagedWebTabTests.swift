@@ -185,10 +185,10 @@ struct ManagedWebTabTests {
         }
 
         // Open transient popovers and verify switching tabs automatically closes them (preventing orphaned NSPopovers)
-        store.isTranslationPopoverPresented = true
+        store.translator.isPopoverPresented = true
         store.isSiteControlPresented = true
         store.selectTab(tabB.id)
-        let popoversDismissed = !store.isTranslationPopoverPresented && !store.isSiteControlPresented
+        let popoversDismissed = !store.translator.isPopoverPresented && !store.isSiteControlPresented
 
         // Wait for Tab A's _suspendPage: transition to complete
         let suspendDeadline = Date().addingTimeInterval(2.0)

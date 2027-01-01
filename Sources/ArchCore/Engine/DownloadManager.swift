@@ -88,8 +88,9 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
         contentDisposition: String?,
         mimeType: String?
     ) -> Bool {
-        if let disposition = contentDisposition?.lowercased(),
-           disposition.contains("attachment") {
+        // 種別だけを見る。`inline; filename="attachment.pdf"` のような名前に反応しないため。
+        if let type = contentDisposition?.split(separator: ";", omittingEmptySubsequences: false).first,
+           type.trimmingCharacters(in: .whitespaces).lowercased() == "attachment" {
             return true
         }
         guard isForMainFrame else {
@@ -193,7 +194,7 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
     private func observeProgress(for download: WKDownload, itemID: UUID) {
         progressObservations[itemID]?.forEach { $0.invalidate() }
         let progress = download.progress
-        let obs1 = progress.observe(\.completedUnitCount, options: [.new]) { [weak self] prog, _ in
+        let observation = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] prog, _ in
             Task { @MainActor [weak self] in
                 self?.updateProgress(
                     id: itemID,
@@ -203,17 +204,7 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
                 )
             }
         }
-        let obs2 = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] prog, _ in
-            Task { @MainActor [weak self] in
-                self?.updateProgress(
-                    id: itemID,
-                    receivedBytes: prog.completedUnitCount,
-                    totalBytes: prog.totalUnitCount,
-                    fractionCompleted: prog.fractionCompleted
-                )
-            }
-        }
-        progressObservations[itemID] = [obs1, obs2]
+        progressObservations[itemID] = [observation]
     }
 
     // MARK: - State Transitions (Also Directly Testable)
@@ -285,10 +276,10 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
 
     public func markFailed(id: UUID, message: String, resumeData: Data? = nil, isCancelled: Bool = false) {
         cleanupLiveDownload(id: id)
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         if let resumeData, !resumeData.isEmpty {
             resumeDataByID[id] = resumeData
         }
-        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].status = isCancelled ? .cancelled : .failed(message)
         items[idx].finishedAt = Date()
         items[idx].canRetry = (resumeDataByID[id] != nil) || (items[idx].sourceURL != nil)
@@ -371,6 +362,24 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
         progressObservations.removeValue(forKey: id)?.forEach { $0.invalidate() }
     }
 
+    /// ネットから届いたファイルの印を付け、開くときに macOS の安全確認（Gatekeeper）を通す。
+    internal static func quarantineIfNeeded(_ file: URL, source: URL?) {
+        var file = file
+        file.removeAllCachedResourceValues()
+        if let known = try? file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties,
+           !known.isEmpty { return }
+        var properties: [String: Any] = [
+            kLSQuarantineAgentNameKey as String: "Arch",
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String
+        ]
+        if let source, ManagedWebTab.isWebNavigationURL(source) {
+            properties[kLSQuarantineDataURLKey as String] = source
+        }
+        var values = URLResourceValues()
+        values.quarantineProperties = properties
+        try? file.setResourceValues(values)
+    }
+
     private func notifyChanged() {
         onItemsChanged?(items)
     }
@@ -407,6 +416,9 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
 
     public func downloadDidFinish(_ download: WKDownload) {
         guard let id = downloadIDsByObject[ObjectIdentifier(download)] else { return }
+        if let item = items.first(where: { $0.id == id }), let file = item.destinationURL {
+            Self.quarantineIfNeeded(file, source: item.sourceURL)
+        }
         markCompleted(id: id)
     }
 

@@ -24,6 +24,10 @@ Arch is a native macOS browser that pairs an Arc-inspired workflow with WebKit's
   - Collapsible vertical sidebar (`⌘S`) featuring a shared Favorites grid, Pinned tabs & folders (`⌘⇧F`), and Today tabs with one-click clear (`⌘⇧K`)
   - Library drawer with History (`⌘Y`), Spaces management (`⌘⇧L`), and Activity Log
   - Drag-and-drop tab & folder organization, live background tabs, and audio-aware tab suspension to save power
+- **Split View and Tab Cleanup**
+  - Show two tabs side by side (`⌘E`), drag to resize, and switch panes with `⌘⇧E`
+  - Slept tabs come back with their back / forward history and scroll position
+  - Flow tabs you haven’t viewed for a while move to the history archive (24 hours by default, adjustable or off). Deleting tabs and spaces can be undone
 - **Spaces with Profile Isolation**
   - Each Space uses its own `WKWebsiteDataStore(forIdentifier:)`, isolating cookies, login sessions, and storage across Spaces
 - **Command Bar (`⌘T` / `⌘L`)**
@@ -36,7 +40,7 @@ Arch is a native macOS browser that pairs an Arc-inspired workflow with WebKit's
   - Dark turns bright surfaces dark and dark text bright, keeping areas that are already dark; Light keeps them bright but softens harsh whites (Dynamic converts colors one by one, leaving vivid colors and photos intact). Auto follows the macOS appearance
   - Real-time live updates (no reload required) for Brightness, Contrast, Sepia, Grayscale, Dynamic/Filter strategy, and Custom CSS
   - Global + per-site overrides and quick toggle (`⌘⇧D`)
-- **On-Device Page Translation (`⌘⇧T`)**
+- **On-Device Page Translation (`⌘⌥T`)**
   - Powered by Apple's `NaturalLanguage` and `Translation` frameworks — translates visible page text locally on your Mac
   - Supports 10 target languages (Japanese, English, Simplified/Traditional Chinese, Korean, French, German, Spanish, Italian, Portuguese) with instant restore to original text
 - **Bitwarden & Passkey (WebAuthn) Integration**
@@ -122,6 +126,7 @@ uv run pytest
 | `⌘R` | Reload / Stop |
 | `⌘+` (`⌘=`) / `⌘-` / `⌘0` | Zoom In / Zoom Out / Reset Zoom |
 | `⌘[` / `⌘]` | Back / Forward |
+| `⌘E` / `⌘⇧E` | Open or Close Split View / Move to Other Pane |
 | `⌘⌥↑` / `⌘⌥↓` | Previous / Next Tab |
 | `⌘⌥←` / `⌘⌥→` | Previous / Next Space |
 | `⌘⇧N` | New Space |
@@ -130,7 +135,8 @@ uv run pytest
 | `⌘⇧O` | Open Current Page in Safari (DRM Handoff) |
 | `⌘⇧D` | Cycle Page Colors (Off → Auto → Light → Dark) |
 | `⌘⇧B` | Toggle Ad Blocker on Current Site |
-| `⌘⇧T` | Translate Page On-Device / Show Original |
+| `⌘⌥T` | Translate Page On-Device / Show Original |
+| `⌘⇧T` | Reopen Closed Tab |
 | `⌘1`–`⌘9` | Switch Tab in Current Space |
 | `⌃1`–`⌃9` | Switch Space |
 

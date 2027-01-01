@@ -8,10 +8,10 @@ struct HistorySpaceFilterView: View {
 
     private var selection: (String, Color?) {
         switch filter {
-        case .all: return ("すべてのスペース", nil)
-        case .deletedSpaces: return ("削除済み", HistorySpaceBadge.deletedGray.color)
+        case .all: return (L10n.tr("すべてのスペース"), nil)
+        case .deletedSpaces: return (L10n.tr("削除済み"), HistorySpaceBadge.deletedGray.color)
         case .space(let id):
-            guard let space = store.spaces.first(where: { $0.id == id }) else { return ("すべてのスペース", nil) }
+            guard let space = store.spaces.first(where: { $0.id == id }) else { return (L10n.tr("すべてのスペース"), nil) }
             return (space.name, HistorySpaceBadge.vividAccent(for: space).color)
         }
     }
@@ -23,18 +23,18 @@ struct HistorySpaceFilterView: View {
                 filter = key
             }
         }
-        var items = [option(.all, "すべてのスペース")]
+        var items = [option(.all, L10n.tr("すべてのスペース"))]
         for archived in [false, true] {
             let spaces = store.spaces.filter { $0.isArchived == archived }
             guard !spaces.isEmpty else { continue }
             items.append(.divider)
             for space in spaces {
-                items.append(option(.space(space.id), space.name + (archived ? "（アーカイブ済み）" : ""),
+                items.append(option(.space(space.id), space.name + (archived ? L10n.tr("（アーカイブ済み）") : ""),
                                     color: HistorySpaceBadge.vividAccent(for: space).color))
             }
         }
         if hasDeleted {
-            items += [.divider, option(.deletedSpaces, "削除済みスペース", color: HistorySpaceBadge.deletedGray.color)]
+            items += [.divider, option(.deletedSpaces, L10n.tr("削除済みスペース"), color: HistorySpaceBadge.deletedGray.color)]
         }
         return items
     }
@@ -59,7 +59,7 @@ struct HistorySpaceFilterView: View {
                 .padding(.horizontal, 10)
                 .frame(height: 36)
             }
-            .accessibilityLabel("スペースで絞り込み")
+            .accessibilityLabel(L10n.tr("スペースで絞り込み"))
             .accessibilityValue(name)
             .help(name)
             if accent != nil {
@@ -67,7 +67,7 @@ struct HistorySpaceFilterView: View {
                     Image(systemName: "xmark.circle.fill").frame(width: 26, height: 32)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("スペースの絞り込みを解除")
+                .accessibilityLabel(L10n.tr("スペースの絞り込みを解除"))
             }
         }
         .frame(width: 168)

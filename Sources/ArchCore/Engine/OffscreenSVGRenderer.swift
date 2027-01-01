@@ -27,6 +27,8 @@ internal final class OffscreenSVGRenderer: NSObject, WKNavigationDelegate {
         }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        // アイコンは外部から届いたデータなので、スクリプトを動かさない。
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
         let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 64, height: 64), configuration: config)
         wv.setValue(false, forKey: "drawsBackground")
         wv.navigationDelegate = self

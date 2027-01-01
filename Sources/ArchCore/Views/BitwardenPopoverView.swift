@@ -19,9 +19,9 @@ public struct BitwardenPopoverView: View {
     private var filteredItems: [BitwardenVaultItem] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.isEmpty {
-            return store.matchingBitwardenItemsForActiveSite
+            return store.vault.itemsForActiveSite
         }
-        return store.bitwardenItems.filter { item in
+        return store.vault.items.filter { item in
             item.name.lowercased().contains(q)
                 || (item.login?.username?.lowercased().contains(q) ?? false)
                 || (item.login?.uris?.contains(where: { $0.uri?.lowercased().contains(q) == true }) ?? false)
@@ -38,11 +38,11 @@ public struct BitwardenPopoverView: View {
                 Text("Bitwarden")
                     .font(.system(size: 13.5, weight: .semibold))
                 Spacer()
-                if store.isBitwardenUnlocked {
+                if store.vault.isUnlocked {
                     Button {
-                        Task { await store.syncBitwarden() }
+                        Task { await store.vault.sync() }
                     } label: {
-                        if store.isBitwardenBusy {
+                        if store.vault.isBusy {
                             ProgressView().controlSize(.mini)
                         } else {
                             Image(systemName: "arrow.triangle.2.circlepath")
@@ -50,30 +50,30 @@ public struct BitwardenPopoverView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .help("Sync Bitwarden Vault")
+                    .help(L10n.tr("保管庫を同期"))
 
                     Button {
-                        Task { await store.lockBitwarden() }
+                        Task { await store.vault.lock() }
                     } label: {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     .buttonStyle(.plain)
-                    .help("Lock Bitwarden Vault")
+                    .help(L10n.tr("保管庫をロック"))
                 }
             }
 
-            if store.resolvedBitwardenCLIPath == nil {
+            if store.vault.cliPath == nil {
                 cliMissingView
-            } else if store.bitwardenStatus?.status == "unauthenticated" {
+            } else if store.vault.status?.status == "unauthenticated" {
                 unauthenticatedGuideView
-            } else if !store.isBitwardenUnlocked {
+            } else if !store.vault.isUnlocked {
                 unlockView
             } else {
                 unlockedVaultListView
             }
 
-            if let err = store.bitwardenErrorMessage, !err.isEmpty {
+            if let err = store.vault.errorMessage, !err.isEmpty {
                 Text(err)
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -82,17 +82,17 @@ public struct BitwardenPopoverView: View {
         }
         .padding(14)
         .frame(width: embeddedInControlCenter ? nil : 368, alignment: .topLeading)
-        .frame(minHeight: store.isBitwardenUnlocked ? 420 : 250, alignment: .top)
+        .frame(minHeight: store.vault.isUnlocked ? 420 : 250, alignment: .top)
         .onAppear {
-            Task { await store.refreshBitwardenStatus() }
+            Task { await store.vault.refreshStatus() }
         }
     }
 
     private var cliMissingView: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Bitwarden CLI (`bw`) が見つかりません")
+            Text(L10n.tr("Bitwarden CLI (`bw`) が見つかりません"))
                 .font(.subheadline.weight(.medium))
-            Text("Homebrew で公式 CLI をインストールしてからログインしてください：")
+            Text(L10n.tr("Homebrew で公式 CLI をインストールしてからログインしてください："))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack {
@@ -100,10 +100,10 @@ public struct BitwardenPopoverView: View {
                     .font(.system(size: 11, design: .monospaced))
                     .lineLimit(1)
                 Spacer()
-                Button("コピー") {
+                Button(L10n.tr("コピー")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString("brew install bitwarden-cli && bw login", forType: .string)
-                    store.showToast("Copied install command")
+                    store.showToast(L10n.tr("インストールコマンドをコピーしました"))
                 }
                 .buttonStyle(PanelButtonStyle(compact: true))
             }
@@ -114,23 +114,23 @@ public struct BitwardenPopoverView: View {
 
     private var unauthenticatedGuideView: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Bitwarden に未ログインです")
+            Text(L10n.tr("Bitwarden に未ログインです"))
                 .font(.subheadline.weight(.medium))
-            Text("初回のみターミナルで `bw login`（2FA 対応）を実行してください。その後は Arch 内から Touch ID で解錠・同期できます。")
+            Text(L10n.tr("初回のみターミナルで `bw login`（2FA 対応）を実行してください。その後は Arch 内から Touch ID で解錠・同期できます。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack {
                 Text("bw login")
                     .font(.system(size: 11.5, design: .monospaced))
                 Spacer()
-                Button("コピー") {
+                Button(L10n.tr("コピー")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString("bw login", forType: .string)
-                    store.showToast("Copied `bw login`")
+                    store.showToast(L10n.tr("`bw login` をコピーしました"))
                 }
                 .buttonStyle(PanelButtonStyle(compact: true))
-                Button("再確認") {
-                    Task { await store.refreshBitwardenStatus() }
+                Button(L10n.tr("再確認")) {
+                    Task { await store.vault.refreshStatus() }
                 }
                 .buttonStyle(PanelButtonStyle(compact: true))
             }
@@ -141,7 +141,7 @@ public struct BitwardenPopoverView: View {
 
     private var unlockView: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let email = store.bitwardenStatus?.userEmail, !email.isEmpty {
+            if let email = store.vault.status?.userEmail, !email.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "person.circle")
                         .foregroundStyle(.secondary)
@@ -151,34 +151,34 @@ public struct BitwardenPopoverView: View {
                 }
             }
 
-            if store.hasStoredBitwardenKeychainSession {
+            if store.vault.hasStoredSession {
                 Button {
-                    Task { await store.unlockBitwardenWithTouchID(reopenSiteControlOnPasswords: embeddedInControlCenter) }
+                    Task { await store.vault.unlockWithTouchID(reopenSiteControlOnPasswords: embeddedInControlCenter) }
                 } label: {
                     HStack(spacing: 8) {
-                        if store.isBitwardenBusy {
+                        if store.vault.isBusy {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "touchid")
                                 .font(.system(size: 16, weight: .medium))
                         }
-                        Text("Touch ID でアンロック")
+                        Text(L10n.tr("Touch ID でアンロック"))
                             .font(.system(size: 13.5, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
                 .buttonStyle(PanelButtonStyle(prominent: true))
-                .disabled(store.isBitwardenBusy)
+                .disabled(store.vault.isBusy)
 
-                DisclosureGroup("マスターパスワードで手動入力", isExpanded: $showManualPasswordField) {
+                DisclosureGroup(L10n.tr("マスターパスワードで手動入力"), isExpanded: $showManualPasswordField) {
                     manualPasswordUnlockRow
                         .padding(.top, 6)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
             } else {
-                Text("初回のみマスターパスワードでアンロックすると、次回からは Touch ID だけで開けます。")
+                Text(L10n.tr("初回のみマスターパスワードでアンロックすると、次回からは Touch ID だけで開けます。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -186,7 +186,7 @@ public struct BitwardenPopoverView: View {
             }
         }
         .onAppear {
-            if !store.hasStoredBitwardenKeychainSession {
+            if !store.vault.hasStoredSession {
                 isPasswordFocused = true
             }
         }
@@ -194,7 +194,7 @@ public struct BitwardenPopoverView: View {
 
     private var manualPasswordUnlockRow: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SecureField("マスターパスワードを入力…", text: $masterPassword)
+            SecureField(L10n.tr("マスターパスワードを入力…"), text: $masterPassword)
                 .textFieldStyle(.roundedBorder)
                 .focused($isPasswordFocused)
                 .onSubmit {
@@ -203,11 +203,11 @@ public struct BitwardenPopoverView: View {
 
             HStack {
                 Spacer()
-                Button("アンロック") {
+                Button(L10n.tr("アンロック")) {
                     submitUnlock()
                 }
                 .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
-                .disabled(masterPassword.isEmpty || store.isBitwardenBusy)
+                .disabled(masterPassword.isEmpty || store.vault.isBusy)
             }
         }
     }
@@ -216,7 +216,7 @@ public struct BitwardenPopoverView: View {
         let pw = masterPassword
         masterPassword = ""
         guard !pw.isEmpty else { return }
-        Task { await store.unlockBitwarden(masterPassword: pw) }
+        Task { await store.vault.unlock(masterPassword: pw) }
     }
 
     private var unlockedVaultListView: some View {
@@ -225,7 +225,7 @@ public struct BitwardenPopoverView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                TextField("Vault を検索 (\(store.bitwardenItems.count) 件)…", text: $searchQuery)
+                TextField(L10n.tr("Vault を検索 (\(store.vault.items.count) 件)…"), text: $searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                 if !searchQuery.isEmpty {
@@ -250,11 +250,11 @@ public struct BitwardenPopoverView: View {
                     Image(systemName: "key.slash")
                         .font(.system(size: 22, weight: .light))
                         .foregroundStyle(.secondary)
-                    Text(searchQuery.isEmpty ? "このサイトに一致するログインはありません" : "一致するアイテムがありません")
+                    Text(searchQuery.isEmpty ? L10n.tr("このサイトに一致するログインはありません") : L10n.tr("一致するアイテムがありません"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if searchQuery.isEmpty && !store.bitwardenItems.isEmpty {
-                        Text("上の検索欄から全 \(store.bitwardenItems.count) 件を検索できます")
+                    if searchQuery.isEmpty && !store.vault.items.isEmpty {
+                        Text(L10n.tr("上の検索欄から全 \(store.vault.items.count) 件を検索できます"))
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
@@ -314,7 +314,7 @@ public struct BitwardenPopoverView: View {
                 // Compact icon-only Copy Username button
                 if hasUsername {
                     Button {
-                        store.copyBitwardenUsername(for: item)
+                        store.vault.copyUsername(for: item)
                     } label: {
                         Image(systemName: "person")
                             .font(.system(size: 11, weight: .medium))
@@ -322,13 +322,13 @@ public struct BitwardenPopoverView: View {
                             .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
                     }
                     .buttonStyle(.plain)
-                    .help("ユーザー名をコピー")
+                    .help(L10n.tr("ユーザー名をコピー"))
                 }
 
                 // Compact icon-only Copy Password button (concealed + auto-clears clipboard in 20s)
                 if hasPassword {
                     Button {
-                        store.copyBitwardenPassword(for: item)
+                        store.vault.copyPassword(for: item)
                     } label: {
                         Image(systemName: "key.fill")
                             .font(.system(size: 10.5, weight: .medium))
@@ -336,11 +336,11 @@ public struct BitwardenPopoverView: View {
                             .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
                     }
                     .buttonStyle(.plain)
-                    .help("パスワードをコピー（黒丸保護・20秒で自動消去）")
+                    .help(L10n.tr("パスワードをコピー（黒丸保護・20秒で自動消去）"))
                 }
 
-                Button("入力") {
-                    store.autofillBitwardenItem(item)
+                Button(L10n.tr("入力")) {
+                    store.vault.autofill(item)
                 }
                 .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
             }
@@ -357,13 +357,13 @@ public struct BitwardenPopoverView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
-                        store.copyBitwardenTOTP(for: item)
+                        store.vault.copyTOTP(for: item)
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.system(size: 10.5))
                     }
                     .buttonStyle(.plain)
-                    .help("TOTP コードをコピー（20秒で自動消去）")
+                    .help(L10n.tr("TOTP コードをコピー（20秒で自動消去）"))
                 }
             }
         }

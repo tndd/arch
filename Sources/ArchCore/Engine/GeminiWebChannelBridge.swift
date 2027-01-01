@@ -125,6 +125,19 @@ internal final class GeminiWebChannelBridge {
             }
         }
 
+        /// Cookie を付けた要求なので、許可した宛先の外へは転送させない。
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            let from = task.originalRequest?.url, to = request.url
+            let isSameTarget = from?.scheme == to?.scheme && from?.host == to?.host && from?.port == to?.port
+            completionHandler(isSameTarget ? request : nil)
+        }
+
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
             let taskID = dataTask.taskIdentifier
             DispatchQueue.main.async { [weak bridge] in

@@ -96,37 +96,49 @@ extension ManagedWebTab {
     }
 
     public func resolveWebAuthnRequest(requestId: String, resultJSON: String) {
-        guard let idData = try? JSONEncoder().encode(requestId),
-              let idLiteral = String(data: idData, encoding: .utf8) else { return }
-        let js = "window.__archWebAuthnResolve && window.__archWebAuthnResolve(\(idLiteral), \(resultJSON));"
-        guard let origin = childWebAuthnOrigins.removeValue(forKey: requestId) else {
-            evaluateClientScriptWhenResumed(js)
-            return
-        }
-        // 依頼元の窓が閉じられていたら返答は捨てる。このタブへは送らない。
-        guard let child = origin.webView else { return }
-        WebKitSPI.ensureResumed(child) { [weak child] in
-            child?.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
-        }
-        if presentPopupsVisibly {
-            child.window?.makeKeyAndOrderFront(nil)
+        // 依頼元の窓が閉じられた、または別のサイトへ移っていたら返答は捨てる。
+        guard let source = webAuthnSources.removeValue(forKey: requestId),
+              let target = source.webView,
+              WebAuthnOriginPolicy.origin(of: target.url) == source.origin
+                || (target !== webView && target.url?.scheme == "about") else { return }
+        sendWebAuthnResult(requestId: requestId, resultJSON: resultJSON, to: target)
+        if target !== webView, presentPopupsVisibly {
+            target.window?.makeKeyAndOrderFront(nil)
         }
     }
 
-    /// 確認画面はブラウザ本体の窓に出るため、子窓に隠れないよう本体を前に出す。
-    internal func registerChildWebAuthnRequest(_ requestId: String, from child: WKWebView) {
-        childWebAuthnOrigins[requestId] = WeakWebViewReference(webView: child)
-        if presentPopupsVisibly {
+    internal func sendWebAuthnResult(requestId: String, resultJSON: String, to target: WKWebView) {
+        guard let idData = try? JSONEncoder().encode(requestId),
+              let idLiteral = String(data: idData, encoding: .utf8) else { return }
+        let js = "window.__archWebAuthnResolve && window.__archWebAuthnResolve(\(idLiteral), \(resultJSON));"
+        WebKitSPI.ensureResumed(target) { [weak target] in
+            target?.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
+        }
+    }
+
+    /// 確認画面はブラウザ本体の窓に出るため、子窓からの依頼では隠れないよう本体を前に出す。
+    internal func registerWebAuthnRequest(_ requestId: String, origin: String, from source: WKWebView) {
+        webAuthnSources[requestId] = WebAuthnRequestSource(webView: source, origin: origin)
+        if source !== webView, presentPopupsVisibly {
             webView.window?.makeKeyAndOrderFront(nil)
         }
     }
 
-    public func fillCredentials(username: String, password: String) {
+    /// `host` のページが表示されているときだけ入力する。入力までの間に別サイトへ移った場合に渡さないため。
+    public func fillCredentials(username: String, password: String, onHost host: String? = nil) {
         guard let uData = try? JSONEncoder().encode(username),
               let pData = try? JSONEncoder().encode(password),
               let uLit = String(data: uData, encoding: .utf8),
-              let pLit = String(data: pData, encoding: .utf8) else { return }
-        let js = "window.__archFillCredentials && window.__archFillCredentials(\(uLit), \(pLit));"
+              let pLit = String(data: pData, encoding: .utf8),
+              let hData = try? JSONEncoder().encode(host),
+              let hLit = String(data: hData, encoding: .utf8) else { return }
+        let js = """
+        (() => {
+            const host = \(hLit);
+            if (host !== null && location.hostname !== host) return;
+            window.__archFillCredentials?.(\(uLit), \(pLit));
+        })();
+        """
         evaluateClientScriptWhenResumed(js)
     }
 
@@ -181,6 +193,7 @@ extension ManagedWebTab {
 
 }
 
-internal struct WeakWebViewReference {
+internal struct WebAuthnRequestSource {
     weak var webView: WKWebView?
+    let origin: String
 }

@@ -71,8 +71,8 @@ extension ManagedWebTab: WKNavigationDelegate {
             runtime.loadError = TabLoadError(
                 url: webView.url ?? runtime.url, domain: WKError.errorDomain,
                 code: WKError.webContentProcessTerminated.rawValue,
-                title: "ページの処理が繰り返し停止しました",
-                message: "自動再読み込みを停止しました。再読み込みで復旧を試せます。",
+                title: L10n.tr("ページの処理が繰り返し停止しました"),
+                message: L10n.tr("自動再読み込みを停止しました。再読み込みで復旧を試せます。"),
                 technicalDetail: "WebContent process terminated twice within 60s",
                 iconName: "exclamationmark.triangle"
             )
@@ -188,6 +188,14 @@ extension ManagedWebTab: WKNavigationDelegate {
     ) {
         if navigationAction.shouldPerformDownload {
             decisionHandler(.download)
+            return
+        }
+        if let url = navigationAction.request.url, ExternalLinkOpener.isExternal(url) {
+            decisionHandler(.cancel)
+            // 埋め込み枠が自動で起動を試みるものは無視し、クリックか本体の移動だけを扱う。
+            if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame?.isMainFrame != false {
+                ExternalLinkOpener.shared.request(url, from: webView.url, in: webView.window)
+            }
             return
         }
         // Cmd+クリック / 中クリックはポップアップやアクティブ切替を行わずバックグラウンドタブで開く
@@ -317,6 +325,10 @@ extension ManagedWebTab: WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
+        if let url = navigationAction.request.url, ExternalLinkOpener.isExternal(url) {
+            ExternalLinkOpener.shared.request(url, from: webView.url, in: webView.window)
+            return nil
+        }
         let hasRecentGesture = hasRecentBackgroundOpenGesture()
         let liveFlags: NSEvent.ModifierFlags? = (webView.window != nil && (NSApp?.isActive ?? false))
             ? NSEvent.modifierFlags
@@ -359,7 +371,9 @@ extension ManagedWebTab: WKUIDelegate {
             return makePopup(configuration: configuration, opener: webView, windowFeatures: windowFeatures)
         }
 
-        if let url = navigationAction.request.url {
+        // Web ページからローカルファイルなどを新しいタブで開かせない。
+        if let url = navigationAction.request.url,
+           Self.isWebNavigationURL(url) || (url.isFileURL && webView.url?.isFileURL == true) {
             onOpenNewTab?(url, spaceID)
         }
         return nil
@@ -531,12 +545,19 @@ extension ManagedWebTab: WKScriptMessageHandler {
            let body = message.body as? [String: Any],
            let action = body["action"] as? String,
            let reqId = body["requestId"] as? String,
-           let origin = body["origin"] as? String,
            let rpId = body["rpId"] as? String,
            let challenge = body["challenge"] as? String {
-            if let childWebView {
-                registerChildWebAuthnRequest(reqId, from: childWebView)
+            let source = childWebView ?? webView
+            // ページが申告した接続元は偽装できる。WebKit が持つ値で確かめ、合わない依頼は署名しない。
+            // `fallback` を返すと WebKit 自身の検証に委ねられる。
+            guard message.frameInfo.isMainFrame,
+                  let origin = WebAuthnOriginPolicy.origin(of: message.frameInfo),
+                  WebAuthnOriginPolicy.isAllowed(rpId: rpId, forOrigin: origin),
+                  webAuthnSources[reqId] == nil else {
+                sendWebAuthnResult(requestId: reqId, resultJSON: #"{"fallback":true}"#, to: source)
+                return
             }
+            registerWebAuthnRequest(reqId, origin: origin, from: source)
             if action == "create" {
                 let req = WebAuthnCreateRequest(
                     id: reqId,
@@ -594,9 +615,11 @@ extension ManagedWebTab: WKScriptMessageHandler {
                 return
             }
             if action == "credentialsSubmitted",
+               message.frameInfo.isMainFrame,
                let url = body["url"] as? String,
-               let host = body["host"] as? String,
                let password = body["password"] as? String {
+                let host = message.frameInfo.securityOrigin.host
+                guard !host.isEmpty else { return }
                 let title = (body["title"] as? String) ?? host
                 let username = (body["username"] as? String) ?? ""
                 onCredentialsSubmitted?(url, host, title, username, password)

@@ -156,6 +156,7 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
     internal var onDownloadCreated: ((WKDownload, URL?) -> Void)?
     internal var openPanelPresenter: (@MainActor (WKOpenPanelParameters, @escaping @MainActor @Sendable ([URL]?) -> Void) -> Void)?
     private var titleObservation: NSKeyValueObservation?
+    private var urlObservation: NSKeyValueObservation?
     private var isClosed: Bool = false
     private let onOpenNewTab: ((URL) -> Void)?
     private let onOpenBackgroundTab: ((URL) -> Void)?
@@ -216,6 +217,13 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
             }
         }
 
+        // 子窓にはアドレス欄がない。題名は偽装できるので、接続先を必ず見せる。
+        urlObservation = popupWebView.observe(\.url, options: [.initial, .new]) { [weak self] wv, _ in
+            MainActor.assumeIsolated {
+                self?.window.subtitle = Self.addressLabel(for: wv.url)
+            }
+        }
+
         if let parentWindow {
             let parentFrame = parentWindow.frame
             let originX = parentFrame.midX - (width / 2)
@@ -231,11 +239,18 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
         }
     }
 
+    internal static func addressLabel(for url: URL?) -> String {
+        guard let url, let host = url.host, !host.isEmpty else { return "" }
+        return url.scheme?.lowercased() == "https" ? host : L10n.tr("\(host) — 保護されていない通信")
+    }
+
     public func close() {
         guard !isClosed else { return }
         isClosed = true
         titleObservation?.invalidate()
         titleObservation = nil
+        urlObservation?.invalidate()
+        urlObservation = nil
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         WebKitSPI.performSafely("popup.stopLoading") {
@@ -252,6 +267,8 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
         isClosed = true
         titleObservation?.invalidate()
         titleObservation = nil
+        urlObservation?.invalidate()
+        urlObservation = nil
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         WebKitSPI.performSafely("popup.stopLoading") {
@@ -338,6 +355,13 @@ extension PopupWebViewController: WKNavigationDelegate {
             decisionHandler(.download)
             return
         }
+        if let url = navigationAction.request.url, ExternalLinkOpener.isExternal(url) {
+            decisionHandler(.cancel)
+            if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame?.isMainFrame != false {
+                ExternalLinkOpener.shared.request(url, from: webView.url, in: window)
+            }
+            return
+        }
         let hasRecentGesture = BackgroundOpenGestureTracker.shared.hasRecentGesture(inWindow: webView.window)
         if navigationAction.navigationType == .linkActivated,
            let url = navigationAction.request.url,
@@ -407,6 +431,10 @@ extension PopupWebViewController: WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
+        if let url = navigationAction.request.url, ExternalLinkOpener.isExternal(url) {
+            ExternalLinkOpener.shared.request(url, from: webView.url, in: window)
+            return nil
+        }
         let webURL = navigationAction.request.url.flatMap { url -> URL? in
             let scheme = url.scheme?.lowercased()
             return scheme == "http" || scheme == "https" ? url : nil
