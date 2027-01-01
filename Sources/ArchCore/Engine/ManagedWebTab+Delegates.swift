@@ -135,7 +135,9 @@ extension ManagedWebTab: WKNavigationDelegate {
            let retryURL = pendingMainRequest?.url ?? initialRequestURL ?? webView.url,
            let attempt = retryController.scheduleColdStartRetry(action: { [weak self] in
                guard let self, !self.hasSettledInitialLoad else { return }
-               self.webView.load(URLRequest(url: retryURL))
+               WebKitSPI.ensureResumed(self.webView) { [weak self] in
+                   self?.webView.load(URLRequest(url: retryURL))
+               }
            }) {
             let nsError = error as NSError
             onDidFailLoadWithError?(tabID, retryURL, "autoRetry\(attempt) \(nsError.domain)(\(nsError.code)): \(nsError.localizedDescription)")
@@ -276,7 +278,10 @@ extension ManagedWebTab: WKNavigationDelegate {
            let retryURL = httpResponse.url ?? pendingMainRequest?.url,
            Self.isWebNavigationURL(retryURL),
            let attempt = retryController.scheduleTransientProxyRetry(action: { [weak self] in
-               self?.webView.load(URLRequest(url: retryURL))
+               guard let self else { return }
+               WebKitSPI.ensureResumed(self.webView) { [weak self] in
+                   self?.webView.load(URLRequest(url: retryURL))
+               }
            }) {
             let source = httpResponse.value(forHTTPHeaderField: "x-fb-error-from") ?? "proxy"
             onDidFailLoadWithError?(tabID, retryURL, "autoRetry\(attempt) HTTP \(httpResponse.statusCode) (\(source))")
