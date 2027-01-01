@@ -21,11 +21,12 @@ extension PageColorTesting {
         _ html: String,
         config: DarkModeSiteConfig,
         appearance: NSAppearance.Name = .aqua,
-        inWindow: Bool = false
+        inWindow: Bool = false,
+        beforeConversion: String = ""
     ) async throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(
-            source: DarkModeEngine.documentStartScript(settings: DarkModeSettings(global: config)),
+            source: beforeConversion + "\n" + DarkModeEngine.documentStartScript(settings: DarkModeSettings(global: config)),
             injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         configuration.userContentController.addScriptMessageHandler(PageColorFrames.shared, contentWorld: .defaultClient, name: PageColorFrames.handlerName)
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)

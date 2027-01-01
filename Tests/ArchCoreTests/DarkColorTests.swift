@@ -306,6 +306,34 @@ struct DarkColorTests: PageColorTesting {
         #expect(try await lightness(webView, "div", "border-top-color") < 0.4)
     }
 
+    /// 経過時間はマシンに依存するので、WebKit が変換器に渡した宣言の数を数える。
+    @Test func largeStylesheetIsScannedOnceAndOnlyActiveThemesAreConverted() async throws {
+        let count = 10_000
+        let rules = (0..<count).map { ".item\($0) { width: 1px }" }.joined()
+        let fill = (0..<50).map { "--x\($0): #fff;" }.joined()
+        let themes = (0..<50).map { "[data-theme=t\($0)] { --paper: white; \(fill) }" }.joined()
+        let webView = try await load("""
+        <html data-theme=t0><head><style id="bulk">\(rules)</style>
+        <style id="themes">\(themes)</style><style>p { background: var(--paper) }</style>
+        </head><body><p>a</p></body></html>
+        """, config: Self.defaultConfig, beforeConversion: """
+        window.reads = { bulk: 0, themes: 0 };
+        const proto = CSSStyleDeclaration.prototype;
+        const original = Object.getOwnPropertyDescriptor(proto, 'cssText');
+        Object.defineProperty(proto, 'cssText', { ...original, get() {
+            const id = this.parentRule?.parentStyleSheet?.ownerNode?.id;
+            if (id === 'bulk' || id === 'themes') window.reads[id]++;
+            return original.get.call(this);
+        } });
+        """)
+        try await expect(webView, "p", "background-color", paper)
+        _ = try await webView.evaluateJavaScript("document.documentElement.dataset.theme = 't1'; 0")
+        try await wait(webView, until: "document.getElementById('themes').sheet.cssRules[1].cssText.includes('--arch-bg--paper')")
+        let reads = try await webView.evaluateJavaScript("window.reads", in: nil, contentWorld: .defaultClient) as? [String: Int]
+        #expect(reads?["bulk"] == count)
+        #expect(reads?["themes"] == 2)
+    }
+
     @Test func unicodeCustomPropertyIsConverted() async throws {
         let webView = try await load("<style>:root { --背景: #fff } p { background: var(--背景) }</style><body><p>a</p>")
         try await expect(webView, "p", "background-color", paper)
