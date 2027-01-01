@@ -642,6 +642,7 @@ public struct PowerSettings: Codable, Equatable, Sendable {
     public var sleepHiddenSpacesOnSwitch: Bool
     /// Quit Arch automatically when the Mac goes to sleep, so no WebContent stays resident across sleep / DarkWake cycles.
     /// State is saved through the normal termination path and tabs restore on next launch.
+    /// Opt-in: to the user an automatic quit looks like a crash.
     public var quitOnSystemSleep: Bool
     /// Record the whole-browser behavior log ("strong history": navigations, tab/space
     /// lifecycle, audio and power decisions, app milestones) as local append-only JSONL,
@@ -669,7 +670,7 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         idleSleepMinutes: Int = 20,
         pauseMediaInBackgroundTabs: Bool = false,
         sleepHiddenSpacesOnSwitch: Bool = false,
-        quitOnSystemSleep: Bool = true,
+        quitOnSystemSleep: Bool = false,
         behaviorLogEnabled: Bool = true,
         prewarmFavoriteTabs: Bool = true,
         freezePrewarmedFavorites: Bool = true,
@@ -691,7 +692,9 @@ public struct PowerSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, quitOnSystemSleep, behaviorLogEnabled, prewarmFavoriteTabs, freezePrewarmedFavorites, hoverPrewarmFavorites, excludeFavoritesFromIdleSleep, adaptiveBatteryPowerSaving
+        case autoSleepIdleTabs, idleSleepMinutes, pauseMediaInBackgroundTabs, sleepHiddenSpacesOnSwitch, behaviorLogEnabled, prewarmFavoriteTabs, freezePrewarmedFavorites, hoverPrewarmFavorites, excludeFavoritesFromIdleSleep, adaptiveBatteryPowerSaving
+        // 旧キー `quitOnSystemSleep` は既定オンのまま全利用者の state.json に保存されているため読まない。
+        case quitOnSystemSleep = "quitOnSystemSleepOptIn"
     }
 
     /// Custom decoder so state.json files written before a field existed still load,
@@ -702,7 +705,7 @@ public struct PowerSettings: Codable, Equatable, Sendable {
         idleSleepMinutes = try c.decodeIfPresent(Int.self, forKey: .idleSleepMinutes) ?? 20
         pauseMediaInBackgroundTabs = try c.decodeIfPresent(Bool.self, forKey: .pauseMediaInBackgroundTabs) ?? false
         sleepHiddenSpacesOnSwitch = try c.decodeIfPresent(Bool.self, forKey: .sleepHiddenSpacesOnSwitch) ?? false
-        quitOnSystemSleep = try c.decodeIfPresent(Bool.self, forKey: .quitOnSystemSleep) ?? true
+        quitOnSystemSleep = try c.decodeIfPresent(Bool.self, forKey: .quitOnSystemSleep) ?? false
         behaviorLogEnabled = try c.decodeIfPresent(Bool.self, forKey: .behaviorLogEnabled) ?? true
         prewarmFavoriteTabs = try c.decodeIfPresent(Bool.self, forKey: .prewarmFavoriteTabs) ?? true
         freezePrewarmedFavorites = try c.decodeIfPresent(Bool.self, forKey: .freezePrewarmedFavorites) ?? true
