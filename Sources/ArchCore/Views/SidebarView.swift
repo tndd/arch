@@ -10,8 +10,6 @@ public struct SidebarView: View {
     @State internal var dragSession = SidebarDragSession()
     @State internal var swipe = SidebarSwipeState()
     @State internal var isInteractiveSwiping: Bool = false
-    /// 指を離して確定したが、まだ切り替えていないスペースの方向。
-    @State internal var pendingSwipeOffset: Int? = nil
     /// スワイプ確定・クリック・ショートカット切替時の着地アニメーション中に表示する元スペース。
     @State internal var transitionSourceSpace: Space? = nil
     /// `transitionSourceSpace` が配置される側（`-1` 左側へ退場 / `+1` 右側へ退場）。
@@ -218,7 +216,6 @@ public struct SidebarView: View {
             lastObservedSpaceIndex = store.activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
         }
         .onDisappear {
-            commitPendingSwipe()
             transitionCleanupTask?.cancel()
             transitionCleanupTask = nil
         }
@@ -294,8 +291,6 @@ public struct SidebarView: View {
     }
 
     internal func handleInteractiveSwipe(_ event: SidebarSpaceSwipeEvent) {
-        // 着地中に次のジェスチャーが来たら、先に確定させてから扱う。
-        commitPendingSwipe()
         let canPullDrawer = !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil
 
         switch event {
@@ -343,22 +338,39 @@ public struct SidebarView: View {
                 return
             }
 
+            let currentProgress = spaceSwipeProgress
             isInteractiveSwiping = false
 
-            if (targetOffset < 0 && canSwipeToPreviousSpace) || (targetOffset > 0 && canSwipeToNextSpace) {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-                pendingSwipeOffset = targetOffset
-                if reduceMotion {
-                    commitPendingSwipe()
-                } else {
-                    // 切り替え先の行を組み立てる間は画面が止まるので、プレビューを着地させてから切り替える (#200)。
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.9)) {
-                        spaceSwipeProgress = targetOffset > 0 ? -1 : 1
-                    } completion: {
-                        commitPendingSwipe()
+            if targetOffset != 0 {
+                let previousSpace = store.activeSpace
+                if store.selectAdjacentSpace(offset: targetOffset) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                    let newIndex = store.activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
+                    lastObservedSpaceID = store.activeSpaceID
+                    lastObservedSpaceIndex = newIndex
+
+                    if reduceMotion {
+                        transitionSourceSpace = nil
+                        spaceSwipeProgress = 0
+                    } else {
+                        // 視覚座標を 1px も飛ばさず、新スペースの現在位置から 0 へスプリング着地させる (#159)
+                        var noAnim = Transaction(animation: nil)
+                        noAnim.disablesAnimations = true
+                        withTransaction(noAnim) {
+                            transitionSourceSpace = previousSpace
+                            transitionSourceSide = targetOffset > 0 ? -1 : 1
+                            spaceSwipeProgress = (targetOffset > 0 ? 1.0 : -1.0) + currentProgress
+                        }
+                        DispatchQueue.main.async {
+                            guard !isInteractiveSwiping else { return }
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                spaceSwipeProgress = 0
+                            }
+                        }
+                        scheduleTransitionCleanup()
                     }
+                    return
                 }
-                return
             }
 
             withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
@@ -374,24 +386,8 @@ public struct SidebarView: View {
         }
     }
 
-    /// 着地し終えたプレビューを、見た目を変えずに本物のスペースへ差し替える。
-    internal func commitPendingSwipe() {
-        guard let offset = pendingSwipeOffset else { return }
-        pendingSwipeOffset = nil
-        var noAnim = Transaction(animation: nil)
-        noAnim.disablesAnimations = true
-        withTransaction(noAnim) {
-            if store.selectAdjacentSpace(offset: offset) {
-                lastObservedSpaceID = store.activeSpaceID
-                lastObservedSpaceIndex = store.activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
-            }
-            spaceSwipeProgress = 0
-        }
-    }
-
     internal func handleActiveSpaceChanged(to newID: UUID) {
         guard newID != lastObservedSpaceID else { return }
-        pendingSwipeOffset = nil
         let activeSpaces = store.activeSpaces
         let newIndex = activeSpaces.firstIndex(where: { $0.id == newID }) ?? 0
         let oldID = lastObservedSpaceID

@@ -33,14 +33,14 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
-    @Test("スペースのスワイプ中と取り消し後はタブ行を作り直さず、確定は着地後に切り替える (#200)")
+    @Test("スペースのスワイプ中と取り消し後で、タブ行を作り直さない (#200)")
     func spaceSwipeKeepsRows() async throws {
         let (store, directory) = makeTestStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         store.spaces[0].tabs = (0..<5).map { BrowserTab(title: "\($0)", urlString: "https://\($0).example/") }
         var second = Space(name: "次")
         second.tabs = [BrowserTab(title: "次", urlString: "https://next.example/")]
-        store.spaces = [store.spaces[0], second]
+        store.spaces.append(second)
         store.activeSpaceID = store.spaces[0].id
         let window = UnconstrainedTestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 260, height: 700),
@@ -65,15 +65,6 @@ struct SidebarInteractionTests {
             let current = findViews(of: SidebarItemInteractionNSView.self, in: host)
             #expect(rows.allSatisfy { row in current.contains { $0 === row } })
         }
-        // 確定は着地を待ってから切り替え、着地中の次の操作では先に切り替える。
-        sidebar.onInteractiveSwipe?(.changed(progress: -0.3))
-        sidebar.onInteractiveSwipe?(.ended(targetOffset: 1))
-        #expect(store.activeSpaceID == store.spaces[0].id)
-        try await Task.sleep(for: .milliseconds(800))
-        #expect(store.activeSpaceID == second.id)
-        sidebar.onInteractiveSwipe?(.ended(targetOffset: -1))
-        sidebar.onInteractiveSwipe?(.changed(progress: -0.1))
-        #expect(store.activeSpaceID == store.spaces[0].id)
     }
 
     @MainActor
