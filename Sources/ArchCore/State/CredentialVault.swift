@@ -76,7 +76,8 @@ public final class CredentialVault {
     public func updateSettings(_ mutate: (inout BitwardenSettings) -> Void) {
         mutate(&settings)
         if !settings.rememberSessionInKeychain {
-            secretStore.deleteAll()
+            do { try secretStore.deleteAll() }
+            catch { errorMessage = error.localizedDescription }
             refreshKeychainState()
         }
         host?.refreshUserScriptsInAllTabs()
@@ -142,8 +143,8 @@ public final class CredentialVault {
         do {
             try secretStore.save(secrets)
         } catch {
-            secretStore.deleteAll()
-            host?.presentToast(L10n.tr("Touch ID 用の保存ができませんでした。次回もマスターパスワードが必要です"))
+            errorMessage = error.localizedDescription
+            host?.presentToast(error.localizedDescription)
         }
         refreshKeychainState()
     }
@@ -186,7 +187,9 @@ public final class CredentialVault {
             // 2. If session expired or bw was locked, transparently re-unlock via Touch ID-protected master password
             if activeSession == nil, let savedMaster = saved?.masterPassword, !savedMaster.isEmpty {
                 let refreshed = try await BitwardenBridge.unlock(cliPath: cli, masterPassword: savedMaster)
-                rememberForTouchID(UnlockSecrets(session: refreshed, masterPassword: savedMaster))
+                if settings.rememberSessionInKeychain {
+                    rememberForTouchID(UnlockSecrets(session: refreshed, masterPassword: savedMaster))
+                }
                 activeSession = refreshed
             }
 
@@ -257,11 +260,17 @@ public final class CredentialVault {
         items = []
         isUnlocked = false
         errorMessage = nil
-        secretStore.deleteAll()
+        var deletionError: Error?
+        do { try secretStore.deleteAll() }
+        catch { deletionError = error }
         refreshKeychainState()
         if let cli = cliPath {
             await BitwardenBridge.lock(cliPath: cli)
             await refreshStatus()
+        }
+        if let deletionError {
+            errorMessage = deletionError.localizedDescription
+            return
         }
         host?.presentToast(L10n.tr("保存済みの Touch ID 情報を削除しました"))
     }

@@ -72,12 +72,18 @@ internal struct UnlockSecretStore: Sendable {
 
     /// 封じて保存し、封じていない以前の項目を消す。
     func save(_ secrets: UnlockSecrets) throws {
-        try save(SealedSecrets(secrets))
+        do {
+            try save(SealedSecrets(secrets))
+        } catch {
+            // 封じ直せなかった場合も旧形式は残さず、既存の封印済み項目は維持する。
+            try deleteLegacy()
+            throw error
+        }
     }
 
     func save(_ sealed: SealedSecrets) throws {
         try write(JSONEncoder().encode(sealed), account: Self.sealedAccount)
-        deleteLegacy()
+        try deleteLegacy()
     }
 
     func loadSealed() -> SealedSecrets? {
@@ -91,15 +97,16 @@ internal struct UnlockSecretStore: Sendable {
         return UnlockSecrets(session: session, masterPassword: master)
     }
 
-    func deleteAll() {
-        delete(account: Self.sealedAccount)
-        deleteLegacy()
+    func deleteAll() throws {
+        try delete([Self.legacySessionAccount, Self.legacyMasterAccount, Self.sealedAccount])
     }
 
     /// 本人確認を求めて秘密を取り出す。保存がなければ nil。
     @MainActor
     func unlock(reason: String) async throws -> UnlockSecrets? {
         if let sealed = loadSealed() {
+            // 前回の移行で旧項目の削除だけが失敗した場合に再試行する。
+            try deleteLegacy()
             do {
                 return try await Task.detached(priority: .userInitiated) {
                     let context = LAContext()
@@ -118,15 +125,14 @@ internal struct UnlockSecretStore: Sendable {
         // 以前の版の項目は、確認が済みしだい封じ直す。封じられない Mac でも平文は残さない。
         try await BitwardenKeychain.authenticateWithBiometrics(reason: reason)
         guard let secrets = loadLegacy() else { return nil }
-        do { try save(secrets) } catch { deleteLegacy() }
+        try save(secrets)
         return secrets
     }
 
     // MARK: - Keychain
 
-    private func deleteLegacy() {
-        delete(account: Self.legacySessionAccount)
-        delete(account: Self.legacyMasterAccount)
+    private func deleteLegacy() throws {
+        try delete([Self.legacySessionAccount, Self.legacyMasterAccount])
     }
 
     private func query(_ account: String) -> [String: Any] {
@@ -146,11 +152,15 @@ internal struct UnlockSecretStore: Sendable {
     }
 
     internal func write(_ data: Data, account: String) throws {
-        delete(account: account)
-        var insert = query(account)
-        insert[kSecValueData as String] = data
-        insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let status = SecItemAdd(insert as CFDictionary, nil)
+        let match = query(account)
+        let changes = [kSecValueData as String: data]
+        var status = SecItemUpdate(match as CFDictionary, changes as CFDictionary)
+        if status == errSecItemNotFound {
+            var insert = match
+            insert[kSecValueData as String] = data
+            insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            status = SecItemAdd(insert as CFDictionary, nil)
+        }
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
@@ -163,7 +173,14 @@ internal struct UnlockSecretStore: Sendable {
         return result as? Data
     }
 
-    private func delete(account: String) {
-        SecItemDelete(query(account) as CFDictionary)
+    private func delete(_ accounts: [String]) throws {
+        var firstError: NSError?
+        for account in accounts {
+            let status = SecItemDelete(query(account) as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound && firstError == nil {
+                firstError = NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+            }
+        }
+        if let firstError { throw firstError }
     }
 }

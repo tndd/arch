@@ -29,7 +29,7 @@ struct UnlockSecretStoreTests {
 
     @Test("保存すると以前の平文の項目が消え、削除で何も残らない")
     func savingRemovesLegacyItems() throws {
-        defer { store.deleteAll() }
+        defer { try? store.deleteAll() }
         try store.write(Data("old".utf8), account: UnlockSecretStore.legacySessionAccount)
         try store.write(Data("old-master".utf8), account: UnlockSecretStore.legacyMasterAccount)
         #expect(store.loadLegacy() == UnlockSecrets(session: "old", masterPassword: "old-master"))
@@ -38,7 +38,12 @@ struct UnlockSecretStoreTests {
         #expect(store.loadLegacy() == nil)
         #expect(try store.loadSealed()?.open(context: LAContext()) == secrets)
 
-        store.deleteAll()
+        let refreshed = UnlockSecrets(session: "updated", masterPassword: secrets.masterPassword)
+        try store.save(SealedSecrets(refreshed, flags: [.privateKeyUsage]))
+        #expect(try store.loadSealed()?.open(context: LAContext()) == refreshed)
+
+        try store.deleteAll()
+        try store.deleteAll()
         #expect(!store.hasSecrets)
     }
 }
