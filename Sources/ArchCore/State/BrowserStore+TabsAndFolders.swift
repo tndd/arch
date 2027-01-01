@@ -59,11 +59,13 @@ extension BrowserStore {
             dismissTransientPopovers()
             let previousActiveTabID = activeTab?.id
             let previousSpaceID = activeSpaceID
+            let visible = visibleTabIDs
             if let previousActiveTabID, previousActiveTabID != tab.id {
                 suspendBackgroundedTab(previousActiveTabID, at: Date())
             }
             spaces[sIdx].activeTabID = tab.id
             activeSpaceID = targetSpaceID
+            settleVisibleTabs(since: visible, alreadyHandled: previousActiveTabID)
             if let previousActiveTabID, previousActiveTabID != tab.id {
                 logBehavior("tabHidden", tabID: previousActiveTabID, spaceID: previousSpaceID)
             }
@@ -160,7 +162,10 @@ extension BrowserStore {
             isCommandBarPresented = false
         }
 
-        if let previousActiveTabID, previousActiveTabID != tabID {
+        let visible = visibleTabIDs
+        // 分割の反対側へ移るだけなら、いままでのタブも画面に残る。
+        let keepsPrevious = previousActiveTabID.map { spaces[sIdx].split?.partner(of: $0) == tabID && targetID == previousSpaceID } ?? false
+        if let previousActiveTabID, previousActiveTabID != tabID, !keepsPrevious {
             suspendBackgroundedTab(previousActiveTabID, at: now)
         }
 
@@ -207,6 +212,7 @@ extension BrowserStore {
         tabActivity[tabID].isAnimationFrozen = false
         managedTabs[tabID]?.setBackgroundPowerState(false, settings: effectiveExperimentalSettings)
         managedTabs[tabID]?.setMediaPlaybackSuspended(false)
+        settleVisibleTabs(since: visible, alreadyHandled: previousActiveTabID)
         scheduleSave()
     }
 
@@ -437,6 +443,10 @@ extension BrowserStore {
     }
 
     private func selectFallbackActiveTab(inSpaceAt sIdx: Int, excluding tabID: UUID) {
+        if let partner = spaces[sIdx].split?.partner(of: tabID), tab(withID: partner) != nil {
+            spaces[sIdx].activeTabID = partner
+            return
+        }
         let ordered = orderedVisibleTabs(in: spaces[sIdx])
         if let nextLoaded = ordered.first(where: { $0.id != tabID && loadedTabIDs.contains($0.id) }) {
             spaces[sIdx].activeTabID = nextLoaded.id
@@ -469,6 +479,7 @@ extension BrowserStore {
         for sIdx in spaces.indices where spaces[sIdx].activeTabID == tabID {
             selectFallbackActiveTab(inSpaceAt: sIdx, excluding: tabID)
         }
+        removeFromSplits(tabID)
         unloadWebView(for: tabID, reason: "closeOrSleepPinned")
         if wasActive {
             presentActiveTab()
@@ -496,7 +507,7 @@ extension BrowserStore {
         case .favorite(let fIdx):
             sharedFavorites.remove(at: fIdx)
             for sIdx in spaces.indices where spaces[sIdx].activeTabID == tabID {
-                spaces[sIdx].activeTabID = orderedVisibleTabs(in: spaces[sIdx]).first?.id
+                spaces[sIdx].activeTabID = spaces[sIdx].split?.partner(of: tabID) ?? orderedVisibleTabs(in: spaces[sIdx]).first?.id
             }
         case .space(let sIdx, let tIdx):
             let nextID = spaces[sIdx].activeTabID == tabID ? neighborTabID(of: tabID, inSpaceAt: sIdx) : nil
@@ -505,6 +516,7 @@ extension BrowserStore {
                 spaces[sIdx].activeTabID = nextID
             }
         }
+        removeFromSplits(tabID)
         releaseClosedTab(tabID, reason: "tabDeleted")
         if wasActive {
             presentActiveTab()
@@ -519,6 +531,7 @@ extension BrowserStore {
 
     /// サイドバーの見た目の並びで隣にあるタブ。折りたたんだフォルダの中は選ばない。
     private func neighborTabID(of tabID: UUID, inSpaceAt sIdx: Int) -> UUID? {
+        if let partner = spaces[sIdx].split?.partner(of: tabID) { return partner }
         let visible = spaces[sIdx].orderedVisibleTabs.map(\.id)
         guard let position = visible.firstIndex(of: tabID) else {
             return visible.first ?? sharedFavorites.first?.id
@@ -571,6 +584,7 @@ extension BrowserStore {
                 folderID: record.isFavorite ? nil : validFolderID,
                 sessionProfileID: record.sessionProfileID
             )
+            suspendedPages.move(from: record.tabID, to: restored.id)
             mutateTab(restored.id) { tab, _ in
                 if !record.title.isEmpty {
                     tab.title = record.title
@@ -783,6 +797,7 @@ extension BrowserStore {
         if activeTab?.id == tabID {
             dismissTransientPopovers()
         }
+        suspendedPages.remove(tabID)
         managedTabs[tabID]?.load(url: homeURL)
         triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
         scheduleSave()
@@ -795,7 +810,7 @@ extension BrowserStore {
         translator.cancel(forTab: id)
     }
 
-    private func releaseClosedTab(_ id: UUID, reason: String) {
+    internal func releaseClosedTab(_ id: UUID, reason: String) {
         unloadWebView(for: id, reason: reason)
         clearTabPulseState(for: id)
         clearTabTranslation(for: id)
@@ -819,6 +834,7 @@ extension BrowserStore {
         for id in toRemove {
             let tab = tabForLog(id)
             logBehavior("tabClosed", tabID: id, spaceID: owningSpaceID, url: tab?.urlString, title: tab?.title, detail: "clearToday")
+            removeFromSplits(id)
             releaseClosedTab(id, reason: "clearToday")
         }
         spaces[sIdx].tabs.removeAll { !$0.isPinned && !$0.isFavorite }

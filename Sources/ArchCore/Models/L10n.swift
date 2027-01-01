@@ -14,6 +14,11 @@ public enum L10n {
         return Bundle.module.localizedString(forKey: key, value: key, table: "Localizable")
     }
 
+    /// 日本語の原文をそのまま鍵にして引く。値の埋め込みもそのまま書ける。英語の文は翻訳表に置く。
+    public static func tr(_ text: String.LocalizationValue) -> String {
+        String(localized: text, bundle: .module)
+    }
+
     public static func format(_ key: String, _ args: CVarArg...) -> String {
         let template = string(key)
         return String(format: template, locale: Locale.current, arguments: args)

@@ -58,6 +58,7 @@ extension BrowserStore {
                 }
                 spaces[sIdx].tabs.insert(tab, at: min(index, spaces[sIdx].tabs.count))
             }
+            touchLastAccessed(tabID: item.tab.id, at: Date())
             closedTabStack.removeAll { $0.tabID == item.tab.id }
             triggerTabPulse(item.tab.id)
         }

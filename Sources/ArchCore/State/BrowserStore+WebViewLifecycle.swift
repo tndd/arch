@@ -53,6 +53,7 @@ extension BrowserStore {
             autoStartLoad: false
         )
         managed.hydrationGraceDelay = deepSuspendGraceDelay
+        managed.restorableState = suspendedPages.take(tab.id, matching: tab.urlString)
 
         managed.onMetadataChanged = { [weak self] tabID, title, urlString in
             self?.updateTabMetadata(tabID: tabID, title: title, urlString: urlString)
@@ -193,6 +194,11 @@ extension BrowserStore {
         }
         if backgroundVideoID == tabID { endBackgroundVideo() }
         if let managed = managedTabs.removeValue(forKey: tabID) {
+            if SuspendedPageStates.keepsState(for: reason), let page = managed.capturePageState() {
+                suspendedPages.store(page.state, urlString: page.urlString, for: tabID)
+            } else {
+                suspendedPages.remove(tabID)
+            }
             managed.teardown()
         }
         if heldDisplayTabID == tabID {
@@ -214,6 +220,7 @@ extension BrowserStore {
 
     internal func resumeActiveTabIfNeeded() {
         guard let id = activeTab?.id else { return }
+        if let partner = activeSplit?.partner(of: id) { wakeSplitPartner(partner) }
         tabActivity[id].isSilentlyBackgrounded = false
         tabActivity[id].isAnimationFrozen = false
         warmFrozenTabIDs.remove(id)

@@ -8,10 +8,11 @@ extension BrowserStore {
     internal func changeActiveTab(_ change: () -> Void) {
         let previousID = activeTab?.id
         let previousSpaceID = activeSpaceID
+        let visible = visibleTabIDs
         change()
         guard activeTab?.id != previousID else { return }
+        settleVisibleTabs(since: visible)
         if let previousID, tab(withID: previousID) != nil {
-            suspendBackgroundedTab(previousID, at: Date())
             logBehavior("tabHidden", tabID: previousID, spaceID: previousSpaceID)
         }
         presentActiveTab()

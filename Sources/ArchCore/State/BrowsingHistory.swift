@@ -351,6 +351,29 @@ public final class BrowsingHistory {
         host.presentToast("アーカイブを消去しました")
     }
 
+    // MARK: - 自動整理
+
+    private static let autoArchiveRetention: TimeInterval = 30 * 86_400
+
+    /// 自動整理したタブを加える。一覧は訪問順なので、最後に見た時刻の位置へ入れる。
+    internal func addAutoArchived(_ added: [HistoryEntry], now: Date = Date()) {
+        entries.removeAll { $0.isAutoArchived && $0.isArchived && now.timeIntervalSince($0.archivedAt ?? now) > Self.autoArchiveRetention }
+        for entry in added {
+            let index = entries.firstIndex { $0.visitedAt <= entry.visitedAt } ?? entries.count
+            entries.insert(entry, at: index)
+        }
+        revision += 1
+        scheduleSave()
+        schedulePrewarm()
+    }
+
+    internal func discard(_ ids: Set<UUID>) {
+        entries.removeAll { ids.contains($0.id) }
+        revision += 1
+        scheduleSave()
+        schedulePrewarm()
+    }
+
     // MARK: - 保存
 
     internal func scheduleSave() {

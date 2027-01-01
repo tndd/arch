@@ -41,6 +41,7 @@ extension BrowserStore {
         guard let idx = spaces.firstIndex(where: { $0.id == spaceID }) else { return }
         let previousSpaceID = activeSpaceID
         let previousActiveTabID = activeTab?.id
+        let visible = visibleTabIDs
         let now = Date()
 
         if previousSpaceID != spaceID {
@@ -80,9 +81,8 @@ extension BrowserStore {
         if previousSpaceID != spaceID {
             if powerSettings.sleepHiddenSpacesOnSwitch {
                 sleepTabs(inSpaceID: previousSpaceID, preservingTabID: newActiveTabID)
-            } else if let previousActiveTabID, previousActiveTabID != newActiveTabID {
-                suspendBackgroundedTab(previousActiveTabID, at: now)
             }
+            settleVisibleTabs(since: visible)
             scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(450))
         }
         scheduleSave()

@@ -5,19 +5,19 @@ public struct SidebarView: View {
     @Bindable public var store: BrowserStore
     public var isFloatingOverlay: Bool
     public var drawerGestureState: LibraryDrawerGestureState?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var tabFlightNamespace
-    @State private var dragSession = SidebarDragSession()
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Namespace internal var tabFlightNamespace
+    @State internal var dragSession = SidebarDragSession()
     /// リアルタイム指追従スワイプおよび切替スライドの正規化進捗（`-1...1`、`0` で静止、#159）。
-    @State private var spaceSwipeProgress: CGFloat = 0
-    @State private var isInteractiveSwiping: Bool = false
+    @State internal var spaceSwipeProgress: CGFloat = 0
+    @State internal var isInteractiveSwiping: Bool = false
     /// スワイプ確定・クリック・ショートカット切替時の着地アニメーション中に表示する元スペース。
-    @State private var transitionSourceSpace: Space? = nil
+    @State internal var transitionSourceSpace: Space? = nil
     /// `transitionSourceSpace` が配置される側（`-1` 左側へ退場 / `+1` 右側へ退場）。
-    @State private var transitionSourceSide: CGFloat = 0
-    @State private var lastObservedSpaceID: UUID? = nil
-    @State private var lastObservedSpaceIndex: Int = 0
-    @State private var transitionCleanupTask: Task<Void, Never>? = nil
+    @State internal var transitionSourceSide: CGFloat = 0
+    @State internal var lastObservedSpaceID: UUID? = nil
+    @State internal var lastObservedSpaceIndex: Int = 0
+    @State internal var transitionCleanupTask: Task<Void, Never>? = nil
 
     public init(
         store: BrowserStore,
@@ -29,30 +29,30 @@ public struct SidebarView: View {
         self.drawerGestureState = drawerGestureState
     }
 
-    private var appearance: AppearanceSettings {
+    internal var appearance: AppearanceSettings {
         store.appearanceSettings
     }
 
-    private var fontSize: CGFloat {
+    internal var fontSize: CGFloat {
         CGFloat(appearance.sidebarFontSize)
     }
 
-    private var uiScale: CGFloat {
+    internal var uiScale: CGFloat {
         CGFloat(appearance.uiScale) * 1.2
     }
 
     /// Sidebar tab & folder icon size matched cleanly to the sidebar text height.
-    private var rowIconSize: CGFloat {
+    internal var rowIconSize: CGFloat {
         max(13.0, (fontSize * 1.05).rounded())
     }
 
-    private var palette: SidebarThemePalette {
+    internal var palette: SidebarThemePalette {
         SidebarThemePalette(
             isDarkTheme: store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
         )
     }
 
-    private var gridMetrics: (columns: Int, tileWidth: CGFloat, tileHeight: CGFloat, iconSize: CGFloat, spacing: CGFloat) {
+    internal var gridMetrics: (columns: Int, tileWidth: CGFloat, tileHeight: CGFloat, iconSize: CGFloat, spacing: CGFloat) {
         let colCount = max(2, min(4, appearance.favoriteColumns))
         let spacing: CGFloat = 7
         let rawScale = CGFloat(appearance.uiScale)
@@ -63,7 +63,7 @@ public struct SidebarView: View {
         return (colCount, tileWidth, tileHeight, iconSize, spacing)
     }
 
-    private func syncDragMetrics() {
+    internal func syncDragMetrics() {
         let gm = gridMetrics
         let tileSize = CGSize(width: gm.tileWidth, height: gm.tileHeight)
         let rowW = max(120, store.sidebarWidth - 16)
@@ -228,21 +228,21 @@ public struct SidebarView: View {
         .onChange(of: appearance.uiScale) { _, _ in syncDragMetrics() }
     }
 
-    private var canSwipeToPreviousSpace: Bool {
+    internal var canSwipeToPreviousSpace: Bool {
         let activeSpaces = store.activeSpaces
         guard activeSpaces.count > 1,
               let idx = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) else { return false }
         return idx > 0
     }
 
-    private var canSwipeToNextSpace: Bool {
+    internal var canSwipeToNextSpace: Bool {
         let activeSpaces = store.activeSpaces
         guard activeSpaces.count > 1,
               let idx = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) else { return false }
         return idx < activeSpaces.count - 1
     }
 
-    private func activeSpaceContent(palette: SidebarThemePalette) -> some View {
+    internal func activeSpaceContent(palette: SidebarThemePalette) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             // Isolated space header (local hover state, click to collapse/expand pinned section)
             SidebarSpaceHeaderRowView(
@@ -290,7 +290,7 @@ public struct SidebarView: View {
         }
     }
 
-    private func adjacentPreviewSpace(
+    internal func adjacentPreviewSpace(
         activeSpaces: [Space],
         activeIndex: Int
     ) -> (space: Space, side: CGFloat)? {
@@ -307,7 +307,7 @@ public struct SidebarView: View {
         return nil
     }
 
-    private func handleInteractiveSwipe(_ event: SidebarSpaceSwipeEvent) {
+    internal func handleInteractiveSwipe(_ event: SidebarSpaceSwipeEvent) {
         let canPullDrawer = !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil
 
         switch event {
@@ -403,7 +403,7 @@ public struct SidebarView: View {
         }
     }
 
-    private func handleActiveSpaceChanged(to newID: UUID) {
+    internal func handleActiveSpaceChanged(to newID: UUID) {
         guard newID != lastObservedSpaceID else { return }
         let activeSpaces = store.activeSpaces
         let newIndex = activeSpaces.firstIndex(where: { $0.id == newID }) ?? 0
@@ -438,7 +438,7 @@ public struct SidebarView: View {
         scheduleTransitionCleanup()
     }
 
-    private func scheduleTransitionCleanup() {
+    internal func scheduleTransitionCleanup() {
         transitionCleanupTask?.cancel()
         transitionCleanupTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(380))
@@ -449,480 +449,10 @@ public struct SidebarView: View {
 
     // MARK: - Favorites Grid (Live Spring Reordering — Lifts Original Tile)
 
-    private func favoritesGrid(palette: SidebarThemePalette) -> some View {
-        let gm = gridMetrics
-        let columns = Array(repeating: GridItem(.flexible(), spacing: gm.spacing), count: gm.columns)
-        let tileHeight = gm.tileHeight
-        let iconSize = gm.iconSize
-
-        let projectedFavs = dragSession.projectedFavorites(base: store.sharedFavorites, store: store)
-
-        return Group {
-            if projectedFavs.isEmpty {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(palette.surfaceFill.opacity(0.42))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                            .foregroundStyle(palette.primaryText.opacity(0.22))
-                    )
-                    .frame(height: tileHeight)
-                    .overlay {
-                        Text(L10n.string("sidebar.dropToAddToGrid"))
-                            .font(store.appearanceSettings.uiFont(size: 11, role: .emphasis))
-                            .foregroundStyle(palette.secondaryText)
-                    }
-            } else {
-                LazyVGrid(columns: columns, spacing: gm.spacing) {
-                    ForEach(projectedFavs) { tab in
-                        let isSelected = store.activeTab?.id == tab.id
-                        let isMultiSelected = store.isTabMultiSelected(tab.id)
-                        let isLifted = dragSession.isDraggingTab(tab.id)
-
-                        TabFeedbackScope { feedback in
-                            favoriteTileContent(
-                                tab: tab, feedback: feedback,
-                                isSelected: isSelected,
-                                tileHeight: tileHeight,
-                                iconSize: iconSize,
-                                palette: palette
-                            )
-                            .opacity(isLifted ? 0.24 : 1.0)
-                            .overlay {
-                                if isLifted {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(palette.surfaceFill.opacity(0.32))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                                .foregroundStyle(palette.primaryText.opacity(0.28))
-                                        )
-                                        .allowsHitTesting(false)
-                                } else if isMultiSelected {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(palette.primaryText.opacity(0.32), lineWidth: 1.2)
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                            .overlay {
-                                if store.inlineRenamingTabID == tab.id {
-                                    InlineRenameTextField(
-                                        initialText: tab.displayTitle,
-                                        fontSize: max(11, fontSize - 2),
-                                        isDarkTheme: palette.isDarkTheme,
-                                        onCommit: { newTitle in
-                                            store.commitInlineTabRename(tabID: tab.id, newTitle: newTitle)
-                                        },
-                                        onCancel: {
-                                            store.cancelInlineTabRename(tabID: tab.id)
-                                        }
-                                    )
-                                    .padding(.horizontal, 6)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .background(palette.activeSurfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                } else if !isLifted {
-                                    SidebarItemInteractionOverlay(
-                                        dragSession: dragSession, feedback: feedback,
-                                        onClick: { modifiers in
-                                            store.handleTabClick(tab.id, modifiers: modifiers)
-                                        },
-                                        onDoubleClick: {
-                                            store.presentRenameTab(tabID: tab.id)
-                                        },
-                                        onStartDrag: { itemFrame, cursor in
-                                            let ids = store.effectiveActionTabIDs(for: tab.id)
-                                            let visual = DraggedTabVisual(
-                                                tabID: tab.id,
-                                                title: tab.displayTitle,
-                                                host: URLResolver.host(for: tab.homeURL ?? tab.url),
-                                                iconURL: tab.pinnedFaviconURL ?? tab.faviconURL,
-                                                count: ids.count,
-                                                isDarkBackground: palette.isDarkTheme,
-                                                startedAsTile: true
-                                            )
-                                            dragSession.beginTabDrag(
-                                                ids: ids,
-                                                visual: visual,
-                                                store: store,
-                                                itemFrameInSidebar: itemFrame,
-                                                cursorInSidebar: cursor
-                                            )
-                                            return true
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        .overlay(alignment: .topTrailing) {
-                            let tileMuted = store.isTabMuted(tab.id)
-                            let tileAudible = store.isTabPlayingAudio(tab.id)
-                            if (tileAudible || tileMuted) && !isLifted && store.inlineRenamingTabID != tab.id {
-                                Button {
-                                    store.toggleMuteTab(tab.id)
-                                } label: {
-                                    Image(systemName: tileMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                        .font(.system(size: 8.5, weight: .bold))
-                                        .foregroundStyle(tileMuted ? palette.secondaryText : palette.primaryText)
-                                        .frame(width: 18, height: 18)
-                                        .background(
-                                            palette.isDarkTheme ? Color.black.opacity(0.55) : Color.white.opacity(0.86),
-                                            in: Circle()
-                                        )
-                                        .contentShape(Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .padding(3)
-                                .help(tileMuted ? "ミュートを解除" : "タブをミュート")
-                            }
-                        }
-                        .overlay(alignment: .bottomLeading) {
-                            if let profile = store.sessionProfile(for: tab), !isLifted {
-                                Circle()
-                                    .fill(profile.color.color)
-                                    .frame(width: 7, height: 7)
-                                    .overlay(
-                                        Circle()
-                                            .strokeBorder(palette.isDarkTheme ? Color.black.opacity(0.6) : Color.white.opacity(0.9), lineWidth: 1)
-                                    )
-                                    .padding(5)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 10))
-                        .onHover { hovered in
-                            store.handleFavoriteTileHoverChanged(tabID: tab.id, isHovered: hovered)
-                        }
-                        .onDisappear {
-                            store.handleFavoriteTileHoverChanged(tabID: tab.id, isHovered: false)
-                        }
-                        .help(tab.displayTitle)
-                        .themedContextMenu(
-                            theme: { ThemedContextMenuTheme.from(store: store) },
-                            entries: { SidebarTabContextMenuBuilder.entries(store: store, tab: tab, palette: palette) }
-                        )
-                    }
-                }
-                .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
-            }
-        }
-        // 並べ替え中の表示範囲を制限しつつ、外周の波紋に余白を残す。
-        .clipShape(Rectangle().inset(by: -10))
-    }
-
-    private func favoriteTileContent(tab: BrowserTab, feedback: TabFeedback, isSelected: Bool, tileHeight: CGFloat, iconSize: CGFloat, palette: SidebarThemePalette) -> some View {
-        FavoriteTileCardView(
-            host: URLResolver.host(for: tab.homeURL ?? tab.url),
-            iconURL: tab.pinnedFaviconURL ?? tab.faviconURL,
-            fallbackText: tab.displayTitle,
-            isSelected: isSelected,
-            tileHeight: tileHeight,
-            iconSize: iconSize,
-            palette: palette,
-            feedback: feedback,
-            pulseToken: store.tabPulseToken(for: tab.id),
-            isPulseActive: store.isTabPulseActive(tab.id)
-        )
-    }
-
-    // MARK: - Pinned Section & Folders (Zero AnyView Type Erasure)
-
-    private func pinnedSection(palette: SidebarThemePalette) -> some View {
-        let topPinned = dragSession.projectedPinnedTabs(
-            base: store.activeSpace.topLevelPinnedTabs,
-            folderID: nil,
-            store: store
-        )
-        let rootFolders = store.activeSpace.childFolders(of: nil)
-
-        return VStack(alignment: .leading, spacing: 4) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(topPinned) { tab in
-                    SidebarTabRowView(
-                        store: store,
-                        dragSession: dragSession,
-                        tab: tab,
-                        section: .pinned(folderID: nil),
-                        indentLevel: 0,
-                        fontSize: fontSize,
-                        rowIconSize: rowIconSize,
-                        uiScale: uiScale,
-                        sidebarWidth: store.sidebarWidth,
-                        palette: palette,
-                        tabFlightNamespace: tabFlightNamespace
-                    )
-                }
-            }
-            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .named(SidebarDragSpace.name))
-            } action: { frame in
-                dragSession.pinnedTopTabsFrame = frame
-            }
-
-            ForEach(rootFolders) { folder in
-                FolderTreeView(
-                    store: store,
-                    dragSession: dragSession,
-                    folder: folder,
-                    depth: 0,
-                    fontSize: fontSize,
-                    iconSize: rowIconSize,
-                    uiScale: uiScale,
-                    sidebarWidth: store.sidebarWidth,
-                    palette: palette,
-                    tabFlightNamespace: tabFlightNamespace
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: dragSession.isDragging ? 24 : 0, alignment: .topLeading)
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
-    }
-
-    // MARK: - Divider, New Tab, and Today Tabs
-
-    private func todayDivider(palette: SidebarThemePalette) -> some View {
-        HStack(spacing: 6) {
-            Rectangle()
-                .fill(palette.secondaryText.opacity(0.22))
-                .frame(height: 1)
-
-            if !store.activeSpace.todayTabs.isEmpty {
-                let clearFontSize = max(10, fontSize - 2.5)
-                Button {
-                    store.clearTodayTabs()
-                } label: {
-                    HStack(spacing: 4) {
-                        BroomIconShape()
-                            .fill()
-                            .frame(width: clearFontSize, height: clearFontSize)
-                            .accessibilityHidden(true)
-                        Text(L10n.string("sidebar.clearFlow"))
-                    }
-                }
-                .font(store.appearanceSettings.uiFont(size: clearFontSize, role: .emphasis))
-                .foregroundStyle(palette.secondaryText)
-                .buttonStyle(.plain)
-                .help("\(L10n.string("menu.clearFlowTabs")) (⌘⇧K)")
-            }
-        }
-        .padding(.vertical, 2)
-        .padding(.horizontal, 2)
-    }
-
-    private func newTabButton(palette: SidebarThemePalette) -> some View {
-        Button {
-            store.presentCommandBar(mode: .newTab)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "plus")
-                    .font(store.appearanceSettings.uiSymbolFont(size: max(11, fontSize * 0.85), role: .label))
-                    .frame(width: rowIconSize, height: rowIconSize)
-                Text(L10n.string("sidebar.newTab"))
-                    .font(store.appearanceSettings.uiFont(size: fontSize, role: .body))
-                Spacer()
-            }
-            .foregroundStyle(palette.secondaryText)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6 * uiScale)
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func todaySection(palette: SidebarThemePalette) -> some View {
-        let todayTabs = dragSession.projectedTodayTabs(base: store.activeSpace.todayTabs, store: store)
-
-        return VStack(spacing: 4) {
-            ForEach(todayTabs) { tab in
-                SidebarTabRowView(
-                    store: store,
-                    dragSession: dragSession,
-                    tab: tab,
-                    section: .today,
-                    indentLevel: 0,
-                    fontSize: fontSize,
-                    rowIconSize: rowIconSize,
-                    uiScale: uiScale,
-                    sidebarWidth: store.sidebarWidth,
-                    palette: palette,
-                    tabFlightNamespace: tabFlightNamespace
-                )
-                .transition(
-                    .asymmetric(
-                        insertion: .move(edge: .top)
-                            .combined(with: .opacity)
-                            .combined(with: .scale(scale: 0.96, anchor: .top)),
-                        removal: .opacity
-                    )
-                )
-            }
-        }
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
-        .animation(reduceMotion || dragSession.isDragging ? nil : .spring(response: 0.27, dampingFraction: 0.88),
-                   value: todayTabs.map(\.id))
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
-    }
-
-
     /// Shows the bottom-bar space indicator dots/pill only when more than one active Space exists (#66).
     nonisolated public static func shouldShowSpaceIndicator(activeSpaceCount: Int) -> Bool {
         activeSpaceCount > 1
     }
 
     // MARK: - Bottom Bar (Left: History Drawer, Center: Centered Spaces, Right: New Space +)
-
-    private func bottomArcBar(palette: SidebarThemePalette) -> some View {
-        ZStack {
-            if Self.shouldShowSpaceIndicator(activeSpaceCount: store.activeSpaces.count) {
-                let activeSpaces = store.activeSpaces
-                let count = activeSpaces.count
-                let activeIndex = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
-                let totalWidth = SpaceIndicatorLayout.totalWidth(count: count)
-                let continuousIdx = SpaceIndicatorLayout.continuousActiveIndex(
-                    activeIndex: activeIndex,
-                    swipeProgress: spaceSwipeProgress,
-                    count: count
-                )
-
-                ZStack(alignment: .leading) {
-                    // 非選択ドット（スペース色は反映せず白系モノトーンで統一、スワイプ進捗に連動遷移）
-                    ForEach(Array(activeSpaces.enumerated()), id: \.element.id) { index, _ in
-                        Circle()
-                            .fill(palette.secondaryText.opacity(0.55))
-                            .frame(width: SpaceIndicatorLayout.dotWidth, height: SpaceIndicatorLayout.dotWidth)
-                            .opacity(SpaceIndicatorLayout.interpolatedDotOpacity(at: index, continuousActiveIndex: continuousIdx))
-                            .scaleEffect(SpaceIndicatorLayout.interpolatedDotScale(at: index, continuousActiveIndex: continuousIdx))
-                            .offset(x: SpaceIndicatorLayout.interpolatedDotMinX(at: index, continuousActiveIndex: continuousIdx, count: count))
-                            .allowsHitTesting(false)
-                    }
-
-                    // スワイプ・切替にリアルタイム連動して左右へ滑らかにスライドする常駐の白い選択ピル (#143, #159)
-                    Capsule()
-                        .fill(palette.primaryText.opacity(0.92))
-                        .frame(width: SpaceIndicatorLayout.pillWidth, height: SpaceIndicatorLayout.dotWidth)
-                        .offset(x: SpaceIndicatorLayout.interpolatedPillMinX(continuousActiveIndex: continuousIdx, count: count))
-                        .allowsHitTesting(false)
-
-                    // クリック・右クリック用ヒット領域
-                    HStack(spacing: SpaceIndicatorLayout.slotSpacing) {
-                        ForEach(Array(activeSpaces.enumerated()), id: \.element.id) { index, space in
-                            let slotW = SpaceIndicatorLayout.slotWidth(at: index, activeIndex: activeIndex)
-                            Button {
-                                store.selectSpace(space.id)
-                            } label: {
-                                Color.clear
-                                    .frame(width: slotW, height: SpaceIndicatorLayout.barHeight)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("\(space.name) (Isolated Cookies)")
-                            .themedContextMenu(
-                                theme: { ThemedContextMenuTheme.from(store: store) },
-                                entries: {
-                                    var items: [ThemedContextMenuEntry] = [
-                                        .item(L10n.string("context.editSpace"), systemImage: "slider.horizontal.3") {
-                                            store.editingSpaceID = space.id
-                                            store.isSpaceEditorPresented = true
-                                        }
-                                    ]
-                                    if store.activeSpaces.count > 1 {
-                                        items.append(.divider)
-                                        items.append(
-                                            .item(L10n.string("context.archiveSpace"), systemImage: "archivebox") {
-                                                store.archiveSpace(space.id)
-                                            }
-                                        )
-                                        items.append(
-                                            .item(L10n.string("context.deleteSpace"), systemImage: "trash", isDestructive: true) {
-                                                store.deleteSpace(space.id)
-                                            }
-                                        )
-                                    }
-                                    return items
-                                }
-                            )
-                        }
-                    }
-                }
-                .frame(width: totalWidth, height: SpaceIndicatorLayout.barHeight, alignment: .leading)
-                .padding(.horizontal, 28)
-            }
-
-            HStack(spacing: 4) {
-                SidebarLibraryDrawerButtonView(store: store, uiScale: uiScale, palette: palette)
-
-                if !store.downloads.isEmpty {
-                    Button {
-                        store.openDownloadsLibrary()
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: store.activeDownloadCount > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
-                                .font(store.appearanceSettings.uiSymbolFont(size: 12 * uiScale, role: .emphasis))
-                                .foregroundStyle(store.activeDownloadCount > 0 ? Color.accentColor : palette.secondaryText)
-                                .frame(width: 22, height: 22)
-                                .contentShape(Rectangle())
-                            if store.activeDownloadCount > 0 {
-                                Circle()
-                                    .fill(Color.accentColor)
-                                    .frame(width: 6, height: 6)
-                                    .offset(x: -1, y: 1)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.string("sidebar.help.downloads"))
-                }
-
-                Spacer()
-
-                Button {
-                    store.editingSpaceID = nil
-                    store.isSpaceEditorPresented = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(store.appearanceSettings.uiSymbolFont(size: 12.5 * uiScale, role: .emphasis))
-                        .foregroundStyle(palette.secondaryText)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L10n.string("sidebar.help.newSpace"))
-            }
-        }
-        .frame(height: 24)
-        .padding(.horizontal, 2)
-        .background(WindowDragRegionView())
-    }
-}
-
-/// Material Design Icons の broom (Apache-2.0)。SVG の座標を SwiftUI Path に変換。
-/// https://pictogrammers.com/library/mdi/icon/broom/
-private struct BroomIconShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: 19.36, y: 2.72))
-        path.addLine(to: CGPoint(x: 20.78, y: 4.14))
-        path.addLine(to: CGPoint(x: 15.06, y: 9.85))
-        path.addCurve(to: CGPoint(x: 15.38, y: 14.44),
-                      control1: CGPoint(x: 16.13, y: 11.39), control2: CGPoint(x: 16.28, y: 13.24))
-        path.addLine(to: CGPoint(x: 9.06, y: 8.12))
-        path.addCurve(to: CGPoint(x: 13.65, y: 8.44),
-                      control1: CGPoint(x: 10.26, y: 7.22), control2: CGPoint(x: 12.11, y: 7.37))
-        path.closeSubpath()
-
-        path.move(to: CGPoint(x: 5.93, y: 17.57))
-        path.addCurve(to: CGPoint(x: 2.35, y: 10.92),
-                      control1: CGPoint(x: 3.92, y: 15.56), control2: CGPoint(x: 2.69, y: 13.16))
-        path.addLine(to: CGPoint(x: 7.23, y: 8.83))
-        path.addLine(to: CGPoint(x: 14.67, y: 16.27))
-        path.addLine(to: CGPoint(x: 12.58, y: 21.15))
-        path.addCurve(to: CGPoint(x: 5.93, y: 17.57),
-                      control1: CGPoint(x: 10.34, y: 20.81), control2: CGPoint(x: 7.94, y: 19.58))
-        path.closeSubpath()
-
-        return path.applying(
-            CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24)
-                .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY))
-        )
-    }
 }
