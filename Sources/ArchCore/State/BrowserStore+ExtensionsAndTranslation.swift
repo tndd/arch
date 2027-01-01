@@ -137,7 +137,27 @@ extension BrowserStore {
         }
     }
 
+    /// カスタム CSS は 1 文字ごとに変わる。値はすぐ保存の対象にし、全タブへの反映は入力が止まってから 1 回で行う。
+    public func updateCustomCSSForCurrentContext(_ css: String, sharedOnly: Bool = false) {
+        let host = sharedOnly || !darkModeSettings.hasSiteRule(forHost: activeHost) ? nil : activeHost
+        if let host {
+            darkModeSettings.siteOverrides[host, default: darkModeSettings.global].customCSS = css
+        } else {
+            darkModeSettings.global.customCSS = css
+        }
+        scheduleSave()
+        pendingCustomCSSApply?.cancel()
+        pendingCustomCSSApply = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.applyDarkModeEverywhere()
+        }
+    }
+
     internal func applyDarkModeEverywhere() {
+        // ほかの変更で反映するなら、予約していた分も一緒に済む。
+        pendingCustomCSSApply?.cancel()
+        pendingCustomCSSApply = nil
         let engineConfig = makeTabEngineConfiguration()
         for managed in managedTabs.values {
             managed.updateUserScripts(configuration: engineConfig, scriptTemplates: tabScriptTemplates)
