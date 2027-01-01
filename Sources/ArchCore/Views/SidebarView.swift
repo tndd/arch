@@ -8,8 +8,9 @@ public struct SidebarView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Namespace internal var tabFlightNamespace
     @State internal var dragSession = SidebarDragSession()
-    @State internal var swipe = SidebarSwipeState()
-    @State internal var swipeStage = SpaceSwipeStage()
+    /// リアルタイム指追従スワイプおよび切替スライドの正規化進捗（`-1...1`、`0` で静止、#159）。
+    @State internal var spaceSwipeProgress: CGFloat = 0
+    @State internal var isInteractiveSwiping: Bool = false
     /// スワイプ確定・クリック・ショートカット切替時の着地アニメーション中に表示する元スペース。
     @State internal var transitionSourceSpace: Space? = nil
     /// `transitionSourceSpace` が配置される側（`-1` 左側へ退場 / `+1` 右側へ退場）。
@@ -115,28 +116,32 @@ public struct SidebarView: View {
                             }
 
                             // スペース固有領域のみが左右に指追従スライドする（お気に入りグリッドは固定、#159）
-                            SidebarSwipePagerView(
-                                swipe: swipe,
-                                pageWidth: pageWidth,
-                                halo: halo.leading,
-                                transitionSource: transitionSourceSpace.map { ($0, transitionSourceSide) },
-                                content: activeSpaceContent(palette: p)
-                            ) { space in
-                                spacePreview(space)
+                            ZStack(alignment: .topLeading) {
+                                activeSpaceContent(palette: p)
+                                    .offset(x: spaceSwipeProgress * pageWidth)
+
+                                if let adjacent = adjacentPreviewSpace(
+                                    activeSpaces: activeSpaces,
+                                    activeIndex: activeIndex
+                                ) {
+                                    SidebarSpacePreviewColumnView(
+                                        store: store,
+                                        space: adjacent.space,
+                                        fontSize: fontSize,
+                                        rowIconSize: rowIconSize,
+                                        uiScale: uiScale,
+                                        palette: SidebarThemePalette(
+                                            isDarkTheme: adjacent.space.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
+                                        )
+                                    )
+                                    .frame(width: pageWidth, alignment: .topLeading)
+                                    .offset(x: (adjacent.side + spaceSwipeProgress) * pageWidth)
+                                    .allowsHitTesting(false)
+                                }
                             }
-                            .overlay(alignment: .topLeading) {
-                                SpaceSwipeStageRepresentable(
-                                    stage: swipeStage,
-                                    spaces: stagedSpaces(activeSpaces: activeSpaces, activeIndex: activeIndex),
-                                    styleKey: stageStyleKey(pageWidth: pageWidth),
-                                    page: { space in
-                                        AnyView(spacePreview(space)
-                                            .frame(width: pageWidth, alignment: .topLeading)
-                                            .environment(\.colorScheme, space.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode) ? .dark : .light))
-                                    }
-                                )
-                                .allowsHitTesting(false)
-                            }
+                            .frame(width: pageWidth, alignment: .topLeading)
+                            // 条件分岐で行を作り直さず、静止中はタブの波紋まで表示する (#200)。
+                            .clipShape(Rectangle().inset(by: isInteractiveSwiping || abs(spaceSwipeProgress) > 0.001 ? 0 : -halo.leading))
 
                             Spacer(minLength: 24)
                         }
@@ -285,35 +290,21 @@ public struct SidebarView: View {
         }
     }
 
-    private func spacePreview(_ space: Space) -> SidebarSpacePreviewColumnView {
-        SidebarSpacePreviewColumnView(
-            store: store,
-            space: space,
-            fontSize: fontSize,
-            rowIconSize: rowIconSize,
-            uiScale: uiScale,
-            palette: SidebarThemePalette(
-                isDarkTheme: space.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
-            )
-        )
-    }
-
-    /// スワイプの層に用意しておく、左 (-1)・表示中 (0)・右 (1) のスペース。
-    private func stagedSpaces(activeSpaces: [Space], activeIndex: Int) -> [Int: Space] {
-        var result: [Int: Space] = [:]
-        for side in -1...1 where activeSpaces.indices.contains(activeIndex + side) {
-            result[side] = activeSpaces[activeIndex + side]
+    internal func adjacentPreviewSpace(
+        activeSpaces: [Space],
+        activeIndex: Int
+    ) -> (space: Space, side: CGFloat)? {
+        if let source = transitionSourceSpace, abs(spaceSwipeProgress) > 0.001 {
+            return (source, transitionSourceSide)
         }
-        return result
-    }
-
-    private func stageStyleKey(pageWidth: CGFloat) -> Int {
-        var hasher = Hasher()
-        hasher.combine(pageWidth)
-        hasher.combine(fontSize)
-        hasher.combine(uiScale)
-        hasher.combine(store.isSystemDarkMode)
-        return hasher.finalize()
+        guard isInteractiveSwiping || abs(spaceSwipeProgress) > 0.001 else { return nil }
+        if spaceSwipeProgress < -0.001, activeSpaces.indices.contains(activeIndex + 1) {
+            return (activeSpaces[activeIndex + 1], 1)
+        }
+        if spaceSwipeProgress > 0.001, activeSpaces.indices.contains(activeIndex - 1) {
+            return (activeSpaces[activeIndex - 1], -1)
+        }
+        return nil
     }
 
     internal func handleInteractiveSwipe(_ event: SidebarSpaceSwipeEvent) {
@@ -324,15 +315,14 @@ public struct SidebarView: View {
             transitionCleanupTask?.cancel()
             transitionCleanupTask = nil
             transitionSourceSpace = nil
-            swipe.slide = 0
 
             // 左端スペースからさらに右方向へスワイプしたときは履歴ドロワーを指追従で引き出す
             if canPullDrawer && progress > 0 {
                 if store.activeLibrarySection != .history {
                     store.activeLibrarySection = .history
                 }
-                swipeStage.view?.finish()
-                swipe.progress = 0
+                isInteractiveSwiping = false
+                spaceSwipeProgress = 0
                 store.deferHistoryDrawerTitles()
                 drawerGestureState?.interactivePullProgress = min(1.0, max(0.0, progress))
                 return
@@ -341,16 +331,14 @@ public struct SidebarView: View {
             if drawerGestureState?.isInteractivePulling == true {
                 drawerGestureState?.interactivePullProgress = 0
             }
-            guard !reduceMotion, let stage = swipeStage.view else { return }
-            let shown = stage.follow(progress) { handleInteractiveSwipe(.cancelled) }
-            swipe.isStaging = true
-            swipe.progress = shown
+            isInteractiveSwiping = true
+            spaceSwipeProgress = progress
 
-        case .ended(let targetOffset, let velocity):
+        case .ended(let targetOffset):
             let wasPullingDrawer = drawerGestureState?.isInteractivePulling == true
             if canPullDrawer && (wasPullingDrawer || targetOffset < 0) {
-                swipeStage.view?.finish()
-                swipe.progress = 0
+                isInteractiveSwiping = false
+                spaceSwipeProgress = 0
                 if targetOffset < 0 {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                     store.dismissTransientPopovers()
@@ -366,46 +354,52 @@ public struct SidebarView: View {
                 }
                 return
             }
-            landSwipe(direction: targetOffset, velocity: velocity)
+
+            let currentProgress = spaceSwipeProgress
+            isInteractiveSwiping = false
+
+            if targetOffset != 0 {
+                let previousSpace = store.activeSpace
+                if store.selectAdjacentSpace(offset: targetOffset) {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+                    let newIndex = store.activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
+                    lastObservedSpaceID = store.activeSpaceID
+                    lastObservedSpaceIndex = newIndex
+
+                    if reduceMotion {
+                        transitionSourceSpace = nil
+                        spaceSwipeProgress = 0
+                    } else {
+                        // 視覚座標を 1px も飛ばさず、新スペースの現在位置から 0 へスプリング着地させる (#159)
+                        var noAnim = Transaction(animation: nil)
+                        noAnim.disablesAnimations = true
+                        withTransaction(noAnim) {
+                            transitionSourceSpace = previousSpace
+                            transitionSourceSide = targetOffset > 0 ? -1 : 1
+                            spaceSwipeProgress = (targetOffset > 0 ? 1.0 : -1.0) + currentProgress
+                        }
+                        DispatchQueue.main.async {
+                            guard !isInteractiveSwiping else { return }
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                spaceSwipeProgress = 0
+                            }
+                        }
+                        scheduleTransitionCleanup()
+                    }
+                    return
+                }
+            }
+
+            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                spaceSwipeProgress = 0
+            }
 
         case .cancelled:
-            landSwipe(direction: 0, velocity: 0)
+            isInteractiveSwiping = false
             withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                spaceSwipeProgress = 0
                 drawerGestureState?.interactivePullProgress = 0
             }
-        }
-    }
-
-    /// 着地の動きを先に始めてから、スペースを切り替える。
-    private func landSwipe(direction: Int, velocity: CGFloat) {
-        let switches = (direction < 0 && canSwipeToPreviousSpace) || (direction > 0 && canSwipeToNextSpace)
-        if switches {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-        }
-        let switchSpace: (() -> Void)? = switches ? { switchAfterSwipe(offset: direction) } : nil
-        guard let stage = swipeStage.view, stage.isTracking else {
-            // 層が出ていない（視差効果を減らす設定など）時は、その場で切り替える。
-            if !(swipeStage.view?.isLanding ?? false) { switchSpace?() }
-            return
-        }
-        withAnimation(.spring(response: 0.16, dampingFraction: 1)) {
-            swipe.progress = switches ? -CGFloat(direction) : 0
-        }
-        stage.land(direction: switches ? direction : 0, velocity: velocity, switchSpace: switchSpace) {
-            swipe.isStaging = false
-            swipe.progress = 0
-        }
-    }
-
-    private func switchAfterSwipe(offset: Int) {
-        var noAnim = Transaction(animation: nil)
-        noAnim.disablesAnimations = true
-        withTransaction(noAnim) {
-            if store.selectAdjacentSpace(offset: offset) {
-                lastObservedSpaceID = store.activeSpaceID
-                lastObservedSpaceIndex = store.activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
-            }
-            swipe.progress = 0
         }
     }
 
@@ -423,23 +417,22 @@ public struct SidebarView: View {
               let oldSpace = store.spaces.first(where: { $0.id == oldID }),
               oldIndex != newIndex else {
             transitionSourceSpace = nil
-            swipe.slide = 0
+            spaceSwipeProgress = 0
             return
         }
 
-        // クリックやショートカットの切り替えが来たら、指の操作の層は片付ける。
-        swipeStage.view?.finish()
         let direction: CGFloat = newIndex > oldIndex ? 1 : -1
         var noAnim = Transaction(animation: nil)
         noAnim.disablesAnimations = true
         withTransaction(noAnim) {
             transitionSourceSpace = oldSpace
             transitionSourceSide = -direction
-            swipe.slide = direction
+            spaceSwipeProgress = direction
         }
         DispatchQueue.main.async {
+            guard !isInteractiveSwiping else { return }
             withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                swipe.slide = 0
+                spaceSwipeProgress = 0
             }
         }
         scheduleTransitionCleanup()
@@ -449,7 +442,7 @@ public struct SidebarView: View {
         transitionCleanupTask?.cancel()
         transitionCleanupTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(380))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isInteractiveSwiping else { return }
             transitionSourceSpace = nil
         }
     }

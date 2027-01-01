@@ -9,13 +9,30 @@ extension SidebarView {
                 let count = activeSpaces.count
                 let activeIndex = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
                 let totalWidth = SpaceIndicatorLayout.totalWidth(count: count)
+                let continuousIdx = SpaceIndicatorLayout.continuousActiveIndex(
+                    activeIndex: activeIndex,
+                    swipeProgress: spaceSwipeProgress,
+                    count: count
+                )
+
                 ZStack(alignment: .leading) {
-                    SidebarSpaceIndicatorMarksView(
-                        swipe: swipe,
-                        spaceIDs: activeSpaces.map(\.id),
-                        activeIndex: activeIndex,
-                        palette: palette
-                    )
+                    // 非選択ドット（スペース色は反映せず白系モノトーンで統一、スワイプ進捗に連動遷移）
+                    ForEach(Array(activeSpaces.enumerated()), id: \.element.id) { index, _ in
+                        Circle()
+                            .fill(palette.secondaryText.opacity(0.55))
+                            .frame(width: SpaceIndicatorLayout.dotWidth, height: SpaceIndicatorLayout.dotWidth)
+                            .opacity(SpaceIndicatorLayout.interpolatedDotOpacity(at: index, continuousActiveIndex: continuousIdx))
+                            .scaleEffect(SpaceIndicatorLayout.interpolatedDotScale(at: index, continuousActiveIndex: continuousIdx))
+                            .offset(x: SpaceIndicatorLayout.interpolatedDotMinX(at: index, continuousActiveIndex: continuousIdx, count: count))
+                            .allowsHitTesting(false)
+                    }
+
+                    // スワイプ・切替にリアルタイム連動して左右へ滑らかにスライドする常駐の白い選択ピル (#143, #159)
+                    Capsule()
+                        .fill(palette.primaryText.opacity(0.92))
+                        .frame(width: SpaceIndicatorLayout.pillWidth, height: SpaceIndicatorLayout.dotWidth)
+                        .offset(x: SpaceIndicatorLayout.interpolatedPillMinX(continuousActiveIndex: continuousIdx, count: count))
+                        .allowsHitTesting(false)
 
                     // クリック・右クリック用ヒット領域
                     HStack(spacing: SpaceIndicatorLayout.slotSpacing) {

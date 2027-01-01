@@ -33,7 +33,7 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
-    @Test("スペースのスワイプ中と取り消し後はタブ行を作り直さず、着地の後に層を片付ける (#200)")
+    @Test("スペースのスワイプ中と取り消し後で、タブ行を作り直さない (#200)")
     func spaceSwipeKeepsRows() async throws {
         let (store, directory) = makeTestStore()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -65,23 +65,6 @@ struct SidebarInteractionTests {
             let current = findViews(of: SidebarItemInteractionNSView.self, in: host)
             #expect(rows.allSatisfy { row in current.contains { $0 === row } })
         }
-        // 指に合わせて層が動き、指を離すと切り替わって層は消える。
-        let stage = try #require(findViews(of: SpaceSwipeStageView.self, in: host).first)
-        sidebar.onInteractiveSwipe?(.changed(progress: -0.5))
-        #expect(stage.isTracking && stage.alphaValue == 1)
-        sidebar.onInteractiveSwipe?(.ended(targetOffset: 1, velocity: -600))
-        #expect(stage.isLanding)
-        try await Task.sleep(for: .milliseconds(800))
-        #expect(store.activeSpaceID == second.id)
-        #expect(!stage.isLanding && stage.alphaValue == 0)
-    }
-
-    @Test("離した位置か、はじきの速さで移る先が決まる (#200)")
-    func spaceSwipeLanding() {
-        #expect(SpaceSwipe.landing(offset: -80, velocity: 0, width: 200) == 1)
-        #expect(SpaceSwipe.landing(offset: 60, velocity: 0, width: 200) == 0)
-        #expect(SpaceSwipe.landing(offset: -10, velocity: -400, width: 200) == 1)
-        #expect(SpaceSwipe.landing(offset: -120, velocity: 400, width: 200) == 0)
     }
 
     @MainActor
@@ -949,7 +932,7 @@ struct SidebarInteractionTests {
 
         // 端のラバーバンド減衰（canSwipePrev = false で右方向へ大きく引いても 0.22 未満に抑えられる）
         let rubber = SidebarSpaceSwipeTracker.clampedProgress(raw: 0.9, canSwipePrev: false, canSwipeNext: true)
-        #expect(rubber > 0 && rubber < 0.5)
+        #expect(rubber > 0 && rubber < 0.22)
 
         // 下部インジケーターの連続補間（0 → 1 の中間 0.5 でピル座標がちょうど中間に来る）
         typealias Layout = SidebarView.SpaceIndicatorLayout

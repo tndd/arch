@@ -234,12 +234,32 @@ extension SidebarView {
     // MARK: - Divider, New Tab, and Today Tabs
 
     internal func todayDivider(palette: SidebarThemePalette) -> some View {
-        SidebarTodayDividerView(
-            store: store,
-            showsClear: !store.activeSpace.todayTabs.isEmpty,
-            fontSize: fontSize,
-            palette: palette
-        )
+        HStack(spacing: 6) {
+            Rectangle()
+                .fill(palette.secondaryText.opacity(0.22))
+                .frame(height: 1)
+
+            if !store.activeSpace.todayTabs.isEmpty {
+                let clearFontSize = max(10, fontSize - 2.5)
+                Button {
+                    store.clearTodayTabs()
+                } label: {
+                    HStack(spacing: 4) {
+                        BroomIconShape()
+                            .fill()
+                            .frame(width: clearFontSize, height: clearFontSize)
+                            .accessibilityHidden(true)
+                        Text(L10n.string("sidebar.clearFlow"))
+                    }
+                }
+                .font(store.appearanceSettings.uiFont(size: clearFontSize, role: .emphasis))
+                .foregroundStyle(palette.secondaryText)
+                .buttonStyle(.plain)
+                .help("\(L10n.string("menu.clearFlowTabs")) (⌘⇧K)")
+            }
+        }
+        .padding(.vertical, 2)
+        .padding(.horizontal, 2)
     }
 
     internal func newTabButton(palette: SidebarThemePalette) -> some View {

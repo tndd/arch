@@ -307,7 +307,7 @@ public struct LibraryDrawerView: View {
             }
             drawerGestureState?.interactiveDismissProgress = dismissAmount
 
-        case .ended(let targetOffset, _):
+        case .ended(let targetOffset):
             if targetOffset > 0 {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                 let animation = LibraryDrawerAnimation.transition(for: displayedSection, opening: false)

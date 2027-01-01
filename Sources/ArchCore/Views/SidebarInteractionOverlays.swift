@@ -8,7 +8,7 @@ public enum SidebarSpaceSwipeEvent: Equatable, Sendable {
     /// ドラッグ中の正規化進捗（`-1.0...1.0`。負＝次スペース／左へ押し戻し、正＝前スペース／右へ引き出し。端ではラバーバンド減衰）。
     case changed(progress: CGFloat)
     /// 指を離したときの確定結果（`+1` 次スペース／左スワイプ確定、`-1` 前スペース／右スワイプ確定、`0` 元へ復帰）。
-    case ended(targetOffset: Int, velocity: CGFloat = 0)
+    case ended(targetOffset: Int)
     /// ジェスチャーがキャンセルされた（元へ復帰）。
     case cancelled
 }
@@ -32,9 +32,6 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
     private var didTriggerInGesture: Bool = false
     private var axisLock: AxisLock = .undecided
     private var absorbHorizontalMomentum: Bool = false
-    private var samples: [(time: TimeInterval, dx: CGFloat)] = []
-    /// true の時は `SpaceSwipe` の規則（幅の 35% か速いはじき）で確定する。
-    private let usesFlickLanding: Bool
 
     /// 現在水平スワイプをロックして進行中かどうか（エリア外イベントでの不要な `.cancelled` 発火を防ぐ）。
     public var isHorizontalActive: Bool {
@@ -44,10 +41,8 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
     public init(
         horizontalThreshold: CGFloat = 42,
         dominanceRatio: CGFloat = 1.35,
-        commitProgressThreshold: CGFloat = 0.28,
-        usesFlickLanding: Bool = false
+        commitProgressThreshold: CGFloat = 0.28
     ) {
-        self.usesFlickLanding = usesFlickLanding
         self.horizontalThreshold = horizontalThreshold
         self.dominanceRatio = dominanceRatio
         self.commitProgressThreshold = commitProgressThreshold
@@ -57,7 +52,6 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
         accumulatedX = 0
         accumulatedY = 0
         lastDeltaX = 0
-        samples = []
         didTriggerInGesture = false
         axisLock = .undecided
     }
@@ -72,8 +66,7 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
         hasPreciseDeltas: Bool,
         canSwipePrev: Bool,
         canSwipeNext: Bool,
-        pageWidth: CGFloat,
-        time: TimeInterval = 0
+        pageWidth: CGFloat
     ) -> (event: SidebarSpaceSwipeEvent?, shouldConsumeEvent: Bool) {
         guard hasPreciseDeltas else { return (nil, false) }
 
@@ -112,14 +105,8 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
                 canSwipePrev: canSwipePrev,
                 canSwipeNext: canSwipeNext
             )
-            var targetOffset: Int
-            samples.append((time, 0))
-            let velocity = SpaceSwipe.velocity(samples, at: time)
-            if usesFlickLanding {
-                let width = max(120, pageWidth)
-                targetOffset = SpaceSwipe.landing(offset: progress * width, velocity: velocity, width: width)
-                if (targetOffset > 0 && !canSwipeNext) || (targetOffset < 0 && !canSwipePrev) { targetOffset = 0 }
-            } else if canSwipeNext && (progress <= -commitProgressThreshold || (lastDeltaX <= -8 && rawProgress < -0.06)) {
+            let targetOffset: Int
+            if canSwipeNext && (progress <= -commitProgressThreshold || (lastDeltaX <= -8 && rawProgress < -0.06)) {
                 targetOffset = 1
             } else if canSwipePrev && (progress >= commitProgressThreshold || (lastDeltaX >= 8 && rawProgress > 0.06)) {
                 targetOffset = -1
@@ -128,14 +115,12 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
             }
             reset()
             absorbHorizontalMomentum = true
-            return (.ended(targetOffset: targetOffset, velocity: velocity), true)
+            return (.ended(targetOffset: targetOffset), true)
         }
 
         // ジェスチャー中（.began / .changed）
         accumulatedX += deltaX
         accumulatedY += deltaY
-        samples.append((time, deltaX))
-        samples.removeAll { time - $0.time > SpaceSwipe.velocityWindow }
         if deltaX != 0 {
             lastDeltaX = deltaX
         }
@@ -143,9 +128,9 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
         if axisLock == .undecided {
             let absX = abs(accumulatedX)
             let absY = abs(accumulatedY)
-            if absX >= SpaceSwipe.axisLock && absX > absY * dominanceRatio {
+            if absX >= 6 && absX > absY * dominanceRatio {
                 axisLock = .horizontal
-            } else if absY >= SpaceSwipe.axisLock && absY >= absX {
+            } else if absY >= 6 && absY >= absX {
                 axisLock = .vertical
                 return (nil, false)
             } else {
@@ -168,8 +153,11 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
 
     /// 端のスペースでそれ以上進めない方向へ引いたときに滑らかなラバーバンド抵抗をかける。
     public static func clampedProgress(raw: CGFloat, canSwipePrev: Bool, canSwipeNext: Bool) -> CGFloat {
-        if (raw < 0 && !canSwipeNext) || (raw > 0 && !canSwipePrev) {
-            return SpaceSwipe.rubberBand(raw)
+        if raw < 0 && !canSwipeNext {
+            return -0.22 * (1 - exp(-abs(raw) * 2.4))
+        }
+        if raw > 0 && !canSwipePrev {
+            return 0.22 * (1 - exp(-abs(raw) * 2.4))
         }
         return min(1.0, max(-1.0, raw))
     }
@@ -266,7 +254,7 @@ internal final class SidebarDragHostNSView: NSView {
     var isSwipeSuspendedProvider: (() -> Bool)?
     var onInteractiveSwipe: (@MainActor (SidebarSpaceSwipeEvent) -> Void)?
 
-    private var swipeTracker = HorizontalTrackpadSwipeTracker(dominanceRatio: 1.0, usesFlickLanding: true)
+    private var swipeTracker = HorizontalTrackpadSwipeTracker()
     nonisolated(unsafe) private var scrollMonitor: Any?
 
     private var canSwipeHorizontally: Bool {
@@ -323,8 +311,7 @@ internal final class SidebarDragHostNSView: NSView {
                 hasPreciseDeltas: event.hasPreciseScrollingDeltas,
                 canSwipePrev: self.canSwipePrev || self.canPullLeadingDrawer,
                 canSwipeNext: self.canSwipeNext,
-                pageWidth: max(160, self.bounds.width),
-                time: event.timestamp
+                pageWidth: max(160, self.bounds.width)
             )
             if let swipeEvent = result.event {
                 self.onInteractiveSwipe?(swipeEvent)
