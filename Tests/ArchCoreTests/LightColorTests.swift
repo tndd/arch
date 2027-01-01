@@ -223,4 +223,32 @@ struct LightColorTests {
         #expect(decode("text/css; charset=utf-8") == "a{}")
         #expect(decode("text/html") == nil && decode("text/css", status: 404) == nil)
     }
+
+    @Test func defaultColorsNeverBeatLayeredPageStyles() async throws {
+        let webView = try await load("""
+        <style>@layer base { a { color: inherit } td { background-color: #e53935 } .button { background: #000; color: #fff } }</style>
+        <body><a id="plain" href="https://example.com/x">a</a><a class="button" href="https://example.com/y">b</a>
+        <table><tr><td bgcolor="#ffffff">c</td></tr></table></body>
+        """)
+        try await expect(webView, "#plain", "color", black)
+        try await expect(webView, ".button", "color", white)
+        try await expect(webView, "td", "background-color", red)
+    }
+
+    @Test func largeThemeIsSoftenedAndRestoredExactly() async throws {
+        let variables = (0..<60).map { "--c\($0): #ffffff" }.joined(separator: "; ")
+        let webView = try await load("""
+        <style>:root { \(variables); --part: 255, 255, 255; --text: "a;b(#fff"; color-scheme: light; background: var(--none, #fff) }
+        .a { background: var(--c59) } .b { background: rgba(var(--part), 1) }</style><body><p class="a">a</p><p class="b">b</p></body>
+        """)
+        try await expect(webView, ".a", "background-color", white)
+        try await expect(webView, ".b", "background-color", white)
+        try await expect(webView, "html", "background-color", white)
+        try await expect(webView, "html", "--text", "\"a;b(#fff\"")
+        _ = try await webView.evaluateJavaScript(
+            DarkModeEngine.liveUpdateScript(for: .init(activation: .off)) + ";0", in: nil, contentWorld: .defaultClient)
+        try await expect(webView, "html", "--c59", "#ffffff")
+        try await expect(webView, "html", "--part", "255, 255, 255")
+        try await expect(webView, "html", "background-color", "rgb(255, 255, 255)")
+    }
 }

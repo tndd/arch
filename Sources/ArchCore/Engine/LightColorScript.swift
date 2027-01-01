@@ -126,10 +126,29 @@ enum LightColorScript {
 
         // ---- スタイル宣言 ----
         const colorProperty = /^--|color$|^(background-image|fill|stroke|box-shadow|text-shadow|border-image-source)$/;
+        const colorShorthand = /^(background|border(-(top|right|bottom|left|block|inline|image)(-(start|end))?)?|outline|column-rule|text-decoration|-webkit-text-stroke)$/;
         const mayHaveColor = /--|color|background|border|shadow|fill|stroke|outline|column-rule|text-decoration/;
         const shorthands = (name) => /^background/.test(name) ? ['background']
             : /^border/.test(name) ? [name.replace(/-color$/, ''), 'border-color', 'border']
             : [name.replace(/-color$/, '')];
+        /// 宣言ごとの範囲。引用符と括弧の中にある `;` では区切らない。
+        const declarationRanges = function* (text) {
+            for (let start = 0; start < text.length;) {
+                let end = start, depth = 0, quote = '';
+                for (; end < text.length; end++) {
+                    const c = text[end];
+                    if (c === '\\') end++;
+                    else if (quote) { if (c === quote) quote = ''; }
+                    else if (c === '"' || c === "'") quote = c;
+                    else if (c === '(') depth++;
+                    else if (c === ')') depth--;
+                    else if (c === ';' && depth <= 0) break;
+                }
+                end = Math.min(end, text.length);
+                yield [start, end];
+                start = end + 1;
+            }
+        };
         // 変数が rgb(var(--x)) のように使われると分かるまで、成分だけの値は保留する。
         let componentKinds = new Map(), componentUses = new Map(), aliases = new Map();
         const markComponent = (name, kind) => {
@@ -142,13 +161,46 @@ enum LightColorScript {
 
         /// ページの宣言 → 変更の記録。同じ宣言を二重に変換しないための目印も兼ねる。
         const records = new Map();
-        const change = (style, name, value, priority) => {
+        const softened = (name, value) => {
             const kind = componentKinds.get(name);
-            const next = (kind && softenComponents(value, kind)) || softenValue(value, name.startsWith('--'));
+            return (kind && softenComponents(value, kind)) || softenValue(value, name.startsWith('--'));
+        };
+        const change = (style, name, value, priority) => {
+            const next = softened(name, value);
             if (next === value) return;
             style.setProperty(name, next, priority);
             if (!records.has(style)) records.set(style, { rule: style.parentRule, changes: [] });
-            records.get(style).changes.push([name, value, priority, style.getPropertyValue(name)]);
+            const record = records.get(style);
+            if (record.text) record.applied = style.cssText;
+            else record.changes.push([name, value, priority, style.getPropertyValue(name)]);
+        };
+        /// 変数を大量に並べたルール（テーマ定義）は、1 つずつ書き換えると個数の 2 乗で遅くなるため、まとめて置き換える。
+        const changeTogether = (style, text) => {
+            const entries = [];
+            let hasChange = false;
+            for (const [start, end] of declarationRanges(text)) {
+                const declaration = text.slice(start, end), colon = declaration.indexOf(':');
+                const name = declaration.slice(0, colon).trim();
+                if (colon < 0 || !(colorProperty.test(name) || colorShorthand.test(name))) { entries.push(declaration); continue; }
+                const important = /\s*!important\s*$/i.exec(declaration);
+                const value = declaration.slice(colon + 1, important ? important.index : undefined).trim();
+                let next = value;
+                if (name.startsWith('--') && isComponents(value) && !componentKinds.has(name)) {
+                    push(componentUses, name, [style, name, value, important ? 'important' : '']);
+                } else if (name.startsWith('--') && aliasOf(value)) noteAlias(name, aliasOf(value));
+                else next = softened(name, value);
+                hasChange = hasChange || next !== value;
+                entries.push(next === value ? declaration : `${name}: ${next}${important ? ' !important' : ''}`);
+            }
+            if (!hasChange) return;
+            style.cssText = entries.join(';');
+            records.set(style, { rule: style.parentRule, changes: [], text, applied: style.cssText });
+        };
+        const isComponents = (value) => /^\s*[\d.]+(deg)?[\s,]+[\d.]+%?[\s,]+[\d.]+%?\s*$/.test(value);
+        const aliasOf = (value) => (/^\s*var\(\s*(--[\w-]+)\s*\)\s*$/.exec(value) || [])[1];
+        const noteAlias = (name, other) => {
+            push(aliases, name, other);
+            if (componentKinds.has(name)) markComponent(other, componentKinds.get(name));
         };
         const colorDeclarations = (style) => {
             const found = new Map();
@@ -166,16 +218,13 @@ enum LightColorScript {
             const text = style.cssText;
             if (!mayHaveColor.test(text)) return;
             for (const [, kind, name] of text.matchAll(/\b(rgb|hsl)a?\(\s*var\(\s*(--[\w-]+)/gi)) markComponent(name, kind.toLowerCase());
+            if (style.length > 40 && Array.from(style).filter((name) => name.startsWith('--')).length > 40) { changeTogether(style, text); return; }
             for (const [name, value] of colorDeclarations(style)) {
                 const priority = style.getPropertyPriority(name);
                 if (name.startsWith('--')) {
-                    const alias = /^\s*var\(\s*(--[\w-]+)\s*\)\s*$/.exec(value);
-                    if (alias) {
-                        push(aliases, name, alias[1]);
-                        if (componentKinds.has(name)) markComponent(alias[1], componentKinds.get(name));
-                        continue;
-                    }
-                    if (!componentKinds.has(name) && /^\s*[\d.]+(deg)?[\s,]+[\d.]+%?[\s,]+[\d.]+%?\s*$/.test(value)) {
+                    const alias = aliasOf(value);
+                    if (alias) { noteAlias(name, alias); continue; }
+                    if (!componentKinds.has(name) && isComponents(value)) {
                         push(componentUses, name, [style, name, value, priority]);
                         continue;
                     }
@@ -194,7 +243,7 @@ enum LightColorScript {
         };
 
         // ---- スタイルシート ----
-        let sheets = new WeakMap();
+        let sheets = new WeakMap(), hasNewRules = false, sheetCount = 0;
         const copies = new Map();
         const visitSheet = (sheet, owner) => {
             if (sheet.disabled || isPrint(sheet.media)) return;
@@ -204,6 +253,7 @@ enum LightColorScript {
             const last = rules[rules.length - 1], known = sheets.get(sheet);
             if (known && known.count === rules.length && known.last === last) return;
             sheets.set(sheet, { count: rules.length, last });
+            hasNewRules = true;
             visitRules(rules, owner);
         };
         /// 別ドメインの CSS は中身を読めないため、本文を取り寄せ、直後に写しを置いて変換する。
@@ -236,17 +286,21 @@ enum LightColorScript {
                 if (rule instanceof CSSImportRule || rule instanceof CSSFontFaceRule) element.sheet.deleteRule(i);
             }
             visitSheet(element.sheet, element);
-            updateCanvas();
+            schedule();
         };
         const shadowRoots = new Set();
         const visitSheets = () => {
+            let count = 0;
             for (const root of [document, ...shadowRoots]) {
                 if (root.host && !root.host.isConnected) { shadowRoots.delete(root); continue; }
                 for (const sheet of [...root.styleSheets, ...(root.adoptedStyleSheets || [])]) {
                     if (sheet.ownerNode && sheet.ownerNode.hasAttribute && sheet.ownerNode.hasAttribute(ownAttribute)) continue;
                     visitSheet(sheet, sheet.ownerNode);
+                    count++;
                 }
             }
+            if (count >= sheetCount && !hasNewRules) return;
+            sheetCount = count;
             for (const copy of copies.values()) {
                 // 元の link が外れたら写しも片付ける。
                 if (copy.element && !(copy.owner.isConnected && copy.owner.sheet)) copy.element.remove();
@@ -274,17 +328,8 @@ enum LightColorScript {
         const visitInline = (element) => {
             const text = element.getAttribute('style');
             if (!text || text.length > 4000 || !mayHaveColor.test(text)) return;
-            let start = 0;
-            while (start < text.length && inlineKeys.size < 2000) {
-                let end = start, depth = 0, quote = '';
-                for (; end < text.length; end++) {
-                    const c = text[end];
-                    if (quote) { if (c === quote) quote = ''; }
-                    else if (c === '"' || c === "'") quote = c;
-                    else if (c === '(') depth++;
-                    else if (c === ')') depth--;
-                    else if (c === ';' && depth <= 0) break;
-                }
+            for (const [start, end] of declarationRanges(text)) {
+                if (inlineKeys.size >= 2000) return;
                 const declaration = text.slice(start, end);
                 const isFirst = start === 0, isLast = end >= text.length;
                 if (mayHaveColor.test(declaration)) {
@@ -299,10 +344,9 @@ enum LightColorScript {
                             const next = softenValue(value, name.startsWith('--'));
                             if (next !== value) body += `${name}: ${next} !important;`;
                         }
-                        if (body) insert(inline, `[style${operator}${quoted(fragment)}] { ${body} }`);
+                        if (body) insert(inline.sheet, `[style${operator}${quoted(fragment)}] { ${body} }`);
                     }
                 }
-                start = end + 1;
             }
         };
         const attributes = [
@@ -317,11 +361,11 @@ enum LightColorScript {
                 inlineKeys.add(key);
                 const next = softenLiteral(/^[0-9a-f]{6}$/i.test(value) ? '#' + value : value);
                 // 詳細度 0 で先頭に置き、ページの CSS があればそちらを優先する。
-                if (next) insert(base, `:where(${tag}[${name}=${quoted(value)}]${inner}) { ${property}: ${next} }`);
+                if (next) insert(base.sheet.cssRules[0], `:where(${tag}[${name}=${quoted(value)}]${inner}) { ${property}: ${next} }`);
             }
         };
-        const insert = (element, rule) => {
-            try { element.sheet.insertRule(rule, element.sheet.cssRules.length); } catch (error) { /* 解釈できない値は元のまま */ }
+        const insert = (parent, rule) => {
+            try { parent.insertRule(rule, parent.cssRules.length); } catch (error) { /* 解釈できない値は元のまま */ }
         };
         const visitTree = (root) => {
             const visit = (element) => {
@@ -349,10 +393,11 @@ enum LightColorScript {
             if (!base || !base.isConnected) {
                 base = ownStyle('base');
                 const color = (text) => softenLiteral(text);
-                base.textContent = `:where(html) { color: ${color('#000')} }
+                // 先頭で宣言したレイヤーは最も弱い。@layer を使うページの指定にも勝たないようにする。
+                base.textContent = `@layer arch-light-base { :where(html) { color: ${color('#000')} }
                     :where(a:any-link) { color: ${color('#0000ee')} }
                     :where(a:visited) { color: ${color('#551a8b')} }
-                    :where(a:active) { color: ${color('#f00')} }`;
+                    :where(a:active) { color: ${color('#f00')} } }`;
                 parent.prepend(base);
                 inlineKeys = new Set();
                 if (inline) inline.remove();
@@ -362,9 +407,11 @@ enum LightColorScript {
             }
         };
         /// ページに背景の指定がないときだけ、白い下地を和らげる。
+        let hasCanvas = false;
         const updateCanvas = () => {
             if (!base || !base.sheet || !base.sheet.cssRules.length) return;
-            const style = base.sheet.cssRules[0].style;
+            hasCanvas = !!document.body;
+            const style = base.sheet.cssRules[0].cssRules[0].style;
             style.removeProperty('background-color');
             const isClear = (element) => {
                 const computed = getComputedStyle(element), color = archParseColor(computed.backgroundColor);
@@ -386,8 +433,11 @@ enum LightColorScript {
             visitSheets();
             for (const node of added) if (node.isConnected) visitTree(node);
             added.clear();
-            updateCanvas();
+            // 下地の確認はページ全体のスタイルを計算し直すため、CSS が変わったときだけ行う。
+            if (hasNewRules || !hasCanvas) updateCanvas();
+            hasNewRules = false;
         };
+        const schedule = () => { if (!timer) timer = setTimeout(flush, 100); };
         const observer = new MutationObserver((mutations) => {
             let hasSheet = false;
             for (const { type, target, addedNodes, attributeName } of mutations) {
@@ -405,18 +455,20 @@ enum LightColorScript {
                 }
             }
             // 新しいスタイルは描画される前に、それ以外はまとめて処理する。
-            if (hasSheet) flush();
-            else if (!timer) timer = setTimeout(flush, 100);
+            if (hasSheet && base && !paused) visitSheets();
+            schedule();
         });
         const onLoad = (event) => {
             const sheet = event.target && event.target.sheet;
             if (!options || !sheet) return;
             sheets.delete(sheet);
-            flush();
+            if (base && !paused) visitSheets();
+            schedule();
         };
         let paused = false;
         const restore = () => {
-            for (const [style, { changes }] of records) {
+            for (const [style, { changes, text, applied }] of records) {
+                if (text && style.cssText === applied) { style.cssText = text; continue; }
                 for (const [name, value, priority, applied] of changes) {
                     // ページ側が後から変えた値は戻さない。
                     if (style.getPropertyValue(name) === applied) style.setProperty(name, value, priority);
@@ -426,6 +478,8 @@ enum LightColorScript {
             for (const copy of copies.values()) if (copy.element) { copy.element.remove(); copy.element = null; }
             for (const element of [base, inline]) if (element) element.remove();
             base = inline = null;
+            hasCanvas = false;
+            sheetCount = 0;
             sheets = new WeakMap();
             componentKinds = new Map(); componentUses = new Map(); aliases = new Map();
         };
@@ -442,7 +496,8 @@ enum LightColorScript {
 
         return {
             start(next) {
-                if (options && JSON.stringify(options) === JSON.stringify(next)) { flush(); return; }
+                // 明暗の判定し直しのたびに呼ばれる。テーマが変わった可能性があるので下地も見直す。
+                if (options && JSON.stringify(options) === JSON.stringify(next)) { hasCanvas = false; flush(); return; }
                 if (options) restore();
                 else {
                     document.addEventListener('load', onLoad, true);
