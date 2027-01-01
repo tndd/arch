@@ -99,7 +99,7 @@ for i in "${!pids[@]}"; do
     log="$log_dir/$name.log"
     code=0
     wait "${pids[$i]}" || code=$?
-    summary="$(grep -E 'Test run with [0-9]+ tests?' "$log" | tail -1 || true)"
+    summary="$(grep -E 'Test run with [1-9][0-9]* tests?' "$log" | tail -1 || true)"
     # 要約の行が無いのは、異常終了か、1 件も実行されなかったとき。成功扱いにしない。
     if [[ "$code" -ne 0 || -z "$summary" ]]; then
         echo "===== ${name}: 失敗 (exit ${code}) ====="
