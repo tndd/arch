@@ -55,10 +55,36 @@ struct DarkModeTests {
     @Test("DarkMode site override disables site")
     func siteOverrideDisablesSite() {
         var darkSettings = makeSettings()
-        var override = darkSettings.global
-        override.isEnabled = false
-        darkSettings.siteOverrides["dark-native.example"] = override
+        darkSettings.setEnabled(false, forHost: "dark-native.example")
         #expect(darkSettings.effectiveConfig(forHost: "dark-native.example").isEnabled == false)
+        // オン・オフだけの例外なら、色調は全体の変更に追従する。
+        darkSettings.global.brightness = 70
+        #expect(darkSettings.effectiveConfig(forHost: "dark-native.example").brightness == 70)
+        #expect(DarkModeEngine.documentStartScript(settings: darkSettings).contains("dark-native.example"))
+        // 全体と同じに戻せば、例外は残らない。
+        darkSettings.setEnabled(true, forHost: "dark-native.example")
+        #expect(darkSettings.configuredHosts.isEmpty)
+    }
+
+    @Test("ページの配色: 専用の色調を持つサイトも、全体のオン・オフに従う")
+    func siteThemeFollowsGlobalSwitch() {
+        var settings = makeSettings()
+        settings.siteOverrides["a.example"] = DarkModeSiteConfig(activation: .light, brightness: 60)
+        #expect(settings.effectiveConfig(forHost: "a.example").activation == .light)
+        settings.global.isEnabled = false
+        #expect(settings.effectiveConfig(forHost: "a.example").isEnabled == false)
+        settings.setEnabled(true, forHost: "a.example")
+        #expect(settings.effectiveConfig(forHost: "a.example").activation == .light)
+        #expect(settings.effectiveConfig(forHost: "b.example").isEnabled == false)
+    }
+
+    @Test("ページの配色: 以前の保存データのサイト別オフを引き継ぎ、保存し直しても変わらない")
+    func legacySiteSwitchIsMigrated() throws {
+        let legacy = #"{"global":{"activation":"On"},"siteOverrides":{"off.example":{"activation":"Off","brightness":80},"on.example":{"activation":"On"}}}"#
+        let settings = try JSONDecoder().decode(DarkModeSettings.self, from: Data(legacy.utf8))
+        #expect(settings.siteStates == ["off.example": false])
+        #expect(settings.effectiveConfig(forHost: "off.example").brightness == 80)
+        #expect(try JSONDecoder().decode(DarkModeSettings.self, from: JSONEncoder().encode(settings)) == settings)
     }
 
     @Test("DarkMode global stays active for other sites")

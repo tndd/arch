@@ -89,23 +89,51 @@ extension BrowserStore {
         }
     }
 
-    public func resetDarkModeOverrideForCurrentSite() {
-        guard let host = activeHost else { return }
-        darkModeSettings.siteOverrides.removeValue(forKey: host)
+    /// いま開いているサイトだけのオン・オフ。色調は変えない。
+    public func setDarkModeEnabledForCurrentSite(_ isEnabled: Bool) {
+        guard let host = activeHost else {
+            updateDarkModeGlobal { $0.isEnabled = isEnabled }
+            return
+        }
+        darkModeSettings.setEnabled(isEnabled, forHost: host)
         applyDarkModeEverywhere()
         scheduleSave()
-        showToast("ページの配色: 全体設定に戻しました（\(host)）")
+    }
+
+    /// 色調をこのサイト専用にするか、全体と共通にするか。
+    /// 共通に戻しても、アプリを終了するまでは専用の値を覚えておき、選び直したときに戻す。
+    public func setDarkModeUsesSiteTheme(_ isSiteOnly: Bool) {
+        guard let host = activeHost, isSiteOnly != darkModeSettings.hasOverride(forHost: host) else { return }
+        if isSiteOnly {
+            darkModeSettings.siteOverrides[host] = discardedSiteThemes.removeValue(forKey: host) ?? darkModeSettings.global
+        } else {
+            discardedSiteThemes[host] = darkModeSettings.siteOverrides.removeValue(forKey: host)
+        }
+        applyDarkModeEverywhere()
+        scheduleSave()
+    }
+
+    public func removeDarkModeSite(_ host: String) {
+        darkModeSettings.removeSite(host)
+        discardedSiteThemes.removeValue(forKey: host)
+        applyDarkModeEverywhere()
+        scheduleSave()
     }
 
     public func toggleDarkModeQuick() {
-        if let host = activeHost, darkModeSettings.hasOverride(forHost: host) {
-            updateDarkModeForCurrentSite { $0.activation = $0.activation.next }
+        if let host = activeHost, darkModeSettings.siteStates[host] != nil {
+            // 全体と違うオン・オフにしたサイトでは、そのサイトだけを切り替える。
+            setDarkModeEnabledForCurrentSite(!darkModeSettings.effectiveConfig(forHost: host).isEnabled)
             let mode = darkModeSettings.effectiveConfig(forHost: host).activation
             showToast("ページの配色: \(mode.localizedTitle)（\(host)）")
+        } else if let host = activeHost, darkModeSettings.hasOverride(forHost: host) {
+            let next = darkModeSettings.effectiveConfig(forHost: host).activation.next
+            if next != .off { darkModeSettings.siteOverrides[host]?.activation = next }
+            setDarkModeEnabledForCurrentSite(next != .off)
+            showToast("ページの配色: \(next.localizedTitle)（\(host)）")
         } else {
             updateDarkModeGlobal { $0.activation = $0.activation.next }
-            let mode = darkModeSettings.global.activation
-            showToast("ページの配色: \(mode.localizedTitle)")
+            showToast("ページの配色: \(darkModeSettings.global.activation.localizedTitle)")
         }
     }
 

@@ -357,8 +357,8 @@ public enum DarkModeEngine {
     /// and injects the effective global or per-site dark mode configuration immediately to prevent white flashes.
     public static func documentStartScript(settings: DarkModeSettings) -> String {
         var overrides: [String: Payload] = [:]
-        for (domain, config) in settings.siteOverrides {
-            overrides[domain.lowercased()] = Payload(config)
+        for domain in settings.configuredHosts {
+            overrides[domain.lowercased()] = Payload(settings.effectiveConfig(forHost: domain))
         }
 
         return """
