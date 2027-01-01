@@ -547,11 +547,25 @@ internal final class GeminiWebChannelBridge {
     private func drainDispatchQueue() {
         guard !isDispatchingToWebView, !isInvalidated, let webView else { return }
         guard !pendingDispatchPayloads.isEmpty else { return }
+        // 休眠中に JavaScript を実行すると例外になる (#199)。溜めたまま、復帰後に送る。
+        if WebKitSPI.isSuspendedOrSuspending(webView) {
+            WebKitSPI.performOrDeferUntilResumed(webView, key: "geminiBridge") { [weak self] in
+                self?.drainDispatchQueue()
+            }
+            return
+        }
         isDispatchingToWebView = true
         let batch = pendingDispatchPayloads
         pendingDispatchPayloads.removeAll(keepingCapacity: true)
         Task { @MainActor [weak self, weak webView] in
             if let webView {
+                // Task が動くまでの間に休眠したら、順序を保って戻す。
+                if WebKitSPI.isSuspendedOrSuspending(webView) {
+                    self?.pendingDispatchPayloads.insert(contentsOf: batch, at: 0)
+                    self?.isDispatchingToWebView = false
+                    self?.drainDispatchQueue()
+                    return
+                }
                 _ = try? await webView.callAsyncJavaScript(
                     "if (window.__archNWStreamRecvBatch) { window.__archNWStreamRecvBatch(items); }",
                     arguments: ["items": batch],

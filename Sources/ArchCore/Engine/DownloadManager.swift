@@ -312,16 +312,21 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
         }
         guard let webView else { return }
 
+        // 渡される WebView は休眠中の裏タブのこともある。起こしてから呼ぶ (#199)。
         if let resumeData = resumeDataByID.removeValue(forKey: id) {
-            webView.resumeDownload(fromResumeData: resumeData) { [weak self] download in
-                Task { @MainActor [weak self] in
-                    self?.attach(download, suggestedURL: item.sourceURL, replacingItemID: id)
+            WebKitSPI.ensureResumed(webView) { [weak self, weak webView] in
+                webView?.resumeDownload(fromResumeData: resumeData) { [weak self] download in
+                    Task { @MainActor [weak self] in
+                        self?.attach(download, suggestedURL: item.sourceURL, replacingItemID: id)
+                    }
                 }
             }
         } else if let sourceURL = item.sourceURL {
-            webView.startDownload(using: URLRequest(url: sourceURL)) { [weak self] download in
-                Task { @MainActor [weak self] in
-                    self?.attach(download, suggestedURL: sourceURL, replacingItemID: id)
+            WebKitSPI.ensureResumed(webView) { [weak self, weak webView] in
+                webView?.startDownload(using: URLRequest(url: sourceURL)) { [weak self] download in
+                    Task { @MainActor [weak self] in
+                        self?.attach(download, suggestedURL: sourceURL, replacingItemID: id)
+                    }
                 }
             }
         }

@@ -165,7 +165,7 @@ extension ManagedWebTab {
     public func applyExperimentalSettings(_ settings: ExperimentalEngineSettings) {
         if !settings.masterSPIEnabled { removeResourceObserver() }
         latestExperimentalSettings = settings
-        webView.isInspectable = settings.enableWebInspector
+        applyWebInspectorSetting()
         if !Self.requiresHydrationGrace(for: settings) {
             suspendPolicyPromotionTask?.cancel()
             suspendPolicyPromotionTask = nil
@@ -176,6 +176,17 @@ extension ManagedWebTab {
             settings: settings,
             isInitialLoadSettled: isReadyForBackgroundThrottling
         )
+    }
+
+    /// 休眠中の `WKWebView` への書き込みは例外になり、メインキューが止まる (#199)。復帰後に最新の値を反映する。
+    private func applyWebInspectorSetting() {
+        WebKitSPI.performOrDeferUntilResumed(webView, key: "webInspector") { [weak self] in
+            guard let self else { return }
+            let enabled = self.latestExperimentalSettings.enableWebInspector
+            if self.webView.isInspectable != enabled {
+                self.webView.isInspectable = enabled
+            }
+        }
     }
 
     /// ユーザーがタブを前面で選択・操作したことを記録する (#162)。
