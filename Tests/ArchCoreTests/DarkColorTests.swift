@@ -1,0 +1,172 @@
+import AppKit
+import Testing
+import WebKit
+@testable import ArchCore
+
+/// 実際の WebKit で、ダーク配色が用途ごとに色を変え、元から暗い部分を明るくしないことを確かめる。
+@MainActor
+@Suite("DarkColor", .serialized)
+struct DarkColorTests: PageColorTesting {
+    static let defaultConfig = DarkModeSiteConfig(activation: .on)
+
+    private let paper = "rgb(24, 26, 27)"
+    private let ink = "rgb(232, 230, 227)"
+
+    private func lightness(_ webView: WKWebView, _ selector: String, _ property: String) async throws -> Double {
+        let script = """
+        (() => { const c = getComputedStyle(document.querySelector('\(selector)')).getPropertyValue('\(property)').match(/[\\d.]+/g).map(Number);
+        return (Math.max(c[0], c[1], c[2]) + Math.min(c[0], c[1], c[2])) / 510 })()
+        """
+        return try #require(try await webView.evaluateJavaScript(script) as? Double)
+    }
+
+    @Test func lightPageBecomesDarkWithoutInversion() async throws {
+        let webView = try await load("<style>body { background: #fff; color: #000 }</style><body><p>a</p><img></body>")
+        try await expect(webView, "body", "background-color", paper)
+        try await expect(webView, "body", "color", ink)
+        try await expect(webView, "html", "filter", "none")
+        try await expect(webView, "img", "filter", "none")
+    }
+
+    @Test func darkHeaderOnLightPageStaysDark() async throws {
+        let webView = try await load("""
+        <style>body { background: #fff; color: #0f1111 } header { background: #131921; color: #fff } .button { background: #ffd814; color: #0f1111 }</style>
+        <body><header>a</header><p>b</p><button class="button">c</button></body>
+        """)
+        try await expect(webView, "body", "background-color", paper)
+        #expect(try await lightness(webView, "header", "background-color") < 0.12)
+        try await expect(webView, "header", "color", ink)
+        #expect(try await lightness(webView, ".button", "background-color") <= 0.4)
+        #expect(try await lightness(webView, ".button", "color") > 0.8)
+    }
+
+    @Test func pageWithoutStylesIsDark() async throws {
+        let webView = try await load("<body><p>text <a href='https://example.com/new'>link</a></p><svg><path d='M0 0'/></svg><svg fill='none' id='n'></svg></body>")
+        try await expect(webView, "html", "background-color", paper)
+        try await expect(webView, "p", "color", ink)
+        #expect(try await lightness(webView, "a", "color") > 0.5)
+        try await expect(webView, "path", "fill", ink)
+        try await expect(webView, "#n", "fill", "none")
+    }
+
+    @Test func sameVariableIsConvertedPerRole() async throws {
+        let webView = try await load("""
+        <style>
+        :root { --white: #fff; --black: #000; --alias: var(--white); --parts: 255 255 255; --hsl: 0 0% 100% }
+        .a { background: var(--white); color: var(--black) } .b { background: var(--black); color: var(--white) }
+        .c { background: var(--alias); color: rgb(var(--parts)) } .d { background: rgb(var(--parts) / 1) } .e { background: hsl(var(--hsl)) }
+        .f { --white: #000 } .f p { background: var(--white) } .g { background: var(--missing, #fff) }
+        </style>
+        <body><p class="a">a</p><p class="b">b</p><p class="c">c</p><p class="d">d</p><p class="e">e</p><div class="f"><p id="f">f</p></div><p class="g">g</p></body>
+        """)
+        try await expect(webView, ".a", "background-color", paper)
+        try await expect(webView, ".a", "color", ink)
+        try await expect(webView, ".b", "background-color", "rgb(0, 0, 0)")
+        try await expect(webView, ".b", "color", ink)
+        try await expect(webView, ".c", "background-color", paper)
+        try await expect(webView, ".c", "color", ink)
+        try await expect(webView, ".d", "background-color", paper)
+        try await expect(webView, ".e", "background-color", paper)
+        try await expect(webView, "#f", "background-color", "rgb(0, 0, 0)")
+        try await expect(webView, ".g", "background-color", paper)
+        // ページが読む元の変数は変えない。
+        try await expect(webView, "html", "--white", "#fff")
+    }
+
+    @Test func variablesSetLaterAreConverted() async throws {
+        let webView = try await load("<style>.a { background: var(--x) } .b { background: var(--y) }</style><body><p class='a'>a</p><p class='b'>b</p></body>")
+        _ = try await webView.evaluateJavaScript("""
+        document.documentElement.style.setProperty('--x', '#ffffff');
+        document.head.insertAdjacentHTML('beforeend', '<style>:root { --y: #ffffff }</style>'); 0
+        """)
+        try await expect(webView, ".a", "background-color", paper)
+        try await expect(webView, ".b", "background-color", paper)
+    }
+
+    @Test func largeThemeWorksAndIsRestoredExactly() async throws {
+        let variables = (0..<60).map { "--c\($0): #ffffff" }.joined(separator: "; ")
+        let html = """
+        <style id="s">:root { \(variables); color-scheme: light; background: #fff }
+        .a { background: var(--c59); color: #000; mix-blend-mode: multiply } .b { color: var(--c1, #fff) }</style>
+        <body style="--z: #fff"><p class="a">a</p><p class="b">b</p></body>
+        """
+        let webView = try await load(html, config: .init(activation: .off))
+        let snapshot = "[...document.querySelector('#s').sheet.cssRules].map((rule) => rule.cssText).join()"
+        let before = try await webView.evaluateJavaScript(snapshot) as? String
+        try await apply(.init(activation: .on), to: webView)
+        try await expect(webView, ".a", "background-color", paper)
+        try await expect(webView, ".a", "mix-blend-mode", "normal")
+        try await expect(webView, ".b", "color", ink)
+        try await apply(.init(activation: .on, brightness: 50), to: webView)
+        try await expect(webView, ".a", "background-color", "rgb(12, 13, 13)")
+        try await apply(.init(activation: .off), to: webView)
+        #expect(try await webView.evaluateJavaScript(snapshot) as? String == before)
+        try await wait(webView, until: "!document.querySelector('[data-arch-color]')")
+    }
+
+    @Test(arguments: [
+        "<style>body { background: #111; color: #eee }</style>",
+        "<style>:root { color-scheme: dark }</style>",
+        "<meta name=\"color-scheme\" content=\"light dark\">",
+    ])
+    func nativeDarkPageIsLeftAlone(head: String) async throws {
+        let webView = try await load("<head>\(head)</head><body><p style=\"color: #ddd\">a</p></body>", config: .init(activation: .on), appearance: .darkAqua)
+        try await expect(webView, "p", "color", "rgb(221, 221, 221)")
+        try await wait(webView, until: "!document.querySelector('[data-arch-color=base]')")
+    }
+
+    @Test func themeToggleIsJudgedByOriginalColors() async throws {
+        let webView = try await load("""
+        <style>body { background: #fff; color: #000; transition: all .2s } body.dark { background: #1f2020; color: #eee }</style><body>a</body>
+        """)
+        try await expect(webView, "body", "background-color", paper)
+        // 関係のないクラスが変わっても、変換したまま保つ。
+        _ = try await webView.evaluateJavaScript("document.body.classList.add('modal-open'); 0")
+        try await Task.sleep(for: .milliseconds(900))
+        try await expect(webView, "body", "color", ink)
+        _ = try await webView.evaluateJavaScript("document.body.classList.add('dark'); 0")
+        try await expect(webView, "body", "background-color", "rgb(31, 32, 32)")
+        _ = try await webView.evaluateJavaScript("document.body.classList.remove('dark'); 0")
+        try await expect(webView, "body", "background-color", paper)
+    }
+
+    @Test func missedSurfacesAndTextAreCorrected() async throws {
+        let webView = try await load("""
+        <body><div id="box" style="width: 200px; height: 60px"><p id="text">a</p></div><input id="field"></body>
+        """)
+        // CSS からは見つけられない色（アニメーションで付いた色）を再現する。
+        _ = try await webView.evaluateJavaScript("""
+        const box = document.querySelector('#box'); box.remove();
+        box.animate([{ backgroundColor: '#fff', color: '#000' }, { backgroundColor: '#fff', color: '#000' }], { duration: 1, fill: 'forwards' });
+        document.body.append(box); 0
+        """)
+        try await expect(webView, "#box", "background-color", paper)
+        try await expect(webView, "#text", "color", ink)
+        #expect(try await lightness(webView, "#field", "background-color") < 0.4)
+    }
+
+    @Test func blackTransparentIconsAreBrightened() async throws {
+        func image(_ body: String) -> String {
+            "data:image/svg+xml," + "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'>\(body)</svg>"
+                .addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        }
+        let black = image("<circle cx='20' cy='20' r='15'/>"), red = image("<circle cx='20' cy='20' r='15' fill='red'/>")
+        let photo = image("<rect width='40' height='40'/>")
+        let webView = try await load("""
+        <style>.i { width: 40px; height: 40px; background-image: url("\(black)") }</style>
+        <body><img id="black" src="\(black)"><img id="red" src="\(red)"><img id="photo" src="\(photo)"><div class="i"></div></body>
+        """)
+        try await wait(webView, until: "['#black', '.i'].every((s) => getComputedStyle(document.querySelector(s)).filter.includes('invert'))")
+        try await expect(webView, "#red", "filter", "none")
+        try await expect(webView, "#photo", "filter", "none")
+    }
+
+    @Test func customCSSIsUsedAsWritten() async throws {
+        let webView = try await load("<style>p { color: #000 }</style><body><p>a</p></body>",
+                                     config: .init(activation: .on, customCSS: "p { color: rgb(1, 2, 3) !important }"))
+        try await expect(webView, "body", "background-color", "rgba(0, 0, 0, 0)")
+        try await expect(webView, "html", "background-color", paper)
+        // 暗すぎる文字の補正は、利用者が指定した色にも働く場合があるため、ここでは CSS 自体が保たれることを見る。
+        try await wait(webView, until: "document.getElementById('\(DarkModeEngine.styleElementID)').sheet.cssRules[0].style.color === 'rgb(1, 2, 3)'")
+    }
+}

@@ -18,6 +18,7 @@ struct DarkModeTests {
     private func makeSettings() -> DarkModeSettings {
         var darkSettings = DarkModeSettings()
         darkSettings.global.isEnabled = true
+        darkSettings.global.strategy = .filter
         darkSettings.global.brightness = 110
         darkSettings.global.contrast = 95
         darkSettings.global.sepia = 15

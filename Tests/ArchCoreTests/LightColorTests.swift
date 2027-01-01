@@ -7,44 +7,8 @@ import WebKit
 /// 実際の WebKit で、ライト配色が色だけを和らげ、ページの CSS の働きを壊さないことを確かめる。
 @MainActor
 @Suite("LightColor", .serialized)
-struct LightColorTests {
-    private func load(
-        _ html: String,
-        config: DarkModeSiteConfig = .init(activation: .light),
-        appearance: NSAppearance.Name = .aqua
-    ) async throws -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: DarkModeEngine.documentStartScript(settings: DarkModeSettings(global: config)),
-            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
-        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
-        webView.appearance = NSAppearance(named: appearance)
-        webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/"))
-        try await wait(webView, until: "document.readyState === 'complete' && document.body !== null")
-        return webView
-    }
-
-    private func wait(_ webView: WKWebView, until condition: String, _ location: SourceLocation = #_sourceLocation) async throws {
-        for _ in 0..<60 {
-            if (try? await webView.evaluateJavaScript(condition)) as? Bool == true { return }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        Issue.record("条件を満たさなかった: \(condition)", sourceLocation: location)
-    }
-
-    private func expect(
-        _ webView: WKWebView, _ selector: String, _ property: String, _ value: String,
-        _ location: SourceLocation = #_sourceLocation
-    ) async throws {
-        let script = "getComputedStyle(document.querySelector('\(selector)')).getPropertyValue('\(property)')"
-        var actual = ""
-        for _ in 0..<60 {
-            actual = (try? await webView.evaluateJavaScript(script)) as? String ?? ""
-            if actual == value { return }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        Issue.record("\(selector) の \(property): \(actual)（期待: \(value)）", sourceLocation: location)
-    }
+struct LightColorTests: PageColorTesting {
+    static let defaultConfig = DarkModeSiteConfig(activation: .light)
 
     private let white = "rgb(220, 218, 215)"
     private let black = "rgb(24, 26, 27)"
@@ -181,7 +145,7 @@ struct LightColorTests {
         try await expect(webView, "body", "background-color", "rgb(255, 255, 255)")
         try await expect(webView, "body", "color", "rgb(0, 0, 0)")
         try await expect(webView, "body", "border-top-color", "rgb(255, 255, 255)")
-        try await wait(webView, until: "!document.querySelector('[data-arch-light]')")
+        try await wait(webView, until: "!document.querySelector('[data-arch-color]')")
     }
 
     @Test func darkPageAndPrintKeepOriginalColors() async throws {
@@ -197,15 +161,15 @@ struct LightColorTests {
         try await expect(page, "body", "background-color", white)
     }
 
-    @Test func autoHandsOverToDarkColorsAndBack() async throws {
+    @Test func autoSwitchesBetweenLightAndDarkColors() async throws {
         let webView = try await load("<style>body { background: #fff } p { color: #000 }</style><body><p>a</p></body>", config: .init(activation: .auto))
         try await expect(webView, "body", "background-color", white)
         webView.appearance = NSAppearance(named: .darkAqua)
-        try await expect(webView, "p", "color", "rgb(0, 0, 0)")
-        try await wait(webView, until: "getComputedStyle(document.documentElement).filter.includes('invert')")
+        try await expect(webView, "body", "background-color", black)
+        try await expect(webView, "p", "color", "rgb(232, 230, 227)")
         webView.appearance = NSAppearance(named: .aqua)
         try await expect(webView, "p", "color", black)
-        try await expect(webView, "html", "filter", "none")
+        try await expect(webView, "body", "background-color", white)
     }
 
     @Test func stylesheetRequestsFollowPageSecurity() throws {
@@ -274,9 +238,9 @@ struct LightColorTests {
         } 0
         """)
         try await expect(webView, "#big", "background-color", white)
-        try await wait(webView, until: "!document.querySelector('#small').hasAttribute('data-arch-light-white') && !document.querySelector('#check').hasAttribute('data-arch-light-white')")
+        try await wait(webView, until: "!document.querySelector('#small').hasAttribute('data-arch-color-white') && !document.querySelector('#check').hasAttribute('data-arch-color-white')")
         _ = try await webView.evaluateJavaScript(
             DarkModeEngine.liveUpdateScript(for: .init(activation: .off)) + ";0", in: nil, contentWorld: .defaultClient)
-        try await wait(webView, until: "!document.querySelector('[data-arch-light-white]') && getComputedStyle(document.querySelector('#page')).filter === 'none'")
+        try await wait(webView, until: "!document.querySelector('[data-arch-color-white]') && getComputedStyle(document.querySelector('#page')).filter === 'none'")
     }
 }

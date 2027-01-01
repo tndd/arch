@@ -1,16 +1,16 @@
-/// ライト配色で、ページの CSS にある色を 1 つずつ和らげる JS。
+/// ページの CSS にある色を 1 つずつ変換する JS（「ダイナミック」）。
 ///
-/// 明度だけを黒 `#181a1b` から白 `#dcdad7` の範囲へ直線的に収め、彩度と色相は保つ。
-/// 変換式は Dark Reader (MIT) のライトモードに合わせた。画像と動画には触らない。
-/// ページのルールをその場で書き換えるため、詳細度・`:hover`・CSS 変数の働きは変わらない。
-enum LightColorScript {
+/// ライトは明度だけを黒 `#181a1b` から白 `#dcdad7` の範囲へ収める。ダークは明るい背景を暗く、暗い文字を明るくし、
+/// 元から暗い背景は暗いまま保つ。変換式は Dark Reader (MIT) に合わせた。写真と動画には触らない。
+/// ページのルールをその場で書き換えるため、詳細度・`:hover`・メディアクエリの働きは変わらない。
+enum PageColorScript {
     /// 別ドメインの CSS 本文をネイティブ側へ頼むときのハンドラ名。
     static let stylesheetHandlerName = "archStylesheet"
 
     /// `archParseColor`（CSS の色 → `[r, g, b, a]`）が先に定義されていること。
     static let source = #"""
-    const archLight = (() => {
-        const ownAttribute = 'data-arch-light';
+    const archColors = (() => {
+        const ownAttribute = 'data-arch-color';
         // ---- 色の変換 ----
         const toHSL = ([r, g, b]) => {
             r /= 255; g /= 255; b /= 255;
@@ -26,14 +26,43 @@ enum LightColorScript {
             return [r + m, g + m, b + m];
         };
         const darkEnd = toHSL([0x18, 0x1a, 0x1b]), lightEnd = toHSL([0xdc, 0xda, 0xd7]);
+        const paperEnd = darkEnd, inkEnd = toHSL([0xe8, 0xe6, 0xe3]);
         let options = null;
-        const soften = (rgb) => {
-            const [h, s, l] = toHSL(rgb);
+        const isDarkScheme = () => options.scheme === 'dark';
+        const scale = (x, a, b, c, d) => (x - a) * (d - c) / (b - a) + c;
+        /// ダークでの背景。元から暗いものは暗いまま、明るいものほど下地の色に近づける。
+        const darkBackground = ([h, s, l]) => {
+            const isNeutral = s < 0.12 || (l > 0.8 && h > 200 && h < 280);
+            if (l < 0.5) return isNeutral ? [paperEnd[0], paperEnd[1], l * 0.8] : [h, s, l * 0.8];
+            let lightness = scale(l, 0.5, 1, 0.4, paperEnd[2]);
+            if (isNeutral) return [paperEnd[0], paperEnd[1], lightness];
+            if (h > 60 && h < 180) h = h > 120 ? scale(h, 120, 180, 135, 180) : scale(h, 60, 120, 60, 105);
+            if (h > 40 && h < 80) lightness *= 0.75;
+            return [h, s, lightness];
+        };
+        /// ダークでの文字。暗いものほど明るくする。
+        const darkText = ([h, s, l]) => {
+            const isNeutral = l < 0.2 || s < 0.24, isBlue = !isNeutral && h > 205 && h < 245;
+            const hue = isBlue ? scale(h, 205, 245, 205, 220) : h;
+            const lightness = l > 0.5 ? scale(l, 0.5, 1, 0.55, inkEnd[2])
+                : scale(l, 0, 0.5, inkEnd[2], isBlue ? 0.6 : 0.55);
+            return isNeutral ? [inkEnd[0], inkEnd[1], lightness] : [hue, s, lightness];
+        };
+        const darkBorder = ([h, s, l]) => {
+            const end = l < 0.5 ? inkEnd : paperEnd, isNeutral = l < 0.2 || s < 0.24;
+            return [isNeutral ? end[0] : h, isNeutral ? end[1] : s, scale(l, 0, 1, 0.5, 0.2)];
+        };
+        const lightAny = ([h, s, l]) => {
             const isDark = l < 0.5;
             const isNeutral = isDark ? (l < 0.2 || s < 0.12) : (s < 0.24 || (l > 0.8 && h > 200 && h < 280));
             const end = isDark ? darkEnd : lightEnd;
             const lightness = darkEnd[2] + l * (lightEnd[2] - darkEnd[2]);
-            let [r, g, b] = toRGB([isNeutral ? end[0] : h, isNeutral ? end[1] : s, lightness]);
+            return [isNeutral ? end[0] : h, isNeutral ? end[1] : s, lightness];
+        };
+        /// 用途は `bg`（背景と影）、`text`、`border`。ライトではどれも同じ変換になる。
+        const soften = (rgb, role) => {
+            const convert = !isDarkScheme() ? lightAny : role === 'bg' ? darkBackground : role === 'border' ? darkBorder : darkText;
+            let [r, g, b] = toRGB(convert(toHSL(rgb)));
             // スライダーの調整。既定値なら何も変わらない。
             const { brightness, contrast, sepia, grayscale } = options;
             [r, g, b] = [r, g, b].map((v) => (v * brightness - 0.5) * contrast + 0.5);
@@ -47,27 +76,35 @@ enum LightColorScript {
         const notColors = new Set(['none', 'inherit', 'initial', 'unset', 'revert', 'auto', 'transparent', 'currentcolor']);
         let literals = new Map();
         /// 1 つの色。色でなければ null、変えなくてよければ元の文字列を返す。
-        const softenLiteral = (text) => {
-            const key = text.toLowerCase();
-            if (notColors.has(key)) return null;
+        const softenLiteral = (text, role) => {
+            if (notColors.has(text.toLowerCase())) return null;
+            const key = role + text.toLowerCase();
             if (literals.has(key)) return literals.get(key);
             const color = archParseColor(text);
             let result = null;
             if (color) {
-                const rgb = color[3] === 0 ? null : soften(color);
+                const rgb = color[3] === 0 ? null : soften(color, role);
+                if (rgb) noteTone(rgb, color, role);
                 result = !rgb ? text : color[3] < 1 ? `rgba(${rgb.join(', ')}, ${+color[3].toFixed(3)})` : hex(rgb);
             }
             if (literals.size > 5000) literals.clear();
             literals.set(key, result);
             return result;
         };
+        /// 変換後の色 → 元は明るかったか暗かったか。変換中のページでも、本来の配色を判定できるようにする。
+        let tones = new Map();
+        const noteTone = (rgb, [r, g, b], role) => {
+            const key = role + rgb.join(), bit = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.4 ? 1 : 2;
+            tones.set(key, (tones.get(key) || 0) | bit);
+        };
         /// `255 255 255` や `0 0% 100%` のように、関数の外に置かれた成分だけの値。
-        const softenComponents = (text, kind) => {
+        const softenComponents = (text, kind, role) => {
             const parts = text.trim().split(/[\s,]+/);
             if (parts.length !== 3 || !parts.every((part) => /^[\d.]+(%|deg)?$/.test(part))) return null;
             const color = archParseColor(`${kind}(${parts.join(', ')})`);
             if (!color) return null;
-            const rgb = soften(color), separator = text.includes(',') ? ', ' : ' ';
+            const rgb = soften(color, role), separator = text.includes(',') ? ', ' : ' ';
+            noteTone(rgb, color, role);
             if (kind === 'rgb') return rgb.join(separator);
             const [h, s, l] = toHSL(rgb);
             return [h.toFixed(1), (s * 100).toFixed(1) + '%', (l * 100).toFixed(1) + '%'].join(separator);
@@ -83,16 +120,24 @@ enum LightColorScript {
             }
             return text.length - 1;
         };
-        const softenFunction = (name, inner) => {
-            if (!inner.includes('var(')) return softenLiteral(`${name}(${inner})`);
+        const softenFunction = (name, inner, role) => {
+            if (!inner.includes('var(')) return softenLiteral(`${name}(${inner})`, role);
+            if (isDarkScheme() && /^(rgb|hsl)/i.test(name) && /^\s*var\(/.test(inner)) {
+                const open = inner.indexOf('('), end = closing(inner, open) + 1;
+                const first = roleVariable(inner.slice(open + 1, end - 1), role, name.slice(0, 3).toLowerCase());
+                return `${name}(${first}${inner.slice(end)})`;
+            }
             // Tailwind の rgb(255 255 255 / var(--opacity)) のように、不透明度だけが変数のもの。
             const match = /^\s*([\d.]+(?:%|deg)?)[\s,]+([\d.]+%?)[\s,]+([\d.]+%?)\s*[,/]\s*(.+)$/s.exec(inner);
             if (!match || !/^(rgb|hsl)/i.test(name)) return null;
             const color = archParseColor(`${name.slice(0, 3)}(${match[1]}, ${match[2]}, ${match[3]})`);
-            return color && `rgb(${soften(color).join(' ')} / ${match[4]})`;
+            if (!color) return null;
+            const rgb = soften(color, role);
+            noteTone(rgb, color, role);
+            return `rgb(${rgb.join(' ')} / ${match[4]})`;
         };
-        const token = /url\(|["']|#[0-9a-f]{3,8}(?![\w-])|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|[\w-]+/gi;
-        const softenValue = (value, isVariable) => {
+        const token = /url\(|var\(|["']|#[0-9a-f]{3,8}(?![\w-])|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|[\w-]+/gi;
+        const softenValue = (value, isVariable, role) => {
             let output = '', from = 0, match;
             token.lastIndex = 0;
             while ((match = token.exec(value))) {
@@ -100,20 +145,26 @@ enum LightColorScript {
                 let end = start + text.length, next = null;
                 if (/^url\($/i.test(text)) {
                     end = closing(value, end - 1) + 1;
+                } else if (/^var\($/i.test(text)) {
+                    if (isDarkScheme()) {
+                        const close = closing(value, end - 1);
+                        next = roleVariable(value.slice(end, close), role, null);
+                        end = close + 1;
+                    }
                 } else if (text === '"' || text === "'") {
                     while (end < value.length && value[end] !== text) end += value[end] === '\\' ? 2 : 1;
                     end++;
                 } else if (match[1]) {
                     const close = closing(value, end - 1);
-                    next = softenFunction(match[1], value.slice(end, close));
+                    next = softenFunction(match[1], value.slice(end, close), role);
                     // 中の var() に含まれる色は、外側を変えられないときに個別に見る。
                     if (next !== null || !value.slice(end, close).includes('var(')) end = close + 1;
                 } else if (text[0] === '#') {
-                    next = softenLiteral(text);
+                    next = softenLiteral(text, role);
                 } else if (/^[a-z]{3,}$/i.test(text) && value[end] !== '('
                     // 変数には書体名なども入るため、値全体が色名のときだけ変える。
                     && (!isVariable || value.trim() === text)) {
-                    next = softenLiteral(text);
+                    next = softenLiteral(text, role);
                 }
                 if (next !== null && next !== text) {
                     output += value.slice(from, start) + next;
@@ -131,6 +182,74 @@ enum LightColorScript {
         const shorthands = (name) => /^background/.test(name) ? ['background']
             : /^border/.test(name) ? [name.replace(/-color$/, ''), 'border-color', 'border']
             : [name.replace(/-color$/, '')];
+        const roleOf = (name, style) => {
+            if (/^(border|outline|column-rule)/.test(name)) return 'border';
+            // 背景を文字の形に切り抜く場合、その背景が文字の色になる。
+            if (/^background/.test(name)) return /text/.test(style.getPropertyValue('-webkit-background-clip')) ? 'text' : 'bg';
+            return /shadow$|^scrollbar-color$/.test(name) ? 'bg' : 'text';
+        };
+        // ---- ダークの変数 ----
+        // 同じ変数が背景にも文字にも使われるため、元の変数は残し、使われた用途の分だけ複製を定義する。
+        let variableUses = new Map(), variableDeclarations = new Map();
+        const roleName = (name, role) => `--arch-${role}${name}`;
+        /// `var()` の中身を、用途別の複製を先に見る形へ書き換える。
+        const roleVariable = (inner, role, kind) => {
+            const comma = inner.indexOf(','), name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+            if (!name.startsWith('--') || name.startsWith('--arch-')) return `var(${inner})`;
+            useVariable(name, role, kind);
+            let fallback = '';
+            if (comma >= 0) {
+                const value = inner.slice(comma + 1);
+                fallback = ', ' + ((kind && softenComponents(value, kind, role)) || softenValue(value, false, role));
+            }
+            return `var(${roleName(name, role)}, var(${name}${fallback}))`;
+        };
+        const useVariable = (name, role, kind) => {
+            if (!variableUses.has(name)) variableUses.set(name, new Map());
+            const roles = variableUses.get(name);
+            if (roles.has(role) && (!kind || roles.get(role) === kind)) return;
+            roles.set(role, kind);
+            for (const declaration of variableDeclarations.get(name) || []) defineVariable(name, declaration, role, kind);
+        };
+        const defineVariable = (name, { style, value, priority }, role, kind) => {
+            const record = records.get(style);
+            if (!record) return;
+            const alias = aliasOf(value);
+            const next = alias ? roleVariable(alias, role, kind)
+                : (kind && isComponents(value) && softenComponents(value, kind, role)) || softenValue(value, true, role);
+            style.setProperty(roleName(name, role), next, priority);
+            record.added.add(roleName(name, role));
+        };
+        const declareVariable = (style, name, value, priority) => {
+            const declaration = { style, value, priority };
+            push(variableDeclarations, name, declaration);
+            for (const [role, kind] of variableUses.get(name) || []) defineVariable(name, declaration, role, kind);
+        };
+        const visitDarkStyle = (style, text) => {
+            if (!mayHaveColor.test(text) && !text.includes('mix-blend-mode')) return;
+            records.set(style, { rule: style.parentRule, changes: [], added: new Set() });
+            // 乗算で重ねた画像は、暗い下地の上では見えなくなる。
+            if (/^(multiply|darken|color-burn)$/.test(style.getPropertyValue('mix-blend-mode'))) {
+                replace(style, 'mix-blend-mode', style.getPropertyValue('mix-blend-mode'), 'normal', style.getPropertyPriority('mix-blend-mode'));
+            }
+            const isTheme = style.length > 40;
+            if (isTheme) {
+                for (const [start, end] of declarationRanges(text)) {
+                    const declaration = text.slice(start, end), colon = declaration.indexOf(':'), name = declaration.slice(0, colon).trim();
+                    if (!name.startsWith('--')) continue;
+                    const important = /\s*!important\s*$/i.exec(declaration);
+                    declareVariable(style, name, declaration.slice(colon + 1, important ? important.index : undefined).trim(), important ? 'important' : '');
+                }
+            }
+            for (const [name, value] of colorDeclarations(style, isTheme)) {
+                const priority = style.getPropertyPriority(name);
+                if (name.startsWith('--')) declareVariable(style, name, value, priority);
+                else {
+                    const next = softenValue(value, false, roleOf(name, style));
+                    if (next !== value) replace(style, name, value, next, priority);
+                }
+            }
+        };
         /// 宣言ごとの範囲。引用符と括弧の中にある `;` では区切らない。
         const declarationRanges = function* (text) {
             for (let start = 0; start < text.length;) {
@@ -163,13 +282,15 @@ enum LightColorScript {
         const records = new Map();
         const softened = (name, value) => {
             const kind = componentKinds.get(name);
-            return (kind && softenComponents(value, kind)) || softenValue(value, name.startsWith('--'));
+            return (kind && softenComponents(value, kind, 'any')) || softenValue(value, name.startsWith('--'), 'any');
         };
         const change = (style, name, value, priority) => {
             const next = softened(name, value);
-            if (next === value) return;
+            if (next !== value) replace(style, name, value, next, priority);
+        };
+        const replace = (style, name, value, next, priority) => {
             style.setProperty(name, next, priority);
-            if (!records.has(style)) records.set(style, { rule: style.parentRule, changes: [] });
+            if (!records.has(style)) records.set(style, { rule: style.parentRule, changes: [], added: new Set() });
             const record = records.get(style);
             if (record.text) record.applied = style.cssText;
             else record.changes.push([name, value, priority, style.getPropertyValue(name)]);
@@ -194,7 +315,7 @@ enum LightColorScript {
             }
             if (!hasChange) return;
             style.cssText = entries.join(';');
-            records.set(style, { rule: style.parentRule, changes: [], text, applied: style.cssText });
+            records.set(style, { rule: style.parentRule, changes: [], added: new Set(), text, applied: style.cssText });
         };
         const isComponents = (value) => /^\s*[\d.]+(deg)?[\s,]+[\d.]+%?[\s,]+[\d.]+%?\s*$/.test(value);
         const aliasOf = (value) => (/^\s*var\(\s*(--[\w-]+)\s*\)\s*$/.exec(value) || [])[1];
@@ -202,10 +323,10 @@ enum LightColorScript {
             push(aliases, name, other);
             if (componentKinds.has(name)) markComponent(other, componentKinds.get(name));
         };
-        const colorDeclarations = (style) => {
+        const colorDeclarations = (style, skipsVariables = false) => {
             const found = new Map();
             for (const name of Array.from(style)) {
-                if (!colorProperty.test(name)) continue;
+                if (!colorProperty.test(name) || (skipsVariables && name.startsWith('--'))) continue;
                 let target = name, value = style.getPropertyValue(name);
                 // var() を含む一括指定は、個別のプロパティでは空になる。
                 if (!value) target = shorthands(name).find((candidate) => (value = style.getPropertyValue(candidate)));
@@ -216,6 +337,7 @@ enum LightColorScript {
         const visitStyle = (style) => {
             if (records.has(style)) return;
             const text = style.cssText;
+            if (isDarkScheme()) { visitDarkStyle(style, text); return; }
             if (!mayHaveColor.test(text)) return;
             for (const [, kind, name] of text.matchAll(/\b(rgb|hsl)a?\(\s*var\(\s*(--[\w-]+)/gi)) markComponent(name, kind.toLowerCase());
             if (style.length > 40 && Array.from(style).filter((name) => name.startsWith('--')).length > 40) { changeTogether(style, text); return; }
@@ -267,9 +389,11 @@ enum LightColorScript {
             if (!copy.text) {
                 copy.loading = true;
                 loadingCopies++;
+                updateCurtain();
                 try { copy.text = await handler.postMessage(href); } catch (error) { copy.text = null; }
                 copy.loading = false;
                 loadingCopies--;
+                if (loadingCopies === 0) setTimeout(updateCurtain, 0);
             }
             if (!copy.text || !options || !owner.isConnected) return;
             const element = document.createElement('style');
@@ -342,32 +466,46 @@ enum LightColorScript {
                         inlineKeys.add(key);
                         scratch.cssText = declaration;
                         let body = '';
+                        const variables = [];
                         for (const [name, value] of colorDeclarations(scratch)) {
-                            const next = softenValue(value, name.startsWith('--'));
+                            if (name.startsWith('--') && isDarkScheme()) { variables.push([name, value]); continue; }
+                            const next = softenValue(value, name.startsWith('--'), roleOf(name, scratch));
                             if (next !== value) body += `${name}: ${next} !important;`;
                         }
-                        if (body) insert(inline.sheet, `[style${operator}${quoted(fragment)}] { ${body} }`);
+                        if (!body && !variables.length) continue;
+                        const rule = insert(inline.sheet, `[style${operator}${quoted(fragment)}] { ${body} }`);
+                        if (!rule || !variables.length) continue;
+                        records.set(rule.style, { rule, changes: [], added: new Set() });
+                        for (const [name, value] of variables) declareVariable(rule.style, name, value, '');
                     }
                 }
             }
         };
         const attributes = [
             ['bgcolor', '', 'background-color'], ['color', 'font', 'color'], ['text', 'body', 'color'], ['link', 'body', 'color', ' a:any-link'],
+            ['fill', '', 'fill'], ['stroke', '', 'stroke'],
         ];
+        const isDarkColor = (value) => {
+            const color = notColors.has(value.toLowerCase()) ? null : archParseColor(value);
+            return !!color && color[3] > 0 && toHSL(color)[2] < 0.4;
+        };
         const visitAttributes = (element) => {
             for (const [name, tag, property, inner = ''] of attributes) {
                 if (tag && element.localName !== tag) continue;
                 const value = element.getAttribute(name);
+                // 図の色はダークで見えなくなる暗いものだけを明るくする。
+                if (/^(fill|stroke)$/.test(name) && !(isDarkScheme() && value && isDarkColor(value))) continue;
                 const key = `${tag}[${name}]${value}`;
                 if (!value || inlineKeys.has(key)) continue;
                 inlineKeys.add(key);
-                const next = softenLiteral(/^[0-9a-f]{6}$/i.test(value) ? '#' + value : value);
+                const next = softenLiteral(/^[0-9a-f]{6}$/i.test(value) ? '#' + value : value, name === 'bgcolor' ? 'bg' : 'text');
                 // 詳細度 0 で先頭に置き、ページの CSS があればそちらを優先する。
                 if (next) insert(base.sheet.cssRules[0], `:where(${tag}[${name}=${quoted(value)}]${inner}) { ${property}: ${next} }`);
             }
         };
         const insert = (parent, rule) => {
-            try { parent.insertRule(rule, parent.cssRules.length); } catch (error) { /* 解釈できない値は元のまま */ }
+            // 解釈できない値は元のままにする。
+            try { return parent.cssRules[parent.insertRule(rule, parent.cssRules.length)]; } catch (error) { return null; }
         };
         const visitTree = (root) => {
             const visit = (element) => {
@@ -378,7 +516,8 @@ enum LightColorScript {
                 }
                 if (element.getRootNode() === document) whiteCandidates.add(element);
                 if (element.hasAttribute('style')) visitInline(element);
-                if (element.hasAttribute('bgcolor') || element.localName === 'font' || element.localName === 'body') visitAttributes(element);
+                if (element.hasAttribute('bgcolor') || element.hasAttribute('fill') || element.hasAttribute('stroke')
+                    || element.localName === 'font' || element.localName === 'body') visitAttributes(element);
             };
             if (root.nodeType === 1) visit(root);
             if (root.querySelectorAll) for (const element of root.querySelectorAll('*')) visit(element);
@@ -396,13 +535,14 @@ enum LightColorScript {
             if (!parent) return;
             if (!base || !base.isConnected) {
                 base = ownStyle('base');
-                const color = (text) => softenLiteral(text);
+                const color = (text, role = 'text') => softenLiteral(text, role);
                 // 先頭で宣言したレイヤーは最も弱い。@layer を使うページの指定にも勝たないようにする。
-                base.textContent = `@layer arch-light-base { :where(html) { color: ${color('#000')} }
+                base.textContent = `@layer arch-page-color { :where(html) { color: ${color('#000')} }
                     :where(a:any-link) { color: ${color('#0000ee')} }
                     :where(a:visited) { color: ${color('#551a8b')} }
                     :where(a:active) { color: ${color('#f00')} }
-                    :where([${whiteAttribute}=field]) { border: 1px solid ${color('#a0a0a0')}; border-radius: 4px; padding: 2px } }`;
+                    :where([${whiteAttribute}=field]) { border: 1px solid ${color('#a0a0a0', 'border')}; border-radius: 4px; padding: 2px }
+                    ${isDarkScheme() ? `html { color-scheme: dark !important } :where(svg:not([fill])) { fill: ${color('#000')} }` : ''} }`;
                 parent.prepend(base);
                 inlineKeys = new Set();
                 if (inline) inline.remove();
@@ -424,38 +564,100 @@ enum LightColorScript {
                 return computed.backgroundImage === 'none' && (!color || color[3] === 0);
             };
             if ([document.documentElement, document.body].every((element) => !element || isClear(element))) {
-                style.setProperty('background-color', softenLiteral('#fff'));
+                style.setProperty('background-color', softenLiteral('#fff', 'bg'));
             }
         };
 
         // ---- 変換し漏れた白 ----
         // OS 標準の入力欄や、中身を取り寄せられなかった CSS の白は、表示された色を見て弱める。文字と画像には触らない。
-        const whiteAttribute = 'data-arch-light-white';
+        const whiteAttribute = 'data-arch-color-white';
         const whiteCandidates = new Set();
         let whiteTimer = 0, loadingCopies = 0;
         const isField = (element) => /^(textarea|select)$/.test(element.localName)
             || (element.localName === 'input' && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/.test(element.type));
         const isTooWhite = (element) => {
             const color = archParseColor(getComputedStyle(element).backgroundColor);
-            if (!color || color[3] < 0.5 || toHSL(color)[2] < lightEnd[2] + 0.04) return false;
+            if (!color || color[3] < 0.5 || toHSL(color)[2] < (isDarkScheme() ? 0.65 : lightEnd[2] + 0.04)) return false;
             if (isField(element)) return true;
             // つまみや色見本のような小さい部品は、白いことに意味があるので残す。
             const box = element.getBoundingClientRect();
             return box.width >= 40 && box.height >= 20 && !(element.parentElement && element.parentElement.isContentEditable);
+        };
+        /// 変換した文字は必ず明るくなるため、暗い下地に残った暗い文字は変換し漏れ。
+        const isLostText = (element) => {
+            if (element.isContentEditable || !Array.from(element.childNodes).some((node) => node.nodeType === 3 && node.data.trim())) return false;
+            const color = archParseColor(getComputedStyle(element).color);
+            if (!color || color[3] < 0.5 || toHSL(color)[2] > 0.35) return false;
+            for (let node = element; node; node = node.parentElement) {
+                const style = getComputedStyle(node), back = archParseColor(style.backgroundColor);
+                if (style.backgroundImage !== 'none') return false;
+                if (back && back[3] >= 0.5) return node.hasAttribute(whiteAttribute) || toHSL(back)[2] < 0.45;
+            }
+            return true;
+        };
+
+        // 黒いロゴやアイコンは暗い下地に沈むため、透明な背景に暗い色だけで描かれた小さな画像を反転する。
+        const iconAttribute = 'data-arch-color-icon', textAttribute = 'data-arch-color-text';
+        const iconResults = new Map();
+        const isDarkIcon = (url) => {
+            if (!iconResults.has(url)) {
+                if (iconResults.size >= 200) return Promise.resolve(false);
+                iconResults.set(url, new Promise((resolve) => {
+                    const image = new Image();
+                    image.crossOrigin = 'anonymous';
+                    image.onerror = () => resolve(false);
+                    image.onload = () => {
+                        try {
+                            const canvas = document.createElement('canvas'), size = canvas.width = canvas.height = 32;
+                            const context = canvas.getContext('2d', { willReadFrequently: true });
+                            context.drawImage(image, 0, 0, size, size);
+                            const data = context.getImageData(0, 0, size, size).data;
+                            let opaque = 0, dark = 0;
+                            for (let i = 0; i < data.length; i += 4) {
+                                if (data[i + 3] < 100) continue;
+                                opaque++;
+                                if (Math.max(data[i], data[i + 1], data[i + 2]) < 110) dark++;
+                            }
+                            resolve(opaque > 8 && opaque < size * size * 0.9 && dark > opaque * 0.8);
+                        } catch (error) { resolve(false); }
+                    };
+                    image.src = url;
+                }));
+            }
+            return iconResults.get(url);
+        };
+        const inspectIcon = (element) => {
+            let url = null;
+            if (element.localName === 'img') url = element.currentSrc || element.src;
+            else if (!element.childElementCount && !element.textContent.trim()) {
+                const style = getComputedStyle(element), color = archParseColor(style.backgroundColor);
+                const match = /^url\("([^"]+)"\)$/.exec(style.backgroundImage);
+                if (match && (!color || color[3] === 0)) url = match[1];
+            }
+            if (!url) return;
+            const box = element.getBoundingClientRect();
+            if (box.width < 8 || box.height < 8 || box.width > 400 || box.height > 200) return;
+            isDarkIcon(url).then((isDark) => { if (isDark && options && isDarkScheme() && !paused) element.setAttribute(iconAttribute, ''); });
         };
         const scanWhite = () => {
             whiteTimer = 0;
             if (!options || paused) return;
             // 読み込みの途中で決めると、後から届く CSS の色を隠してしまう。
             if (document.readyState !== 'complete' || loadingCopies) { scheduleWhite(); return; }
-            const found = [];
+            const found = [], lost = [];
             let count = 0;
             for (const element of whiteCandidates) {
                 whiteCandidates.delete(element);
+                if (isDarkScheme() && element.isConnected) {
+                    inspectIcon(element);
+                    if (!element.hasAttribute(textAttribute) && element.childNodes.length) lost.push(element);
+                }
                 if (element.isConnected && !element.hasAttribute(whiteAttribute) && isTooWhite(element)) found.push(element);
                 if (++count >= 400) break;
             }
             for (const element of found) element.setAttribute(whiteAttribute, isField(element) ? 'field' : '');
+            // 下地の補正が決まってから、文字の漏れを見る。
+            for (const element of lost.filter(isLostText)) element.setAttribute(textAttribute, '');
             if (whiteCandidates.size) whiteTimer = setTimeout(scanWhite, 16);
         };
         const scheduleWhite = () => {
@@ -463,14 +665,36 @@ enum LightColorScript {
         };
         /// 色の調整値に合わせた、白を弱めるルール。
         const whiteRules = () => {
-            const white = soften([255, 255, 255, 1]);
+            const white = soften([255, 255, 255, 1], 'bg'), isDark = isDarkScheme();
             const level = (0.2126 * white[0] + 0.7152 * white[1] + 0.0722 * white[2]) / 255;
             return [
                 // ページ側の !important な指定にも勝てるよう、ID 2 つ分の詳細度を足す。
                 `[${whiteAttribute}]:not(#arch-none#arch-none) { background-color: ${hex(white)} !important }`,
                 // 埋め込みページの中は読めないため、まとめて明るさを下げる。動画プレーヤーは除く。
-                `iframe:not([allowfullscreen], [webkitallowfullscreen], [allow*="fullscreen"], [allow*="encrypted-media"]) { filter: brightness(${level.toFixed(3)}) }`,
+                `iframe:not([allowfullscreen], [webkitallowfullscreen], [allow*="fullscreen"], [allow*="encrypted-media"]) { filter: brightness(${isDark ? 0.8 : level.toFixed(3)}) }`,
+                ...(isDark ? [
+                    `[${textAttribute}]:not(#arch-none#arch-none) { color: ${hex(soften([0, 0, 0], 'text'))} !important }`,
+                    `[${iconAttribute}] { filter: invert(1) hue-rotate(180deg) brightness(0.9) !important }`,
+                ] : []),
             ];
+        };
+
+        // ---- 読み込み中の幕 ----
+        // ダークでは、CSS が揃うまでの白い画面がまぶしい。変換が済むまで暗い下地で覆う。
+        let curtain = null, curtainSince = 0;
+        const updateCurtain = () => {
+            const isWaiting = !!options && !paused && isDarkScheme() && (document.readyState === 'loading' || loadingCopies > 0);
+            curtainSince = isWaiting ? curtainSince || performance.now() : 0;
+            if (!isWaiting || performance.now() - curtainSince > 4000) { if (curtain) curtain.remove(); curtain = null; return; }
+            if (!curtain) {
+                curtain = ownStyle('curtain');
+                setTimeout(updateCurtain, 4100);
+            }
+            const colors = `background-color: ${softenLiteral('#fff', 'bg')} !important`;
+            const text = `html, body { ${colors} }` + (loadingCopies ? ` body :not(iframe, img, picture, video, canvas, object, embed, svg, svg *) {
+                ${colors}; color: ${softenLiteral('#000', 'text')} !important; border-color: ${softenLiteral('#ccc', 'border')} !important }` : '');
+            if (curtain.textContent !== text) curtain.textContent = text;
+            if (!curtain.isConnected) (document.head || document.documentElement).append(curtain);
         };
 
         // ---- 監視 ----
@@ -480,6 +704,7 @@ enum LightColorScript {
             clearTimeout(timer);
             timer = 0;
             if (!options || paused) return;
+            updateCurtain();
             mount();
             visitSheets();
             for (const node of added) if (node.isConnected) visitTree(node);
@@ -518,7 +743,8 @@ enum LightColorScript {
         };
         let paused = false;
         const restore = () => {
-            for (const [style, { changes, text, applied }] of records) {
+            for (const [style, { changes, added: names, text, applied }] of records) {
+                for (const name of names) style.removeProperty(name);
                 if (text && style.cssText === applied) { style.cssText = text; continue; }
                 for (const [name, value, priority, applied] of changes) {
                     // ページ側が後から変えた値は戻さない。
@@ -532,11 +758,18 @@ enum LightColorScript {
             clearTimeout(whiteTimer);
             whiteTimer = 0;
             whiteCandidates.clear();
-            for (const element of document.querySelectorAll(`[${whiteAttribute}]`)) element.removeAttribute(whiteAttribute);
+            for (const name of [whiteAttribute, textAttribute, iconAttribute]) {
+                for (const element of document.querySelectorAll(`[${name}]`)) element.removeAttribute(name);
+            }
+            if (curtain) curtain.remove();
+            curtain = null;
+            curtainSince = 0;
             hasCanvas = false;
             sheetCount = 0;
             sheets = new WeakMap();
             componentKinds = new Map(); componentUses = new Map(); aliases = new Map();
+            variableUses = new Map(); variableDeclarations = new Map();
+            tones = new Map(); literals = new Map();
         };
         const printing = window.matchMedia('print');
         const setPaused = (value) => {
@@ -549,19 +782,30 @@ enum LightColorScript {
         window.addEventListener('beforeprint', () => setPaused(true));
         window.addEventListener('afterprint', () => setPaused(false));
 
+        /// 切り替え中に、ページのアニメーション指定で色がゆっくり変わって見えるのを防ぐ。
+        const withoutTransitions = (action) => {
+            const freeze = ownStyle('freeze');
+            freeze.textContent = '*, ::before, ::after { transition: none !important }';
+            (document.head || document.documentElement).append(freeze);
+            action();
+            if (document.body) void getComputedStyle(document.body).color;
+            freeze.remove();
+        };
         return {
             start(next) {
                 // 明暗の判定し直しのたびに呼ばれる。テーマが変わった可能性があるので下地も見直す。
                 if (options && JSON.stringify(options) === JSON.stringify(next)) { hasCanvas = false; flush(); return; }
-                if (options) restore();
-                else {
-                    document.addEventListener('load', onLoad, true);
-                    observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'bgcolor', 'color', 'media', 'disabled', 'href', 'rel'] });
-                    for (const root of shadowRoots) observer.observe(root, { childList: true, subtree: true });
-                }
-                options = next;
-                literals = new Map();
-                flush();
+                withoutTransitions(() => {
+                    if (options) restore();
+                    else {
+                        document.addEventListener('load', onLoad, true);
+                        observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'bgcolor', 'color', 'media', 'disabled', 'href', 'rel'] });
+                        for (const root of shadowRoots) observer.observe(root, { childList: true, subtree: true });
+                    }
+                    options = next;
+                    literals = new Map();
+                    flush();
+                });
             },
             stop() {
                 if (!options) return;
@@ -570,11 +814,19 @@ enum LightColorScript {
                 clearTimeout(timer);
                 timer = 0;
                 added.clear();
-                restore();
+                withoutTransitions(restore);
                 options = null;
             },
             /// 明暗の判定中だけ、こちらが敷いた下地を外す。
-            setBaseDisabled(value) { if (base && base.sheet) base.sheet.disabled = value; }
+            setBaseDisabled(value) {
+                for (const element of [base, curtain]) if (element && element.sheet) element.sheet.disabled = value;
+            },
+            /// 変換後の色が、元は暗かったか。分からなければ undefined、どちらもあり得るなら null。
+            wasDark(rgb, role) {
+                if (!options || !isDarkScheme()) return undefined;
+                const bits = tones.get(role + rgb.slice(0, 3).join());
+                return bits === undefined ? undefined : bits === 3 ? null : bits === 1;
+            }
         };
     })();
     """#
