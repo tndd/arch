@@ -4,12 +4,12 @@ public struct DarkModePopoverView: View {
     @Bindable public var store: BrowserStore
     public let embeddedInSettings: Bool
     public let embeddedInControlCenter: Bool
-    @State private var scope: Scope = .site
     @State private var showCustomCSS: Bool = false
 
+    /// 配色と色調の適用先。
     private enum Scope: String, CaseIterable, Identifiable {
-        case site = "このサイト"
-        case global = "全体"
+        case all = "すべてのサイト"
+        case site = "このサイトのみ"
         var id: String { rawValue }
     }
 
@@ -21,22 +21,20 @@ public struct DarkModePopoverView: View {
         self.store = store
         self.embeddedInSettings = embeddedInSettings
         self.embeddedInControlCenter = embeddedInControlCenter
-        _scope = State(initialValue: (!embeddedInSettings && store.activeHost != nil) ? .site : .global)
     }
 
+    /// 設定画面では全体だけを扱う。
     private var activeHost: String? {
-        store.activeHost
+        embeddedInSettings ? nil : store.activeHost
     }
 
+    /// 色調をこのサイト専用にしているか。
     private var isEditingSite: Bool {
-        scope == .site && activeHost != nil
+        store.darkModeSettings.hasOverride(forHost: activeHost)
     }
 
     private var currentConfig: DarkModeSiteConfig {
-        if isEditingSite {
-            return store.darkModeSettings.effectiveConfig(forHost: activeHost)
-        }
-        return store.darkModeSettings.global
+        store.darkModeSettings.effectiveConfig(forHost: activeHost)
     }
 
     private func mutateCurrent(_ transform: @escaping (inout DarkModeSiteConfig) -> Void) {
@@ -67,28 +65,54 @@ public struct DarkModePopoverView: View {
         let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: currentConfig.lastMode.symbolName)
+            HStack(spacing: 8) {
+                Image(systemName: currentConfig.lastMode.symbolName)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(currentConfig.isEnabled ? .yellow : .secondary)
-                    Text("ページの配色")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Spacer()
-                    PanelToggleSwitch(
-                        isOn: Binding(
-                            get: { currentConfig.isEnabled },
-                            set: { isOn in mutateCurrent { $0.isEnabled = isOn } }
+                Text("ページの配色")
+                    .font(.system(size: 13.5, weight: .semibold))
+            }
+
+            VStack(spacing: 9) {
+                switchRow(
+                    "すべてのサイト", symbol: "globe", isOn: store.darkModeSettings.global.isEnabled
+                ) { isOn in store.updateDarkModeGlobal { $0.isEnabled = isOn } }
+
+                if let host = activeHost {
+                    Divider().opacity(0.5)
+                    switchRow(
+                        host, symbol: "macwindow", isOn: currentConfig.isEnabled,
+                        note: store.darkModeSettings.siteStates[host] == nil ? nil : "全体と別の設定"
+                    ) { isOn in store.setDarkModeEnabledForCurrentSite(isOn) }
+                }
+            }
+            .padding(11)
+            .background(Color.primary.opacity(0.045), in: cardShape)
+            .overlay(cardShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+
+            if activeHost != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("配色と色調の適用先")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    PanelSegmentedControl(
+                        options: Scope.allCases,
+                        selection: Binding(
+                            get: { isEditingSite ? Scope.site : .all },
+                            set: { scope in store.setDarkModeUsesSiteTheme(scope == .site) }
                         ),
-                        accessibilityLabel: "ページの配色"
+                        title: \.rawValue
                     )
                 }
+                .disabled(!currentConfig.isEnabled)
+            }
 
+            VStack(alignment: .leading, spacing: 8) {
                 PanelSegmentedControl(
                     options: DarkModeActivation.modes,
                     selection: Binding(
                         get: { currentConfig.lastMode },
-                        set: { value in mutateCurrent { $0.activation = value } }
+                        set: { value in mutateCurrent { $0.selectMode(value) } }
                     ),
                     title: \.localizedTitle,
                     symbol: \.symbolName
@@ -98,31 +122,6 @@ public struct DarkModePopoverView: View {
                 Text(activationSummary)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-            }
-
-            if let host = activeHost {
-                VStack(alignment: .leading, spacing: 6) {
-                    PanelSegmentedControl(
-                        options: Scope.allCases,
-                        selection: $scope,
-                        title: { $0 == .site ? host : "全体（デフォルト）" }
-                    )
-
-                    if scope == .site && store.darkModeSettings.hasOverride(forHost: host) {
-                        HStack {
-                            Text("このサイト専用の設定を使用中")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("全体設定に戻す") {
-                                store.resetDarkModeOverrideForCurrentSite()
-                            }
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -198,15 +197,73 @@ public struct DarkModePopoverView: View {
                     )
                 }
             }
+
+            if embeddedInSettings, !store.darkModeSettings.configuredHosts.isEmpty {
+                Divider().opacity(0.5)
+                siteList
+            }
         }
         .padding(embeddedInSettings ? 0 : 14)
         .frame(width: isFlexibleWidth ? nil : 330)
         .frame(maxWidth: isFlexibleWidth ? .infinity : nil, alignment: .leading)
-        .onChange(of: activeHost) { _, newHost in
-            if !embeddedInSettings {
-                scope = (newHost != nil) ? .site : .global
+    }
+
+    private func switchRow(
+        _ title: String, symbol: String, isOn: Bool, note: String? = nil, onChange: @escaping (Bool) -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 6)
+            if let note {
+                Text(note)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+            PanelToggleSwitch(isOn: Binding(get: { isOn }, set: onChange), accessibilityLabel: "\(title)のページの配色")
+        }
+    }
+
+    /// 全体と異なる設定を持つサイトの一覧。
+    private var siteList: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("サイト別の設定")
+                .font(.system(size: 12, weight: .medium))
+            ForEach(store.darkModeSettings.configuredHosts, id: \.self) { host in
+                HStack(spacing: 8) {
+                    Text(host)
+                        .font(.system(size: 12))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    Text(siteSummary(host))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Button {
+                        store.removeDarkModeSite(host)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("このサイトの設定を消して、全体に合わせる")
+                    .accessibilityLabel("\(host) の設定を削除")
+                }
             }
         }
+    }
+
+    private func siteSummary(_ host: String) -> String {
+        let settings = store.darkModeSettings
+        let state = settings.siteStates[host].map { $0 ? "オン" : "オフ" }
+        return [state, settings.hasOverride(forHost: host) ? "専用の色調" : nil].compactMap { $0 }.joined(separator: "・")
     }
 
     private func adjustmentRow(

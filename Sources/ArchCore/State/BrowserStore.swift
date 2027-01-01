@@ -173,6 +173,9 @@ public final class BrowserStore {
 
     public var adBlockSettings: AdBlockSettings
     public var darkModeSettings: DarkModeSettings
+    /// 全体と共通に戻したサイトの、直前までの専用の色調。保存はしない。
+    @ObservationIgnored
+    internal var discardedSiteThemes: [String: DarkModeSiteConfig] = [:]
     public var appearanceSettings: AppearanceSettings
     public var translationSettings: TranslationSettings
     public var powerSettings: PowerSettings

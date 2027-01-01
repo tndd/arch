@@ -24,7 +24,7 @@ public struct SiteControlPopoverView: View {
     private var darkModeStatusSubtitle: String {
         switch effectiveDarkConfig.activation {
         case .off:
-            return "オフ"
+            return store.darkModeSettings.global.isEnabled ? "このサイトではオフ" : "オフ"
         case .auto:
             return store.isSystemDarkMode ? "ダークで表示中" : "ライトで表示中"
         case .light:
@@ -374,7 +374,7 @@ public struct SiteControlPopoverView: View {
                     options: DarkModeActivation.modes,
                     selection: Binding(
                         get: { effectiveDarkConfig.lastMode },
-                        set: { mode in store.updateDarkModeForCurrentContext { $0.activation = mode } }
+                        set: { mode in store.updateDarkModeForCurrentContext { $0.selectMode(mode) } }
                     ),
                     title: \.localizedTitle,
                     symbol: \.symbolName,
@@ -387,10 +387,10 @@ public struct SiteControlPopoverView: View {
                 PanelToggleSwitch(
                     isOn: Binding(
                         get: { effectiveDarkConfig.isEnabled },
-                        set: { isOn in store.updateDarkModeForCurrentContext { $0.isEnabled = isOn } }
+                        set: { isOn in store.setDarkModeEnabledForCurrentSite(isOn) }
                     ),
                     tint: .green,
-                    accessibilityLabel: "ページの配色"
+                    accessibilityLabel: "このサイトのページの配色"
                 )
             }
         }

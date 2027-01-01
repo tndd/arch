@@ -3,11 +3,11 @@ import Testing
 import WebKit
 @testable import ArchCore
 
-/// 実際の WebKit で、反転前の配色と「元から暗いページ」の扱いを確かめる (#175)。
+/// 「フィルター」を実際の WebKit で描画し、反転前の配色と「元から暗いページ」の扱いを確かめる (#175)。
 @MainActor
 @Suite("DarkModeRendering", .serialized)
 struct DarkModeRenderingTests {
-    private func computed(_ html: String, config: DarkModeSiteConfig = .init(activation: .on)) async throws -> [String: String] {
+    private func computed(_ html: String, config: DarkModeSiteConfig = .init(activation: .on, strategy: .filter)) async throws -> [String: String] {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(
             source: DarkModeEngine.documentStartScript(settings: DarkModeSettings(global: config)),
@@ -54,7 +54,7 @@ struct DarkModeRenderingTests {
 
     private func load(
         _ html: String,
-        config: DarkModeSiteConfig = .init(activation: .on),
+        config: DarkModeSiteConfig = .init(activation: .on, strategy: .filter),
         appearance: NSAppearance.Name = .darkAqua
     ) async throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -91,7 +91,7 @@ struct DarkModeRenderingTests {
 
     @Test func nativeDarkPageIsJudgedAgainWhenSystemAppearanceChanges() async throws {
         let html = "<style>@media (prefers-color-scheme: dark) { body { background: #111; color: #eee } }</style><body>text</body>"
-        let webView = try await load(html, config: .init(activation: .auto), appearance: .aqua)
+        let webView = try await load(html, config: .init(activation: .auto, strategy: .filter), appearance: .aqua)
         webView.appearance = NSAppearance(named: .darkAqua)
         try await wait(webView, until: "matchMedia('(prefers-color-scheme: dark)').matches && !\(isInverted)")
     }
@@ -106,11 +106,9 @@ struct DarkModeRenderingTests {
         try await wait(webView, until: isInverted)
     }
 
-    @Test(arguments: [DarkModeStrategy.dynamic, .filter])
-    func pictureIsCorrectedExactlyOnce(strategy: DarkModeStrategy) async throws {
+    @Test func pictureIsCorrectedExactlyOnce() async throws {
         let webView = try await load(
-            "<body><picture><img src='\(Self.redImage)'></picture></body>",
-            config: .init(activation: .on, strategy: strategy))
+            "<body><picture><img src='\(Self.redImage)'></picture></body>")
         try await wait(webView, until: """
         getComputedStyle(document.querySelector('picture')).filter === 'none'
             && getComputedStyle(document.querySelector('img')).filter.includes('invert')

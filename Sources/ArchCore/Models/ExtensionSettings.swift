@@ -194,6 +194,13 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
         set { if newValue != isEnabled { activation = newValue ? lastMode : .off } }
     }
 
+    /// オン・オフは変えずに、使う配色だけを選ぶ。
+    public mutating func selectMode(_ mode: DarkModeActivation) {
+        let wasEnabled = isEnabled
+        activation = mode
+        isEnabled = wasEnabled
+    }
+
     public init(
         activation: DarkModeActivation = .off,
         strategy: DarkModeStrategy = .dynamic,
@@ -278,20 +285,27 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
     }
 }
 
+/// 全体の設定と、サイトごとの例外。オン・オフと色調は別々に持つ。
+/// そのため、サイトだけオフにしても色調は全体の変更に追従し、色調だけを専用にもできる。
 public struct DarkModeSettings: Codable, Equatable, Sendable {
     public var global: DarkModeSiteConfig
+    /// そのサイトだけで使う配色と色調。オン・オフは `siteStates` が決める。
     public var siteOverrides: [String: DarkModeSiteConfig]
+    /// 全体のスイッチと異なるオン・オフ。
+    public var siteStates: [String: Bool]
 
     public init(
         global: DarkModeSiteConfig = DarkModeSiteConfig(isEnabled: false),
-        siteOverrides: [String: DarkModeSiteConfig] = [:]
+        siteOverrides: [String: DarkModeSiteConfig] = [:],
+        siteStates: [String: Bool] = [:]
     ) {
         self.global = global
         self.siteOverrides = siteOverrides
+        self.siteStates = siteStates
     }
 
     private enum CodingKeys: String, CodingKey {
-        case global, siteOverrides
+        case global, siteOverrides, siteStates
     }
 
     /// Custom decoder so missing keys fall back to defaults instead of failing
@@ -301,14 +315,32 @@ public struct DarkModeSettings: Codable, Equatable, Sendable {
         let defaults = DarkModeSettings()
         global = try c.decodeIfPresent(DarkModeSiteConfig.self, forKey: .global) ?? defaults.global
         siteOverrides = try c.decodeIfPresent([String: DarkModeSiteConfig].self, forKey: .siteOverrides) ?? defaults.siteOverrides
+        // 以前はオン・オフも siteOverrides に含めていた。全体と違うものを引き継ぐ。
+        let isGlobalEnabled = global.isEnabled
+        siteStates = try c.decodeIfPresent([String: Bool].self, forKey: .siteStates)
+            ?? siteOverrides.mapValues(\.isEnabled).filter { $0.value != isGlobalEnabled }
     }
 
     public func effectiveConfig(forHost host: String?) -> DarkModeSiteConfig {
-        guard let host = host?.lowercased(), !host.isEmpty,
-              let override = siteOverrides[host] else {
-            return global
-        }
-        return override
+        guard let host = host?.lowercased(), !host.isEmpty else { return global }
+        var config = siteOverrides[host] ?? global
+        config.isEnabled = siteStates[host] ?? global.isEnabled
+        return config
+    }
+
+    /// 全体と異なる設定を持つサイト。
+    public var configuredHosts: [String] {
+        Set(siteOverrides.keys).union(siteStates.keys).sorted()
+    }
+
+    /// このサイトだけのオン・オフ。全体と同じになるなら例外として残さない。
+    public mutating func setEnabled(_ isEnabled: Bool, forHost host: String) {
+        siteStates[host.lowercased()] = isEnabled == global.isEnabled ? nil : isEnabled
+    }
+
+    public mutating func removeSite(_ host: String) {
+        siteOverrides.removeValue(forKey: host)
+        siteStates.removeValue(forKey: host)
     }
 
     public func hasOverride(forHost host: String?) -> Bool {

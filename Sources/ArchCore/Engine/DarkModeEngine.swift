@@ -1,6 +1,7 @@
-import Foundation
+import AppKit
 
-/// ページの配色（ダーク / ライト）を CSS フィルターで整える。
+/// ページの配色（ダーク / ライト）を整える。
+/// 「ダイナミック」は `PageColorScript` が色を 1 つずつ変換し、「フィルター」は CSS フィルターを全体にかける。
 public enum DarkModeEngine {
     public static let styleElementID = "arch-dark-reader-style"
     /// 背景画像を補正する要素に付ける目印の属性名。
@@ -14,14 +15,16 @@ public enum DarkModeEngine {
         case .light: rules = lightRules(for: config)
         case .auto:
             // メディアクエリで両方を持たせ、macOS の外観が変わった瞬間に切り替える。
-            let light = lightRules(for: config)
-            rules = media("(prefers-color-scheme: dark)", darkRules(for: config))
-                + (light.isEmpty ? "" : "\n" + media("(prefers-color-scheme: light)", light))
+            rules = config.strategy == .dynamic ? "" : media("(prefers-color-scheme: dark)", darkRules(for: config)) + "\n"
+                + media("(prefers-color-scheme: light)", lightRules(for: config))
         }
         return [rules, buildCustomCSS(for: config)]
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
     }
+
+    /// 変換後の白と同じ、ダーク配色の下地 `#181a1b`。
+    static let darkBackdrop = NSColor(srgbRed: 24 / 255, green: 26 / 255, blue: 27 / 255, alpha: 1)
 
     private static func media(_ query: String, _ css: String) -> String {
         "@media \(query) {\n\(css)\n}"
@@ -32,7 +35,7 @@ public enum DarkModeEngine {
     }
 
     /// 「フィルター」のライト配色。画像も含めたページ全体の白を和らげる。
-    /// 「ダイナミック」では `LightColorScript` が色を 1 つずつ変えるため、CSS は要らない。
+    /// 「ダイナミック」では `PageColorScript` が色を 1 つずつ変えるため、CSS は要らない。
     /// 既定では白が #dedbd7 前後の、わずかに温かい灰色になる。
     private static func lightRules(for config: DarkModeSiteConfig) -> String {
         guard config.strategy == .filter else { return "" }
@@ -46,19 +49,20 @@ public enum DarkModeEngine {
         return media("screen", "html { filter: \(filter) !important; }")
     }
 
+    /// 「フィルター」のダーク配色。ページ全体を反転し、画像だけを元に戻す。
     private static func darkRules(for config: DarkModeSiteConfig) -> String {
-        // ダイナミックは真っ黒を避けた柔らかい反転、フィルターは完全な反転。
-        let isDynamic = config.strategy == .dynamic
+        guard config.strategy == .filter else { return "" }
+        // 真っ黒を避けた柔らかい反転。
         let rootFilter = [
-            "invert(\(isDynamic ? "0.92" : "1"))",
+            "invert(0.92)",
             "hue-rotate(180deg)",
-            "brightness(\(ratio(config.brightness, in: 50...150, scale: isDynamic ? 0.94 : 1)))",
+            "brightness(\(ratio(config.brightness, in: 50...150, scale: 0.94)))",
             "contrast(\(ratio(config.contrast, in: 50...150)))",
             "sepia(\(ratio(config.sepia, in: 0...100)))",
             "grayscale(\(ratio(config.grayscale, in: 0...100)))",
         ].joined(separator: " ")
-        let rootBackground = isDynamic ? "#f2f2f4" : "#ffffff"
-        let mediaFilter = "invert(1) hue-rotate(180deg)" + (isDynamic ? " brightness(0.95)" : "")
+        let rootBackground = "#f2f2f4"
+        let mediaFilter = "invert(1) hue-rotate(180deg) brightness(0.95)"
         // picture は自身では何も描かない。含めると中の img と二重に補正され、色が反転したままになる。
         let mediaElements = ":is(img, video, canvas, embed, object, iframe, svg image, [\(backgroundMarker)])"
 
@@ -125,26 +129,28 @@ public enum DarkModeEngine {
     private static let controllerScript = """
     const archDark = window.__archDark || (window.__archDark = (() => {
         \(parseColorScript)
-        \(LightColorScript.source)
+        \(PageColorScript.source)
         const marker = '\(backgroundMarker)';
         const themeAttributes = ['class', 'style', 'data-theme', 'data-color-mode', 'data-mode', 'data-bs-theme', 'data-color-scheme', 'theme'];
         const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
         const pending = new Set();
-        let css = '', custom = '', mode = 'Off', light = null;
-        let inverted = false, judgeTimer = 0, scanTimer = 0, judgedAt = -Infinity;
+        let css = '', custom = '', mode = 'Off', colors = null;
+        let inverted = false, startedScheme = null, judgeTimer = 0, scanTimer = 0, judgedAt = -Infinity;
 
-        const luminance = (value) => {
-            const color = archParseColor(value);
-            if (!color || color[3] < 0.5) return null;
-            return (0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255;
-        };
         const isDarkPage = () => {
+            // 変換中のページでは、表示中の色から元の明暗をたどる。
+            const isDark = (node, name, role, judge) => {
+                const color = archParseColor(getComputedStyle(node).getPropertyValue(name));
+                if (!color || color[3] < 0.5) return undefined;
+                const known = archColors.wasDark(color, role);
+                return known === undefined ? judge((0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255) : known;
+            };
             const background = [document.body, document.documentElement]
-                .map((node) => luminance(getComputedStyle(node).backgroundColor))
-                .find((value) => value !== null);
-            if (background !== undefined) return background < 0.4;
+                .map((node) => isDark(node, 'background-color', 'bg', (value) => value < 0.4))
+                .find((value) => value !== undefined);
+            if (background !== undefined) return background;
             // 背景の指定がないページは、文字色が明るければ暗色の配色とみなす。
-            return luminance(getComputedStyle(document.body).color) > 0.6;
+            return isDark(document.body, 'color', 'text', (value) => value <= 0.6) === false;
         };
 
         // 背景画像はクラスや background の一括指定でも付くため、計算後の値で見つける。
@@ -186,12 +192,63 @@ public enum DarkModeEngine {
             if (pending.size && !scanTimer) scanTimer = setTimeout(scan, 200);
         };
 
+        // 読み込み中は、ページの配色が決まりしだい描画の前に判定する。
+        // 後回しにすると、元から暗いページを一度変換してから戻すことになる。
+        let isSettled = false, judgeCost = null;
+        const judgeWhileLoading = (isUrgent) => {
+            // CSS を何十件も順に読み込むページがある。1 件ごとには判定せず、揃うのを待つ。
+            // 本文を読み終えた後に一度決まれば、以降の CSS は部品用とみなす。
+            if (isSettled || document.readyState === 'complete' || !document.body || isWaitingForStyles()) return;
+            isSettled = document.readyState !== 'loading';
+            // 大きなページでは 1 回の判定が重い。最初の 1 回は待たせず、以降は掛かった時間の 10 倍は空ける。
+            const wait = judgeCost === null || (isUrgent && judgeCost < 8) ? 0 : Math.max(50, judgeCost * 10) - (performance.now() - judgedAt);
+            const run = () => {
+                const start = performance.now();
+                judge(true);
+                judgeCost = performance.now() - start;
+            };
+            if (wait <= 0) run();
+            else if (!judgeTimer) judgeTimer = setTimeout(run, wait);
+        };
+        // 届いていない CSS があるうちは、元から暗いページかどうか決められない。
+        const failedLinks = new WeakSet();
+        const isWaitingForStyles = () => document.readyState !== 'complete'
+            && Array.from(document.querySelectorAll('link[rel~=stylesheet][href]')).some((link) => !link.sheet && !link.disabled
+                && !failedLinks.has(link) && !link.relList.contains('alternate') && (!link.media || window.matchMedia(link.media).matches));
+        for (const name of ['load', 'error']) {
+            document.addEventListener(name, (event) => {
+                if (mode === 'Off' || event.target.localName !== 'link') return;
+                if (name === 'error') failedLinks.add(event.target);
+                judgeWhileLoading(true);
+            }, true);
+        }
+        // load イベントより先に描画されることもある。描画の直前にも、増えていないか確かめる。
+        let watchedSheets = 0, isWatching = false;
+        const watchSheets = () => {
+            if (mode === 'Off' || isSettled || document.readyState === 'complete') { isWatching = false; return; }
+            const count = Array.from(document.styleSheets).filter((sheet) => sheet.href).length;
+            if (count !== watchedSheets) judgeWhileLoading(true);
+            watchedSheets = count;
+            requestAnimationFrame(watchSheets);
+        };
+
         const observer = new MutationObserver((records) => {
+            if (!isSettled && document.readyState !== 'complete') {
+                let isUrgent = false, hasStyle = false;
+                for (const { type, target, addedNodes } of records) {
+                    if (type === 'attributes') isUrgent ||= target === document.documentElement || target === document.body;
+                    else for (const node of addedNodes) {
+                        if (node === document.body) isUrgent = true;
+                        else if (node.localName === 'style' && !node.hasAttribute('data-arch-color')) hasStyle = true;
+                    }
+                }
+                if (isUrgent || (hasStyle && document.readyState === 'loading')) judgeWhileLoading(isUrgent);
+            }
             for (const record of records) {
                 if (record.type === 'attributes') {
                     if (record.target === document.documentElement || record.target === document.body) {
                         // body の style を動かし続けるページでも、判定は 0.5 秒に 1 回までに抑える。
-                        if (!judgeTimer) judgeTimer = setTimeout(judge, Math.max(50, judgedAt + 500 - performance.now()));
+                        if (!judgeTimer) judgeTimer = setTimeout(() => judge(), Math.max(50, judgedAt + 500 - performance.now()));
                     } else if (inverted && (record.attributeName === 'class' || record.target.hasAttribute(marker)
                         || (record.target.style && record.target.style.backgroundImage.includes('url(')))) {
                         enqueue(record.target);
@@ -206,14 +263,16 @@ public enum DarkModeEngine {
         const write = (element, text) => {
             if (element.textContent !== text) element.textContent = text;
         };
-        const judge = () => {
+        /// keepsSame: 変換を続けるだけなら、変換し直さない。新しい CSS は変換側が自分で見つける。
+        const judge = (keepsSame = false) => {
             clearTimeout(judgeTimer);
             judgeTimer = 0;
             judgedAt = performance.now();
             const id = '\(styleElementID)';
             let element = document.getElementById(id);
             if (mode === 'Off') {
-                archLight.stop();
+                archColors.stop();
+                startedScheme = null;
                 if (element) element.remove();
                 observer.disconnect();
                 inverted = false;
@@ -225,6 +284,8 @@ public enum DarkModeEngine {
             if (!element) {
                 element = document.createElement('style');
                 element.id = id;
+                // 利用者の追加 CSS は指定どおりの色で使う。
+                element.setAttribute('data-arch-color', 'custom');
                 parent.appendChild(element);
             }
             observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: themeAttributes });
@@ -234,12 +295,13 @@ public enum DarkModeEngine {
             if (document.body) {
                 // 配色の切り替えアニメーションの途中の色を読まないよう、判定の間だけ止める。
                 const freeze = document.createElement('style');
+                freeze.setAttribute('data-arch-color', 'freeze');
                 freeze.textContent = 'html, body { transition: none !important; }';
                 parent.appendChild(freeze);
                 if (element.sheet) element.sheet.disabled = true;
-                archLight.setBaseDisabled(true);
-                dark = isDarkPage();
-                archLight.setBaseDisabled(false);
+                archColors.setBaseDisabled(true);
+                dark = isDarkPage() && !isWaitingForStyles();
+                archColors.setBaseDisabled(false);
                 if (element.sheet) element.sheet.disabled = false;
                 write(element, dark ? custom : css);
                 void getComputedStyle(document.body).backgroundColor;
@@ -247,23 +309,27 @@ public enum DarkModeEngine {
             } else {
                 write(element, css);
             }
-            if (light && !wantsDark && !dark) archLight.start(light); else archLight.stop();
+            const scheme = colors && !dark ? (wantsDark ? 'dark' : 'light') : null;
+            if (!scheme) archColors.stop();
+            else if (!keepsSame || startedScheme !== scheme) archColors.start({ ...colors, scheme });
+            startedScheme = scheme;
             const wasInverted = inverted;
-            inverted = wantsDark && !dark;
+            inverted = wantsDark && !dark && !colors;
             if (inverted && !wasInverted && document.body) {
                 enqueueTree(document.body);
                 scheduleScan();
             }
         };
-        systemDark.addEventListener('change', judge);
+        systemDark.addEventListener('change', () => judge());
 
         return {
-            apply(nextCSS, nextCustom, nextMode, nextLight) {
-                light = nextLight || null;
+            apply(nextCSS, nextCustom, nextMode, nextColors) {
+                colors = nextColors || null;
                 css = nextCSS;
                 custom = nextCustom;
                 mode = nextMode;
                 judge();
+                if (!isWatching) { isWatching = true; requestAnimationFrame(watchSheets); }
             },
             // スタイルシートが揃ってから、配色と背景画像を確かめ直す。
             refresh() {
@@ -277,8 +343,8 @@ public enum DarkModeEngine {
     })());
     """
 
-    /// 色を 1 つずつ変換するライト配色の調整値（1 が既定、セピアとグレースケールは 0 が既定）。
-    private struct LightOptions: Encodable {
+    /// 色を 1 つずつ変換するときの調整値（1 が既定、セピアとグレースケールは 0 が既定）。
+    private struct ColorOptions: Encodable {
         let brightness, contrast, sepia, grayscale: Double
 
         init(_ config: DarkModeSiteConfig) {
@@ -294,13 +360,13 @@ public enum DarkModeEngine {
         let css: String
         let custom: String
         let mode: String
-        let light: LightOptions?
+        let colors: ColorOptions?
 
         init(_ config: DarkModeSiteConfig) {
             css = DarkModeEngine.buildCSS(for: config)
             custom = DarkModeEngine.buildCustomCSS(for: config)
             mode = config.activation.rawValue
-            light = config.strategy == .dynamic ? LightOptions(config) : nil
+            colors = config.strategy == .dynamic ? ColorOptions(config) : nil
         }
     }
 
@@ -310,7 +376,7 @@ public enum DarkModeEngine {
         (function() {
             \(controllerScript)
             const selected = \(encodeJSON(Payload(config)));
-            archDark.apply(selected.css, selected.custom, selected.mode, selected.light);
+            archDark.apply(selected.css, selected.custom, selected.mode, selected.colors);
         })();
         """
     }
@@ -319,8 +385,8 @@ public enum DarkModeEngine {
     /// and injects the effective global or per-site dark mode configuration immediately to prevent white flashes.
     public static func documentStartScript(settings: DarkModeSettings) -> String {
         var overrides: [String: Payload] = [:]
-        for (domain, config) in settings.siteOverrides {
-            overrides[domain.lowercased()] = Payload(config)
+        for domain in settings.configuredHosts {
+            overrides[domain.lowercased()] = Payload(settings.effectiveConfig(forHost: domain))
         }
 
         return """
@@ -331,7 +397,7 @@ public enum DarkModeEngine {
             const host = (window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
             const selected = Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig;
 
-            archDark.apply(selected.css, selected.custom, selected.mode, selected.light);
+            archDark.apply(selected.css, selected.custom, selected.mode, selected.colors);
             // ページの配色は本文とスタイルシートの読み込み後に確定するため、そこで判定し直す。
             document.addEventListener('DOMContentLoaded', archDark.refresh, { once: true });
             window.addEventListener('load', archDark.refresh, { once: true });

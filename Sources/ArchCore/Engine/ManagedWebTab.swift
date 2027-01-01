@@ -361,6 +361,11 @@ public final class ManagedWebTab: NSObject {
         // Keep WKWebView opaque (drawsBackground = true) so WindowServer can occlusion-cull
         // behind the web viewport instead of alpha-blending the entire screen every frame.
         self.webView.underPageBackgroundColor = .windowBackgroundColor
+        let pageColor = engineConfig.darkModeSettings.effectiveConfig(forHost: URLResolver.host(for: tab.url))
+        let systemIsDark = NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        if tab.url != nil, pageColor.activation.usesDarkColors(systemIsDark: systemIsDark) == true {
+            archWebView.loadingBackdrop = DarkModeEngine.darkBackdrop
+        }
 
         super.init()
 
@@ -391,7 +396,7 @@ public final class ManagedWebTab: NSObject {
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archDiag")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archNWStream")
         controller.addScriptMessageHandler(
-            StylesheetLoader.shared, contentWorld: .defaultClient, name: LightColorScript.stylesheetHandlerName)
+            StylesheetLoader.shared, contentWorld: .defaultClient, name: PageColorScript.stylesheetHandlerName)
 
         let nwBridge = GeminiWebChannelBridge(webView: archWebView)
         nwBridge.onDiagnosticEvent = { [weak self] detail in
@@ -518,7 +523,7 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archDiag", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archNWStream", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(
-            forName: LightColorScript.stylesheetHandlerName, contentWorld: .defaultClient)
+            forName: PageColorScript.stylesheetHandlerName, contentWorld: .defaultClient)
         geminiWebChannelBridge?.invalidate()
         geminiWebChannelBridge = nil
         retryController.cancelPendingTasks()
@@ -1174,6 +1179,7 @@ public final class ManagedWebTab: NSObject {
     /// (e.g. Muse, #64, #70, #90, #99) can finish post-shell fetch/IndexedDB/WebSocket hydration cleanly.
     internal func markInitialLoadSettled() {
         retryController.cancelCancelledLoadRecovery()
+        (webView as? ArchWebView)?.loadingBackdrop = nil
         guard !hasSettledInitialLoad else { return }
         hasSettledInitialLoad = true
 

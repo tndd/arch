@@ -33,7 +33,7 @@ Arch is a native macOS browser that pairs an Arc-inspired workflow with WebKit's
   - Bundled build-time converted lists: EasyList, EasyPrivacy, Fanboy Annoyances, and Japanese supplements (`japan-ads` / `japan-trackers`) — totaling 111,396 network block rules, 40,933 global cosmetic selectors, and 27,673 domain-scoped selectors
   - Includes YouTube ad rules, per-site pause/resume (`⌘⇧B`), and custom uBlock/ABP-style filters (`||domain.com^`, `##.selector`, `domain.com##.selector`)
 - **Page Colors (Dark / Light)**
-  - Dark inverts bright pages; Light keeps them bright but softens harsh whites (Dynamic converts colors one by one, leaving vivid colors and photos intact). Auto follows the macOS appearance
+  - Dark turns bright surfaces dark and dark text bright, keeping areas that are already dark; Light keeps them bright but softens harsh whites (Dynamic converts colors one by one, leaving vivid colors and photos intact). Auto follows the macOS appearance
   - Real-time live updates (no reload required) for Brightness, Contrast, Sepia, Grayscale, Dynamic/Filter strategy, and Custom CSS
   - Global + per-site overrides and quick toggle (`⌘⇧D`)
 - **On-Device Page Translation (`⌘⇧T`)**

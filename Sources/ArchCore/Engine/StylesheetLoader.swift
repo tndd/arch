@@ -1,7 +1,7 @@
 import Foundation
 @preconcurrency import WebKit
 
-/// ページから中身を読めない別ドメインの CSS を、ライト配色の変換用に取り寄せる。
+/// ページから中身を読めない別ドメインの CSS を、色の変換用に取り寄せる。
 /// 呼び出せるのは隔離された `.defaultClient` のスクリプトだけで、Cookie は送らない。
 @MainActor
 final class StylesheetLoader: NSObject, WKScriptMessageHandlerWithReply {

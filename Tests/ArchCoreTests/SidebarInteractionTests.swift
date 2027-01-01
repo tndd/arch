@@ -737,6 +737,35 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
+    @Test("ページの配色: サイト別のオン・オフと専用の色調は、全体の設定を変えない")
+    func siteColorSettingsDoNotChangeGlobalSettings() {
+        let (store, tempDir) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        store.darkModeSettings = DarkModeSettings(global: DarkModeSiteConfig(activation: .on))
+        _ = store.openTab(url: URL(string: "https://www.example.com/")!, activate: true)
+        let host = "example.com"
+        #expect(store.activeHost == host)
+
+        store.setDarkModeEnabledForCurrentSite(false)
+        #expect(store.darkModeSettings.global.isEnabled)
+        #expect(!store.isPageColorAdjustedForCurrentSite)
+        store.toggleDarkModeQuick()
+        #expect(store.isPageColorAdjustedForCurrentSite)
+        #expect(store.darkModeSettings.configuredHosts.isEmpty)
+
+        store.setDarkModeUsesSiteTheme(true)
+        store.updateDarkModeForCurrentContext { $0.brightness = 65 }
+        #expect(store.darkModeSettings.global.brightness == 100)
+        store.setDarkModeUsesSiteTheme(false)
+        #expect(store.darkModeSettings.effectiveConfig(forHost: host).brightness == 100)
+        // 選び直せば、専用の値が戻る。
+        store.setDarkModeUsesSiteTheme(true)
+        #expect(store.darkModeSettings.effectiveConfig(forHost: host).brightness == 65)
+        store.removeDarkModeSite(host)
+        #expect(store.darkModeSettings.configuredHosts.isEmpty)
+    }
+
+    @MainActor
     @Test("SiteControlPopoverView keeps language dropdown fixed at 26pt height after switching to taller tab and back (#142)")
     func siteControlPopoverDropdownDoesNotStretchAcrossTabSwitches() async throws {
         let (store, tempDir) = makeTestStore()
