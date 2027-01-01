@@ -280,6 +280,7 @@ public struct SiteControlPopoverView: View {
 
                     translationControlRow
                 }
+                .clipShape(surfaceShape)
                 .background(Color.primary.opacity(0.045), in: surfaceShape)
                 .overlay(surfaceShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
@@ -303,7 +304,7 @@ public struct SiteControlPopoverView: View {
         onChevron: @escaping () -> Void,
         @ViewBuilder control: () -> Control
     ) -> some View {
-        HStack(spacing: 10) {
+        NavigationRow(help: chevronHelp, action: onChevron) {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(iconTintActive ? iconColor : .secondary)
@@ -329,6 +330,9 @@ public struct SiteControlPopoverView: View {
 
             HStack(spacing: 6) {
                 control()
+                    // 操作部品の隙間や無効なボタンを押しても、画面が移らないようにする。
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
 
                 Button(action: onChevron) {
                     Image(systemName: "chevron.right")
@@ -342,8 +346,6 @@ public struct SiteControlPopoverView: View {
             }
             .layoutPriority(1)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
     }
 
     private var adBlockControlRow: some View {
@@ -509,5 +511,24 @@ public struct SiteControlPopoverView: View {
                 }
             }
         }
+    }
+}
+
+/// 行のどこを押しても詳細画面へ移る行。行内のボタンなどの操作はそちらを優先する。
+private struct NavigationRow<Content: View>: View {
+    let help: String
+    let action: () -> Void
+    @ViewBuilder let content: Content
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 10) { content }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background(Color.primary.opacity(isHovered ? 0.05 : 0))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: action)
+            .onHover { isHovered = $0 }
+            .help(help)
     }
 }
