@@ -269,6 +269,9 @@ public final class BrowserStore {
     /// `behaviorLogger` if the main thread blocks while the browser window is foregrounded (#97).
     @ObservationIgnored
     nonisolated(unsafe) internal var hangWatchdog: MainThreadHangWatchdog?
+    /// 停止監視が窓の現状を見るための取得元。テストで差し替える。
+    @ObservationIgnored
+    internal var browserWindowsProvider: @MainActor () -> [NSWindow] = { NSApp?.windows ?? [] }
     /// Why the app is terminating: "normal", or "sleepQuit" when `handleSystemWillSleep`
     /// initiated the quit. Read by `logAppTerminating`. Runtime only.
     @ObservationIgnored

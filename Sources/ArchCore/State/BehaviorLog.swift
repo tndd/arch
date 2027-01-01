@@ -218,6 +218,12 @@ public final class MainThreadHangWatchdog: @unchecked Sendable {
         lock.unlock()
     }
 
+    internal var isMonitoring: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isActive
+    }
+
     public func setActive(_ active: Bool) {
         lock.lock()
         guard isActive != active else {
@@ -406,10 +412,15 @@ extension BrowserStore {
 
     /// Keeps the main-thread hang watchdog armed ONLY when a browser window is foreground-visible
     /// (or mid-fullscreen-transition) so background/idle App Nap stays unaffected (#97).
+    ///
+    /// `hasVisibleMainWindow` は `Task` 経由でしか戻らない場面があり、メインキューが
+    /// 止まると false のまま固まる。その停止こそ記録したいので、アクティブ中は窓の現状も直接見る。
     internal func syncHangWatchdogState() {
         guard let hangWatchdog else { return }
+        let windowOnScreen = isAppActive && !stoppedTabsForWindowClose && isScreenAwake && isUserSessionActive
+            && Self.hasLiveVisibleBrowserWindow(in: browserWindowsProvider(), allowActiveKeyFallback: true)
         let shouldMonitor = powerSettings.behaviorLogEnabled
-            && (isBrowserForegroundVisible || isFullScreenTransitionInProgress)
+            && (isBrowserForegroundVisible || isFullScreenTransitionInProgress || windowOnScreen)
         hangWatchdog.setActive(shouldMonitor)
     }
 
