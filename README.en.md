@@ -36,7 +36,7 @@ Arch is a native macOS browser that pairs an Arc-inspired workflow with WebKit's
   - Dark turns bright surfaces dark and dark text bright, keeping areas that are already dark; Light keeps them bright but softens harsh whites (Dynamic converts colors one by one, leaving vivid colors and photos intact). Auto follows the macOS appearance
   - Real-time live updates (no reload required) for Brightness, Contrast, Sepia, Grayscale, Dynamic/Filter strategy, and Custom CSS
   - Global + per-site overrides and quick toggle (`⌘⇧D`)
-- **On-Device Page Translation (`⌘⇧T`)**
+- **On-Device Page Translation (`⌘⌥T`)**
   - Powered by Apple's `NaturalLanguage` and `Translation` frameworks — translates visible page text locally on your Mac
   - Supports 10 target languages (Japanese, English, Simplified/Traditional Chinese, Korean, French, German, Spanish, Italian, Portuguese) with instant restore to original text
 - **Bitwarden & Passkey (WebAuthn) Integration**
@@ -130,7 +130,8 @@ uv run pytest
 | `⌘⇧O` | Open Current Page in Safari (DRM Handoff) |
 | `⌘⇧D` | Cycle Page Colors (Off → Auto → Light → Dark) |
 | `⌘⇧B` | Toggle Ad Blocker on Current Site |
-| `⌘⇧T` | Translate Page On-Device / Show Original |
+| `⌘⌥T` | Translate Page On-Device / Show Original |
+| `⌘⇧T` | Reopen Closed Tab |
 | `⌘1`–`⌘9` | Switch Tab in Current Space |
 | `⌃1`–`⌃9` | Switch Space |
 

@@ -171,16 +171,16 @@ struct BrowserDiagnosticsTests {
         let events = BehaviorLogReader.availableDayStamps(in: folder).flatMap { BehaviorLogReader.events(in: folder, dayStamp: $0) }
         #expect(events.contains { $0.kind == "spiSuspendStart" && $0.tab == a.id.uuidString && $0.detail == "test" })
         for id in [a.id,b.id] {
-            store.pendingNavigationKindByTabID[id] = ("typed",Date())
-            store.tabDetectedLanguages[id] = "en"
+            store.tabActivity[id].pendingNavigation = ("typed",Date())
+            store.translator.detectedLanguages[id] = "en"
         }
         store.closeTab(a.id)
-        #expect(store.pendingNavigationKindByTabID[a.id] == nil)
-        #expect(store.tabDetectedLanguages[a.id] == nil)
-        #expect(store.pendingNavigationKindByTabID[b.id] != nil)
+        #expect(store.tabActivity[a.id].pendingNavigation == nil)
+        #expect(store.translator.detectedLanguages[a.id] == nil)
+        #expect(store.tabActivity[b.id].pendingNavigation != nil)
         store.clearTodayTabs()
-        #expect(store.pendingNavigationKindByTabID[b.id] == nil)
-        #expect(store.tabDetectedLanguages[b.id] == nil)
+        #expect(store.tabActivity[b.id].pendingNavigation == nil)
+        #expect(store.translator.detectedLanguages[b.id] == nil)
     }
 
     @Test func failedGETDoesNotUsePreviousPageOrReplayPOST() async throws {

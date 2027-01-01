@@ -57,9 +57,9 @@ struct BrowserStoreTests {
         let liftedToParent = store.activeSpace.tabs(inFolder: folder.id).contains(where: { $0.id == tab.id })
 
         // History recording & persistence
-        store.recordHistory(title: "Swift.org", urlString: "https://swift.org")
-        store.recordHistory(title: "YouTube", urlString: "https://www.youtube.com/watch?v=123")
-        let historyRecorded = store.history.count == 2 && store.history.first?.title == "YouTube"
+        store.history.record(title: "Swift.org", urlString: "https://swift.org")
+        store.history.record(title: "YouTube", urlString: "https://www.youtube.com/watch?v=123")
+        let historyRecorded = store.history.entries.count == 2 && store.history.entries.first?.title == "YouTube"
 
         // Appearance settings & per-site zoom persistence
         store.updateAppearance {
@@ -131,7 +131,7 @@ struct BrowserStoreTests {
             && reloaded.activeSpaceID == newSpace.id
             && reloaded.activeSpace.folders.contains(where: { $0.name == "AI" })
             && reloaded.activeSpace.tabs(inFolder: folder.id).first?.urlString == "https://swift.org"
-            && reloaded.history.count == 2
+            && reloaded.history.entries.count == 2
             && reloaded.appearanceSettings.sidebarFontSize == 15.0
             && reloaded.appearanceSettings.uiScale == 1.15
             && reloaded.appearanceSettings.favoriteColumns == 3
@@ -522,7 +522,7 @@ struct BrowserStoreTests {
         #expect(reloaded.spaces.count == spaceCount)
         #expect(reloaded.powerSettings.quitOnSystemSleep == false)
         #expect(reloaded.powerSettings.behaviorLogEnabled == true)
-        #expect(reloaded.bitwardenSettings.serverURL == "https://vault.bitwarden.com")
+        #expect(reloaded.vault.settings.serverURL == "https://vault.bitwarden.com")
         #expect(reloaded.adBlockSettings.customFilters == AdBlockSettings().customFilters)
     }
 
@@ -562,8 +562,8 @@ struct BrowserStoreTests {
         #expect(reloaded.spaces.count == spaceCount)
         #expect(reloaded.experimentalSettings.masterSPIEnabled == true)
         #expect(reloaded.adBlockSettings.blockTrackers == true)
-        #expect(reloaded.translationSettings.targetLanguage == "ja")
-        #expect(reloaded.bitwardenSettings.isEnabled == true)
+        #expect(reloaded.translator.settings.targetLanguage == "ja")
+        #expect(reloaded.vault.settings.isEnabled == true)
         #expect(reloaded.powerSettings.idleSleepMinutes == 20)
     }
 

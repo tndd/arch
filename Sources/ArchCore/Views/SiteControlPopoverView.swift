@@ -269,7 +269,7 @@ public struct SiteControlPopoverView: View {
 
                     adBlockControlRow
 
-                    if store.bitwardenSettings.isEnabled {
+                    if store.vault.settings.isEnabled {
                         rowDivider
                         bitwardenControlRow
                     }
@@ -397,18 +397,18 @@ public struct SiteControlPopoverView: View {
     }
 
     private var bitwardenControlRow: some View {
-        let matchedCount = store.matchingBitwardenItemsForActiveSite.count
+        let matchedCount = store.vault.itemsForActiveSite.count
         let subtitle: String = {
-            if store.isBitwardenUnlocked {
-                return matchedCount > 0 ? "このサイトに \(matchedCount) 件一致" : "解錠中・全 \(store.bitwardenItems.count) 件"
+            if store.vault.isUnlocked {
+                return matchedCount > 0 ? "このサイトに \(matchedCount) 件一致" : "解錠中・全 \(store.vault.items.count) 件"
             }
-            return store.hasStoredBitwardenKeychainSession ? "ロック中・Touch ID 対応" : "ロック中"
+            return store.vault.hasStoredSession ? "ロック中・Touch ID 対応" : "ロック中"
         }()
 
         return extensionRow(
-            icon: store.isBitwardenUnlocked ? "key.fill" : "key",
+            icon: store.vault.isUnlocked ? "key.fill" : "key",
             iconColor: Color.accentColor,
-            iconTintActive: store.isBitwardenUnlocked,
+            iconTintActive: store.vault.isUnlocked,
             title: "Bitwarden",
             subtitle: subtitle,
             detailHelp: "パスワードとパスキーを開く",
@@ -416,10 +416,10 @@ public struct SiteControlPopoverView: View {
                 selectTab(.passwords)
             }
         ) {
-            if !store.isBitwardenUnlocked && store.hasStoredBitwardenKeychainSession {
+            if !store.vault.isUnlocked && store.vault.hasStoredSession {
                 Button {
                     Task {
-                        await store.unlockBitwardenWithTouchID(reopenSiteControlOnPasswords: true)
+                        await store.vault.unlockWithTouchID(reopenSiteControlOnPasswords: true)
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -429,13 +429,13 @@ public struct SiteControlPopoverView: View {
                     }
                 }
                 .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
-                .disabled(store.isBitwardenBusy)
+                .disabled(store.vault.isBusy)
             }
         }
     }
 
     private var translationControlRow: some View {
-        let status = store.activeTabTranslationStatus
+        let status = store.translator.activeStatus
         let isTranslated: Bool = {
             if case .translated = status { return true }
             return false
@@ -446,7 +446,7 @@ public struct SiteControlPopoverView: View {
             default: return false
             }
         }()
-        let targetCode = store.translationSettings.targetLanguage
+        let targetCode = store.translator.settings.targetLanguage
         let targetLabel = Self.localizedLanguageLabel(for: targetCode)
         let subtitle: String = {
             switch status {
@@ -473,7 +473,7 @@ public struct SiteControlPopoverView: View {
             onOpenDetail: {
                 store.isSiteControlPresented = false
                 DispatchQueue.main.async {
-                    store.isTranslationPopoverPresented = true
+                    store.translator.isPopoverPresented = true
                 }
             }
         ) {
@@ -483,8 +483,8 @@ public struct SiteControlPopoverView: View {
                     title: targetLabel,
                     options: Self.languageMenuOptions,
                     selection: Binding(
-                        get: { store.translationSettings.targetLanguage },
-                        set: { code in store.updateTranslationSettings { $0.targetLanguage = code } }
+                        get: { store.translator.settings.targetLanguage },
+                        set: { code in store.translator.updateSettings { $0.targetLanguage = code } }
                     ),
                     helpText: "翻訳先の言語を選択"
                 )
@@ -495,13 +495,13 @@ public struct SiteControlPopoverView: View {
                         .frame(width: 48, height: 26)
                 } else if isTranslated {
                     Button("原文") {
-                        store.restoreOriginalActiveTab()
+                        store.translator.restoreActiveTab()
                     }
                     .buttonStyle(PanelButtonStyle(compact: true))
                     .help("原文に戻す")
                 } else {
                     Button("翻訳") {
-                        store.requestPageTranslation()
+                        store.translator.translatePage()
                     }
                     .buttonStyle(PanelButtonStyle(prominent: true, compact: true))
                     .disabled(store.activeURL == nil)

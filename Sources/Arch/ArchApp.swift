@@ -486,7 +486,7 @@ struct ArchApp: App {
                 .keyboardShortcut("b", modifiers: [.command, .shift])
 
                 Button(L10n.string("menu.translatePage")) {
-                    store.toggleOrTranslateActiveTab()
+                    store.translator.toggleActiveTab()
                 }
                 .keyboardShortcut("t", modifiers: [.command, .option])
             }

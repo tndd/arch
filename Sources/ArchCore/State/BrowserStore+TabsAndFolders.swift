@@ -78,7 +78,7 @@ extension BrowserStore {
         guard let url = URLResolver.resolve(input) else { return }
         dismissTransientPopovers()
         if let currentTab = activeTab {
-            pendingNavigationKindByTabID[currentTab.id] = ("typed", Date())
+            tabActivity[currentTab.id].pendingNavigation = ("typed", Date())
             let managed = ensureManagedTab(for: currentTab, in: activeSpace)
             managed.load(url: url)
             updateTabMetadata(tabID: currentTab.id, title: nil, urlString: url.absoluteString)
@@ -203,8 +203,8 @@ extension BrowserStore {
         }
 
         // Order matters: initiate page resume first so deferred media un-suspension flushes cleanly on resume
-        silentBackgroundedTabIDs.remove(tabID)
-        stagedAnimationFrozenTabIDs.remove(tabID)
+        tabActivity[tabID].isSilentlyBackgrounded = false
+        tabActivity[tabID].isAnimationFrozen = false
         managedTabs[tabID]?.setBackgroundPowerState(false, settings: effectiveExperimentalSettings)
         managedTabs[tabID]?.setMediaPlaybackSuspended(false)
         scheduleSave()
@@ -389,7 +389,7 @@ extension BrowserStore {
         // Pause media BEFORE entering `_suspendPage:` so WebKit accepts the media call cleanly while still awake.
         // An audible tab (playing now, or within the grace period) is exempt from media
         // suspension: background YouTube/music must keep playing. The audible branch also
-        // leaves `silentBackgroundedTabIDs` so state applied under the exemption is never
+        // leaves `isSilentlyBackgrounded` so state applied under the exemption is never
         // mistaken for a completed silent backgrounding; the silent branch records that the
         // full backgrounding writes have been applied.
         let audible = isAudibleTab(tabID, now: date)
@@ -401,12 +401,12 @@ extension BrowserStore {
             scheduleVideoPanel(for: tabID)
         }
         if audible {
-            silentBackgroundedTabIDs.remove(tabID)
+            tabActivity[tabID].isSilentlyBackgrounded = false
         } else {
             if powerSettings.pauseMediaInBackgroundTabs {
                 managedTabs[tabID]?.setMediaPlaybackSuspended(true)
             }
-            silentBackgroundedTabIDs.insert(tabID)
+            tabActivity[tabID].isSilentlyBackgrounded = true
         }
         logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: audible ? "backgroundedAudibleExempt" : "backgrounded")
         // Pass the grace-aware judgment down so Deep Page Suspend inside WebKitSPI applies
@@ -790,9 +790,9 @@ extension BrowserStore {
     }
 
     private func clearTabTranslation(for id: UUID) {
-        tabTranslationStates.removeValue(forKey: id)
-        tabDetectedLanguages.removeValue(forKey: id)
-        cancelTranslation(forTab: id)
+        translator.statuses.removeValue(forKey: id)
+        translator.detectedLanguages.removeValue(forKey: id)
+        translator.cancel(forTab: id)
     }
 
     private func releaseClosedTab(_ id: UUID, reason: String) {
@@ -836,14 +836,14 @@ extension BrowserStore {
 
     public func goBack() {
         if let id = activeTab?.id, activeManagedTab?.webView.canGoBack == true {
-            pendingNavigationKindByTabID[id] = ("back", Date())
+            tabActivity[id].pendingNavigation = ("back", Date())
         }
         activeManagedTab?.goBack()
     }
 
     public func goForward() {
         if let id = activeTab?.id, activeManagedTab?.webView.canGoForward == true {
-            pendingNavigationKindByTabID[id] = ("forward", Date())
+            tabActivity[id].pendingNavigation = ("forward", Date())
         }
         activeManagedTab?.goForward()
     }
@@ -852,7 +852,7 @@ extension BrowserStore {
     public func reloadActiveTab(ignoringCache: Bool = false) {
         guard let managed = activeManagedTab else { return }
         if let id = activeTab?.id {
-            pendingNavigationKindByTabID[id] = ("reload", Date())
+            tabActivity[id].pendingNavigation = ("reload", Date())
             triggerTabPulse(id, coalesceInterval: .milliseconds(300))
         }
         managed.reload(ignoringCache: ignoringCache)
@@ -861,7 +861,7 @@ extension BrowserStore {
     public func reloadOrStop() {
         guard let managed = activeManagedTab else { return }
         if managed.runtime.isLoading {
-            pendingNavigationKindByTabID.removeValue(forKey: managed.tabID)
+            tabActivity[managed.tabID].pendingNavigation = nil
             managed.stopLoading()
         } else {
             reloadActiveTab()

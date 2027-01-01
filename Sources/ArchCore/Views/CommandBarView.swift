@@ -8,7 +8,8 @@ private enum CommandSuggestion: Identifiable {
     case openHistory(entry: HistoryEntry, spaceBadge: HistorySpaceBadge?)
     case selectMode(mode: CommandBarSpecialMode)
     case calculation(expression: String, formatted: String, copyValue: String)
-    case action(id: String, title: String, icon: String, run: @MainActor () -> Void)
+    /// `keywords` は表示名とは別の言語でも探せるようにするための語。
+    case action(id: String, title: String, keywords: String = "", icon: String, run: @MainActor () -> Void)
 
     var id: String {
         switch self {
@@ -18,7 +19,7 @@ private enum CommandSuggestion: Identifiable {
         case .openHistory(let entry, _): return "history:\(entry.id.uuidString)"
         case .selectMode(let mode): return "mode:\(mode.rawValue)"
         case .calculation(let expr, _, _): return "calc:\(expr)"
-        case .action(let id, _, _, _): return "action:\(id)"
+        case .action(let id, _, _, _, _): return "action:\(id)"
         }
     }
 }
@@ -77,14 +78,7 @@ public struct CommandBarView: View {
 
         switch plan {
         case .actions(let filter):
-            let actions = builtInActions()
-            let matched = filter.isEmpty ? actions : actions.filter { item in
-                if case .action(_, let title, _, _) = item {
-                    return title.lowercased().contains(filter)
-                }
-                return false
-            }
-            return Array(matched.prefix(Self.maxVisibleModeResults))
+            return matchingActions(filter)
 
         case .modePicker(let filter):
             let modes = CommandBarSpecialMode.pickerModes.filter { $0.matches(filter: filter) }
@@ -104,15 +98,7 @@ public struct CommandBarView: View {
             case .tabs:
                 return tabModeSuggestions(for: modeQuery, stockOnly: false)
             case .actions:
-                let actions = builtInActions()
-                let filter = modeQuery.lowercased()
-                let matched = filter.isEmpty ? actions : actions.filter { item in
-                    if case .action(_, let title, _, _) = item {
-                        return title.lowercased().contains(filter)
-                    }
-                    return false
-                }
-                return Array(matched.prefix(Self.maxVisibleModeResults))
+                return matchingActions(modeQuery.lowercased())
             case .calc:
                 if let value = QuickCalculator.evaluate(modeQuery) {
                     return [.calculation(
@@ -236,7 +222,7 @@ public struct CommandBarView: View {
     /// `BrowserStore` のメモ化済み `HistoryTimelineBuilder.Index` を共用し、
     /// 2,000 件の履歴でも毎回 lowercased / バッジ解決を走らせず高速検索する (#157, #158)。
     private func historySuggestions(for rawQuery: String, tab: HistoryPanelSubTab) -> [CommandSuggestion] {
-        let cached = store.cachedHistoryTimeline(for: tab)
+        let cached = store.history.cachedTimeline(for: tab)
         let items = cached.index.items
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         var seenURLKeys = Set<String>()
@@ -319,7 +305,7 @@ public struct CommandBarView: View {
         let (openTabCandidates, tabLookup) = collectCrossSpaceTabCandidates()
 
         var historyLookup: [UUID: HistoryEntry] = [:]
-        let historyCandidates: [CommandBarHistoryCandidate] = store.history.prefix(300).map { entry in
+        let historyCandidates: [CommandBarHistoryCandidate] = store.history.entries.prefix(300).map { entry in
             historyLookup[entry.id] = entry
             return CommandBarHistoryCandidate(
                 id: entry.id,
@@ -352,66 +338,75 @@ public struct CommandBarView: View {
         return result
     }
 
+    private func matchingActions(_ filter: String) -> [CommandSuggestion] {
+        let actions = builtInActions()
+        let matched = filter.isEmpty ? actions : actions.filter { item in
+            guard case .action(_, let title, let keywords, _, _) = item else { return false }
+            return title.lowercased().contains(filter) || keywords.lowercased().contains(filter)
+        }
+        return Array(matched.prefix(Self.maxVisibleModeResults))
+    }
+
     private func builtInActions() -> [CommandSuggestion] {
         [
-            .action(id: "pin-tab", title: "Add / Remove Active Tab from Stock (⌘D)", icon: "pin.fill") {
+            .action(id: "pin-tab", title: "タブをストックに追加 / 解除 (⌘D)", keywords: "Add / Remove Active Tab from Stock (⌘D)", icon: "pin.fill") {
                 store.togglePinActiveTab()
             },
-            .action(id: "new-folder", title: "New Folder (⌘⇧F)", icon: "folder.badge.plus") {
+            .action(id: "new-folder", title: "新規フォルダ (⌘⇧F)", keywords: "New Folder (⌘⇧F)", icon: "folder.badge.plus") {
                 store.beginNewFolderInline(parentFolderID: nil)
             },
-            .action(id: "reopen-closed-tab", title: "Reopen Closed Tab (⌘⇧T)", icon: "arrow.uturn.backward.circle") {
+            .action(id: "reopen-closed-tab", title: "閉じたタブを復元 (⌘⇧T)", keywords: "Reopen Closed Tab (⌘⇧T)", icon: "arrow.uturn.backward.circle") {
                 _ = store.reopenLastClosedTab()
             },
-            .action(id: "reload-page", title: "Reload Page (⌘R)", icon: "arrow.clockwise") {
+            .action(id: "reload-page", title: "ページを再読み込み (⌘R)", keywords: "Reload Page (⌘R)", icon: "arrow.clockwise") {
                 store.reloadActiveTab()
             },
-            .action(id: "print-page", title: "Print / Export PDF (⌘P)", icon: "printer") {
+            .action(id: "print-page", title: "印刷 / PDF に書き出し (⌘P)", keywords: "Print / Export PDF (⌘P)", icon: "printer") {
                 store.printActiveTab()
             },
-            .action(id: "translate-page", title: "Translate Page On-Device (⌘⌥T)", icon: "translate") {
-                store.toggleOrTranslateActiveTab()
+            .action(id: "translate-page", title: "ページを翻訳 (⌘⌥T)", keywords: "Translate Page On-Device (⌘⌥T)", icon: "translate") {
+                store.translator.toggleActiveTab()
             },
-            .action(id: "toggle-dark", title: "Switch Page Colors (⌘⇧D)", icon: "circle.lefthalf.filled") {
+            .action(id: "toggle-dark", title: "ページの配色を切り替え (⌘⇧D)", keywords: "Switch Page Colors (⌘⇧D)", icon: "circle.lefthalf.filled") {
                 store.toggleDarkModeQuick()
             },
-            .action(id: "toggle-adblock", title: "Toggle Ad Blocker for Site (⌘⇧B)", icon: "shield.lefthalf.filled") {
+            .action(id: "toggle-adblock", title: "このサイトの広告ブロックを切り替え (⌘⇧B)", keywords: "Toggle Ad Blocker for Site (⌘⇧B)", icon: "shield.lefthalf.filled") {
                 store.toggleAdBlockForCurrentSite()
             },
-            .action(id: "toggle-history", title: "Toggle Browsing History (⌘Y)", icon: "clock.arrow.circlepath") {
+            .action(id: "toggle-history", title: "履歴を表示 / 非表示 (⌘Y)", keywords: "Toggle Browsing History (⌘Y)", icon: "clock.arrow.circlepath") {
                 store.toggleHistoryDrawer()
             },
-            .action(id: "open-safari", title: "Open in Safari — DRM Handoff (⌘⇧O)", icon: "safari") {
+            .action(id: "open-safari", title: "Safari で開く (⌘⇧O)", keywords: "Open in Safari — DRM Handoff (⌘⇧O)", icon: "safari") {
                 store.openCurrentInSafari()
             },
-            .action(id: "toggle-sidebar", title: "Toggle Sidebar (⌘S)", icon: "sidebar.left") {
+            .action(id: "toggle-sidebar", title: "サイドバーを表示 / 非表示 (⌘S)", keywords: "Toggle Sidebar (⌘S)", icon: "sidebar.left") {
                 store.toggleSidebar()
             },
-            .action(id: "copy-url", title: "Copy Current URL (⌘⇧C)", icon: "link") {
+            .action(id: "copy-url", title: "現在の URL をコピー (⌘⇧C)", keywords: "Copy Current URL (⌘⇧C)", icon: "link") {
                 store.copyCurrentURL()
             },
-            .action(id: "clear-today", title: "Clear Flow Tabs (⌘⇧K)", icon: "sparkles") {
+            .action(id: "clear-today", title: "フローのタブをすべて閉じる (⌘⇧K)", keywords: "Clear Flow Tabs (⌘⇧K)", icon: "sparkles") {
                 store.clearTodayTabs()
             },
-            .action(id: "sleep-background", title: "Sleep Background Tabs (Free Memory)", icon: "leaf.fill") {
+            .action(id: "sleep-background", title: "裏のタブを休止してメモリを空ける", keywords: "Sleep Background Tabs (Free Memory)", icon: "leaf.fill") {
                 store.sleepAllBackgroundTabs()
             },
-            .action(id: "spi-freeze-background", title: "Freeze Background Pages (WebKit SPI)", icon: "snowflake") {
+            .action(id: "spi-freeze-background", title: "裏のページを凍結 (WebKit SPI)", keywords: "Freeze Background Pages (WebKit SPI)", icon: "snowflake") {
                 Task { _ = await store.suspendAllBackgroundTabsSPI() }
             },
-            .action(id: "toggle-resource-hud", title: "Toggle WebKit Resource Usage HUD", icon: "gauge.with.dots.needle.67percent") {
+            .action(id: "toggle-resource-hud", title: "WebKit の資源使用量を表示 / 非表示", keywords: "Toggle WebKit Resource Usage HUD", icon: "gauge.with.dots.needle.67percent") {
                 store.toggleResourceOverlayHUD()
             },
-            .action(id: "toggle-compositing-hud", title: "Toggle Compositing Borders & Repaint HUD", icon: "square.grid.3x3") {
+            .action(id: "toggle-compositing-hud", title: "描画レイヤーの境界を表示 / 非表示", keywords: "Toggle Compositing Borders & Repaint HUD", icon: "square.grid.3x3") {
                 store.toggleCompositingBordersHUD()
             },
-            .action(id: "bitwarden-sync", title: "Bitwarden: Sync Vault & Passkeys", icon: "arrow.triangle.2.circlepath") {
-                Task { await store.syncBitwarden() }
+            .action(id: "bitwarden-sync", title: "Bitwarden: 保管庫とパスキーを同期", keywords: "Bitwarden: Sync Vault & Passkeys", icon: "arrow.triangle.2.circlepath") {
+                Task { await store.vault.sync() }
             },
-            .action(id: "bitwarden-lock", title: "Bitwarden: Lock Vault", icon: "lock.fill") {
-                Task { await store.lockBitwarden() }
+            .action(id: "bitwarden-lock", title: "Bitwarden: 保管庫をロック", keywords: "Bitwarden: Lock Vault", icon: "lock.fill") {
+                Task { await store.vault.lock() }
             },
-            .action(id: "new-space", title: "Create New Space (⌘⇧N)", icon: "plus.square.on.square") {
+            .action(id: "new-space", title: "新規スペースを作成 (⌘⇧N)", keywords: "Create New Space (⌘⇧N)", icon: "plus.square.on.square") {
                 store.editingSpaceID = nil
                 store.isSpaceEditorPresented = true
             }
@@ -776,7 +771,7 @@ public struct CommandBarView: View {
 
                 trailingPill(label: "結果をコピー", isSelected: isSelected)
 
-            case .action(_, let title, let icon, _):
+            case .action(_, let title, _, let icon, _):
                 Image(systemName: icon)
                     .font(.system(size: 16))
                     .foregroundStyle(isSelected ? .white : .secondary)
@@ -867,7 +862,7 @@ public struct CommandBarView: View {
             store.selectTab(tab.id, inSpaceID: space.id)
         case .openHistory(let entry, _):
             openByCurrentMode(entry.urlString)
-        case .action(_, _, _, let run):
+        case .action(_, _, _, _, let run):
             run()
         }
         dismiss()

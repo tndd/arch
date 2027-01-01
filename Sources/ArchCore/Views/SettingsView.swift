@@ -487,8 +487,8 @@ public struct SettingsView: View {
         Form {
             Section("オンデバイス翻訳") {
                 Picker("既定の翻訳先言語", selection: Binding(
-                    get: { store.translationSettings.targetLanguage },
-                    set: { code in store.updateTranslationSettings { $0.targetLanguage = code } }
+                    get: { store.translator.settings.targetLanguage },
+                    set: { code in store.translator.updateSettings { $0.targetLanguage = code } }
                 )) {
                     ForEach(TranslationLanguageOption.supportedTargets) { lang in
                         Text(lang.displayName).tag(lang.code)
@@ -496,21 +496,21 @@ public struct SettingsView: View {
                 }
 
                 Picker("外国語ページを開いたときの動作", selection: Binding(
-                    get: { store.translationSettings.behavior },
-                    set: { mode in store.updateTranslationSettings { $0.behavior = mode } }
+                    get: { store.translator.settings.behavior },
+                    set: { mode in store.translator.updateSettings { $0.behavior = mode } }
                 )) {
                     ForEach(TranslationBehavior.allCases) { mode in
                         Text(mode.label).tag(mode)
                     }
                 }
 
-                Text(store.translationSettings.behavior.summary)
+                Text(store.translator.settings.behavior.summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Section("常に自動翻訳するサイト") {
-                let domains = Array(store.translationSettings.alwaysTranslateDomains).sorted()
+                let domains = Array(store.translator.settings.alwaysTranslateDomains).sorted()
                 if domains.isEmpty {
                     Text("登録されているサイトはありません。各サイトの翻訳ポップオーバー内の歯車アイコンから追加できます。")
                         .font(.caption)
@@ -521,7 +521,7 @@ public struct SettingsView: View {
                             Text(domain)
                             Spacer()
                             Button("削除") {
-                                store.setSiteTranslationRule(.inheritDefault, forHost: domain)
+                                store.translator.setRule(.inheritDefault, forHost: domain)
                             }
                             .buttonStyle(.borderless)
                             .foregroundStyle(.red)
@@ -531,7 +531,7 @@ public struct SettingsView: View {
             }
 
             Section("翻訳しないサイト") {
-                let domains = Array(store.translationSettings.neverTranslateDomains).sorted()
+                let domains = Array(store.translator.settings.neverTranslateDomains).sorted()
                 if domains.isEmpty {
                     Text("除外サイトはありません。")
                         .font(.caption)
@@ -542,7 +542,7 @@ public struct SettingsView: View {
                             Text(domain)
                             Spacer()
                             Button("削除") {
-                                store.setSiteTranslationRule(.inheritDefault, forHost: domain)
+                                store.translator.setRule(.inheritDefault, forHost: domain)
                             }
                             .buttonStyle(.borderless)
                             .foregroundStyle(.red)

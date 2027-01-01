@@ -34,18 +34,18 @@ struct ReviewRegressionTests {
             store.updateTabMetadata(tabID: a.id, title: "(\(i)) Chat", urlString: nil)
             store.updateTabMetadata(tabID: b.id, title: "News \(i)", urlString: nil)
         }
-        #expect(store.history.map(\.title) == ["News 3", "(3) Chat"])
+        #expect(store.history.entries.map(\.title) == ["News 3", "(3) Chat"])
         store.updateTabMetadata(tabID: a.id, title: nil, urlString: "https://other.example/")
-        #expect(store.history[0].title == "https://other.example/")
-        #expect(store.history[2].title == "(3) Chat")
+        #expect(store.history.entries[0].title == "https://other.example/")
+        #expect(store.history.entries[2].title == "(3) Chat")
     }
 
     @Test("訪問から時間が経った履歴の題名は、変わり続ける題名で書き換えない")
     func oldVisitKeepsItsTitle() {
         let store = makeStore()
-        store.recordHistory(title: "元の題名", urlString: "https://a.example/")
-        store.updateHistoryTitle("(1) 新着", urlString: "https://a.example/", now: Date().addingTimeInterval(60))
-        #expect(store.history[0].title == "元の題名")
+        store.history.record(title: "元の題名", urlString: "https://a.example/")
+        store.history.updateTitle("(1) 新着", urlString: "https://a.example/", now: Date().addingTimeInterval(60))
+        #expect(store.history.entries[0].title == "元の題名")
     }
 
     @Test("タイルのリンクは、いま見ているスペースで開く。作成時のスペースが消えていても開く")
@@ -73,7 +73,7 @@ struct ReviewRegressionTests {
         _ = store.ensureManagedTab(for: tab, in: store.activeSpace)
         defer { store.unloadWebView(for: tab.id) }
         if creates { store.createSpace(name: "新規") } else { store.unarchiveSpace(other) }
-        #expect(store.silentBackgroundedTabIDs.contains(tab.id))
+        #expect(store.tabActivity[tab.id].isSilentlyBackgrounded)
     }
 
     @Test("読めない履歴は退避してから空で始める")
@@ -181,17 +181,17 @@ struct ReviewRegressionTests {
         let ids = [UUID(), UUID(), UUID()]
         for id in ids {
             let token = UUID()
-            store.translationTokens[id] = token
-            store.tabTranslationStates[id] = .translating(completed: 0, total: 1, sourceCode: "en", targetCode: "ja")
-            store.translationQueue.append(PendingTranslationJob(token: token, tabID: id, segments: [], sourceCode: "en", targetCode: "ja"))
-            store.startNextTranslationIfIdle()
+            store.translator.tokens[id] = token
+            store.translator.statuses[id] = .translating(completed: 0, total: 1, sourceCode: "en", targetCode: "ja")
+            store.translator.queue.append(PendingTranslationJob(token: token, tabID: id, segments: [], sourceCode: "en", targetCode: "ja"))
+            store.translator.startNextJobIfIdle()
         }
-        #expect(store.runningTranslationJob?.tabID == ids[0])
-        store.cancelTranslation(forTab: ids[1])
-        #expect(store.tabTranslationStates[ids[1]] == .idle)
-        store.runningTranslationJob = nil
-        store.startNextTranslationIfIdle()
-        #expect(store.runningTranslationJob?.tabID == ids[2])
+        #expect(store.translator.runningJob?.tabID == ids[0])
+        store.translator.cancel(forTab: ids[1])
+        #expect(store.translator.statuses[ids[1]] == .idle)
+        store.translator.runningJob = nil
+        store.translator.startNextJobIfIdle()
+        #expect(store.translator.runningJob?.tabID == ids[2])
     }
 
     @Test("アドレス欄の解釈", arguments: [

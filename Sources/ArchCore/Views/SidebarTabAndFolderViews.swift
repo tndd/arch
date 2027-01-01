@@ -507,6 +507,13 @@ internal enum SidebarTabContextMenuBuilder {
                 _ = store.duplicateTabInNewSession(tab.id)
             }
         )
+        if let profile = store.sessionProfile(for: tab) {
+            sessionItems.append(
+                .item("「\(profile.name)」を削除（ログイン情報も消去）", systemImage: "trash", isDestructive: true) {
+                    store.deleteSessionProfile(id: profile.id)
+                }
+            )
+        }
         entries.append(
             .submenu("セッション", systemImage: "person.2", items: sessionItems)
         )

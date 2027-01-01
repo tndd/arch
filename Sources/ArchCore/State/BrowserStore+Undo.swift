@@ -76,7 +76,7 @@ extension BrowserStore {
         spacesThemeRevision += 1
         if wasActive { selectSpace(space.id) }
         scheduleSave()
-        scheduleHistoryPrewarm()
+        history.schedulePrewarm()
     }
 
     // MARK: - 使わなくなったサイトデータ

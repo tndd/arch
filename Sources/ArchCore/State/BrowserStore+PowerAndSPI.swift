@@ -39,10 +39,10 @@ extension BrowserStore {
             return false
         }
         if let managed = managedTabs[tabID], managed.isPlayingAudioNow() {
-            lastAudibleAtByTabID[tabID] = now
+            tabActivity[tabID].lastAudibleAt = now
             return true
         }
-        if let last = lastAudibleAtByTabID[tabID],
+        if let last = tabActivity[tabID].lastAudibleAt,
            now.timeIntervalSince(last) <= Self.audibleGraceInterval {
             return true
         }
@@ -60,7 +60,7 @@ extension BrowserStore {
         }
         guard let managed = managedTabs[tabID] else { return false }
         if await managed.isAudiblyPlaying() {
-            lastAudibleAtByTabID[tabID] = now
+            tabActivity[tabID].lastAudibleAt = now
             return true
         }
         return false
@@ -82,7 +82,7 @@ extension BrowserStore {
             mutedTabIDs.insert(tabID)
             // Muting drops the audible power-saving exemption immediately so backgrounded
             // muted tabs don't keep the CPU/GPU awake (#82).
-            lastAudibleAtByTabID.removeValue(forKey: tabID)
+            tabActivity[tabID].lastAudibleAt = nil
         } else {
             mutedTabIDs.remove(tabID)
         }
@@ -105,15 +105,16 @@ extension BrowserStore {
     internal func handleTabAudioStateChanged(tabID: UUID, isPlaying: Bool) {
         guard !mutedTabIDs.contains(tabID) else { return }
         if isPlaying {
-            lastAudibleAtByTabID[tabID] = Date()
+            tabActivity[tabID].lastAudibleAt = Date()
         }
     }
 
-    /// Samples every loaded tab's audio state into `lastAudibleAtByTabID` and prunes entries
+    /// Samples every loaded tab's audio state into `lastAudibleAt` and prunes entries
     /// that are unloaded or past the grace period. Runs on the existing 60-second monitor, so
     /// the grace material stays fresh without any new polling: one synchronous probe per
     /// loaded tab per tick.
     internal func sampleAudibleTabs(now: Date = Date()) {
+        let previouslyAudible = tabActivity.ids(where: \.wasAudible)
         var currentlyAudible: Set<UUID> = []
         for (tabID, managed) in managedTabs {
             let rawPlaying = WebKitSPI.isPlayingAudio(managed.webView)
@@ -121,26 +122,21 @@ extension BrowserStore {
                 managed.runtime.isPlayingAudio = rawPlaying
             }
             if rawPlaying && !mutedTabIDs.contains(tabID) {
-                lastAudibleAtByTabID[tabID] = now
+                tabActivity[tabID].lastAudibleAt = now
                 currentlyAudible.insert(tabID)
             }
         }
-        lastAudibleAtByTabID = lastAudibleAtByTabID.filter { (tabID, last) in
-            managedTabs[tabID] != nil
-                && !mutedTabIDs.contains(tabID)
-                && now.timeIntervalSince(last) <= Self.audibleGraceInterval
-        }
         // Behavior log: record audio start/stop as transitions against the previous
         // sample only, so a tab that keeps playing costs no repeated writes.
-        for tabID in currentlyAudible.subtracting(audibleSnapshotTabIDs) {
+        for tabID in currentlyAudible.subtracting(previouslyAudible) {
             let tab = tabForLog(tabID)
             logBehavior("audioStarted", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title)
         }
-        for tabID in audibleSnapshotTabIDs.subtracting(currentlyAudible) where managedTabs[tabID] != nil {
+        for tabID in previouslyAudible.subtracting(currentlyAudible) where managedTabs[tabID] != nil {
             let tab = tabForLog(tabID)
             logBehavior("audioStopped", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title)
         }
-        audibleSnapshotTabIDs = currentlyAudible
+        tabActivity.assign(\.wasAudible, to: currentlyAudible)
         sampleSleepDisablers()
     }
 
@@ -150,26 +146,27 @@ extension BrowserStore {
     /// cannot provide: which tab was keeping the Mac awake, and when.
     internal func sampleSleepDisablers() {
         guard experimentalSettings.masterSPIEnabled, !WebKitSPI.isSafeModeActive else { return }
+        let previous = tabActivity.ids(where: \.heldSleepDisabler)
         var current: Set<UUID> = []
         for (tabID, managed) in managedTabs where managed.hasSleepDisablerNow() {
             current.insert(tabID)
         }
-        for tabID in current.subtracting(sleepDisablerSnapshotTabIDs) {
+        for tabID in current.subtracting(previous) {
             let tab = tabForLog(tabID)
             logBehavior("sleepDisablerAcquired", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title)
         }
-        for tabID in sleepDisablerSnapshotTabIDs.subtracting(current) where managedTabs[tabID] != nil {
+        for tabID in previous.subtracting(current) where managedTabs[tabID] != nil {
             let tab = tabForLog(tabID)
             logBehavior("sleepDisablerReleased", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title)
         }
-        sleepDisablerSnapshotTabIDs = current
+        tabActivity.assign(\.heldSleepDisabler, to: current)
     }
 
     /// Re-backgrounds the visible tab while the app is inactive. At resign-active time an
     /// audible visible tab is exempted from media suspension and Deep Page Suspend; without
     /// this, it would stay in that exempt state for as long as the app remains in the
     /// background, even long after playback ended. Once the tab is silent and the grace has
-    /// expired, apply the backgrounding it skipped. `silentBackgroundedTabIDs` restricts the
+    /// expired, apply the backgrounding it skipped. `isSilentlyBackgrounded` restricts the
     /// writes to the audible→silent transition only, so a tab that stays silent receives no
     /// per-minute writes (and nothing here persists state).
     /// Staged intermediate power gear: background silent tabs idle for 5+ minutes get CSS/Web
@@ -239,7 +236,7 @@ extension BrowserStore {
     public func applySystemPowerProfile(_ profile: SystemPowerProfile) {
         guard systemPowerProfile != profile else { return }
         systemPowerProfile = profile
-        if profile.isConstrainedPower { cancelHistoryPreparation() }
+        if profile.isConstrainedPower { history.cancelPreparation() }
         logBehavior("powerProfileChanged", detail: profile.localizedSummary)
         applyEffectiveExperimentalSettingsToAllTabs()
         if effectiveMaxAutoPrewarmFavoriteCount == 0 {
@@ -277,7 +274,7 @@ extension BrowserStore {
 
         var frozenCount = 0
         for (tabID, managed) in managedTabs where tabID != currentID {
-            guard tabID != backgroundVideoID, !stagedAnimationFrozenTabIDs.contains(tabID),
+            guard tabID != backgroundVideoID, !tabActivity[tabID].isAnimationFrozen,
                   !warmFrozenTabIDs.contains(tabID), !prewarmingFavoriteTabIDs.contains(tabID),
                   managed.hasSettledInitialLoad,
                   !isAudibleTab(tabID, now: now),
@@ -286,7 +283,7 @@ extension BrowserStore {
                 continue
             }
             managed.setBackgroundPowerState(true, settings: freezeSettings, isAudible: false)
-            stagedAnimationFrozenTabIDs.insert(tabID)
+            tabActivity[tabID].isAnimationFrozen = true
             frozenCount += 1
         }
         return frozenCount
@@ -296,13 +293,13 @@ extension BrowserStore {
         guard !isBrowserForegroundVisible,
               let tabID = activeTab?.id,
               let managed = managedTabs[tabID],
-              !silentBackgroundedTabIDs.contains(tabID) else { return }
+              !tabActivity[tabID].isSilentlyBackgrounded else { return }
         guard !isAudibleTab(tabID) else { return }
         if powerSettings.pauseMediaInBackgroundTabs {
             managed.setMediaPlaybackSuspended(true)
         }
         managed.setBackgroundPowerState(true, settings: inactiveWindowSettings)
-        silentBackgroundedTabIDs.insert(tabID)
+        tabActivity[tabID].isSilentlyBackgrounded = true
     }
 
     public var backgroundLoadedTabCount: Int {
@@ -446,14 +443,16 @@ extension BrowserStore {
                 // の場合にユーザーの休止設定を尊重して解放対象とする (#162)。
                 if !warmFrozenTabIDs.contains(tabID), WebKitSPI.isSuspendedOrSuspending(managed.webView) {
                     // Log a kept-awake decision once per tab (the monitor re-evaluates
-                    // every minute; `powerKeptLoggedTabIDs` suppresses the repeats).
-                    if powerKeptLoggedTabIDs.insert(tabID).inserted {
+                    // every minute; `hasLoggedPowerKeep` suppresses the repeats).
+                    if !tabActivity[tabID].hasLoggedPowerKeep {
+                        tabActivity[tabID].hasLoggedPowerKeep = true
                         logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: "idleKeptDeepSuspended")
                     }
                     continue
                 }
                 if !warmFrozenTabIDs.contains(tabID), await isAudibleTabAsync(tabID, now: now) {
-                    if powerKeptLoggedTabIDs.insert(tabID).inserted {
+                    if !tabActivity[tabID].hasLoggedPowerKeep {
+                        tabActivity[tabID].hasLoggedPowerKeep = true
                         logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: "idleKeptAudible")
                     }
                     continue
@@ -537,8 +536,8 @@ extension BrowserStore {
     /// こともあるため、スクリプトが揃って画面に中身が出るまでを所要時間にする。
     internal func measureTileContentReady(tabID: UUID) {
         guard sharedFavorites.contains(where: { $0.id == tabID }), let managed = managedTabs[tabID] else { return }
-        tileLoadMeasureTasks[tabID]?.cancel()
-        tileLoadMeasureTasks[tabID] = Task { @MainActor [weak self, weak managed] in
+        tabActivity[tabID].loadMeasureTask?.cancel()
+        tabActivity[tabID].loadMeasureTask = Task { @MainActor [weak self, weak managed] in
             let deadline = ContinuousClock.now + .seconds(60)
             while !Task.isCancelled, ContinuousClock.now < deadline {
                 guard let self, let managed, self.managedTabs[tabID] === managed,
@@ -738,14 +737,14 @@ extension BrowserStore {
 
     /// 凍結前の確認は時間がかかるため、次のタイルの暖気を待たせずに別のタスクで進める。
     internal func startFavoriteSettle(tabID: UUID, spaceID: UUID) {
-        favoriteSettleTasks[tabID]?.cancel()
+        tabActivity[tabID].favoriteSettleTask?.cancel()
         // 待つ間もウィンドウに載せたままにして、描画と読み込みを止めない。
         prewarmingFavoriteTabIDs.insert(tabID)
-        favoriteSettleTasks[tabID] = Task { @MainActor [weak self] in
+        tabActivity[tabID].favoriteSettleTask = Task { @MainActor [weak self] in
             await self?.parkPrewarmedFavoriteTab(tabID: tabID, spaceID: spaceID)
             guard let self, !Task.isCancelled else { return }
             self.prewarmingFavoriteTabIDs.remove(tabID)
-            self.favoriteSettleTasks[tabID] = nil
+            self.tabActivity[tabID].favoriteSettleTask = nil
         }
     }
 
@@ -792,7 +791,7 @@ extension BrowserStore {
 
             guard let waiting else { return nil }
             guard ContinuousClock.now < deadline else {
-                favoriteSettleFailedAt[tabID] = Date()
+                tabActivity[tabID].favoriteSettleFailedAt = Date()
                 return waiting
             }
             try? await Task.sleep(for: favoriteSettlePollInterval)
@@ -836,7 +835,7 @@ extension BrowserStore {
               let managed = managedTabs[tabID] else {
             return
         }
-        silentBackgroundedTabIDs.insert(tabID)
+        tabActivity[tabID].isSilentlyBackgrounded = true
 
         let effective = effectiveExperimentalSettings
         let started = ContinuousClock.now
@@ -856,7 +855,7 @@ extension BrowserStore {
             if frozen {
                 guard acceptFavoriteFreeze(tabID, managed: managed) else { return }
                 warmFrozenTabIDs.insert(tabID)
-                favoriteSettleFailedAt[tabID] = nil
+                tabActivity[tabID].favoriteSettleFailedAt = nil
                 let waited = (ContinuousClock.now - started).components
                 logBehavior("powerDecision", tabID: tabID, spaceID: spaceID,
                             detail: "prewarmFrozen settleMs=\(waited.seconds * 1000 + waited.attoseconds / 1_000_000_000_000_000)")
@@ -1092,7 +1091,7 @@ extension BrowserStore {
             // 一度も開いていないタイルは、暖気直後と同じ確認をしてから凍結する。
             // 収まらなかったページを撮り続けないよう、次の確認は 10 分空ける。
             if !managed.hasBeenActivatedByUser {
-                if favoriteSettleFailedAt[tabID].map({ now.timeIntervalSince($0) >= 600 }) ?? true {
+                if tabActivity[tabID].favoriteSettleFailedAt.map({ now.timeIntervalSince($0) >= 600 }) ?? true {
                     startFavoriteSettle(tabID: tabID, spaceID: spaceID(ofTab: tabID) ?? activeSpaceID)
                 }
                 continue
@@ -1110,7 +1109,7 @@ extension BrowserStore {
             if await managed.freezeForWarmStandby(settings: effective),
                acceptFavoriteFreeze(tabID, managed: managed) {
                 warmFrozenTabIDs.insert(tabID)
-                silentBackgroundedTabIDs.insert(tabID)
+                tabActivity[tabID].isSilentlyBackgrounded = true
                 logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: "favoriteRefrozen")
                 frozenCount += 1
             }
@@ -1151,9 +1150,7 @@ extension BrowserStore {
     /// `critical`: アクティブ・音声再生中を除く全凍結タイルを解放。
     @discardableResult
     public func handleMemoryPressure(level: SystemMemoryPressureLevel) -> Int {
-        suppressedHistoryPreparationRevision = historyRevision
-        cancelHistoryPreparation()
-        historyTimelineCaches.removeAll()
+        history.releaseCaches()
         let currentID = activeTab?.id
         let frozenTabs = sharedFavorites
             .filter { tab in
@@ -1210,7 +1207,7 @@ extension BrowserStore {
     internal func touchLastAccessed(tabID: UUID, at date: Date) {
         // Being touched means the tab is in use again, so a future idle-sleep decision
         // that keeps it awake is a fresh decision worth logging again.
-        powerKeptLoggedTabIDs.remove(tabID)
+        tabActivity[tabID].hasLoggedPowerKeep = false
         mutateTab(tabID) { tab, _ in
             tab.lastAccessedAt = date
         }

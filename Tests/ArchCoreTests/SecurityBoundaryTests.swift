@@ -78,12 +78,12 @@ struct SecurityBoundaryTests {
             id: "c", tabID: UUID(), origin: "https://github.com", rpId: "github.com", rpName: "", challengeBase64URL: "AQ",
             userIdBase64URL: "AQ", userName: "u", userDisplayName: "")
         let credential = try WebAuthnBridge.createPasskey(for: create).bitwardenCredential
-        store.bitwardenItems = [BitwardenVaultItem(id: "1", name: "G", login: BitwardenLogin(fido2Credentials: [credential]))]
+        store.vault.items = [BitwardenVaultItem(id: "1", name: "G", login: BitwardenLogin(fido2Credentials: [credential]))]
         func request(_ origin: String, _ rpID: String) -> WebAuthnGetRequest {
             WebAuthnGetRequest(id: "g", tabID: UUID(), origin: origin, rpId: rpID, challengeBase64URL: "AQ", allowCredentialIDs: [])
         }
-        #expect(store.matchingPasskeys(for: request("https://github.com", "github.com")).count == 1)
-        #expect(store.matchingPasskeys(for: request("https://a.github.com", "a.github.com")).isEmpty)
+        #expect(store.vault.matchingPasskeys(for: request("https://github.com", "github.com")).count == 1)
+        #expect(store.vault.matchingPasskeys(for: request("https://a.github.com", "a.github.com")).isEmpty)
         #expect(throws: (any Error).self) {
             try WebAuthnBridge.signAssertion(for: request("https://evil.example", "github.com"), credential: credential)
         }
@@ -113,13 +113,13 @@ struct SecurityBoundaryTests {
             WebAuthnGetRequest(id: id, tabID: tab, origin: "https://a.example", rpId: "a.example",
                                challengeBase64URL: "AQ", allowCredentialIDs: [])
         }
-        store.handleWebAuthnGet(request("1", first))
-        store.handleWebAuthnGet(request("2", second))
-        #expect(store.pendingWebAuthnPrompt?.id == "2")
+        store.vault.handleWebAuthnGet(request("1", first))
+        store.vault.handleWebAuthnGet(request("2", second))
+        #expect(store.vault.webAuthnPrompt?.id == "2")
         store.handleTabDidCommitNavigation(tabID: first)
-        #expect(store.pendingWebAuthnPrompt?.id == "2")
+        #expect(store.vault.webAuthnPrompt?.id == "2")
         store.handleTabDidCommitNavigation(tabID: second)
-        #expect(store.pendingWebAuthnPrompt == nil)
+        #expect(store.vault.webAuthnPrompt == nil)
     }
 
     @Test("保存するパスワードは bw の引数に載せず、標準入力で渡す")

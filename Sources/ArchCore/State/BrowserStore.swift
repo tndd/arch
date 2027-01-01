@@ -81,14 +81,6 @@ public struct PendingSavePasswordPrompt: Identifiable, Equatable, Sendable {
     public let password: String
 }
 
-internal struct PendingTranslationJob {
-    let token: UUID
-    let tabID: UUID
-    let segments: [ExtractedTextSegment]
-    let sourceCode: String
-    let targetCode: String
-}
-
 @MainActor
 @Observable
 public final class BrowserStore {
@@ -154,20 +146,8 @@ public final class BrowserStore {
     public var pendingHistorySearchQuery: String? = nil
     public var isSiteControlPresented: Bool = false
     public var siteControlActiveTab: SiteControlTab = .overview
-    public var history: [HistoryEntry] = []
-    /// Monotonic counter incremented whenever `history` changes so UI indices rebuild in O(1) trigger checks (#145).
-    public var historyRevision: Int = 0
-    /// メモリ圧迫時は履歴が更新されるまで非表示パネルを再構築しない。
-    internal var suppressedHistoryPreparationRevision: Int?
     /// スペースの追加・削除・名前変更・色変更でのみ増加するカウンタ（タブ更新による履歴ビュー再評価を遮断、#157）。
     public var spacesThemeRevision: Int = 0
-    /// ドロワーを閉じても保持されるタブ別の履歴タイムライン解析キャッシュ（Cmd+Y 即時展開＆タブ切替揮発防止、#157）。
-    @ObservationIgnored
-    internal var historyTimelineCaches: [HistoryPanelSubTab: CachedHistoryTimeline] = [:]
-    @ObservationIgnored
-    internal var historyPrewarmTask: Task<Void, Never>?
-    @ObservationIgnored
-    internal var historyPreparation: (key: HistorySourceKey, task: Task<Void, Never>)?
     /// LIFO stack of recently closed tabs for `⌘⇧T` Reopen Closed Tab (#81). Runtime-only.
     public var closedTabStack: [ClosedTabRecord] = []
     public static let maxClosedTabStackCount = 30
@@ -180,28 +160,21 @@ public final class BrowserStore {
     /// 入力中のカスタム CSS を、止まってからページへ反映するための予約。
     @ObservationIgnored internal var pendingCustomCSSApply: Task<Void, Never>?
     public var appearanceSettings: AppearanceSettings
-    public var translationSettings: TranslationSettings
     public var powerSettings: PowerSettings
+    /// 閲覧履歴とアーカイブ。
+    public let history: BrowsingHistory
+    /// Bitwarden の保管庫とパスキー。
+    public let vault: CredentialVault
+    /// ページの言語判定と翻訳。
+    public let translator: PageTranslator
     public var experimentalSettings: ExperimentalEngineSettings
-    public var bitwardenSettings: BitwardenSettings
     public var spiSafeModeRevision: Int = 0
     public var systemPowerProfile: SystemPowerProfile = SystemPowerProfile()
     public var siteZoomLevels: [String: Double]
     public var compiledRuleCount: Int = 0
     public var isSystemDarkMode: Bool = BrowserStore.detectSystemDarkMode()
 
-    // Bitwarden Vault runtime state (never persisted in state.json)
-    public var bitwardenStatus: BitwardenCLIStatus?
-    public var bitwardenItems: [BitwardenVaultItem] = []
-    public var isBitwardenUnlocked: Bool = false
-    public var isBitwardenBusy: Bool = false
-    public var bitwardenErrorMessage: String?
-    public var hasStoredBitwardenKeychainSession: Bool = BitwardenKeychain.hasSavedUnlockCredentials
-    public var pendingWebAuthnPrompt: PendingWebAuthnPrompt?
-    public var pendingSavePasswordPrompt: PendingSavePasswordPrompt?
 
-    @ObservationIgnored
-    internal var bitwardenSessionToken: String?
     public var toastMessage: String?
     public var toastActionTitle: String?
     @ObservationIgnored
@@ -231,10 +204,6 @@ public final class BrowserStore {
     /// page. Runtime only, never persisted.
     @ObservationIgnored
     internal var heldDisplayTabID: UUID?
-    /// Per-tab scheduled Display Hold release tasks (brief post-commit paint grace +
-    /// bounded fallback timeout so a slow SPA or cancelled navigation can never hold forever).
-    @ObservationIgnored
-    internal var displayHoldReleaseTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored
     internal var favoritePrewarmTask: Task<Void, Never>?
     @ObservationIgnored
@@ -250,14 +219,6 @@ public final class BrowserStore {
     internal var favoriteSettlePollInterval: Duration = .seconds(1)
     internal var favoriteNetworkQuietDuration: Duration = .milliseconds(1500)
     internal var favoriteScreenStableDuration: Duration = .seconds(2)
-    @ObservationIgnored
-    internal var favoriteSettleTasks: [UUID: Task<Void, Never>] = [:]
-    /// 待っても収まらなかったタイルと、その時刻。すぐには確認し直さない。
-    @ObservationIgnored
-    internal var favoriteSettleFailedAt: [UUID: Date] = [:]
-    /// タイルの本文が出るまでの時間を測っているタスク。
-    @ObservationIgnored
-    internal var tileLoadMeasureTasks: [UUID: Task<Void, Never>] = [:]
     /// 使用済みタイルを非表示にしてから凍結待機へ戻すまでの待機時間（秒、#162）。
     internal var favoriteRefreezeIdleInterval: TimeInterval = 2 * 60
     @ObservationIgnored
@@ -269,14 +230,6 @@ public final class BrowserStore {
     /// Grace period before automatic Deep Page Suspend fires after switching away from a tab (#64).
     public var deepSuspendGraceDelay: Duration = WebKitSPI.defaultDeepSuspendGraceDelay
 
-    /// On-device Apple Translation framework state
-    public var translationConfiguration: TranslationSession.Configuration?
-    public var tabTranslationStates: [UUID: PageTranslationStatus] = [:]
-    public var tabDetectedLanguages: [UUID: String] = [:]
-    public var isTranslationPopoverPresented: Bool = false
-    /// Monotonic token incremented once when a foreign-language page finishes loading under
-    /// `.iconOnly` mode so the URL bar translate icon glows once to draw attention (#87).
-    public var translationIconFlashToken: Int = 0
     /// Monotonic per-tab pulse counters incremented whenever a tab's state changes
     /// (opened in background/foreground, navigated, reloaded, pinned/moved, slept, etc.)
     /// so sidebar rows and favorite grid tiles reliably trigger a visual pulse every time.
@@ -288,7 +241,6 @@ public final class BrowserStore {
     public var backgroundOpenedTabPulseIDs: Set<UUID> {
         activeTabPulseIDs
     }
-    public var dismissedPromptDomains: Set<String> = []
 
     @ObservationIgnored
     private var tabPulseTasks: [UUID: Task<Void, Never>] = [:]
@@ -340,13 +292,6 @@ public final class BrowserStore {
         lastTabPulseAt.removeValue(forKey: tabID)
     }
 
-    @ObservationIgnored
-    internal var translationQueue: [PendingTranslationJob] = []
-    @ObservationIgnored
-    internal var runningTranslationJob: PendingTranslationJob?
-    /// タブごとの翻訳の通し番号。ページ移動や再依頼のあとに、古い翻訳を書き込ませない。
-    @ObservationIgnored
-    internal var translationTokens: [UUID: UUID] = [:]
     internal var backgroundVideoID: UUID?
     internal var videoMinimized = false
     internal var videoPinned = false
@@ -355,17 +300,9 @@ public final class BrowserStore {
     @ObservationIgnored internal var videoPanel: VideoPanel?
     @ObservationIgnored internal var videoPanelTask: Task<Void, Never>?
     @ObservationIgnored
+    internal var tabActivity = TabActivityTable()
+    @ObservationIgnored
     internal var managedTabs: [UUID: ManagedWebTab] = [:]
-    /// Last time each tab was observed playing audio. Feeds the grace period in the unified
-    /// audible-tab check (`isAudibleTab`), so a momentary silence (buffering, ad break, track
-    /// change) does not drop a playing tab's exemption. Runtime only, never persisted.
-    @ObservationIgnored
-    internal var lastAudibleAtByTabID: [UUID: Date] = [:]
-    /// Tabs that have already received the full silent-backgrounding writes. The idle monitor's
-    /// re-backgrounding uses this to write only on the audible→silent transition, never as a
-    /// per-minute steady-state cost. Runtime only, never persisted.
-    @ObservationIgnored
-    internal var silentBackgroundedTabIDs: Set<UUID> = []
     /// Mirrors NSApplication activation state, maintained by `handleAppWillResignActive` /
     /// `handleAppDidBecomeActive`, so the idle monitor can re-background the visible tab
     /// while the app is inactive.
@@ -407,25 +344,6 @@ public final class BrowserStore {
     /// `behaviorLogger` if the main thread blocks while the browser window is foregrounded (#97).
     @ObservationIgnored
     nonisolated(unsafe) internal var hangWatchdog: MainThreadHangWatchdog?
-    /// Tabs playing audio at the last sample, so the log records audio start/stop
-    /// transitions only, never a per-minute steady state. Runtime only.
-    @ObservationIgnored
-    internal var audibleSnapshotTabIDs: Set<UUID> = []
-    /// Tabs holding a WebKit sleep disabler at the last sample, for acquire/release
-    /// transition events in the behavior log. Runtime only.
-    @ObservationIgnored
-    internal var sleepDisablerSnapshotTabIDs: Set<UUID> = []
-    /// Tabs already logged as kept awake by an idle-sleep decision, so the per-minute
-    /// idle monitor logs that decision once per tab instead of every tick. Runtime only.
-    @ObservationIgnored
-    internal var powerKeptLoggedTabIDs: Set<UUID> = []
-    /// Background tabs whose CSS/Web animations were frozen by the 5-minute staged power step.
-    @ObservationIgnored
-    internal var stagedAnimationFrozenTabIDs: Set<UUID> = []
-    /// Store-initiated navigation kind ("back" / "forward" / "reload" / "typed") waiting
-    /// to label the next URL change of that tab in the behavior log. Runtime only.
-    @ObservationIgnored
-    internal var pendingNavigationKindByTabID: [UUID: (kind: String, at: Date)] = [:]
     /// Why the app is terminating: "normal", or "sleepQuit" when `handleSystemWillSleep`
     /// initiated the quit. Read by `logAppTerminating`. Runtime only.
     @ObservationIgnored
@@ -448,8 +366,6 @@ public final class BrowserStore {
     internal let tabScriptTemplates = TabUserScriptTemplateCache()
     @ObservationIgnored
     internal let stateFileURL: URL
-    @ObservationIgnored
-    internal let historyFileURL: URL
     /// 広告ルールの起動時キャッシュの保存先。nil はアプリ共通の置き場。
     @ObservationIgnored
     public let adBlockManifestCacheURL: URL?
@@ -461,15 +377,11 @@ public final class BrowserStore {
     internal var websiteDataRemover: (@MainActor (UUID) async throws -> Void)?
     @ObservationIgnored
     internal var stateSaveDebouncer = SaveDebouncer(quietDelay: 1.5)
-    @ObservationIgnored
-    internal var historySaveDebouncer = SaveDebouncer(quietDelay: 2)
     /// 広告ルールの作り直しの通し番号。古い結果が後から届いても上書きさせない。
     @ObservationIgnored
     internal var adBlockCompileGeneration = 0
     @ObservationIgnored
     internal var saveWorkItem: DispatchWorkItem?
-    @ObservationIgnored
-    internal var historySaveWorkItem: DispatchWorkItem?
     @ObservationIgnored
     internal var toastTask: Task<Void, Never>?
     @ObservationIgnored
@@ -493,12 +405,12 @@ public final class BrowserStore {
     public init(stateFileURL: URL? = nil, enableWebKitCompilation: Bool = true) {
         let resolvedURL = stateFileURL ?? Self.defaultStateFileURL()
         self.stateFileURL = resolvedURL
-        self.historyFileURL = resolvedURL.deletingLastPathComponent().appendingPathComponent("history.json")
         // 保存先を差し替えた起動（テストや検証）は、アプリのキャッシュを上書きしない (#182)。
         self.adBlockManifestCacheURL = stateFileURL?.deletingLastPathComponent()
             .appendingPathComponent("adblock-manifest.json")
-        let historyLoad = Self.loadHistory(from: self.historyFileURL)
-        self.history = historyLoad.entries
+        self.history = BrowsingHistory(
+            fileURL: resolvedURL.deletingLastPathComponent().appendingPathComponent("history.json")
+        )
 
         if enableWebKitCompilation {
             // Engage crash-loop safe-mode check before any WKWebView or Private SPI runs
@@ -553,10 +465,10 @@ public final class BrowserStore {
             self.adBlockSettings = initialAdBlock
             self.darkModeSettings = loaded.darkModeSettings
             self.appearanceSettings = loaded.appearanceSettings
-            self.translationSettings = loaded.translationSettings
+            self.translator = PageTranslator(settings: loaded.translationSettings)
             self.powerSettings = loaded.powerSettings
             self.experimentalSettings = loaded.experimentalSettings
-            self.bitwardenSettings = loaded.bitwardenSettings
+            self.vault = CredentialVault(settings: loaded.bitwardenSettings)
             self.siteZoomLevels = loaded.siteZoomLevels
             self.pendingWebsiteDataRemovals = Set(loaded.pendingWebsiteDataRemovals)
         } else {
@@ -572,10 +484,10 @@ public final class BrowserStore {
             self.adBlockSettings = initialAdBlock
             self.darkModeSettings = DarkModeSettings()
             self.appearanceSettings = AppearanceSettings()
-            self.translationSettings = TranslationSettings()
+            self.translator = PageTranslator(settings: TranslationSettings())
             self.powerSettings = PowerSettings()
             self.experimentalSettings = ExperimentalEngineSettings()
-            self.bitwardenSettings = BitwardenSettings()
+            self.vault = CredentialVault(settings: BitwardenSettings())
             self.siteZoomLevels = [:]
         }
 
@@ -595,6 +507,9 @@ public final class BrowserStore {
         // Until then the store carries the empty placeholder.
         self.compiledAdBlockRules = .empty
         self.compiledRuleCount = 0
+        history.host = self
+        vault.host = self
+        translator.host = self
 
         if let backup = unusableStateBackup {
             logBehavior(
@@ -603,7 +518,7 @@ public final class BrowserStore {
             )
         }
 
-        if let backup = historyLoad.backup {
+        if let backup = history.unusableFileBackup {
             logBehavior(
                 "historyLoadFailed",
                 detail: "history.json was unusable; original preserved as \(backup.lastPathComponent)"
@@ -652,7 +567,7 @@ public final class BrowserStore {
                 self?.warmActiveWebsiteDataStores()
                 await self?.recompileAdBlocker(reloadActive: false)
                 self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
-                self?.prewarmHistoryTimelineCache()
+                self?.history.prewarm()
                 await self?.removeUnusedWebsiteData()
             }
             syncIdleSleepMonitorState()
@@ -698,8 +613,8 @@ public final class BrowserStore {
         if isSiteControlPresented {
             isSiteControlPresented = false
         }
-        if isTranslationPopoverPresented {
-            isTranslationPopoverPresented = false
+        if translator.isPopoverPresented {
+            translator.isPopoverPresented = false
         }
     }
 
@@ -796,12 +711,12 @@ public final class BrowserStore {
             guard let id = activeTab?.id, let managed = managedTabs[id] else { return }
             let audible = isAudibleTab(id)
             if audible {
-                silentBackgroundedTabIDs.remove(id)
+                tabActivity[id].isSilentlyBackgrounded = false
             } else {
                 if powerSettings.pauseMediaInBackgroundTabs {
                     managed.setMediaPlaybackSuspended(true)
                 }
-                silentBackgroundedTabIDs.insert(id)
+                tabActivity[id].isSilentlyBackgrounded = true
             }
             // Same grace-aware handoff as tab switching: Deep Page Suspend must not re-decide
             // audibility on an instant snapshot after the store already granted the exemption.
@@ -980,7 +895,7 @@ public final class BrowserStore {
         for (tabID, managed) in managedTabs {
             managed.setMediaPlaybackSuspended(true)
             managed.setBackgroundPowerState(true, settings: effectiveExperimentalSettings, isAudible: false)
-            silentBackgroundedTabIDs.insert(tabID)
+            tabActivity[tabID].isSilentlyBackgrounded = true
         }
         logBehavior("windowClosed", detail: "stopped \(managedTabs.count) tab\(managedTabs.count == 1 ? "" : "s")")
     }
@@ -1164,14 +1079,14 @@ public final class BrowserStore {
     /// can never trap the active tab behind the placeholder/previous tab indefinitely.
     internal func scheduleDisplayHoldFallbackIfNeeded(for tabID: UUID) {
         guard !contentReadyTabIDs.contains(tabID),
-              displayHoldReleaseTasks[tabID] == nil else {
+              tabActivity[tabID].displayHoldTask == nil else {
             return
         }
         let timeout = displayHoldFallbackTimeout
-        displayHoldReleaseTasks[tabID] = Task { @MainActor [weak self] in
+        tabActivity[tabID].displayHoldTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: timeout)
             guard !Task.isCancelled, let self else { return }
-            self.displayHoldReleaseTasks.removeValue(forKey: tabID)
+            self.tabActivity[tabID].displayHoldTask = nil
             guard self.loadedTabIDs.contains(tabID), !self.contentReadyTabIDs.contains(tabID) else { return }
             if self.activeTab?.id == tabID {
                 self.markTabContentReady(tabID)
@@ -1182,15 +1097,16 @@ public final class BrowserStore {
     /// Called when WebKit commits a navigation response. Pulses the tab for user-visible
     /// transitions, including background favorite prewarms (#184), and reveals Display Hold after a short grace.
     internal func handleTabDidCommitNavigation(tabID: UUID) {
-        dismissWebAuthnPrompt(forTab: tabID)
+        vault.dismissWebAuthnPrompt(forTab: tabID)
         triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
         guard !contentReadyTabIDs.contains(tabID) else { return }
-        displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()
+        tabActivity[tabID].displayHoldTask?.cancel()
+        tabActivity[tabID].displayHoldTask = nil
         let grace = displayHoldCommitGrace
-        displayHoldReleaseTasks[tabID] = Task { @MainActor [weak self] in
+        tabActivity[tabID].displayHoldTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: grace)
             guard !Task.isCancelled, let self else { return }
-            self.displayHoldReleaseTasks.removeValue(forKey: tabID)
+            self.tabActivity[tabID].displayHoldTask = nil
             guard self.loadedTabIDs.contains(tabID) else { return }
             self.markTabContentReady(tabID)
         }
@@ -1200,7 +1116,8 @@ public final class BrowserStore {
     /// finished, or failed, so the unpainted pre-load background is gone). If the tab is the
     /// active one it also becomes the held display tab, which ends any display hold in its favor.
     internal func markTabContentReady(_ tabID: UUID) {
-        displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()
+        tabActivity[tabID].displayHoldTask?.cancel()
+        tabActivity[tabID].displayHoldTask = nil
         contentReadyTabIDs.insert(tabID)
         if tabID == activeTab?.id {
             heldDisplayTabID = tabID

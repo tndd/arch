@@ -50,7 +50,7 @@ extension HistoryTimelinePanelView {
 
             if activeTab == .history {
                 Button("履歴をすべて消去") {
-                    store.clearHistory(includeArchived: false)
+                    store.history.clear(includeArchived: false)
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }
@@ -65,7 +65,7 @@ extension HistoryTimelinePanelView {
 
                 Button("アーカイブ") {
                     let targets = actionTargets
-                    store.archiveHistoryEntries(targets)
+                    store.history.archive(targets)
                     triggerArchivePulse()
                     selectedIDs.removeAll()
                     isOrganizeMode = false
@@ -82,7 +82,7 @@ extension HistoryTimelinePanelView {
                 )
 
                 Button("削除") {
-                    store.deleteHistoryEntries(actionTargets)
+                    store.history.delete(actionTargets)
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }
@@ -98,7 +98,7 @@ extension HistoryTimelinePanelView {
                 )
             } else {
                 Button("すべて解除") {
-                    store.unarchiveHistoryEntries(Set(store.archivedHistory.map(\.id)))
+                    store.history.unarchive(Set(store.history.archivedEntries.map(\.id)))
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }
@@ -112,7 +112,7 @@ extension HistoryTimelinePanelView {
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 Button("マーク解除") {
-                    store.unarchiveHistoryEntries(actionTargets)
+                    store.history.unarchive(actionTargets)
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }
@@ -128,7 +128,7 @@ extension HistoryTimelinePanelView {
                 )
 
                 Button("完全削除") {
-                    store.deleteHistoryEntries(actionTargets)
+                    store.history.delete(actionTargets)
                     selectedIDs.removeAll()
                     isOrganizeMode = false
                 }

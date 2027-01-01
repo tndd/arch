@@ -131,8 +131,8 @@ public struct MainWindowView: View {
         .sheet(isPresented: $store.isSpaceEditorPresented) {
             SpaceEditorSheet(store: store)
         }
-        .translationTask(store.translationConfiguration) { session in
-            await store.runPendingTranslation(using: session)
+        .translationTask(store.translator.sessionConfiguration) { session in
+            await store.translator.runPendingJob(using: session)
         }
         .frame(minWidth: 860, minHeight: 580)
         // Window lifetime drives the "no window, no page work" rule: when the last
@@ -667,8 +667,8 @@ private struct LibraryDrawerOverlayView: View {
         let isInteracting = gestureState.isInteracting
         let showingHistory = isVisible && store.activeLibrarySection == .history
         let closingHistory = !isVisible && retainHistoryPanel
-        let source = isVisible ? nil : store.historyPreparationSource
-        let prepared = historyPanelMounted && source != nil && store.historyTimelineCaches[.history]?.key == source
+        let source = isVisible ? nil : store.history.preparationSource
+        let prepared = historyPanelMounted && source != nil && store.history.timelineCaches[.history]?.key == source
 
         let fades = prepared || store.activeLibrarySection == .history
         let travel = fades ? LibraryDrawerAnimation.historyTravel : drawerWidth
@@ -724,9 +724,9 @@ private struct LibraryDrawerOverlayView: View {
             guard preparationDelayElapsed, !prepared, let source else { return }
             // キャッシュ自体は監視対象外なので、初回解析が終わった時点で表示側に通知する。
             historyPanelMounted = false
-            await store.prepareHistoryTimelineIfNeeded()
-            guard !Task.isCancelled, store.historyPreparationSource == source,
-                  store.historyTimelineCaches[.history]?.key == source else { return }
+            await store.history.prepareIfNeeded()
+            guard !Task.isCancelled, store.history.preparationSource == source,
+                  store.history.timelineCaches[.history]?.key == source else { return }
             historyPanelMounted = true
         }
     }

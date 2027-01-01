@@ -13,12 +13,12 @@ public struct PasskeyApprovalOverlayView: View {
     }
 
     public var body: some View {
-        if let prompt = store.pendingWebAuthnPrompt {
+        if let prompt = store.vault.webAuthnPrompt {
             ZStack {
                 Color.black.opacity(0.36)
                     .ignoresSafeArea()
                     .onTapGesture {
-                        store.cancelWebAuthnPrompt()
+                        store.vault.cancelWebAuthnPrompt()
                     }
 
                 VStack(alignment: .leading, spacing: 14) {
@@ -42,7 +42,7 @@ public struct PasskeyApprovalOverlayView: View {
                         Spacer()
                     }
 
-                    if !store.isBitwardenUnlocked {
+                    if !store.vault.isUnlocked {
                         inlineUnlockSection
                     } else {
                         switch prompt {
@@ -53,7 +53,7 @@ public struct PasskeyApprovalOverlayView: View {
                         }
                     }
 
-                    if let err = store.bitwardenErrorMessage, !err.isEmpty {
+                    if let err = store.vault.errorMessage, !err.isEmpty {
                         Text(err)
                             .font(.caption)
                             .foregroundStyle(.red)
@@ -63,7 +63,7 @@ public struct PasskeyApprovalOverlayView: View {
 
                     HStack {
                         Button("システム標準へ切替") {
-                            store.fallbackWebAuthnToSystem()
+                            store.vault.fallbackWebAuthnToSystem()
                         }
                         .buttonStyle(.borderless)
                         .font(.system(size: 12))
@@ -72,7 +72,7 @@ public struct PasskeyApprovalOverlayView: View {
                         Spacer()
 
                         Button("キャンセル") {
-                            store.cancelWebAuthnPrompt()
+                            store.vault.cancelWebAuthnPrompt()
                         }
                         .keyboardShortcut(.escape, modifiers: [])
                     }
@@ -98,15 +98,15 @@ public struct PasskeyApprovalOverlayView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            if store.hasStoredBitwardenKeychainSession {
+            if store.vault.hasStoredSession {
                 Button {
-                    Task { await store.unlockBitwardenWithTouchID(reopenSiteControlOnPasswords: false) }
+                    Task { await store.vault.unlockWithTouchID(reopenSiteControlOnPasswords: false) }
                 } label: {
                     Label("Touch ID で Bitwarden をアンロック", systemImage: "touchid")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(store.isBitwardenBusy)
+                .disabled(store.vault.isBusy)
             }
 
             HStack {
@@ -115,49 +115,49 @@ public struct PasskeyApprovalOverlayView: View {
                     .onSubmit {
                         let pw = masterPassword
                         masterPassword = ""
-                        Task { await store.unlockBitwarden(masterPassword: pw) }
+                        Task { await store.vault.unlock(masterPassword: pw) }
                     }
                 Button("解錠") {
                     let pw = masterPassword
                     masterPassword = ""
-                    Task { await store.unlockBitwarden(masterPassword: pw) }
+                    Task { await store.vault.unlock(masterPassword: pw) }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(masterPassword.isEmpty || store.isBitwardenBusy)
+                .disabled(masterPassword.isEmpty || store.vault.isBusy)
             }
         }
         .onAppear {
             guard !didAutoTriggerTouchID,
-                  !store.isBitwardenUnlocked,
-                  store.hasStoredBitwardenKeychainSession,
-                  !store.isBitwardenBusy else { return }
+                  !store.vault.isUnlocked,
+                  store.vault.hasStoredSession,
+                  !store.vault.isBusy else { return }
             didAutoTriggerTouchID = true
-            Task { await store.unlockBitwardenWithTouchID() }
+            Task { await store.vault.unlockWithTouchID() }
         }
     }
 
     @ViewBuilder
     private func getPasskeyBody(_ req: WebAuthnGetRequest) -> some View {
-        let matches = store.matchingPasskeys(for: req)
+        let matches = store.vault.matchingPasskeys(for: req)
         if matches.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Bitwarden に `\(req.rpId)` 用のパスキーが見つかりません。")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                 Button("Vault を今すぐ同期") {
-                    Task { await store.syncBitwarden() }
+                    Task { await store.vault.sync() }
                 }
                 .controlSize(.small)
-                .disabled(store.isBitwardenBusy)
+                .disabled(store.vault.isBusy)
             }
         } else {
             VStack(spacing: 8) {
                 ForEach(matches) { cred in
                     Button {
-                        Task { await store.approveWebAuthnGet(credential: cred) }
+                        Task { await store.vault.approveWebAuthnGet(credential: cred) }
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: store.bitwardenSettings.requireTouchIDForPasskeys ? "touchid" : "key.fill")
+                            Image(systemName: store.vault.settings.requireTouchIDForPasskeys ? "touchid" : "key.fill")
                                 .font(.system(size: 16))
                                 .foregroundStyle(Color.accentColor)
                             VStack(alignment: .leading, spacing: 1) {
@@ -195,20 +195,20 @@ public struct PasskeyApprovalOverlayView: View {
             .font(.system(size: 12.5))
 
             Button {
-                Task { await store.approveWebAuthnCreate() }
+                Task { await store.vault.approveWebAuthnCreate() }
             } label: {
                 HStack {
-                    if store.isBitwardenBusy {
+                    if store.vault.isBusy {
                         ProgressView().controlSize(.small)
                     } else {
-                        Image(systemName: store.bitwardenSettings.requireTouchIDForPasskeys ? "touchid" : "key.fill")
+                        Image(systemName: store.vault.settings.requireTouchIDForPasskeys ? "touchid" : "key.fill")
                     }
                     Text("パスキーを作成して Bitwarden に保存")
                 }
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(store.isBitwardenBusy)
+            .disabled(store.vault.isBusy)
         }
     }
 }
@@ -223,7 +223,7 @@ public struct SavePasswordBannerOverlayView: View {
     }
 
     public var body: some View {
-        if let prompt = store.pendingSavePasswordPrompt {
+        if let prompt = store.vault.savePasswordPrompt {
             VStack {
                 HStack {
                     Spacer()
@@ -247,16 +247,16 @@ public struct SavePasswordBannerOverlayView: View {
 
                         HStack {
                             Button("保存しない") {
-                                store.dismissSavePasswordPrompt()
+                                store.vault.dismissSavePasswordPrompt()
                             }
                             .controlSize(.small)
                             Spacer()
                             Button("Bitwarden に保存") {
-                                Task { await store.confirmSavePasswordToBitwarden() }
+                                Task { await store.vault.confirmSavePassword() }
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
-                            .disabled(store.isBitwardenBusy)
+                            .disabled(store.vault.isBusy)
                         }
                     }
                     .padding(14)

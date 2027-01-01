@@ -90,7 +90,7 @@ public struct PersistedBrowserState: Codable, Sendable {
 extension BrowserStore {
     /// Dedicated serial background queue so JSON encoding & atomic fsync/rename writes
     /// for `state.json` and 2,000-entry `history.json` never stall `@MainActor` UI responsiveness.
-    private static let persistenceQueue = DispatchQueue(
+    nonisolated internal static let persistenceQueue = DispatchQueue(
         label: "dev.arch.browser.persistence",
         qos: .utility
     )
@@ -107,10 +107,10 @@ extension BrowserStore {
             adBlockSettings: adBlockSettings,
             darkModeSettings: darkModeSettings,
             appearanceSettings: appearanceSettings,
-            translationSettings: translationSettings,
+            translationSettings: translator.settings,
             powerSettings: powerSettings,
             experimentalSettings: experimentalSettings,
-            bitwardenSettings: bitwardenSettings,
+            bitwardenSettings: vault.settings,
             siteZoomLevels: siteZoomLevels,
             pendingWebsiteDataRemovals: pendingWebsiteDataRemovals.sorted { $0.uuidString < $1.uuidString }
         )
@@ -126,28 +126,17 @@ extension BrowserStore {
     public func saveImmediately() {
         saveWorkItem?.cancel()
         saveWorkItem = nil
-        historySaveWorkItem?.cancel()
-        historySaveWorkItem = nil
         stateSaveDebouncer.reset()
-        historySaveDebouncer.reset()
 
         let snapshot = makePersistedSnapshot()
-        let historySnapshot = history
+        let writeHistory = history.takePendingWrite()
         let sURL = stateFileURL
-        let hURL = historyFileURL
 
         Self.persistenceQueue.sync {
             Self.saveState(snapshot, to: sURL)
-            Self.saveHistory(historySnapshot, to: hURL)
+            writeHistory()
         }
         FaviconCache.shared.flushPersistence()
-    }
-
-    internal func scheduleHistorySave() {
-        historySaveWorkItem?.cancel()
-        let item = Self.makeHistorySaveWorkItem(entries: history, url: historyFileURL)
-        historySaveWorkItem = item
-        Self.persistenceQueue.asyncAfter(deadline: .now() + historySaveDebouncer.delay(), execute: item)
     }
 
     nonisolated private static func makeStateSaveWorkItem(
@@ -157,34 +146,6 @@ extension BrowserStore {
         DispatchWorkItem {
             saveState(snapshot, to: url)
         }
-    }
-
-    nonisolated private static func makeHistorySaveWorkItem(
-        entries: [HistoryEntry],
-        url: URL
-    ) -> DispatchWorkItem {
-        DispatchWorkItem {
-            saveHistory(entries, to: url)
-        }
-    }
-
-    /// 読めない履歴は退避してから空で始める。次の保存で元のファイルを失わないため。
-    internal static func loadHistory(from url: URL) -> (entries: [HistoryEntry], backup: URL?) {
-        guard FileManager.default.fileExists(atPath: url.path) else { return ([], nil) }
-        guard let data = try? Data(contentsOf: url),
-              let entries = try? JSONDecoder().decode([HistoryEntry].self, from: data) else {
-            return ([], backupUnusableFile(at: url))
-        }
-        return (entries, nil)
-    }
-
-    nonisolated private static func saveHistory(_ entries: [HistoryEntry], to url: URL) {
-        let dir = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(entries) else { return }
-        try? data.write(to: url, options: .atomic)
     }
 
     internal static func defaultStateFileURL() -> URL {
