@@ -365,11 +365,69 @@ enum PageColorScript {
                 change(style, name, value, priority);
             }
         };
+        // ---- 使われていないテーマ ----
+        // 何十ものテーマを並べるページ（GitHub など）では、変数の複製を書き込むだけで表示が 0.5 秒ほど遅れる。
+        // いま当てはまる要素のないテーマは飛ばし、使われ始めたときに描画の前に変換する。
+        // 空き時間に進めることはしない。CSS を書き換えるたびに、ページ全体のスタイルが計算し直しになる。
+        const idleThemes = new Map(), themeTriggers = new Set();
+        let idleSelector = '', themeTimer = 0;
+        /// 当てはまるかどうかが、要素の追加と属性の変化だけで決まるルールに限って飛ばす。
+        const skipsIdleTheme = (rule) => {
+            const { style, selectorText } = rule;
+            if (!isDarkScheme() || style.length <= 40 || !selectorText || records.has(style)) return false;
+            if (/&|:(?!root\b|is\(|where\(|not\()/.test(selectorText)) return false;
+            for (let parent = rule.parentRule; parent; parent = parent.parentRule) if (parent instanceof CSSStyleRule) return false;
+            let sheet = rule.parentStyleSheet;
+            while (sheet && sheet.ownerRule) sheet = sheet.ownerRule.parentStyleSheet;
+            if (!sheet || !sheet.ownerNode || sheet.ownerNode.getRootNode() !== document) return false;
+            try { if (document.querySelector(selectorText)) return false; } catch (error) { return false; }
+            idleThemes.set(style, selectorText);
+            for (const [, name] of selectorText.matchAll(/\[\s*([\w-]+)/g)) themeTriggers.add(name);
+            if (selectorText.includes('.')) themeTriggers.add('class');
+            if (selectorText.includes('#')) themeTriggers.add('id');
+            return true;
+        };
+        const watchIdleThemes = () => {
+            idleSelector = Array.from(new Set(idleThemes.values())).join(',');
+            themeObserver.disconnect();
+            if (!idleThemes.size) return;
+            themeObserver.observe(document, { childList: true, subtree: true, ...(themeTriggers.size ? { attributes: true, attributeFilter: [...themeTriggers] } : {}) });
+        };
+        const wakeThemes = () => {
+            clearTimeout(themeTimer);
+            themeTimer = 0;
+            if (!options || paused || !idleThemes.size || !document.querySelector(idleSelector)) return;
+            for (const [style, selector] of idleThemes) {
+                if (!document.querySelector(selector)) continue;
+                idleThemes.delete(style);
+                visitStyle(style);
+            }
+            watchIdleThemes();
+            hasNewRules = true;
+            schedule();
+        };
+        const themeObserver = new MutationObserver((mutations) => {
+            const nodes = new Set();
+            let isRoot = false, hasChange = false;
+            for (const { type, target, addedNodes } of mutations) {
+                if (type === 'attributes') {
+                    hasChange = true;
+                    if (target === document.documentElement || target === document.body) isRoot = true;
+                    else if (target.matches(idleSelector)) isRoot = true;
+                } else for (const node of addedNodes) if (node.nodeType === 1) nodes.add(node);
+            }
+            const isWoken = isRoot || Array.from(nodes).some((node) => node.isConnected && !nodes.has(node.parentElement)
+                && (node.matches(idleSelector) || !!node.querySelector(idleSelector)));
+            if (isWoken) wakeThemes();
+            // 変わった要素の子孫に当てはまることもある。頻繁に変わるページで重くならないよう、まとめて確かめる。
+            else if (hasChange && !themeTimer) themeTimer = setTimeout(wakeThemes, 200);
+        });
+
         const isPrint = (media) => !!media && media.mediaText.trim().toLowerCase() === 'print';
         const visitRules = (rules, owner) => {
             for (const rule of rules) {
                 if (isPrint(rule.media)) continue;
-                if (rule.style) visitStyle(rule.style);
+                if (rule.style && !skipsIdleTheme(rule)) visitStyle(rule.style);
                 if (rule.styleSheet) visitSheet(rule.styleSheet, owner);
                 if (rule.cssRules && rule.cssRules.length) visitRules(rule.cssRules, owner);
             }
@@ -387,7 +445,9 @@ enum PageColorScript {
             if (known && known.count === rules.length && known.last === last) return;
             sheets.set(sheet, { count: rules.length, last });
             hasNewRules = true;
+            const idleCount = idleThemes.size;
             visitRules(rules, owner);
+            if (idleThemes.size !== idleCount) watchIdleThemes();
         };
         /// 別ドメインの CSS は中身を読めないため、本文を取り寄せ、直後に写しを置いて変換する。
         const fetchCopy = (href) => {
@@ -473,6 +533,7 @@ enum PageColorScript {
                 // 元の link が外れたら写しも片付ける。
                 if (copy.element && !(copy.owner.isConnected && copy.owner.sheet)) copy.element.remove();
             }
+            for (const style of idleThemes.keys()) if (!style.parentRule || !style.parentRule.parentStyleSheet) idleThemes.delete(style);
             // 消えたスタイルシートの記録は捨てる。
             for (const [style, { rule }] of records) {
                 const sheet = rule && rule.parentStyleSheet;
@@ -980,6 +1041,11 @@ enum PageColorScript {
                 }
             }
             records.clear();
+            idleThemes.clear();
+            themeTriggers.clear();
+            themeObserver.disconnect();
+            clearTimeout(themeTimer);
+            themeTimer = 0;
             possibleHosts.clear();
             for (const copy of copies.values()) if (copy.element) { copy.element.remove(); copy.element = null; }
             for (const element of [base, inline]) if (element) element.remove();

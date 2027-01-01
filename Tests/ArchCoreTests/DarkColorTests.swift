@@ -306,6 +306,34 @@ struct DarkColorTests: PageColorTesting {
         #expect(try await lightness(webView, "div", "border-top-color") < 0.4)
     }
 
+    /// 使っていないテーマは変換を後回しにし、使われ始めたら描画の前に変換する。
+    @Test(arguments: [
+        "document.documentElement.dataset.theme = 'b'",
+        "document.body.insertAdjacentHTML('beforeend', '<section data-theme=b><p>b</p></section>')",
+        "document.querySelector('div').dataset.theme = 'b'",
+    ])
+    func idleThemeIsConvertedWhenItIsUsed(change: String) async throws {
+        let fill = (0..<50).map { "--x\($0): #ffffff;" }.joined()
+        let webView = try await load("""
+        <html data-theme="a"><head><style>[data-theme=a] { --paper: #fff; \(fill) } [data-theme=b] { --paper: #ffeecc; \(fill) }
+        p, div { background: var(--paper) }</style></head><body><div><p>a</p></div></body></html>
+        """)
+        try await expect(webView, "p", "background-color", paper)
+        let copies = "Array.from(document.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules)).filter((rule) => rule.cssText.includes('--arch-bg--paper:')).length"
+        #expect(try await webView.evaluateJavaScript(copies) as? Int == 1)
+        let color = try await webView.callAsyncJavaScript("""
+        \(change); await new Promise((resolve) => setTimeout(resolve, 0));
+        const all = document.querySelectorAll('p'); return getComputedStyle(all[all.length - 1]).backgroundColor;
+        """, contentWorld: .page) as? String
+        let parts = try #require(color).split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        #expect(color != paper && parts.max()! < 100)
+        #expect(try await webView.evaluateJavaScript(copies) as? Int == 2)
+
+        try await apply(.init(activation: .off), to: webView)
+        #expect(try await webView.evaluateJavaScript("document.styleSheets[0].cssRules[1].cssText.includes('--arch')") as? Bool == false)
+        #expect(try await webView.evaluateJavaScript("(() => { const all = document.querySelectorAll('p'); return getComputedStyle(all[all.length - 1]).backgroundColor })()") as? String == "rgb(255, 238, 204)")
+    }
+
     /// 判定や変換で色が変わっても、ページの transition 指定で元の色からゆっくり変わって見えないようにする。
     @Test func transitionsDoNotShowOriginalColorsWhileLoading() async throws {
         let webView = try await load("""
