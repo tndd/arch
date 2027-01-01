@@ -82,7 +82,7 @@ extension BrowserStore {
 
     /// サイト専用の設定があればそれを、なければ全体設定を変える。
     public func updateDarkModeForCurrentContext(_ mutate: (inout DarkModeSiteConfig) -> Void) {
-        if darkModeSettings.hasOverride(forHost: activeHost) {
+        if darkModeSettings.hasSiteRule(forHost: activeHost) {
             updateDarkModeForCurrentSite(mutate)
         } else {
             updateDarkModeGlobal(mutate)
@@ -100,14 +100,27 @@ extension BrowserStore {
         scheduleSave()
     }
 
-    /// 色調をこのサイト専用にするか、全体と共通にするか。
-    /// 共通に戻しても、アプリを終了するまでは専用の値を覚えておき、選び直したときに戻す。
+    /// サイト専用の設定のまま、オン・オフを変える。全体と同じ値に戻しても、共通の設定には切り替えない。
+    /// 専用の色調がなければ、いまの全体の値から作る。以前に共通へ戻したときの色調は復活させない。
+    public func setSiteOnlyDarkModeEnabled(_ isEnabled: Bool) {
+        guard let host = activeHost else { return }
+        if !darkModeSettings.hasOverride(forHost: host) {
+            darkModeSettings.siteOverrides[host] = darkModeSettings.global
+        }
+        setDarkModeEnabledForCurrentSite(isEnabled)
+    }
+
+    /// このサイト専用の設定にするか、全体と共通にするか。共通に戻すと、サイトだけのオン・オフもなくなる。
+    /// 共通に戻しても、アプリを終了するまでは専用の色調を覚えておき、選び直したときに戻す。
     public func setDarkModeUsesSiteTheme(_ isSiteOnly: Bool) {
-        guard let host = activeHost, isSiteOnly != darkModeSettings.hasOverride(forHost: host) else { return }
+        guard let host = activeHost else { return }
         if isSiteOnly {
+            guard !darkModeSettings.hasOverride(forHost: host) else { return }
             darkModeSettings.siteOverrides[host] = discardedSiteThemes.removeValue(forKey: host) ?? darkModeSettings.global
         } else {
-            discardedSiteThemes[host] = darkModeSettings.siteOverrides.removeValue(forKey: host)
+            guard darkModeSettings.hasSiteRule(forHost: host) else { return }
+            if let theme = darkModeSettings.siteOverrides[host] { discardedSiteThemes[host] = theme }
+            darkModeSettings.removeSite(host)
         }
         applyDarkModeEverywhere()
         scheduleSave()
@@ -137,7 +150,27 @@ extension BrowserStore {
         }
     }
 
+    /// カスタム CSS は 1 文字ごとに変わる。値はすぐ保存の対象にし、全タブへの反映は入力が止まってから 1 回で行う。
+    public func updateCustomCSSForCurrentContext(_ css: String, sharedOnly: Bool = false) {
+        let host = sharedOnly || !darkModeSettings.hasSiteRule(forHost: activeHost) ? nil : activeHost
+        if let host {
+            darkModeSettings.siteOverrides[host, default: darkModeSettings.global].customCSS = css
+        } else {
+            darkModeSettings.global.customCSS = css
+        }
+        scheduleSave()
+        pendingCustomCSSApply?.cancel()
+        pendingCustomCSSApply = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.applyDarkModeEverywhere()
+        }
+    }
+
     internal func applyDarkModeEverywhere() {
+        // ほかの変更で反映するなら、予約していた分も一緒に済む。
+        pendingCustomCSSApply?.cancel()
+        pendingCustomCSSApply = nil
         let engineConfig = makeTabEngineConfiguration()
         for managed in managedTabs.values {
             managed.updateUserScripts(configuration: engineConfig, scriptTemplates: tabScriptTemplates)

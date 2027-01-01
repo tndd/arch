@@ -20,10 +20,9 @@ final class StylesheetLoader: NSObject, WKScriptMessageHandlerWithReply {
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) async -> (Any?, String?) {
-        guard message.frameInfo.isMainFrame,
-              let text = message.body as? String,
+        guard let text = message.body as? String,
               let url = URL(string: text),
-              let page = message.frameInfo.request.url ?? message.webView?.url,
+              let page = [message.frameInfo.request.url, message.webView?.url].compactMap({ $0 }).first(where: { $0.host != nil }),
               Self.isAllowed(url, from: page) else {
             return (nil, "unsupported stylesheet URL")
         }

@@ -257,4 +257,160 @@ struct DarkColorTests: PageColorTesting {
         webView.loadingBackdrop = nil
         #expect(webView.value(forKey: "drawsBackground") as? Bool == true)
     }
+
+    private func expectInFrame(_ webView: WKWebView, _ id: String, _ selector: String, _ property: String, _ value: String) async throws {
+        try await wait(webView, until: """
+        (() => { const page = document.getElementById('\(id)').contentDocument, node = page.querySelector('\(selector)');
+        return !!node && page.defaultView.getComputedStyle(node).getPropertyValue('\(property)') === '\(value)' })()
+        """)
+    }
+
+    @Test func embeddedPagesAreConvertedWithoutCoveringThePage() async throws {
+        let webView = try await load("""
+        <body><iframe id="white" srcdoc="<body style='background: #fff'><p>a</p>"></iframe>
+        <iframe id="clear" srcdoc="<p>a</p>"></iframe>
+        <iframe id="dark" srcdoc="<body style='background: #000; color: #fff'><p>a</p>"></iframe></body>
+        """)
+        try await expectInFrame(webView, "white", "body", "background-color", paper)
+        try await expectInFrame(webView, "white", "p", "color", ink)
+        // 透明な埋め込みは下のページが見えたまま、文字だけを読める色にする。
+        try await expectInFrame(webView, "clear", "p", "color", ink)
+        try await expectInFrame(webView, "clear", "html", "background-color", "rgba(0, 0, 0, 0)")
+        try await expectInFrame(webView, "dark", "body", "background-color", "rgb(0, 0, 0)")
+        try await expectInFrame(webView, "dark", "p", "color", "rgb(255, 255, 255)")
+        try await expect(webView, "iframe", "filter", "none")
+
+        try await apply(.init(activation: .off), to: webView)
+        try await expectInFrame(webView, "white", "body", "background-color", "rgb(255, 255, 255)")
+        try await expectInFrame(webView, "clear", "p", "color", "rgb(0, 0, 0)")
+        // 「フィルター」は埋め込みごと本体で反転するため、中では何もしない。
+        try await apply(.init(activation: .on, strategy: .filter), to: webView)
+        try await expectInFrame(webView, "white", "html", "filter", "none")
+    }
+
+    @Test func hiddenEmbeddedPageIsConvertedWhenItAppears() async throws {
+        let webView = try await load("<body><iframe id='a' width='1' height='1' srcdoc=\"<body style='background: #fff'>a\"></iframe></body>")
+        try await Task.sleep(for: .milliseconds(200))
+        try await expectInFrame(webView, "a", "body", "background-color", "rgb(255, 255, 255)")
+        _ = try await webView.evaluateJavaScript("const f = document.getElementById('a'); f.width = 300; f.height = 200; 0")
+        try await expectInFrame(webView, "a", "body", "background-color", paper)
+    }
+
+    @Test func logicalBorderWithVariablesIsConverted() async throws {
+        let webView = try await load("""
+        <style>:root { --w: 1px; --line: #e4ebe6 } p { border-inline: var(--w) solid var(--line) } div { border-block: var(--w) solid var(--line) }</style>
+        <body><p>a</p><div>b</div></body>
+        """)
+        try await expect(webView, "p", "border-left-width", "1px")
+        #expect(try await lightness(webView, "p", "border-left-color") < 0.4)
+        #expect(try await lightness(webView, "div", "border-top-color") < 0.4)
+    }
+
+    /// 経過時間はマシンに依存するので、WebKit が変換器に渡した宣言の数を数える。
+    @Test func largeStylesheetIsScannedOnceAndOnlyActiveThemesAreConverted() async throws {
+        let count = 10_000
+        let rules = (0..<count).map { ".item\($0) { width: 1px }" }.joined()
+        let fill = (0..<50).map { "--x\($0): #fff;" }.joined()
+        let themes = (0..<50).map { "[data-theme=t\($0)] { --paper: white; \(fill) }" }.joined()
+        let webView = try await load("""
+        <html data-theme=t0><head><style id="bulk">\(rules)</style>
+        <style id="themes">\(themes)</style><style>p { background: var(--paper) }</style>
+        </head><body><p>a</p></body></html>
+        """, config: Self.defaultConfig, beforeConversion: """
+        window.reads = { bulk: 0, themes: 0 };
+        const proto = CSSStyleDeclaration.prototype;
+        const original = Object.getOwnPropertyDescriptor(proto, 'cssText');
+        Object.defineProperty(proto, 'cssText', { ...original, get() {
+            const id = this.parentRule?.parentStyleSheet?.ownerNode?.id;
+            if (id === 'bulk' || id === 'themes') window.reads[id]++;
+            return original.get.call(this);
+        } });
+        """)
+        try await expect(webView, "p", "background-color", paper)
+        _ = try await webView.evaluateJavaScript("document.documentElement.dataset.theme = 't1'; 0")
+        try await wait(webView, until: "document.getElementById('themes').sheet.cssRules[1].cssText.includes('--arch-bg--paper')")
+        let reads = try await webView.evaluateJavaScript("window.reads", in: nil, contentWorld: .defaultClient) as? [String: Int]
+        #expect(reads?["bulk"] == count)
+        #expect(reads?["themes"] == 2)
+    }
+
+    @Test func unicodeCustomPropertyIsConverted() async throws {
+        let webView = try await load("<style>:root { --背景: #fff } p { background: var(--背景) }</style><body><p>a</p>")
+        try await expect(webView, "p", "background-color", paper)
+    }
+
+    @Test(arguments: ["+", "~"])
+    func siblingThemeIsReadyBeforeInsertion(combinator: String) async throws {
+        let fill = (0..<50).map { "--x\($0): #fff;" }.joined()
+        let webView = try await load("""
+        <style>body { background: white } .flag \(combinator) p { background: white; \(fill) }</style><body><p>a</p>
+        """)
+        try await expect(webView, "body", "background-color", paper)
+        _ = try await webView.evaluateJavaScript("document.querySelector('p').insertAdjacentHTML('beforebegin','<i class=flag></i>');0")
+        try await expect(webView, "p", "background-color", paper)
+    }
+
+    /// 使っていないテーマは変換を後回しにし、使われ始めたら描画の前に変換する。
+    @Test(arguments: [
+        "document.documentElement.dataset.theme = 'b'",
+        "document.body.insertAdjacentHTML('beforeend', '<section data-theme=b><p>b</p></section>')",
+        "document.querySelector('div').dataset.theme = 'b'",
+        // テーマの切り替えと同時に、別の使われていないテーマが増えても見逃さない。
+        "document.documentElement.dataset.theme = 'b'; document.head.insertAdjacentHTML('beforeend', '<style>[data-theme=c] {' + Array.from({ length: 50 }, (_, i) => '--y' + i + ': #fff;').join('') + '}</style>')",
+    ])
+    func idleThemeIsConvertedWhenItIsUsed(change: String) async throws {
+        let fill = (0..<50).map { "--x\($0): #ffffff;" }.joined()
+        let webView = try await load("""
+        <html data-theme="a"><head><style>[data-theme=a] { --paper: #fff; \(fill) } [data-theme=b] { --paper: #ffeecc; \(fill) }
+        p, div { background: var(--paper) }</style></head><body><div><p>a</p></div></body></html>
+        """)
+        try await expect(webView, "p", "background-color", paper)
+        let copies = "Array.from(document.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules)).filter((rule) => rule.cssText.includes('--arch-bg--paper:')).length"
+        #expect(try await webView.evaluateJavaScript(copies) as? Int == 1)
+        let color = try await webView.callAsyncJavaScript("""
+        \(change); await new Promise((resolve) => setTimeout(resolve, 0));
+        const all = document.querySelectorAll('p'); return getComputedStyle(all[all.length - 1]).backgroundColor;
+        """, contentWorld: .page) as? String
+        let parts = try #require(color).split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        #expect(color != paper && parts.max()! < 100)
+        #expect(try await webView.evaluateJavaScript(copies) as? Int == 2)
+
+        try await apply(.init(activation: .off), to: webView)
+        #expect(try await webView.evaluateJavaScript("document.styleSheets[0].cssRules[1].cssText.includes('--arch')") as? Bool == false)
+        #expect(try await webView.evaluateJavaScript("(() => { const all = document.querySelectorAll('p'); return getComputedStyle(all[all.length - 1]).backgroundColor })()") as? String == "rgb(255, 238, 204)")
+    }
+
+    /// 判定や変換で色が変わっても、ページの transition 指定で元の色からゆっくり変わって見えないようにする。
+    @Test func transitionsDoNotShowOriginalColorsWhileLoading() async throws {
+        let webView = try await load("""
+        <head><style>html, body, p { transition: background-color 2s, color 2s }</style><script>
+        window.seen = [];
+        document.addEventListener('DOMContentLoaded', () => {
+            let count = 0;
+            // 描画の直前の処理がすべて済んだ後、つまり画面に出る色を記録する。
+            const channel = new MessageChannel();
+            const record = () => requestAnimationFrame(() => channel.port2.postMessage(0));
+            channel.port1.onmessage = () => {
+                seen.push(getComputedStyle(document.documentElement).backgroundColor + ' ' + getComputedStyle(document.querySelector('p')).color);
+                if (++count < 30) record();
+            };
+            record();
+        });
+        </script></head><body><p>a</p></body>
+        """, inWindow: true)
+        defer { webView.window?.close() }
+        try await wait(webView, until: "window.seen.length >= 30")
+        let seen = try #require(try await webView.evaluateJavaScript("Array.from(new Set(window.seen))") as? [String])
+        #expect(seen == ["\(paper) \(ink)"])
+    }
+
+    @Test func canvasFollowsThePageBackground() async throws {
+        let webView = try await load("<body><p>a</p></body>")
+        try await expect(webView, "html", "background-color", paper)
+        // 本文が自分の背景を持ったら、余白までその色が広がるよう下地を外す。
+        _ = try await webView.evaluateJavaScript("document.head.insertAdjacentHTML('beforeend', '<style id=\"s\">body { background: #036 }</style>'); 0")
+        try await expect(webView, "html", "background-color", "rgba(0, 0, 0, 0)")
+        _ = try await webView.evaluateJavaScript("document.getElementById('s').textContent = ''; 0")
+        try await expect(webView, "html", "background-color", paper)
+    }
 }

@@ -143,7 +143,7 @@ public enum DarkModeEngine {
                 const color = archParseColor(getComputedStyle(node).getPropertyValue(name));
                 if (!color || color[3] < 0.5) return undefined;
                 const known = archColors.wasDark(color, role);
-                return known === undefined ? judge((0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255) : known;
+                return known === undefined ? judge(archColors.luminance(color)) : known;
             };
             const background = [document.body, document.documentElement]
                 .map((node) => isDark(node, 'background-color', 'bg', (value) => value < 0.4))
@@ -204,7 +204,8 @@ public enum DarkModeEngine {
             const wait = judgeCost === null || (isUrgent && judgeCost < 8) ? 0 : Math.max(50, judgeCost * 10) - (performance.now() - judgedAt);
             const run = () => {
                 const start = performance.now();
-                judge(true);
+                if (isUnchanged()) { clearTimeout(judgeTimer); judgeTimer = 0; judgedAt = start; }
+                else judge(true);
                 judgeCost = performance.now() - start;
             };
             if (wait <= 0) run();
@@ -263,6 +264,14 @@ public enum DarkModeEngine {
         const write = (element, text) => {
             if (element.textContent !== text) element.textContent = text;
         };
+        /// 前回の判定が今も正しいと、軽く確かめられるか。読み込みの節目ごとの判定を省くために使う。
+        /// 判定し直すと、ページ全体のスタイルを何度も計算し直すことになる。
+        let isNativelyDark = false;
+        const isUnchanged = () => {
+            if (mode === 'Off' || !colors || !document.body) return false;
+            if (startedScheme) return archColors.hasLightBackground();
+            return isNativelyDark && !custom && isDarkPage();
+        };
         /// keepsSame: 変換を続けるだけなら、変換し直さない。新しい CSS は変換側が自分で見つける。
         const judge = (keepsSame = false) => {
             clearTimeout(judgeTimer);
@@ -304,7 +313,9 @@ public enum DarkModeEngine {
                 archColors.setBaseDisabled(false);
                 if (element.sheet) element.sheet.disabled = false;
                 write(element, dark ? custom : css);
-                void getComputedStyle(document.body).backgroundColor;
+                // 読み込み中は色の変換も後に続くため、ここで全体を計算し直さず、描画の直前にまとめて落ち着かせる。
+                if (!colors || document.readyState === 'complete') void getComputedStyle(document.body).backgroundColor;
+                else archColors.skipTransitions();
                 freeze.remove();
             } else {
                 write(element, css);
@@ -313,6 +324,7 @@ public enum DarkModeEngine {
             if (!scheme) archColors.stop();
             else if (!keepsSame || startedScheme !== scheme) archColors.start({ ...colors, scheme });
             startedScheme = scheme;
+            isNativelyDark = !!document.body && dark;
             const wasInverted = inverted;
             inverted = wantsDark && !dark && !colors;
             if (inverted && !wasInverted && document.body) {
@@ -324,16 +336,19 @@ public enum DarkModeEngine {
 
         return {
             apply(nextCSS, nextCustom, nextMode, nextColors) {
+                // 「フィルター」は埋め込みごとページ本体で変える。追加の CSS もページ本体だけのもの。
+                const isEmbedded = window !== window.top;
                 colors = nextColors || null;
-                css = nextCSS;
-                custom = nextCustom;
-                mode = nextMode;
+                css = isEmbedded ? '' : nextCSS;
+                custom = isEmbedded ? '' : nextCustom;
+                mode = isEmbedded && !colors ? 'Off' : nextMode;
                 judge();
                 if (!isWatching) { isWatching = true; requestAnimationFrame(watchSheets); }
             },
             // スタイルシートが揃ってから、配色と背景画像を確かめ直す。
             refresh() {
-                judge();
+                if (!isUnchanged()) judge();
+                else if (startedScheme) archColors.start({ ...colors, scheme: startedScheme });
                 if (inverted && document.body) {
                     enqueueTree(document.body);
                     scheduleScan();
@@ -370,12 +385,16 @@ public enum DarkModeEngine {
         }
     }
 
+    static func payloadJSON(for config: DarkModeSiteConfig) -> String {
+        encodeJSON(Payload(config))
+    }
+
     /// Generates JS that applies or removes Dark Mode immediately on the current document.
     public static func liveUpdateScript(for config: DarkModeSiteConfig) -> String {
         """
         (function() {
+            const selected = \(payloadJSON(for: config));
             \(controllerScript)
-            const selected = \(encodeJSON(Payload(config)));
             archDark.apply(selected.css, selected.custom, selected.mode, selected.colors);
         })();
         """
@@ -391,16 +410,61 @@ public enum DarkModeEngine {
 
         return """
         (function() {
+            const start = (latest = null) => {
             \(controllerScript)
             const globalConfig = \(encodeJSON(Payload(settings.global)));
             const overrides = \(encodeJSON(overrides));
-            const host = (window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
-            const selected = Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig;
+            const isEmbedded = window !== window.top;
+            // 埋め込みは、それを載せているページの設定に合わせる。
+            const origins = window.location.ancestorOrigins;
+            const origin = isEmbedded && origins && origins.length ? origins[origins.length - 1] : '';
+            const host = (origin ? origin.replace(/^[a-z]+:\\/\\//, '').replace(/:\\d+$/, '') : window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
+            // 見えるのを待つ間に設定が変わっていれば、そちらを使う。
+            const selected = latest || (Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig);
 
             archDark.apply(selected.css, selected.custom, selected.mode, selected.colors);
             // ページの配色は本文とスタイルシートの読み込み後に確定するため、そこで判定し直す。
             document.addEventListener('DOMContentLoaded', archDark.refresh, { once: true });
             window.addEventListener('load', archDark.refresh, { once: true });
+            };
+            const notify = async (id) => {
+                try { return await window.webkit.messageHandlers.\(PageColorFrames.handlerName).postMessage(id); }
+                catch (error) { return null; }
+            };
+            if (window === window.top) { notify(''); start(); return; }
+            // 文書の寿命に合わせて登録する。非表示の広告が増えても、表示中の文書を追い出さない。
+            const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('.');
+            const isVisible = () => window.innerWidth >= 40 && window.innerHeight >= 20;
+            let registered = false, revision = 0;
+            window.__archApplyFrame = (config) => {
+                revision++;
+                if (!window.__archDark) start(config);
+                else window.__archDark.apply('', '', config.mode, config.colors);
+            };
+            const register = async () => {
+                registered = true;
+                const before = revision;
+                const latest = await notify(id);
+                // 応答を待つ間に届いた設定を古い値で上書きしない。
+                if (!registered || before !== revision) return;
+                if (latest) window.__archApplyFrame(JSON.parse(latest));
+                else if (!window.__archDark) start();
+            };
+            window.addEventListener('pagehide', () => {
+                if (registered) notify('-' + id);
+                registered = false;
+                revision++;
+            });
+            window.addEventListener('pageshow', (event) => {
+                if (event.persisted && (window.__archDark || isVisible())) register();
+            });
+            if (isVisible()) { start(); register(); return; }
+            const onResize = () => {
+                if (!isVisible()) return;
+                window.removeEventListener('resize', onResize);
+                if (!registered) register();
+            };
+            window.addEventListener('resize', onResize);
         })();
         """
     }

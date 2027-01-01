@@ -756,6 +756,12 @@ struct SidebarInteractionTests {
         store.setDarkModeUsesSiteTheme(true)
         store.updateDarkModeForCurrentContext { $0.brightness = 65 }
         #expect(store.darkModeSettings.global.brightness == 100)
+        // 全体を編集しても、専用の色調とオン・オフを残す。
+        store.setSiteOnlyDarkModeEnabled(false)
+        store.updateDarkModeGlobal { $0.brightness = 90 }
+        #expect(store.darkModeSettings.effectiveConfig(forHost: host).brightness == 65)
+        #expect(!store.darkModeSettings.effectiveConfig(forHost: host).isEnabled)
+        store.updateDarkModeGlobal { $0.brightness = 100 }
         store.setDarkModeUsesSiteTheme(false)
         #expect(store.darkModeSettings.effectiveConfig(forHost: host).brightness == 100)
         // 選び直せば、専用の値が戻る。
@@ -763,6 +769,48 @@ struct SidebarInteractionTests {
         #expect(store.darkModeSettings.effectiveConfig(forHost: host).brightness == 65)
         store.removeDarkModeSite(host)
         #expect(store.darkModeSettings.configuredHosts.isEmpty)
+
+        // サイトだけオフにしたあと共通に戻すと、オン・オフも全体に揃う。
+        store.setDarkModeEnabledForCurrentSite(false)
+        #expect(store.darkModeSettings.hasSiteRule(forHost: host))
+        store.setDarkModeUsesSiteTheme(false)
+        #expect(!store.darkModeSettings.hasSiteRule(forHost: host))
+        #expect(store.isPageColorAdjustedForCurrentSite)
+
+        // 共通に戻して捨てた色調は、スイッチを操作しただけでは復活しない。
+        store.setDarkModeUsesSiteTheme(true)
+        store.updateDarkModeForCurrentSite { $0.brightness = 60 }
+        store.setDarkModeUsesSiteTheme(false)
+        store.setDarkModeEnabledForCurrentSite(false)
+        store.setSiteOnlyDarkModeEnabled(true)
+        #expect(store.isPageColorAdjustedForCurrentSite)
+        #expect(store.darkModeSettings.hasSiteRule(forHost: host))
+        #expect(store.darkModeSettings.effectiveConfig(forHost: host).brightness == store.darkModeSettings.global.brightness)
+    }
+
+    @MainActor
+    @Test("カスタム CSS: 値はすぐ残り、ページへの反映は入力が止まってから1回になる")
+    func customCSSIsAppliedAfterTypingStops() async throws {
+        let (store, tempDir) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        store.darkModeSettings = DarkModeSettings(global: DarkModeSiteConfig(activation: .on))
+        _ = store.openTab(url: URL(string: "https://www.example.com/")!, activate: true)
+        store.updateCustomCSSForCurrentContext("a")
+        store.updateCustomCSSForCurrentContext("ab")
+        #expect(store.darkModeSettings.global.customCSS == "ab")
+        let pending = try #require(store.pendingCustomCSSApply)
+        await pending.value
+        #expect(store.pendingCustomCSSApply == nil)
+
+        // サイト専用のときは全体を変えない。ほかの変更で反映されたら、予約は残らない。
+        store.setDarkModeUsesSiteTheme(true)
+        store.updateCustomCSSForCurrentContext("site")
+        #expect(store.darkModeSettings.global.customCSS == "ab")
+        #expect(store.darkModeSettings.effectiveConfig(forHost: "example.com").customCSS == "site")
+        store.updateCustomCSSForCurrentContext("all", sharedOnly: true)
+        #expect(store.darkModeSettings.global.customCSS == "all")
+        store.updateDarkModeGlobal { $0.brightness = 90 }
+        #expect(store.pendingCustomCSSApply == nil)
     }
 
     @MainActor

@@ -221,13 +221,11 @@ struct LightColorTests: PageColorTesting {
         <style>#styled { background: #e53935 }</style>
         <body><input id="text"><textarea id="area"></textarea><input id="check" type="checkbox"><input id="styled">
         <div id="big" style="width: 200px; height: 60px">a</div><div id="small" style="width: 12px; height: 12px"></div>
-        <iframe id="page" srcdoc="a"></iframe><iframe id="video" allowfullscreen srcdoc="a"></iframe><img id="image"></body>
+        <img id="image"></body>
         """)
         try await expect(webView, "#text", "background-color", white)
         try await expect(webView, "#area", "background-color", white)
         try await expect(webView, "#styled", "background-color", red)
-        try await expect(webView, "#page", "filter", "brightness(0.856)")
-        try await expect(webView, "#video", "filter", "none")
         try await expect(webView, "#image", "filter", "none")
         // CSS からは見つけられない白（アニメーションで付いた色）を再現する。
         _ = try await webView.evaluateJavaScript("""
@@ -241,6 +239,6 @@ struct LightColorTests: PageColorTesting {
         try await wait(webView, until: "!document.querySelector('#small').hasAttribute('data-arch-color-white') && !document.querySelector('#check').hasAttribute('data-arch-color-white')")
         _ = try await webView.evaluateJavaScript(
             DarkModeEngine.liveUpdateScript(for: .init(activation: .off)) + ";0", in: nil, contentWorld: .defaultClient)
-        try await wait(webView, until: "!document.querySelector('[data-arch-color-white]') && getComputedStyle(document.querySelector('#page')).filter === 'none'")
+        try await wait(webView, until: "!document.querySelector('[data-arch-color-white]')")
     }
 }

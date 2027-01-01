@@ -347,6 +347,12 @@ public struct DarkModeSettings: Codable, Equatable, Sendable {
         guard let host = host?.lowercased(), !host.isEmpty else { return false }
         return siteOverrides[host] != nil
     }
+
+    /// 全体とは別の設定（色調かオン・オフ）を持つか。
+    public func hasSiteRule(forHost host: String?) -> Bool {
+        guard let host = host?.lowercased() else { return false }
+        return siteOverrides[host] != nil || siteStates[host] != nil
+    }
 }
 
 public enum TranslationBehavior: String, Codable, CaseIterable, Identifiable, Sendable {

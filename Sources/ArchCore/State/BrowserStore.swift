@@ -176,6 +176,8 @@ public final class BrowserStore {
     /// 全体と共通に戻したサイトの、直前までの専用の色調。保存はしない。
     @ObservationIgnored
     internal var discardedSiteThemes: [String: DarkModeSiteConfig] = [:]
+    /// 入力中のカスタム CSS を、止まってからページへ反映するための予約。
+    @ObservationIgnored internal var pendingCustomCSSApply: Task<Void, Never>?
     public var appearanceSettings: AppearanceSettings
     public var translationSettings: TranslationSettings
     public var powerSettings: PowerSettings
