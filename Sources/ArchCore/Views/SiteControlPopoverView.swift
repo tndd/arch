@@ -21,18 +21,16 @@ public struct SiteControlPopoverView: View {
         store.darkModeSettings.effectiveConfig(forHost: activeHost)
     }
 
-    private var isDarkModeActive: Bool {
-        effectiveDarkConfig.isActive(systemIsDark: store.isSystemDarkMode)
-    }
-
     private var darkModeStatusSubtitle: String {
         switch effectiveDarkConfig.activation {
         case .off:
             return "オフ"
         case .auto:
-            return store.isSystemDarkMode ? "自動・有効（システム: ダーク）" : "自動・待機中（システム: ライト）"
+            return store.isSystemDarkMode ? "ダークで表示中" : "ライトで表示中"
+        case .light:
+            return "白を和らげる"
         case .on:
-            return "常にオン"
+            return "常にダーク"
         }
     }
 
@@ -257,7 +255,7 @@ public struct SiteControlPopoverView: View {
             .background(Color.primary.opacity(0.045), in: surfaceShape)
             .overlay(surfaceShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
 
-            // サイト機能グループ（全行でアイコン・右コントロール・シェブロン列を厳密に統一）
+            // サイト機能グループ（全行でアイコンと右端の操作部品の位置を揃える）
             VStack(alignment: .leading, spacing: 6) {
                 Text("サイト機能")
                     .font(.system(size: 10.5, weight: .semibold))
@@ -280,6 +278,7 @@ public struct SiteControlPopoverView: View {
 
                     translationControlRow
                 }
+                .clipShape(surfaceShape)
                 .background(Color.primary.opacity(0.045), in: surfaceShape)
                 .overlay(surfaceShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
@@ -299,11 +298,11 @@ public struct SiteControlPopoverView: View {
         iconTintActive: Bool,
         title: String,
         subtitle: String,
-        chevronHelp: String,
-        onChevron: @escaping () -> Void,
+        detailHelp: String,
+        onOpenDetail: @escaping () -> Void,
         @ViewBuilder control: () -> Control
     ) -> some View {
-        HStack(spacing: 10) {
+        NavigationRow(help: detailHelp, action: onOpenDetail) {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(iconTintActive ? iconColor : .secondary)
@@ -327,23 +326,12 @@ public struct SiteControlPopoverView: View {
 
             Spacer(minLength: 6)
 
-            HStack(spacing: 6) {
-                control()
-
-                Button(action: onChevron) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(chevronHelp)
-            }
-            .layoutPriority(1)
+            control()
+                // 操作部品の隙間や無効なボタンを押しても、画面が移らないようにする。
+                .contentShape(Rectangle())
+                .onTapGesture {}
+                .layoutPriority(1)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
     }
 
     private var adBlockControlRow: some View {
@@ -353,8 +341,8 @@ public struct SiteControlPopoverView: View {
             iconTintActive: isAdBlockActive,
             title: "Arch 広告ブロック",
             subtitle: isAdBlockActive ? "有効・\(blockedOnPage) 件ブロック" : "このサイトで一時停止中",
-            chevronHelp: "広告ブロックの詳細設定",
-            onChevron: {
+            detailHelp: "広告ブロックの詳細設定",
+            onOpenDetail: {
                 selectTab(.adBlock)
             }
         ) {
@@ -371,28 +359,40 @@ public struct SiteControlPopoverView: View {
 
     private var darkModeControlRow: some View {
         extensionRow(
-            icon: effectiveDarkConfig.activation == .auto
-                ? "circle.lefthalf.filled"
-                : (isDarkModeActive ? "moon.fill" : "moon"),
+            icon: effectiveDarkConfig.lastMode.symbolName,
             iconColor: .yellow,
-            iconTintActive: isDarkModeActive,
-            title: "強制ダークモード",
+            iconTintActive: effectiveDarkConfig.isEnabled,
+            title: "ページの配色",
             subtitle: darkModeStatusSubtitle,
-            chevronHelp: "ダークモードの詳細調整",
-            onChevron: {
+            detailHelp: "ページの配色の詳細調整",
+            onOpenDetail: {
                 selectTab(.darkMode)
             }
         ) {
-            PanelSegmentedControl(
-                options: DarkModeActivation.allCases,
-                selection: Binding(
-                    get: { effectiveDarkConfig.activation },
-                    set: { mode in store.setDarkModeActivationForCurrentContext(mode) }
-                ),
-                title: \.localizedTitle,
-                compact: true
-            )
-            .frame(width: 120)
+            HStack(spacing: 8) {
+                PanelSegmentedControl(
+                    options: DarkModeActivation.modes,
+                    selection: Binding(
+                        get: { effectiveDarkConfig.lastMode },
+                        set: { mode in store.updateDarkModeForCurrentContext { $0.activation = mode } }
+                    ),
+                    title: \.localizedTitle,
+                    symbol: \.symbolName,
+                    iconOnly: true,
+                    compact: true
+                )
+                .frame(width: 102)
+                .disabled(!effectiveDarkConfig.isEnabled)
+
+                PanelToggleSwitch(
+                    isOn: Binding(
+                        get: { effectiveDarkConfig.isEnabled },
+                        set: { isOn in store.updateDarkModeForCurrentContext { $0.isEnabled = isOn } }
+                    ),
+                    tint: .green,
+                    accessibilityLabel: "ページの配色"
+                )
+            }
         }
     }
 
@@ -411,8 +411,8 @@ public struct SiteControlPopoverView: View {
             iconTintActive: store.isBitwardenUnlocked,
             title: "Bitwarden",
             subtitle: subtitle,
-            chevronHelp: "パスワードとパスキーを開く",
-            onChevron: {
+            detailHelp: "パスワードとパスキーを開く",
+            onOpenDetail: {
                 selectTab(.passwords)
             }
         ) {
@@ -469,8 +469,8 @@ public struct SiteControlPopoverView: View {
             iconTintActive: isTranslated,
             title: "ページ翻訳",
             subtitle: subtitle,
-            chevronHelp: "翻訳の詳細オプションを開く",
-            onChevron: {
+            detailHelp: "翻訳の詳細オプションを開く",
+            onOpenDetail: {
                 store.isSiteControlPresented = false
                 DispatchQueue.main.async {
                     store.isTranslationPopoverPresented = true
@@ -509,5 +509,25 @@ public struct SiteControlPopoverView: View {
                 }
             }
         }
+    }
+}
+
+/// 行のどこを押しても詳細画面へ移る行。行内のボタンなどの操作はそちらを優先する。
+private struct NavigationRow<Content: View>: View {
+    let help: String
+    let action: () -> Void
+    @ViewBuilder let content: Content
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 10) { content }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background(Color.primary.opacity(isHovered ? 0.05 : 0))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: action)
+            .onHover { isHovered = $0 }
+            .help(help)
+            .accessibilityAction(named: help, action)
     }
 }

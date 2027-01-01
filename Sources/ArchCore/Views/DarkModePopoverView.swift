@@ -47,20 +47,18 @@ public struct DarkModePopoverView: View {
         }
     }
 
-    private var isVisuallyActive: Bool {
-        currentConfig.isActive(systemIsDark: store.isSystemDarkMode)
-    }
-
     private var activationSummary: String {
         switch currentConfig.activation {
         case .off:
-            return "強制ダークモードは無効です"
+            return "ページ本来の配色で表示します"
         case .auto:
             return store.isSystemDarkMode
-                ? "macOS の外観に連動 — 有効（システム：ダーク）"
-                : "macOS の外観に連動 — 停止中（システム：ライト）"
+                ? "macOS の外観に連動 — ダークで表示中"
+                : "macOS の外観に連動 — ライトで表示中"
+        case .light:
+            return "明るいまま、白の強さを和らげます"
         case .on:
-            return "macOS の外観にかかわらず常に有効です"
+            return "macOS の外観にかかわらず常にダークにします"
         }
     }
 
@@ -71,26 +69,31 @@ public struct DarkModePopoverView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Image(
-                        systemName: currentConfig.activation == .auto
-                            ? "circle.lefthalf.filled"
-                            : (isVisuallyActive ? "moon.fill" : "moon")
-                    )
+                    Image(systemName: currentConfig.lastMode.symbolName)
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(isVisuallyActive ? .yellow : .secondary)
-                    Text("強制ダークモード")
+                    .foregroundStyle(currentConfig.isEnabled ? .yellow : .secondary)
+                    Text("ページの配色")
                         .font(.system(size: 13.5, weight: .semibold))
                     Spacer()
+                    PanelToggleSwitch(
+                        isOn: Binding(
+                            get: { currentConfig.isEnabled },
+                            set: { isOn in mutateCurrent { $0.isEnabled = isOn } }
+                        ),
+                        accessibilityLabel: "ページの配色"
+                    )
                 }
 
                 PanelSegmentedControl(
-                    options: DarkModeActivation.allCases,
+                    options: DarkModeActivation.modes,
                     selection: Binding(
-                        get: { currentConfig.activation },
+                        get: { currentConfig.lastMode },
                         set: { value in mutateCurrent { $0.activation = value } }
                     ),
-                    title: \.localizedTitle
+                    title: \.localizedTitle,
+                    symbol: \.symbolName
                 )
+                .disabled(!currentConfig.isEnabled)
 
                 Text(activationSummary)
                     .font(.system(size: 11))
@@ -123,59 +126,34 @@ public struct DarkModePopoverView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("変換方式")
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    PanelSegmentedControl(
-                        options: DarkModeStrategy.allCases,
-                        selection: Binding(
-                            get: { currentConfig.strategy },
-                            set: { value in mutateCurrent { $0.strategy = value } }
-                        ),
-                        title: \.localizedTitle,
-                        compact: true
-                    )
-                    .frame(width: 184)
+                // 変換方式の違いはダーク配色にだけある。
+                if currentConfig.lastMode != .light {
+                    HStack {
+                        Text("変換方式")
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        PanelSegmentedControl(
+                            options: DarkModeStrategy.allCases,
+                            selection: Binding(
+                                get: { currentConfig.strategy },
+                                set: { value in mutateCurrent { $0.strategy = value } }
+                            ),
+                            title: \.localizedTitle,
+                            compact: true
+                        )
+                        .frame(width: 184)
+                    }
+
+                    Divider().opacity(0.5)
                 }
 
-                Divider().opacity(0.5)
+                adjustmentRow("明るさ", \.brightness, in: 50...150)
 
-                sliderRow(
-                    title: "明るさ",
-                    value: currentConfig.brightness,
-                    range: 50...150,
-                    unit: "%"
-                ) { newValue in
-                    mutateCurrent { $0.brightness = newValue }
-                }
+                adjustmentRow("コントラスト", \.contrast, in: 50...150)
 
-                sliderRow(
-                    title: "コントラスト",
-                    value: currentConfig.contrast,
-                    range: 50...150,
-                    unit: "%"
-                ) { newValue in
-                    mutateCurrent { $0.contrast = newValue }
-                }
+                adjustmentRow("セピア", \.sepia, in: 0...100)
 
-                sliderRow(
-                    title: "セピア",
-                    value: currentConfig.sepia,
-                    range: 0...100,
-                    unit: "%"
-                ) { newValue in
-                    mutateCurrent { $0.sepia = newValue }
-                }
-
-                sliderRow(
-                    title: "グレースケール",
-                    value: currentConfig.grayscale,
-                    range: 0...100,
-                    unit: "%"
-                ) { newValue in
-                    mutateCurrent { $0.grayscale = newValue }
-                }
+                adjustmentRow("グレースケール", \.grayscale, in: 0...100)
             }
             .padding(11)
             .background(Color.primary.opacity(0.045), in: cardShape)
@@ -206,7 +184,7 @@ public struct DarkModePopoverView: View {
 
             if showCustomCSS {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("ダークモード有効時に即座に適用されます：")
+                    Text("すぐに適用されます（「自動」ではダーク表示中のみ）：")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                     TextEditor(text: Binding(
@@ -234,29 +212,19 @@ public struct DarkModePopoverView: View {
         }
     }
 
-    private func sliderRow(
-        title: String,
-        value: Double,
-        range: ClosedRange<Double>,
-        unit: String,
-        onChange: @escaping (Double) -> Void
+    private func adjustmentRow(
+        _ title: String,
+        _ keyPath: WritableKeyPath<DarkModeSiteConfig, Double>,
+        in bounds: ClosedRange<Double>
     ) -> some View {
-        HStack(spacing: 10) {
-            Text(title)
-                .font(.system(size: 12))
-            Spacer()
-            Text("\(Int(value.rounded()))\(unit)")
-                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 38, alignment: .trailing)
-            AdjustmentButtons(
-                value: Binding(
-                    get: { value },
-                    set: { onChange($0) }
-                ),
-                in: range,
-                step: 1
-            )
-        }
+        AdjustmentSlider(
+            title: title,
+            value: Binding(
+                get: { currentConfig[keyPath: keyPath] },
+                set: { newValue in mutateCurrent { $0[keyPath: keyPath] = newValue } }
+            ),
+            bounds: bounds,
+            step: 5
+        )
     }
 }

@@ -41,7 +41,7 @@ public enum SiteControlTab: String, CaseIterable, Identifiable, Sendable {
         case .overview: return "globe"
         case .passwords: return "key.fill"
         case .adBlock: return "shield.lefthalf.filled"
-        case .darkMode: return "moon.fill"
+        case .darkMode: return "circle.lefthalf.filled"
         }
     }
 }

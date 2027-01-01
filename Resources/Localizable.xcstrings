@@ -1142,13 +1142,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toggle Forced Dark Mode"
+            "value": "Switch Page Colors"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "強制ダークモードを切替"
+            "value": "ページの配色を切替"
           }
         }
       }
@@ -1494,13 +1494,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Site Control (Ad Blocker, Dark Mode & Passwords)"
+            "value": "Site Control (Ad Blocker, Page Colors & Passwords)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "サイト設定（広告ブロック・ダークモード・パスワード）"
+            "value": "サイト設定（広告ブロック・ページの配色・パスワード）"
           }
         }
       }
@@ -1590,13 +1590,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dark"
+            "value": "Colors"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ダーク"
+            "value": "配色"
           }
         }
       }

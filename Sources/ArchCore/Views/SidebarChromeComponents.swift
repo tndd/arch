@@ -181,7 +181,7 @@ internal struct SidebarURLBarView: View {
     }
 
     var body: some View {
-        let isDarkActive = store.isDarkModeActiveForCurrentSite
+        let isDarkActive = store.isPageColorAdjustedForCurrentSite
         let translationStatus = store.activeTabTranslationStatus
         let isTranslated: Bool = {
             if case .translated = translationStatus { return true }

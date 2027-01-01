@@ -15,7 +15,7 @@
 
 ---
 
-Arch 是一款兼顾 Arc 风格操作体验与 WebKit 轻量省电特性的 macOS 原生浏览器。无需依赖第三方扩展，即可开箱使用广告与追踪器拦截、强制深色模式、端侧网页翻译、Bitwarden 集成及原生通行密钥（WebAuthn）支持。
+Arch 是一款兼顾 Arc 风格操作体验与 WebKit 轻量省电特性的 macOS 原生浏览器。无需依赖第三方扩展，即可开箱使用广告与追踪器拦截、网页配色调整（深色 / 浅色）、端侧网页翻译、Bitwarden 集成及原生通行密钥（WebAuthn）支持。
 
 ## 主要功能
 
@@ -32,7 +32,8 @@ Arch 是一款兼顾 Arc 风格操作体验与 WebKit 轻量省电特性的 macO
   - 结合 WebKit 原生 `WKContentRuleList` 与 CSS 元素隐藏规则，高效且低开销
   - 构建期转换并内置 EasyList、EasyPrivacy、Fanboy Annoyances 及日本补充列表（`japan-ads` / `japan-trackers`）——合计 111,396 条网络拦截规则、40,933 条全局元素隐藏选择器与 27,673 条按域名限定的选择器
   - 包含 YouTube 广告规则、按站点暂停/恢复（`⌘⇧B`），以及 uBlock / ABP 风格自定义规则（`||domain.com^`、`##.selector`、`domain.com##.selector`）
-- **内置强制深色模式**
+- **网页配色（深色 / 浅色）**
+  - 深色会反转明亮网页；浅色保持明亮但减弱刺眼的白色；“自动”跟随 macOS 外观切换
   - 亮度、对比度、棕褐色、灰度、渲染策略（Dynamic / Filter）与自定义 CSS 实时生效，无需刷新页面
   - 支持全局设置、单站点覆盖与快捷键快速切换（`⌘⇧D`）
 - **端侧网页翻译（`⌘⇧T`）**
@@ -45,7 +46,7 @@ Arch 是一款兼顾 Arc 风格操作体验与 WebKit 轻量省电特性的 macO
 - **日常体验与诊断工具**
   - 页内查找（`⌘F` / `⌘G` / `⌘⇧G`）、前进/后退快照、悬浮滚动条
   - 一键在 Safari 中打开当前页面以处理 DRM 内容（`⌘⇧O`）
-  - 设置窗口（`⌘,`）涵盖 7 大分类：外观、翻译、省电、密码、广告拦截、深色模式、实验性功能
+  - 设置窗口（`⌘,`）涵盖 7 大分类：外观、翻译、省电、密码、广告拦截、网页配色、实验性功能
 
 ## 运行环境
 
@@ -127,7 +128,7 @@ uv run pytest
 | `⌘⇧K` | 清空 Today 标签页 |
 | `⌘⇧C` | 复制当前 URL |
 | `⌘⇧O` | 在 Safari 中打开当前页面（DRM 移交） |
-| `⌘⇧D` | 快速切换强制深色模式 |
+| `⌘⇧D` | 循环切换网页配色（关闭 → 自动 → 浅色 → 深色） |
 | `⌘⇧B` | 切换当前站点的广告拦截状态 |
 | `⌘⇧T` | 端侧翻译当前页面 / 恢复原文 |
 | `⌘1`–`⌘9` | 切换当前空间内的标签页 |
@@ -164,7 +165,7 @@ arch/
 ├── Sources/
 │   ├── Arch/              # 程序入口、AppDelegate、菜单与快捷键
 │   ├── ArchCore/
-│   │   ├── Engine/        # WebKit、广告拦截、深色模式、翻译、Bitwarden、WebAuthn
+│   │   ├── Engine/        # WebKit、广告拦截、网页配色、翻译、Bitwarden、WebAuthn
 │   │   ├── Models/        # 数据模型、URL 解析、扩展设置
 │   │   ├── Resources/     # 转换后的 AdBlock JSON 规则与报告
 │   │   ├── State/         # BrowserStore（状态管理、持久化、省电、BehaviorLog）

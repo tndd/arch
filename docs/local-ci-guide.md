@@ -24,7 +24,7 @@ Arch は macOS ネイティブ（AppKit / WebKit）アプリであるため、Gi
 テストは実行時間と共有状態の有無で 3 層に分けています。実行の振り分けは `scripts/run_ci_tests.sh` に集約しています。
 
 1. **Pure（ユニットテスト・並列実行）**
-   - 対象スイート: `AdBlockEngineTests`（同梱 15 万件を使わない軽量検証）、`DarkModeTests`、`LocalizationTests`、`MediaCompatibilityTests`、`ScriptEngineTests`、`SearchSuggestionTests`、`SettingsDecodingTests`、`ThemedContextMenuTests`、`URLResolverTests`、`UpdateCheckServiceTests`、`WebAuthnAndCBORTests`
+   - 対象スイート: `AdBlockEngineTests`（同梱 15 万件を使わない軽量検証）、`AdjustmentSliderTests`、`DarkModeTests`、`LocalizationTests`、`MediaCompatibilityTests`、`ScriptEngineTests`、`SearchSuggestionTests`、`SettingsDecodingTests`、`ThemedContextMenuTests`、`URLResolverTests`、`UpdateCheckServiceTests`、`WebAuthnAndCBORTests`
    - AppKit ウィンドウや WebKit ストアなどの共有状態を触らないため `--parallel` で高速実行できます。
 2. **Integration（結合テスト・直列実行）**
    - 対象スイート: `BackForwardSnapshotTests`、`BrowserDiagnosticsTests`、`BrowserStoreTests`、`ClipboardImagePasteTests`、`DownloadManagerTests`、`FaviconTests`、`ManagedWebTabTests`、`PowerAndBehaviorLogTests`、`RenderingPipelineTests`、`SecureClipboardTests`、`SidebarInteractionTests`、`MiniPlayerVisibilityTests`、`AdBlockRuleStoreTests`
