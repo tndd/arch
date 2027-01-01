@@ -14,8 +14,9 @@ public enum DarkModeEngine {
         case .light: rules = lightRules(for: config)
         case .auto:
             // メディアクエリで両方を持たせ、macOS の外観が変わった瞬間に切り替える。
-            rules = media("(prefers-color-scheme: dark)", darkRules(for: config)) + "\n"
-                + media("(prefers-color-scheme: light)", lightRules(for: config))
+            let light = lightRules(for: config)
+            rules = media("(prefers-color-scheme: dark)", darkRules(for: config))
+                + (light.isEmpty ? "" : "\n" + media("(prefers-color-scheme: light)", light))
         }
         return [rules, buildCustomCSS(for: config)]
             .filter { !$0.isEmpty }
@@ -30,8 +31,11 @@ public enum DarkModeEngine {
         String(format: "%.2f", max(bounds.lowerBound, min(bounds.upperBound, percent)) / 100 * scale)
     }
 
-    /// 反転せずに白だけを和らげる。既定では白が #dedbd7 前後の、わずかに温かい灰色になる。
+    /// 「フィルター」のライト配色。画像も含めたページ全体の白を和らげる。
+    /// 「ダイナミック」では `LightColorScript` が色を 1 つずつ変えるため、CSS は要らない。
+    /// 既定では白が #dedbd7 前後の、わずかに温かい灰色になる。
     private static func lightRules(for config: DarkModeSiteConfig) -> String {
+        guard config.strategy == .filter else { return "" }
         let filter = [
             "brightness(\(ratio(config.brightness, in: 50...150, scale: 0.86)))",
             "sepia(0.08)",
@@ -86,39 +90,51 @@ public enum DarkModeEngine {
         return config.activation == .auto ? media("(prefers-color-scheme: dark)", css) : css
     }
 
+    /// CSS の色を `[r, g, b, a]`（sRGB の 0...255 と 0...1）に直す。色でなければ null。
+    private static let parseColorScript = """
+    let archPixel = null;
+    const archParseColor = (value) => {
+        const read = (text) => {
+            const parts = (text.match(/[\\d.]+/g) || []).map(Number);
+            return parts.length < 3 ? null : [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1];
+        };
+        if (/^rgba?\\([\\d\\s.,/]+\\)$/.test(value)) return read(value);
+        if (!archPixel) {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            archPixel = canvas.getContext('2d', { willReadFrequently: true });
+        }
+        if (!archPixel) return null;
+        const unset = '#010203';
+        archPixel.fillStyle = unset;
+        archPixel.fillStyle = value;
+        const text = archPixel.fillStyle;
+        if (text === unset) return null;
+        if (text[0] === '#') return [1, 3, 5].map((i) => parseInt(text.slice(i, i + 2), 16)).concat(1);
+        if (/^rgba?\\(/.test(text)) return read(text);
+        // oklch() や color() などは数値の意味が異なるため、1px 描いて sRGB に直す。
+        archPixel.clearRect(0, 0, 1, 1);
+        archPixel.fillRect(0, 0, 1, 1);
+        const data = archPixel.getImageData(0, 0, 1, 1).data;
+        return [data[0], data[1], data[2], data[3] / 255];
+    };
+    """
+
     /// ページごとに 1 つだけ常駐し、反転の有無と背景画像の補正を管理する JS。
     /// 配色は読み込み後や外観・テーマの切り替えでも変わるため、そのつど判定し直す。
     private static let controllerScript = """
     const archDark = window.__archDark || (window.__archDark = (() => {
+        \(parseColorScript)
+        \(LightColorScript.source)
         const marker = '\(backgroundMarker)';
         const themeAttributes = ['class', 'style', 'data-theme', 'data-color-mode', 'data-mode', 'data-bs-theme', 'data-color-scheme', 'theme'];
         const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
         const pending = new Set();
-        let css = '', custom = '', mode = 'Off';
+        let css = '', custom = '', mode = 'Off', light = null;
         let inverted = false, judgeTimer = 0, scanTimer = 0, judgedAt = -Infinity;
-        let pixel = null;
 
-        // rgb() 以外（oklch や color() など）は数値の意味が異なるため、1px 描いて sRGB に直す。
-        const rgba = (value) => {
-            if (/^rgba?\\(/.test(value)) {
-                const parts = (value.match(/[\\d.]+/g) || []).map(Number);
-                return parts.length < 3 ? null : [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1];
-            }
-            if (!pixel) {
-                const canvas = document.createElement('canvas');
-                canvas.width = canvas.height = 1;
-                pixel = canvas.getContext('2d', { willReadFrequently: true });
-            }
-            if (!pixel) return null;
-            pixel.clearRect(0, 0, 1, 1);
-            pixel.fillStyle = 'rgba(0, 0, 0, 0)';
-            pixel.fillStyle = value;
-            pixel.fillRect(0, 0, 1, 1);
-            const data = pixel.getImageData(0, 0, 1, 1).data;
-            return [data[0], data[1], data[2], data[3] / 255];
-        };
         const luminance = (value) => {
-            const color = rgba(value);
+            const color = archParseColor(value);
             if (!color || color[3] < 0.5) return null;
             return (0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255;
         };
@@ -196,7 +212,8 @@ public enum DarkModeEngine {
             judgedAt = performance.now();
             const id = '\(styleElementID)';
             let element = document.getElementById(id);
-            if (!css) {
+            if (mode === 'Off') {
+                archLight.stop();
                 if (element) element.remove();
                 observer.disconnect();
                 inverted = false;
@@ -220,7 +237,9 @@ public enum DarkModeEngine {
                 freeze.textContent = 'html, body { transition: none !important; }';
                 parent.appendChild(freeze);
                 if (element.sheet) element.sheet.disabled = true;
+                archLight.setBaseDisabled(true);
                 dark = isDarkPage();
+                archLight.setBaseDisabled(false);
                 if (element.sheet) element.sheet.disabled = false;
                 write(element, dark ? custom : css);
                 void getComputedStyle(document.body).backgroundColor;
@@ -228,6 +247,7 @@ public enum DarkModeEngine {
             } else {
                 write(element, css);
             }
+            if (light && !wantsDark && !dark) archLight.start(light); else archLight.stop();
             const wasInverted = inverted;
             inverted = wantsDark && !dark;
             if (inverted && !wasInverted && document.body) {
@@ -238,7 +258,8 @@ public enum DarkModeEngine {
         systemDark.addEventListener('change', judge);
 
         return {
-            apply(nextCSS, nextCustom, nextMode) {
+            apply(nextCSS, nextCustom, nextMode, nextLight) {
+                light = nextLight || null;
                 css = nextCSS;
                 custom = nextCustom;
                 mode = nextMode;
@@ -256,16 +277,30 @@ public enum DarkModeEngine {
     })());
     """
 
+    /// 色を 1 つずつ変換するライト配色の調整値（1 が既定、セピアとグレースケールは 0 が既定）。
+    private struct LightOptions: Encodable {
+        let brightness, contrast, sepia, grayscale: Double
+
+        init(_ config: DarkModeSiteConfig) {
+            brightness = max(50, min(150, config.brightness)) / 100
+            contrast = max(50, min(150, config.contrast)) / 100
+            sepia = max(0, min(100, config.sepia)) / 100
+            grayscale = max(0, min(100, config.grayscale)) / 100
+        }
+    }
+
     /// JS の `apply` へ渡す引数。
     private struct Payload: Encodable {
         let css: String
         let custom: String
         let mode: String
+        let light: LightOptions?
 
         init(_ config: DarkModeSiteConfig) {
             css = DarkModeEngine.buildCSS(for: config)
             custom = DarkModeEngine.buildCustomCSS(for: config)
             mode = config.activation.rawValue
+            light = config.strategy == .dynamic ? LightOptions(config) : nil
         }
     }
 
@@ -275,7 +310,7 @@ public enum DarkModeEngine {
         (function() {
             \(controllerScript)
             const selected = \(encodeJSON(Payload(config)));
-            archDark.apply(selected.css, selected.custom, selected.mode);
+            archDark.apply(selected.css, selected.custom, selected.mode, selected.light);
         })();
         """
     }
@@ -296,7 +331,7 @@ public enum DarkModeEngine {
             const host = (window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
             const selected = Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig;
 
-            archDark.apply(selected.css, selected.custom, selected.mode);
+            archDark.apply(selected.css, selected.custom, selected.mode, selected.light);
             // ページの配色は本文とスタイルシートの読み込み後に確定するため、そこで判定し直す。
             document.addEventListener('DOMContentLoaded', archDark.refresh, { once: true });
             window.addEventListener('load', archDark.refresh, { once: true });

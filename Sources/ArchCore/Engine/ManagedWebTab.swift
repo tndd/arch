@@ -390,6 +390,8 @@ public final class ManagedWebTab: NSObject {
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archAutofill")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archDiag")
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archNWStream")
+        controller.addScriptMessageHandler(
+            StylesheetLoader.shared, contentWorld: .defaultClient, name: LightColorScript.stylesheetHandlerName)
 
         let nwBridge = GeminiWebChannelBridge(webView: archWebView)
         nwBridge.onDiagnosticEvent = { [weak self] detail in
@@ -515,6 +517,8 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archAutofill", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archDiag", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archNWStream", contentWorld: .defaultClient)
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: LightColorScript.stylesheetHandlerName, contentWorld: .defaultClient)
         geminiWebChannelBridge?.invalidate()
         geminiWebChannelBridge = nil
         retryController.cancelPendingTasks()

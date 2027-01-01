@@ -112,9 +112,9 @@ public enum DarkModeStrategy: String, Codable, CaseIterable, Identifiable, Senda
     public var description: String {
         switch self {
         case .dynamic:
-            return "画像や動画を保護しながら自然にダーク化します"
+            return "画像や動画を保護しながら、ページの色を自然に整えます"
         case .filter:
-            return "従来の CSS 反転＋色相回転フィルターを適用します"
+            return "ページ全体に CSS フィルターをまとめてかけます"
         }
     }
 }

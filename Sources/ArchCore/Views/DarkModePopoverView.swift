@@ -126,26 +126,23 @@ public struct DarkModePopoverView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                // 変換方式の違いはダーク配色にだけある。
-                if currentConfig.lastMode != .light {
-                    HStack {
-                        Text("変換方式")
-                            .font(.system(size: 12, weight: .medium))
-                        Spacer()
-                        PanelSegmentedControl(
-                            options: DarkModeStrategy.allCases,
-                            selection: Binding(
-                                get: { currentConfig.strategy },
-                                set: { value in mutateCurrent { $0.strategy = value } }
-                            ),
-                            title: \.localizedTitle,
-                            compact: true
-                        )
-                        .frame(width: 184)
-                    }
-
-                    Divider().opacity(0.5)
+                HStack {
+                    Text("変換方式")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    PanelSegmentedControl(
+                        options: DarkModeStrategy.allCases,
+                        selection: Binding(
+                            get: { currentConfig.strategy },
+                            set: { value in mutateCurrent { $0.strategy = value } }
+                        ),
+                        title: \.localizedTitle,
+                        compact: true
+                    )
+                    .frame(width: 184)
                 }
+
+                Divider().opacity(0.5)
 
                 adjustmentRow("明るさ", \.brightness, in: 50...150)
 
