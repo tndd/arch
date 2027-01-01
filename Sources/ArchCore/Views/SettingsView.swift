@@ -579,6 +579,11 @@ public struct SettingsView: View {
                     get: { store.powerSettings.prewarmFavoriteTabs },
                     set: { enabled in store.updatePowerSettings { $0.prewarmFavoriteTabs = enabled } }
                 ))
+                if let blocker = store.startupPrewarmBlocker {
+                    Text(blocker.explanation)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
                 Toggle("事前読み込み後にタイルを凍結して待機", isOn: Binding(
                     get: { store.powerSettings.freezePrewarmedFavorites },

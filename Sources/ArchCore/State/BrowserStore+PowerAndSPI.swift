@@ -191,6 +191,22 @@ extension BrowserStore {
             && !systemPowerProfile.isUnderThermalPressure
     }
 
+    /// 事前読み込みがオンなのに、起動時の暖気の対象が 1 件もない理由。対象がある場合は nil。
+    public var startupPrewarmBlocker: StartupPrewarmBlocker? {
+        guard powerSettings.prewarmFavoriteTabs, !sharedFavorites.isEmpty else { return nil }
+        if sharedFavorites.allSatisfy({ $0.resolvedWarmupPolicy == .off }) { return .allTilesOff }
+        if prewarmsOnlyExplicitTiles {
+            return sharedFavorites.contains { $0.resolvedWarmupPolicy == .always } ? nil : .lowPowerWithoutAlwaysTile
+        }
+        return effectiveMaxAutoPrewarmFavoriteCount == 0 ? .thermalPressure : nil
+    }
+
+    /// 同時に読み込む暖気タイルの数。バッテリー駆動・低電力・高温のときは控える。
+    public var favoritePrewarmConcurrency: Int {
+        guard powerSettings.adaptiveBatteryPowerSaving else { return 3 }
+        return systemPowerProfile.powerSource == .battery || systemPowerProfile.isConstrainedPower ? 2 : 3
+    }
+
     public var effectiveMaxAutoPrewarmFavoriteCount: Int {
         guard powerSettings.adaptiveBatteryPowerSaving else {
             return Self.maxAutoPrewarmFavoriteCount
@@ -517,6 +533,30 @@ extension BrowserStore {
         }
     }
 
+    /// タイルの初回読み込みにかかった時間を測る。最初の `didFinish` は白紙の中継ページの
+    /// こともあるため、スクリプトが揃って画面に中身が出るまでを所要時間にする。
+    internal func measureTileContentReady(tabID: UUID) {
+        guard sharedFavorites.contains(where: { $0.id == tabID }), let managed = managedTabs[tabID] else { return }
+        tileLoadMeasureTasks[tabID]?.cancel()
+        tileLoadMeasureTasks[tabID] = Task { @MainActor [weak self, weak managed] in
+            let deadline = ContinuousClock.now + .seconds(60)
+            while !Task.isCancelled, ContinuousClock.now < deadline {
+                guard let self, let managed, self.managedTabs[tabID] === managed,
+                      !WebKitSPI.isSuspendedOrSuspending(managed.webView) else { return }
+                if managed.hasSettledInitialLoad, !managed.webView.isLoading,
+                   await !managed.hasPendingScriptWork(),
+                   await managed.capturePageFingerprint()?.isBlank == false,
+                   !Task.isCancelled, let elapsedMs = managed.millisecondsSinceInitialLoadStart {
+                    self.recordInitialLoadDuration(tabID: tabID, elapsedMs: elapsedMs)
+                    self.logBehavior("tabLoadTiming", tabID: tabID, spaceID: self.spaceID(ofTab: tabID),
+                                     detail: "contentReady +\(elapsedMs)ms")
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
     /// 初回コールドロード時間（ms）を指数移動平均で記録し、重い SPA（muse.ai, ChatGPT 等）の優先選出に活かす (#162)。
     internal func recordInitialLoadDuration(tabID: UUID, elapsedMs: Int) {
         guard elapsedMs > 0 else { return }
@@ -666,6 +706,11 @@ extension BrowserStore {
                 try? await Task.sleep(for: .milliseconds(250))
                 continue
             }
+            // 画面が白いままの中継ページは、読み込み完了と数えない。
+            if hydrationSettleDelay > .zero, await managed.capturePageFingerprint()?.isBlank == true {
+                try? await Task.sleep(for: .milliseconds(250))
+                continue
+            }
             break
         }
 
@@ -683,7 +728,74 @@ extension BrowserStore {
         logBehavior("powerDecision", tabID: tabID, spaceID: spaceID, detail: "\(outcome) ms=\(elapsedMs)")
 
         if activeTab?.id != tabID, !managed.hasBeenActivatedByUser {
-            await parkPrewarmedFavoriteTab(tabID: tabID, spaceID: spaceID, allowFreeze: !Task.isCancelled)
+            if Task.isCancelled {
+                await parkPrewarmedFavoriteTab(tabID: tabID, spaceID: spaceID, allowFreeze: false)
+            } else {
+                startFavoriteSettle(tabID: tabID, spaceID: spaceID)
+            }
+        }
+    }
+
+    /// 凍結前の確認は時間がかかるため、次のタイルの暖気を待たせずに別のタスクで進める。
+    internal func startFavoriteSettle(tabID: UUID, spaceID: UUID) {
+        favoriteSettleTasks[tabID]?.cancel()
+        // 待つ間もウィンドウに載せたままにして、描画と読み込みを止めない。
+        prewarmingFavoriteTabIDs.insert(tabID)
+        favoriteSettleTasks[tabID] = Task { @MainActor [weak self] in
+            await self?.parkPrewarmedFavoriteTab(tabID: tabID, spaceID: spaceID)
+            guard let self, !Task.isCancelled else { return }
+            self.prewarmingFavoriteTabIDs.remove(tabID)
+            self.favoriteSettleTasks[tabID] = nil
+        }
+    }
+
+    /// 凍結してよい状態になるまで待つ。戻り値は見送る理由で、nil なら凍結できる。
+    /// 読み込みとスクリプトが終わり、画面が白紙でないまま変化せず、通信も止まっていることを条件にする。
+    private func waitForFavoriteToSettle(tabID: UUID, managed: ManagedWebTab) async -> String? {
+        managed.startNetworkActivityTracking()
+        let deadline = ContinuousClock.now + favoriteSettleTimeout
+        var reference: PageFingerprint?
+        var stableSince = ContinuousClock.now
+        while true {
+            guard !Task.isCancelled else { return "cancelled" }
+            if activeTab?.id == tabID || managed.hasBeenActivatedByUser { return "selected" }
+            guard managedTabs[tabID] === managed, canFreezeFavorite(tabID) else { return "notEligible" }
+
+            let waiting: String?
+            if !managed.hasSettledInitialLoad || managed.webView.isLoading {
+                waiting = "stillLoading"
+                reference = nil
+            } else if await managed.hasPendingScriptWork() {
+                waiting = "scriptsBusy"
+                reference = nil
+            } else if let screen = await managed.capturePageFingerprint() {
+                if screen.isBlank {
+                    waiting = "blankScreen"
+                    reference = nil
+                } else {
+                    if reference.map(screen.differs) ?? true {
+                        reference = screen
+                        stableSince = .now
+                    }
+                    if ContinuousClock.now - stableSince < favoriteScreenStableDuration {
+                        waiting = "screenChanging"
+                    } else if !managed.isNetworkQuiet(for: favoriteNetworkQuietDuration) {
+                        waiting = "networkBusy"
+                    } else {
+                        waiting = nil
+                    }
+                }
+            } else {
+                waiting = "noSnapshot"
+                reference = nil
+            }
+
+            guard let waiting else { return nil }
+            guard ContinuousClock.now < deadline else {
+                favoriteSettleFailedAt[tabID] = Date()
+                return waiting
+            }
+            try? await Task.sleep(for: favoriteSettlePollInterval)
         }
     }
 
@@ -713,7 +825,6 @@ extension BrowserStore {
         if !powerSettings.freezePrewarmedFavorites { return "freezeDisabled" }
         if !allowFreeze { return "cancelled" }
         if !canFreezeFavorite(tabID) { return "notEligible" }
-        if !managed.hasSettledInitialLoad || managed.webView.isLoading { return "stillLoading" }
         if isAudibleTab(tabID) { return "audible" }
         return nil
     }
@@ -728,9 +839,12 @@ extension BrowserStore {
         silentBackgroundedTabIDs.insert(tabID)
 
         let effective = effectiveExperimentalSettings
+        let started = ContinuousClock.now
         var skipReason = freezeSkipReason(tabID: tabID, managed: managed, allowFreeze: allowFreeze)
-        if skipReason == nil, await managed.hasPendingScriptWork() {
-            skipReason = "scriptsBusy"
+        if skipReason == nil {
+            skipReason = await waitForFavoriteToSettle(tabID: tabID, managed: managed)
+            // 待つ間に開かれたタイルは、選択側の処理に任せる。
+            if skipReason == "selected" { return }
         }
         // 確認を待つ間に選択や設定が変わっていないかを見直す。
         guard activeTab?.id != tabID, backgroundVideoID != tabID, managedTabs[tabID] === managed else { return }
@@ -742,7 +856,10 @@ extension BrowserStore {
             if frozen {
                 guard acceptFavoriteFreeze(tabID, managed: managed) else { return }
                 warmFrozenTabIDs.insert(tabID)
-                logBehavior("powerDecision", tabID: tabID, spaceID: spaceID, detail: "prewarmFrozen")
+                favoriteSettleFailedAt[tabID] = nil
+                let waited = (ContinuousClock.now - started).components
+                logBehavior("powerDecision", tabID: tabID, spaceID: spaceID,
+                            detail: "prewarmFrozen settleMs=\(waited.seconds * 1000 + waited.attoseconds / 1_000_000_000_000_000)")
                 evictExcessWarmFrozenFavoritesIfNeeded(protecting: tabID)
                 return
             }
@@ -762,7 +879,7 @@ extension BrowserStore {
         )
     }
 
-    /// Sequentially prewarms unloaded tabs in the cross-Space shared Favorites grid behind
+    /// Prewarms unloaded tabs in the cross-Space shared Favorites grid, a few at a time, behind
     /// the visible canvas so clicking any grid tile from any Space opens instantaneously.
     /// Background media is muted during prewarm so sites like YouTube never play audio until selected.
     @discardableResult
@@ -818,43 +935,55 @@ extension BrowserStore {
         }
 
         var prewarmedCount = 0
-        for tab in candidates {
-            guard !Task.isCancelled,
-                  powerSettings.prewarmFavoriteTabs,
-                  !stoppedTabsForWindowClose else {
-                break
-            }
-            if requireOpenWindow && effectiveMaxAutoPrewarmFavoriteCount == 0
-                && !(prewarmsOnlyExplicitTiles && tab.resolvedWarmupPolicy == .always) {
-                break
-            }
-            if requireOpenWindow, prewarmedCount >= effectiveMaxAutoPrewarmFavoriteCount,
-               tab.resolvedWarmupPolicy != .always { break }
-            guard activeTab?.id != tab.id, !loadedTabIDs.contains(tab.id),
-                  let liveTab = sharedFavorites.first(where: { $0.id == tab.id }),
-                  liveTab.resolvedWarmupPolicy != .off else {
-                continue
-            }
+        // 読み込みは数枚ずつ進め、1 枚が終わるたびに次を始める。取り消しは各タスクにも伝わる。
+        await withTaskGroup(of: Void.self) { group in
+            var running = 0
+            for tab in candidates {
+                if running >= favoritePrewarmConcurrency {
+                    await group.next()
+                    running -= 1
+                }
+                guard !Task.isCancelled,
+                      powerSettings.prewarmFavoriteTabs,
+                      !stoppedTabsForWindowClose else {
+                    break
+                }
+                if requireOpenWindow && effectiveMaxAutoPrewarmFavoriteCount == 0
+                    && !(prewarmsOnlyExplicitTiles && tab.resolvedWarmupPolicy == .always) {
+                    break
+                }
+                if requireOpenWindow, prewarmedCount >= effectiveMaxAutoPrewarmFavoriteCount,
+                   tab.resolvedWarmupPolicy != .always { break }
+                guard activeTab?.id != tab.id, !loadedTabIDs.contains(tab.id),
+                      let liveTab = sharedFavorites.first(where: { $0.id == tab.id }),
+                      liveTab.resolvedWarmupPolicy != .off else {
+                    continue
+                }
 
-            prewarmingFavoriteTabIDs.insert(liveTab.id)
-            let managed = ensureManagedTab(for: liveTab, in: space)
-            // Keep prewarming tabs silent until the user explicitly switches to them.
-            if activeTab?.id != liveTab.id {
-                managed.setMediaPlaybackSuspended(true)
-            }
-            prewarmedCount += 1
-            logBehavior("powerDecision", tabID: liveTab.id, spaceID: resolvedSpaceID, detail: "prewarmStarted")
+                prewarmingFavoriteTabIDs.insert(liveTab.id)
+                let managed = ensureManagedTab(for: liveTab, in: space)
+                // Keep prewarming tabs silent until the user explicitly switches to them.
+                if activeTab?.id != liveTab.id {
+                    managed.setMediaPlaybackSuspended(true)
+                }
+                prewarmedCount += 1
+                logBehavior("powerDecision", tabID: liveTab.id, spaceID: resolvedSpaceID, detail: "prewarmStarted")
 
-            await awaitPrewarmSettlementAndPark(
-                tabID: liveTab.id,
-                managed: managed,
-                spaceID: resolvedSpaceID,
-                perTabTimeout: perTabTimeout,
-                hydrationSettleDelay: effectiveHydrationDelay
-            )
+                let startedID = liveTab.id
+                group.addTask { [weak self] in
+                    await self?.awaitPrewarmSettlementAndPark(
+                        tabID: startedID,
+                        managed: managed,
+                        spaceID: resolvedSpaceID,
+                        perTabTimeout: perTabTimeout,
+                        hydrationSettleDelay: effectiveHydrationDelay
+                    )
+                }
+                running += 1
 
-            if interTabCooldown > .zero {
-                try? await Task.sleep(for: interTabCooldown)
+                if interTabCooldown > .zero {
+                    try? await Task.sleep(for: interTabCooldown)
+                }
             }
         }
         return prewarmedCount
@@ -960,6 +1089,15 @@ extension BrowserStore {
                   now.timeIntervalSince(tab.lastAccessedAt) >= favoriteRefreezeIdleInterval else {
                 continue
             }
+            // 一度も開いていないタイルは、暖気直後と同じ確認をしてから凍結する。
+            // 収まらなかったページを撮り続けないよう、次の確認は 10 分空ける。
+            if !managed.hasBeenActivatedByUser {
+                if favoriteSettleFailedAt[tabID].map({ now.timeIntervalSince($0) >= 600 }) ?? true {
+                    startFavoriteSettle(tabID: tabID, spaceID: spaceID(ofTab: tabID) ?? activeSpaceID)
+                }
+                continue
+            }
+            if !managed.isNetworkQuiet(for: favoriteNetworkQuietDuration) { continue }
             if await isAudibleTabAsync(tabID, now: now) { continue }
             if await managed.hasPendingScriptWork() { continue }
             if await managed.isLikelyGeneratingInteractiveResponse() { continue }

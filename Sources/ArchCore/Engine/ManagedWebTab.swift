@@ -495,7 +495,7 @@ public final class ManagedWebTab: NSObject {
     }
 
     public func teardown() {
-        stopResourceObserver()
+        removeResourceObserver()
         observations.forEach { $0.invalidate() }
         observations.removeAll()
         if let powerStateObserver {
@@ -1250,7 +1250,7 @@ public final class ManagedWebTab: NSObject {
 
     /// Delegates experimental WebKit SPI preference updates to the isolated `WebKitSPI` module.
     public func applyExperimentalSettings(_ settings: ExperimentalEngineSettings) {
-        if !settings.masterSPIEnabled { stopResourceObserver() }
+        if !settings.masterSPIEnabled { removeResourceObserver() }
         latestExperimentalSettings = settings
         webView.isInspectable = settings.enableWebInspector
         if !Self.requiresHydrationGrace(for: settings) {
