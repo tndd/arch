@@ -404,10 +404,11 @@ extension BrowserStore {
         guard timingOrigin(url) == responseTimingOrigin else { stopResponseTiming(); return }
         guard url?.host == "gemini.google.com", url?.scheme == "https", let web = managedTabs[id]?.webView else { return }
         Task { @MainActor [weak self, weak web] in
-            guard let web, self?.responseTimingID == id else { return }
+            // 休眠中に JavaScript を実行すると例外になる (#199)。
+            guard let web, self?.responseTimingID == id, !WebKitSPI.isSuspendedOrSuspending(web) else { return }
             do {
                 _ = try await web.callAsyncJavaScript(ResponseDiagnostics.bridge, arguments: [:], in: nil, contentWorld: .defaultClient)
-                guard self?.responseTimingID == id else { return }
+                guard self?.responseTimingID == id, !WebKitSPI.isSuspendedOrSuspending(web) else { return }
                 let result = try await web.callAsyncJavaScript("return " + ResponseDiagnostics.start, arguments: [:], in: nil, contentWorld: .page)
                 if result as? Bool != true { self?.logDiagnostic("responseTiming", tabID: id, detail: "unavailable") }
             } catch {
