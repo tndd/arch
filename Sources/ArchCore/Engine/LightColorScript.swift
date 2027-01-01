@@ -266,8 +266,10 @@ enum LightColorScript {
             copies.set(href, copy);
             if (!copy.text) {
                 copy.loading = true;
+                loadingCopies++;
                 try { copy.text = await handler.postMessage(href); } catch (error) { copy.text = null; }
                 copy.loading = false;
+                loadingCopies--;
             }
             if (!copy.text || !options || !owner.isConnected) return;
             const element = document.createElement('style');
@@ -374,11 +376,13 @@ enum LightColorScript {
                     observer.observe(element.shadowRoot, { childList: true, subtree: true });
                     visitTree(element.shadowRoot);
                 }
+                if (element.getRootNode() === document) whiteCandidates.add(element);
                 if (element.hasAttribute('style')) visitInline(element);
                 if (element.hasAttribute('bgcolor') || element.localName === 'font' || element.localName === 'body') visitAttributes(element);
             };
             if (root.nodeType === 1) visit(root);
             if (root.querySelectorAll) for (const element of root.querySelectorAll('*')) visit(element);
+            scheduleWhite();
         };
 
         // ---- 下地 ----
@@ -397,12 +401,14 @@ enum LightColorScript {
                 base.textContent = `@layer arch-light-base { :where(html) { color: ${color('#000')} }
                     :where(a:any-link) { color: ${color('#0000ee')} }
                     :where(a:visited) { color: ${color('#551a8b')} }
-                    :where(a:active) { color: ${color('#f00')} } }`;
+                    :where(a:active) { color: ${color('#f00')} }
+                    :where([${whiteAttribute}=field]) { border: 1px solid ${color('#a0a0a0')}; border-radius: 4px; padding: 2px } }`;
                 parent.prepend(base);
                 inlineKeys = new Set();
                 if (inline) inline.remove();
                 inline = ownStyle('inline');
                 parent.append(inline);
+                for (const rule of whiteRules()) insert(inline.sheet, rule);
                 if (document.body) visitTree(document.documentElement);
             }
         };
@@ -420,6 +426,51 @@ enum LightColorScript {
             if ([document.documentElement, document.body].every((element) => !element || isClear(element))) {
                 style.setProperty('background-color', softenLiteral('#fff'));
             }
+        };
+
+        // ---- 変換し漏れた白 ----
+        // OS 標準の入力欄や、中身を取り寄せられなかった CSS の白は、表示された色を見て弱める。文字と画像には触らない。
+        const whiteAttribute = 'data-arch-light-white';
+        const whiteCandidates = new Set();
+        let whiteTimer = 0, loadingCopies = 0;
+        const isField = (element) => /^(textarea|select)$/.test(element.localName)
+            || (element.localName === 'input' && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/.test(element.type));
+        const isTooWhite = (element) => {
+            const color = archParseColor(getComputedStyle(element).backgroundColor);
+            if (!color || color[3] < 0.5 || toHSL(color)[2] < lightEnd[2] + 0.04) return false;
+            if (isField(element)) return true;
+            // つまみや色見本のような小さい部品は、白いことに意味があるので残す。
+            const box = element.getBoundingClientRect();
+            return box.width >= 40 && box.height >= 20 && !(element.parentElement && element.parentElement.isContentEditable);
+        };
+        const scanWhite = () => {
+            whiteTimer = 0;
+            if (!options || paused) return;
+            // 読み込みの途中で決めると、後から届く CSS の色を隠してしまう。
+            if (document.readyState !== 'complete' || loadingCopies) { scheduleWhite(); return; }
+            const found = [];
+            let count = 0;
+            for (const element of whiteCandidates) {
+                whiteCandidates.delete(element);
+                if (element.isConnected && !element.hasAttribute(whiteAttribute) && isTooWhite(element)) found.push(element);
+                if (++count >= 400) break;
+            }
+            for (const element of found) element.setAttribute(whiteAttribute, isField(element) ? 'field' : '');
+            if (whiteCandidates.size) whiteTimer = setTimeout(scanWhite, 16);
+        };
+        const scheduleWhite = () => {
+            if (whiteCandidates.size && !whiteTimer) whiteTimer = setTimeout(scanWhite, 300);
+        };
+        /// 色の調整値に合わせた、白を弱めるルール。
+        const whiteRules = () => {
+            const white = soften([255, 255, 255, 1]);
+            const level = (0.2126 * white[0] + 0.7152 * white[1] + 0.0722 * white[2]) / 255;
+            return [
+                // ページ側の !important な指定にも勝てるよう、ID 2 つ分の詳細度を足す。
+                `[${whiteAttribute}]:not(#arch-none#arch-none) { background-color: ${hex(white)} !important }`,
+                // 埋め込みページの中は読めないため、まとめて明るさを下げる。動画プレーヤーは除く。
+                `iframe:not([allowfullscreen], [webkitallowfullscreen], [allow*="fullscreen"], [allow*="encrypted-media"]) { filter: brightness(${level.toFixed(3)}) }`,
+            ];
         };
 
         // ---- 監視 ----
@@ -478,6 +529,10 @@ enum LightColorScript {
             for (const copy of copies.values()) if (copy.element) { copy.element.remove(); copy.element = null; }
             for (const element of [base, inline]) if (element) element.remove();
             base = inline = null;
+            clearTimeout(whiteTimer);
+            whiteTimer = 0;
+            whiteCandidates.clear();
+            for (const element of document.querySelectorAll(`[${whiteAttribute}]`)) element.removeAttribute(whiteAttribute);
             hasCanvas = false;
             sheetCount = 0;
             sheets = new WeakMap();
