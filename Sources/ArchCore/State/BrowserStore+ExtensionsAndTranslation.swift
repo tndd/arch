@@ -37,11 +37,15 @@ extension BrowserStore {
     }
 
     public func recompileAdBlocker(reloadActive: Bool) async {
+        adBlockCompileGeneration += 1
+        let generation = adBlockCompileGeneration
         let (ruleLists, compiled) = await AdBlockEngine.compileContentRuleLists(
             from: adBlockSettings,
             preferFastManifestCache: true,
             manifestCacheURL: adBlockManifestCacheURL
         )
+        // 待つ間に設定が変わっていたら、新しい方の結果に任せる。
+        guard generation == adBlockCompileGeneration else { return }
         self.compiledContentRuleLists = ruleLists
         self.compiledAdBlockRules = compiled
         self.compiledRuleCount = compiled.ruleCount
@@ -254,6 +258,9 @@ extension BrowserStore {
 
     internal func handleTabDidFinishLoad(tabID: UUID, url: URL?) {
         markTabContentReady(tabID)
+        if let title = managedTabs[tabID]?.webView.title, !title.isEmpty, let url {
+            updateHistoryTitle(title, urlString: url.absoluteString)
+        }
         if activeTab?.id != tabID {
             triggerTabPulse(tabID, coalesceInterval: .milliseconds(500))
         }
@@ -355,12 +362,16 @@ extension BrowserStore {
               let managed = managedTabs[tabID] ?? activeManagedTab else { return }
 
         let targetCode = targetLanguageCode ?? translationSettings.targetLanguage
+        let token = UUID()
+        cancelTranslation(forTab: tabID)
+        translationTokens[tabID] = token
         tabTranslationStates[tabID] = .extracting
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let jsonString = try await managed.evaluateJSInClientWorld(PageTranslationEngine.extractSegmentsJS)
+                guard self.translationTokens[tabID] == token else { return }
                 guard let jsonString,
                       let data = jsonString.data(using: .utf8),
                       let segments = try? JSONDecoder().decode([ExtractedTextSegment].self, from: data),
@@ -384,48 +395,64 @@ extension BrowserStore {
                     return
                 }
 
-                self.pendingTranslationJob = PendingTranslationJob(
-                    tabID: tabID,
-                    segments: segments,
-                    sourceCode: detectedSource,
-                    targetCode: normalizedTarget
-                )
-
-                let sourceLang = Locale.Language(identifier: detectedSource)
-                let targetLang = Locale.Language(identifier: normalizedTarget)
                 self.tabTranslationStates[tabID] = .translating(
                     completed: 0,
                     total: segments.count,
                     sourceCode: detectedSource,
                     targetCode: normalizedTarget
                 )
-
-                if var existing = self.translationConfiguration,
-                   existing.source == sourceLang,
-                   existing.target == targetLang {
-                    existing.invalidate()
-                    self.translationConfiguration = existing
-                } else {
-                    self.translationConfiguration = TranslationSession.Configuration(
-                        source: sourceLang,
-                        target: targetLang
-                    )
-                }
+                self.translationQueue.append(PendingTranslationJob(
+                    token: token,
+                    tabID: tabID,
+                    segments: segments,
+                    sourceCode: detectedSource,
+                    targetCode: normalizedTarget
+                ))
+                self.startNextTranslationIfIdle()
             } catch {
+                guard self.translationTokens[tabID] == token else { return }
                 self.tabTranslationStates[tabID] = .failed("Failed to read page text")
                 self.showToast("Translation failed")
             }
         }
     }
 
-    public func runPendingTranslation(using session: TranslationSession) async {
-        guard let job = pendingTranslationJob else { return }
-        pendingTranslationJob = nil
-
-        guard let managed = managedTabs[job.tabID] else {
-            tabTranslationStates[job.tabID] = .idle
+    /// 翻訳は 1 件ずつ進める。複数のタブが同時に依頼しても、後の依頼が前の依頼を消さない。
+    internal func startNextTranslationIfIdle() {
+        guard runningTranslationJob == nil else { return }
+        while let job = translationQueue.first {
+            translationQueue.removeFirst()
+            guard translationTokens[job.tabID] == job.token else { continue }
+            runningTranslationJob = job
+            let source = Locale.Language(identifier: job.sourceCode)
+            let target = Locale.Language(identifier: job.targetCode)
+            if var existing = translationConfiguration, existing.source == source, existing.target == target {
+                existing.invalidate()
+                translationConfiguration = existing
+            } else {
+                translationConfiguration = TranslationSession.Configuration(source: source, target: target)
+            }
             return
         }
+    }
+
+    /// ページが移動した、またはタブを閉じたときに、進行中の翻訳を無効にする。
+    internal func cancelTranslation(forTab tabID: UUID) {
+        guard translationTokens.removeValue(forKey: tabID) != nil else { return }
+        switch tabTranslationStates[tabID] {
+        case .extracting, .translating: tabTranslationStates[tabID] = .idle
+        default: break
+        }
+    }
+
+    public func runPendingTranslation(using session: TranslationSession) async {
+        guard let job = runningTranslationJob else { return }
+        defer {
+            runningTranslationJob = nil
+            startNextTranslationIfIdle()
+        }
+        func isCurrent() -> Bool { translationTokens[job.tabID] == job.token }
+        guard isCurrent(), let managed = managedTabs[job.tabID] else { return }
 
         do {
             try await session.prepareTranslation()
@@ -439,6 +466,7 @@ extension BrowserStore {
                 let end = min(start + chunkSize, total)
                 let slice = Array(job.segments[start..<end])
                 let translated = try await PageTranslationEngine.translateChunk(slice, using: session)
+                guard isCurrent() else { return }
                 let pairs = translated.map { (id: $0.id, translated: $0.translated) }
 
                 let patchJS = PageTranslationEngine.applyTranslationsJS(pairs)
@@ -463,6 +491,7 @@ extension BrowserStore {
             )
             showToast("Translated (\(job.sourceCode.uppercased()) → \(job.targetCode.uppercased()))")
         } catch {
+            guard isCurrent() else { return }
             tabTranslationStates[job.tabID] = .failed(error.localizedDescription)
             showToast("Translation unavailable: check language pack")
         }

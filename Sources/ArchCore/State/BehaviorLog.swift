@@ -105,6 +105,41 @@ public final class BehaviorLogger: @unchecked Sendable {
         closeLocked()
     }
 
+    /// 消した履歴の URL と題名を記録からも除く。`urls` が nil なら全件。時刻と種別は診断用に残す。
+    public func redactPages(urls: Set<String>?) {
+        lock.lock()
+        defer { lock.unlock() }
+        closeLocked()
+        let decoder = JSONDecoder()
+        for stamp in BehaviorLogReader.availableDayStamps(in: directory) {
+            let file = BehaviorLogReader.fileURL(in: directory, dayStamp: stamp)
+            guard let data = try? Data(contentsOf: file) else { continue }
+            var output = Data(capacity: data.count)
+            var changed = false
+            for line in data.split(separator: 0x0A) {
+                if var event = try? decoder.decode(BehaviorLogEvent.self, from: Data(line)),
+                   event.url != nil || event.title != nil || event.detail?.contains("://") == true,
+                   urls == nil || event.url.map({ urls!.contains($0) }) == true {
+                    event.url = nil
+                    event.title = nil
+                    if event.detail?.contains("://") == true { event.detail = nil }
+                    if let redacted = try? encoder.encode(event) {
+                        output.append(redacted)
+                        output.append(0x0A)
+                        changed = true
+                        continue
+                    }
+                }
+                output.append(contentsOf: line)
+                output.append(0x0A)
+            }
+            if changed {
+                try? output.write(to: file, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            }
+        }
+    }
+
     private func closeLocked() {
         if let fileHandle {
             try? fileHandle.close()
@@ -321,6 +356,11 @@ extension BrowserStore {
     ) {
         guard powerSettings.behaviorLogEnabled else { return }
         behaviorLogger.log(kind: kind, tabID: tabID, spaceID: spaceID, url: url, title: title, detail: detail)
+    }
+
+    internal func redactBehaviorLog(urls: Set<String>?) {
+        let logger = behaviorLogger
+        Task.detached(priority: .utility) { logger.redactPages(urls: urls) }
     }
 
     internal func tabForLog(_ tabID: UUID) -> BrowserTab? {

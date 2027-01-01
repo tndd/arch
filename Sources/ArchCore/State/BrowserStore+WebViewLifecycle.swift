@@ -57,14 +57,17 @@ extension BrowserStore {
         managed.onMetadataChanged = { [weak self] tabID, title, urlString in
             self?.updateTabMetadata(tabID: tabID, title: title, urlString: urlString)
         }
-        managed.onOpenNewTab = { [weak self] url, spaceID in
+        // タイルは全スペース共通で、タブも移動できる。作成時のスペースではなく、いまの所属先で開く。
+        managed.onOpenNewTab = { [weak self, id = managed.tabID] url, _ in
             guard let self else { return }
+            let spaceID = self.spaceID(ofTab: id) ?? self.activeSpaceID
             withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
                 _ = self.openTab(url: url, inSpaceID: spaceID, activate: true, sessionProfileID: inheritedSessionID)
             }
         }
-        managed.onOpenBackgroundTab = { [weak self] url, spaceID in
+        managed.onOpenBackgroundTab = { [weak self, id = managed.tabID] url, _ in
             guard let self else { return }
+            let spaceID = self.spaceID(ofTab: id) ?? self.activeSpaceID
             withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
                 _ = self.openTab(url: url, inSpaceID: spaceID, activate: false, sessionProfileID: inheritedSessionID)
             }
@@ -308,6 +311,8 @@ extension BrowserStore {
             // Clear stale translation state when tab navigates to another URL
             if case .translated = tabTranslationStates[tabID] {
                 tabTranslationStates[tabID] = .idle
+            } else if didChangeURL {
+                cancelTranslation(forTab: tabID)
             }
             tabDetectedLanguages.removeValue(forKey: tabID)
             if didChangeHost && activeTab?.id == tabID {
@@ -320,11 +325,16 @@ extension BrowserStore {
                 let targetZoom = effectivePageZoom(forHost: URLResolver.host(for: URL(string: finalURL)))
                 managed.setPageZoom(targetZoom)
             }
-            recordHistory(
-                title: updatedTitle ?? finalURL,
-                urlString: finalURL,
-                spaceID: tabSpaceID
-            )
+            if urlString?.isEmpty == false {
+                // 別サイトへ移った直後の題名は前のページのもの。新しい題名が届くまで URL を仮の題名にする。
+                recordHistory(
+                    title: didChangeHost ? (title ?? finalURL) : (updatedTitle ?? finalURL),
+                    urlString: finalURL,
+                    spaceID: tabSpaceID
+                )
+            } else if let title, !title.isEmpty {
+                updateHistoryTitle(title, urlString: finalURL)
+            }
         }
 
         if didChangeURL, let finalURL = updatedURL, !finalURL.isEmpty {

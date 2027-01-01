@@ -82,6 +82,7 @@ public struct PendingSavePasswordPrompt: Identifiable, Equatable, Sendable {
 }
 
 internal struct PendingTranslationJob {
+    let token: UUID
     let tabID: UUID
     let segments: [ExtractedTextSegment]
     let sourceCode: String
@@ -340,7 +341,12 @@ public final class BrowserStore {
     }
 
     @ObservationIgnored
-    internal var pendingTranslationJob: PendingTranslationJob?
+    internal var translationQueue: [PendingTranslationJob] = []
+    @ObservationIgnored
+    internal var runningTranslationJob: PendingTranslationJob?
+    /// タブごとの翻訳の通し番号。ページ移動や再依頼のあとに、古い翻訳を書き込ませない。
+    @ObservationIgnored
+    internal var translationTokens: [UUID: UUID] = [:]
     internal var backgroundVideoID: UUID?
     internal var videoMinimized = false
     internal var videoPinned = false
@@ -447,6 +453,19 @@ public final class BrowserStore {
     /// 広告ルールの起動時キャッシュの保存先。nil はアプリ共通の置き場。
     @ObservationIgnored
     public let adBlockManifestCacheURL: URL?
+    /// 削除済みだがサイトデータを消し終えていないプロファイル。
+    @ObservationIgnored
+    internal var pendingWebsiteDataRemovals: Set<UUID> = []
+    /// サイトデータの削除処理。nil（テストの既定）なら消さずに記録だけ残す。
+    @ObservationIgnored
+    internal var websiteDataRemover: (@MainActor (UUID) async throws -> Void)?
+    @ObservationIgnored
+    internal var stateSaveDebouncer = SaveDebouncer(quietDelay: 1.5)
+    @ObservationIgnored
+    internal var historySaveDebouncer = SaveDebouncer(quietDelay: 2)
+    /// 広告ルールの作り直しの通し番号。古い結果が後から届いても上書きさせない。
+    @ObservationIgnored
+    internal var adBlockCompileGeneration = 0
     @ObservationIgnored
     internal var saveWorkItem: DispatchWorkItem?
     @ObservationIgnored
@@ -478,7 +497,8 @@ public final class BrowserStore {
         // 保存先を差し替えた起動（テストや検証）は、アプリのキャッシュを上書きしない (#182)。
         self.adBlockManifestCacheURL = stateFileURL?.deletingLastPathComponent()
             .appendingPathComponent("adblock-manifest.json")
-        self.history = Self.loadHistory(from: self.historyFileURL)
+        let historyLoad = Self.loadHistory(from: self.historyFileURL)
+        self.history = historyLoad.entries
 
         if enableWebKitCompilation {
             // Engage crash-loop safe-mode check before any WKWebView or Private SPI runs
@@ -493,7 +513,7 @@ public final class BrowserStore {
             // spaces). Preserve it before the seeded defaults are saved over it,
             // so a format mismatch between builds can never silently wipe the
             // user's spaces and tabs again (Issue #38).
-            unusableStateBackup = Self.backupUnusableStateFile(at: resolvedURL)
+            unusableStateBackup = Self.backupUnusableFile(at: resolvedURL)
         }
         if case .loaded(let loaded) = stateLoad {
             var migratedSpaces = loaded.spaces
@@ -538,6 +558,7 @@ public final class BrowserStore {
             self.experimentalSettings = loaded.experimentalSettings
             self.bitwardenSettings = loaded.bitwardenSettings
             self.siteZoomLevels = loaded.siteZoomLevels
+            self.pendingWebsiteDataRemovals = Set(loaded.pendingWebsiteDataRemovals)
         } else {
             let defaults = Self.makeDefaultSpaces()
             self.spaces = defaults
@@ -563,6 +584,9 @@ public final class BrowserStore {
                 .appendingPathComponent("BehaviorLog", isDirectory: true)
         )
         self.allowsAutomaticFavoritePrewarm = enableWebKitCompilation
+        if enableWebKitCompilation {
+            self.websiteDataRemover = { try await WKWebsiteDataStore.remove(forIdentifier: $0) }
+        }
 
         // The bundled rule build (~150k rules) takes seconds, so it must
         // not run synchronously here: the launch task below builds and
@@ -576,6 +600,13 @@ public final class BrowserStore {
             logBehavior(
                 "stateLoadFailed",
                 detail: "state.json was unusable; original preserved as \(backup.lastPathComponent)"
+            )
+        }
+
+        if let backup = historyLoad.backup {
+            logBehavior(
+                "historyLoadFailed",
+                detail: "history.json was unusable; original preserved as \(backup.lastPathComponent)"
             )
         }
 
@@ -622,6 +653,7 @@ public final class BrowserStore {
                 await self?.recompileAdBlocker(reloadActive: false)
                 self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
                 self?.prewarmHistoryTimelineCache()
+                await self?.removeUnusedWebsiteData()
             }
             syncIdleSleepMonitorState()
             syncHangWatchdogState()

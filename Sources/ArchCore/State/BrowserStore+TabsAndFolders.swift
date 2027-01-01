@@ -451,130 +451,80 @@ extension BrowserStore {
     /// - Today tabs are closed and removed from the sidebar.
     /// - Pinned/Favorite tabs stay in the sidebar, their WebView is unloaded, they reset to their fixed home URL, and focus moves to another open tab (or empty canvas).
     public func closeOrSleepTab(_ tabID: UUID) {
-        guard let location = locateTab(tabID) else { return }
-
-        switch location {
-        case .favorite(let fIdx):
-            let tab = sharedFavorites[fIdx]
-            let wasActive = (activeTab?.id == tabID)
-            if wasActive {
-                dismissTransientPopovers()
-            }
-            logBehavior("tabSlept", tabID: tabID, spaceID: activeSpaceID, url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
-            clearTabTranslation(for: tabID)
-            sharedFavorites[fIdx].resetToPinnedHome()
-
-            // Switch active focus BEFORE tearing down the old WKWebView so native fullscreen
-            // windows transition responder/compositor ownership cleanly without stalling (#93).
-            var activeSpaceChanged = false
-            for sIdx in spaces.indices where spaces[sIdx].activeTabID == tabID {
-                selectFallbackActiveTab(inSpaceAt: sIdx, excluding: tabID)
-                if spaces[sIdx].id == activeSpaceID {
-                    activeSpaceChanged = true
-                }
-            }
-            unloadWebView(for: tabID, reason: "closeOrSleepPinned")
-            if activeSpaceChanged {
-                if let nextID = activeTab?.id {
-                    if contentReadyTabIDs.contains(nextID) {
-                        heldDisplayTabID = nextID
-                    }
-                    let nextTab = tabForLog(nextID)
-                    logBehavior("tabShown", tabID: nextID, spaceID: activeSpaceID, url: nextTab?.urlString, title: nextTab?.title)
-                    resumeActiveTabIfNeeded()
-                }
-            }
-            triggerTabPulse(tabID)
-            showToast(L10n.string("toast.returnedToStock"))
-            scheduleSave()
-
-        case .space(let sIdx, let tIdx):
-            let tab = spaces[sIdx].tabs[tIdx]
-            guard tab.isPinned || tab.isFavorite else {
-                deleteTab(tabID)
-                return
-            }
-            let wasSpaceActive = (spaces[sIdx].activeTabID == tabID)
-            let isCurrentSpace = (spaces[sIdx].id == activeSpaceID)
-            if wasSpaceActive {
-                dismissTransientPopovers()
-            }
-            logBehavior("tabSlept", tabID: tabID, spaceID: spaces[sIdx].id, url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
-            clearTabTranslation(for: tabID)
-            spaces[sIdx].tabs[tIdx].resetToPinnedHome()
-            if wasSpaceActive {
-                selectFallbackActiveTab(inSpaceAt: sIdx, excluding: tabID)
-            }
-            unloadWebView(for: tabID, reason: "closeOrSleepPinned")
-            if wasSpaceActive && isCurrentSpace {
-                if let nextID = activeTab?.id {
-                    if contentReadyTabIDs.contains(nextID) {
-                        heldDisplayTabID = nextID
-                    }
-                    let nextTab = tabForLog(nextID)
-                    logBehavior("tabShown", tabID: nextID, spaceID: activeSpaceID, url: nextTab?.urlString, title: nextTab?.title)
-                    resumeActiveTabIfNeeded()
-                }
-            }
-            triggerTabPulse(tabID)
-            showToast(L10n.string("toast.returnedToStock"))
-            scheduleSave()
+        guard let tab = tab(withID: tabID) else { return }
+        guard tab.isPinned || tab.isFavorite else {
+            deleteTab(tabID)
+            return
         }
+        let wasActive = (activeTab?.id == tabID)
+        if wasActive {
+            dismissTransientPopovers()
+        }
+        logBehavior("tabSlept", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
+        clearTabTranslation(for: tabID)
+        mutateTab(tabID) { tab, _ in tab.resetToPinnedHome() }
+
+        // Switch active focus BEFORE tearing down the old WKWebView so native fullscreen
+        // windows transition responder/compositor ownership cleanly without stalling (#93).
+        for sIdx in spaces.indices where spaces[sIdx].activeTabID == tabID {
+            selectFallbackActiveTab(inSpaceAt: sIdx, excluding: tabID)
+        }
+        unloadWebView(for: tabID, reason: "closeOrSleepPinned")
+        if wasActive {
+            presentActiveTab()
+        }
+        triggerTabPulse(tabID)
+        showToast(L10n.string("toast.returnedToStock"))
+        scheduleSave()
     }
 
     /// Permanently removes a tab (including pinned/favorite tabs) from the sidebar.
     public func deleteTab(_ tabID: UUID, recordForReopen: Bool = true) {
-        guard let location = locateTab(tabID) else { return }
+        guard let location = locateTab(tabID), let closing = tab(withID: tabID) else { return }
+        let wasActive = (activeTab?.id == tabID)
+        if wasActive {
+            dismissTransientPopovers()
+        }
+        let removed = removalSnapshot(of: [tabID])
+        let owningSpaceID = spaceID(ofTab: tabID) ?? activeSpaceID
+        if recordForReopen {
+            pushClosedTabRecord(ClosedTabRecord(tab: closing, spaceID: owningSpaceID))
+        }
+        logBehavior("tabClosed", tabID: tabID, spaceID: owningSpaceID, url: closing.urlString, title: closing.title)
 
         switch location {
         case .favorite(let fIdx):
-            let wasActive = (activeTab?.id == tabID)
-            if wasActive {
-                dismissTransientPopovers()
-            }
-            let closingTab = sharedFavorites[fIdx]
-            if recordForReopen {
-                pushClosedTabRecord(ClosedTabRecord(tab: closingTab, spaceID: activeSpaceID))
-            }
-            logBehavior("tabClosed", tabID: tabID, spaceID: activeSpaceID, url: closingTab.urlString, title: closingTab.title)
             sharedFavorites.remove(at: fIdx)
-            releaseClosedTab(tabID, reason: "tabDeleted")
-
             for sIdx in spaces.indices where spaces[sIdx].activeTabID == tabID {
                 spaces[sIdx].activeTabID = orderedVisibleTabs(in: spaces[sIdx]).first?.id
             }
-            if wasActive {
-                resumeActiveTabIfNeeded()
-            }
-            pruneSelectedTabIDs()
-            scheduleSave()
-
         case .space(let sIdx, let tIdx):
-            let wasActive = (spaces[sIdx].activeTabID == tabID)
-            if wasActive {
-                dismissTransientPopovers()
-            }
-            let closingTab = spaces[sIdx].tabs[tIdx]
-            let owningSpaceID = spaces[sIdx].id
-            if recordForReopen {
-                pushClosedTabRecord(ClosedTabRecord(tab: closingTab, spaceID: owningSpaceID))
-            }
-            logBehavior("tabClosed", tabID: tabID, spaceID: owningSpaceID, url: closingTab.urlString, title: closingTab.title)
+            let nextID = spaces[sIdx].activeTabID == tabID ? neighborTabID(of: tabID, inSpaceAt: sIdx) : nil
             spaces[sIdx].tabs.remove(at: tIdx)
-            releaseClosedTab(tabID, reason: "tabDeleted")
-
-            if wasActive {
-                if spaces[sIdx].tabs.isEmpty {
-                    spaces[sIdx].activeTabID = sharedFavorites.first?.id
-                } else {
-                    let nextIdx = min(tIdx, spaces[sIdx].tabs.count - 1)
-                    spaces[sIdx].activeTabID = spaces[sIdx].tabs[nextIdx].id
-                }
-                resumeActiveTabIfNeeded()
+            if spaces[sIdx].activeTabID == tabID {
+                spaces[sIdx].activeTabID = nextID
             }
-            pruneSelectedTabIDs()
-            scheduleSave()
         }
+        releaseClosedTab(tabID, reason: "tabDeleted")
+        if wasActive {
+            presentActiveTab()
+        }
+        pruneSelectedTabIDs()
+        scheduleSave()
+        // Today タブは閉じるのが日常なので通知しない。固定していたものを消したときだけ戻せるようにする。
+        if recordForReopen, closing.isPinned || closing.isFavorite {
+            showUndoToast("「\(closing.displayTitle)」を削除しました", restoring: removed)
+        }
+    }
+
+    /// サイドバーの見た目の並びで隣にあるタブ。折りたたんだフォルダの中は選ばない。
+    private func neighborTabID(of tabID: UUID, inSpaceAt sIdx: Int) -> UUID? {
+        let visible = spaces[sIdx].orderedVisibleTabs.map(\.id)
+        guard let position = visible.firstIndex(of: tabID) else {
+            return visible.first ?? sharedFavorites.first?.id
+        }
+        if visible.indices.contains(position + 1) { return visible[position + 1] }
+        return position > 0 ? visible[position - 1] : sharedFavorites.first?.id
     }
 
     internal func pushClosedTabRecord(_ record: ClosedTabRecord) {
@@ -646,10 +596,14 @@ extension BrowserStore {
 
     public func deleteTabs(_ tabIDs: [UUID]) {
         let unique = orderedTabIDs(from: Set(tabIDs))
+        let removed = removalSnapshot(of: unique)
         for id in unique {
             deleteTab(id)
         }
         clearTabSelection()
+        if removed.count > 1 {
+            showUndoToast("\(removed.count) 個のタブを削除しました", restoring: removed)
+        }
     }
 
     public func togglePinTabs(_ tabIDs: [UUID], pin: Bool) {
@@ -756,7 +710,7 @@ extension BrowserStore {
         if affectedActive {
             ensureActiveTabLoaded()
         }
-        scheduleSave()
+        scheduleWebsiteDataRemoval(id)
     }
 
     public func closeTab(_ tabID: UUID) {
@@ -838,6 +792,7 @@ extension BrowserStore {
     private func clearTabTranslation(for id: UUID) {
         tabTranslationStates.removeValue(forKey: id)
         tabDetectedLanguages.removeValue(forKey: id)
+        cancelTranslation(forTab: id)
     }
 
     private func releaseClosedTab(_ id: UUID, reason: String) {
@@ -851,7 +806,10 @@ extension BrowserStore {
         let owningSpaceID = spaces[sIdx].id
         let todaySnapshot = spaces[sIdx].todayTabs
         let toRemove = todaySnapshot.map(\.id)
-        if let activeID = spaces[sIdx].activeTabID, toRemove.contains(activeID) {
+        guard !toRemove.isEmpty else { return }
+        let removed = removalSnapshot(of: toRemove)
+        let removesActive = spaces[sIdx].activeTabID.map(toRemove.contains) ?? false
+        if removesActive {
             dismissTransientPopovers()
         }
         // Push in reverse visual order so repeated `⌘⇧T` reopens from the top of the cleared list.
@@ -864,14 +822,14 @@ extension BrowserStore {
             releaseClosedTab(id, reason: "clearToday")
         }
         spaces[sIdx].tabs.removeAll { !$0.isPinned && !$0.isFavorite }
-        if let activeID = spaces[sIdx].activeTabID,
-           !spaces[sIdx].tabs.contains(where: { $0.id == activeID }) {
+        // 消したタブを見ていたときだけ移る。タイルや固定タブの表示中はそのまま残す。
+        if removesActive {
             spaces[sIdx].activeTabID = spaces[sIdx].tabs.first?.id
-            resumeActiveTabIfNeeded()
+            presentActiveTab()
         }
         pruneSelectedTabIDs()
         scheduleSave()
-        showToast(L10n.string("toast.clearedFlowTabs"))
+        showUndoToast(L10n.string("toast.clearedFlowTabs"), restoring: removed)
     }
 
     // MARK: - Navigation & DRM Handoff

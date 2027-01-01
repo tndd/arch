@@ -167,6 +167,21 @@ extension BrowserStore {
         }
     }
 
+    /// 読み込み中に届いた題名を、直近の訪問へ反映する。題名の変化は新しい訪問ではない。
+    /// 未読数などで変わり続ける題名を追わないよう、仮の題名か訪問直後の記録だけを直す。
+    internal func updateHistoryTitle(_ title: String, urlString: String, now: Date = Date()) {
+        guard let index = history.prefix(50).firstIndex(where: { !$0.isArchived && $0.urlString == urlString }),
+              history[index].title != title,
+              history[index].title == urlString || now.timeIntervalSince(history[index].visitedAt) < 30 else { return }
+        history[index].title = title
+        let entry = history[index]
+        updateRecordedHistory { cached in
+            guard let updated = cached.index.replacingTitle(at: index, entry: entry, spaces: spaces),
+                  let result = cached.defaultResult.replacingTitle(with: updated.items[index]) else { return nil }
+            return (updated, result)
+        }
+    }
+
     private func updateRecordedHistory(
         newHost: String? = nil,
         update: (CachedHistoryTimeline) -> (HistoryTimelineBuilder.Index, HistoryTimelineBuilder.Result)?
@@ -248,9 +263,8 @@ extension BrowserStore {
     }
 
     public func deleteHistoryEntry(_ id: UUID) {
-        let before = history.count
-        history.removeAll { $0.id == id }
-        guard history.count != before else { return }
+        guard let index = history.firstIndex(where: { $0.id == id }) else { return }
+        redactBehaviorLog(urls: [history.remove(at: index).urlString])
         historyRevision += 1
         scheduleHistorySave()
         scheduleHistoryPrewarm()
@@ -259,12 +273,14 @@ extension BrowserStore {
     public func deleteHistoryEntries(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         let before = history.count
+        let removedURLs = Set(history.lazy.filter { ids.contains($0.id) }.map(\.urlString))
         history.removeAll { ids.contains($0.id) }
         let removed = before - history.count
         guard removed > 0 else { return }
         historyRevision += 1
         scheduleHistorySave()
         scheduleHistoryPrewarm()
+        redactBehaviorLog(urls: removedURLs)
         showToast("\(removed) 件の履歴を削除しました")
     }
 
@@ -277,6 +293,7 @@ extension BrowserStore {
         historyRevision += 1
         scheduleHistorySave()
         scheduleHistoryPrewarm()
+        redactBehaviorLog(urls: nil)
         showToast("履歴を消去しました")
     }
 
@@ -341,6 +358,7 @@ extension BrowserStore {
         if spaces[idx].isArchived {
             spaces[idx].isArchived = false
             spaces[idx].archivedAt = nil
+            spacesThemeRevision += 1
         }
         activeSpaceID = spaceID
 
@@ -439,8 +457,7 @@ extension BrowserStore {
         logBehavior("spaceRestored", spaceID: spaceID, detail: spaces[idx].name)
         if activate {
             dismissTransientPopovers()
-            activeSpaceID = spaceID
-            resumeActiveTabIfNeeded()
+            changeActiveTab { activeSpaceID = spaceID }
         }
         scheduleSave()
         scheduleHistoryPrewarm()
@@ -489,7 +506,7 @@ extension BrowserStore {
         )
         spaces.append(space)
         spacesThemeRevision += 1
-        activeSpaceID = space.id
+        changeActiveTab { activeSpaceID = space.id }
         logBehavior("spaceCreated", spaceID: space.id, detail: space.name)
         scheduleSave()
         scheduleHistoryPrewarm()
@@ -540,6 +557,8 @@ extension BrowserStore {
         if activeSpaceID == spaceID {
             dismissTransientPopovers()
         }
+        let deleted = spaces[idx]
+        let wasActive = activeSpaceID == spaceID
         for tab in spaces[idx].tabs {
             unloadWebView(for: tab.id, reason: "spaceDeleted")
             clearTabPulseState(for: tab.id)
@@ -552,10 +571,13 @@ extension BrowserStore {
         closedTabStack.removeAll { $0.spaceID == spaceID && !$0.isFavorite }
         if activeSpaceID == spaceID {
             activeSpaceID = activeSpaces.first?.id ?? spaces[0].id
-            resumeActiveTabIfNeeded()
+            presentActiveTab()
         }
-        scheduleSave()
+        scheduleWebsiteDataRemoval(deleted.profileID)
         scheduleHistoryPrewarm()
+        showToast("スペース「\(deleted.name)」を削除しました", actionTitle: "元に戻す") { [weak self] in
+            self?.restoreDeletedSpace(deleted, at: idx, wasActive: wasActive)
+        }
     }
 
     // MARK: - UI Controls

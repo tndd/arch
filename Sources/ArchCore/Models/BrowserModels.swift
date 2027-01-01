@@ -515,6 +515,8 @@ public struct TabSessionProfile: Identifiable, Codable, Hashable, Sendable {
 /// Snapshot of a closed tab kept in the LIFO reopen stack (`⌘⇧T`, #81).
 public struct ClosedTabRecord: Identifiable, Equatable, Sendable {
     public let id: UUID
+    /// 閉じる前のタブの ID。「元に戻す」で戻したときに、この記録を消すために使う。
+    public let tabID: UUID
     public let title: String
     public let customTitle: String?
     public let urlString: String
@@ -533,6 +535,7 @@ public struct ClosedTabRecord: Identifiable, Equatable, Sendable {
 
     public init(tab: BrowserTab, spaceID: UUID, closedAt: Date = Date()) {
         self.id = UUID()
+        self.tabID = tab.id
         self.title = tab.title
         self.customTitle = tab.customTitle
         self.urlString = tab.urlString

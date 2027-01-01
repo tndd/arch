@@ -21,6 +21,8 @@ public struct PersistedBrowserState: Codable, Sendable {
     public var experimentalSettings: ExperimentalEngineSettings
     public var bitwardenSettings: BitwardenSettings
     public var siteZoomLevels: [String: Double]
+    /// 削除済みのスペースやセッションのうち、サイトデータをまだ消し終えていないもの。
+    public var pendingWebsiteDataRemovals: [UUID]
 
     public init(
         spaces: [Space],
@@ -37,7 +39,8 @@ public struct PersistedBrowserState: Codable, Sendable {
         powerSettings: PowerSettings = PowerSettings(),
         experimentalSettings: ExperimentalEngineSettings = ExperimentalEngineSettings(),
         bitwardenSettings: BitwardenSettings = BitwardenSettings(),
-        siteZoomLevels: [String: Double] = [:]
+        siteZoomLevels: [String: Double] = [:],
+        pendingWebsiteDataRemovals: [UUID] = []
     ) {
         self.spaces = spaces
         self.activeSpaceID = activeSpaceID
@@ -54,10 +57,11 @@ public struct PersistedBrowserState: Codable, Sendable {
         self.experimentalSettings = experimentalSettings
         self.bitwardenSettings = bitwardenSettings
         self.siteZoomLevels = siteZoomLevels
+        self.pendingWebsiteDataRemovals = pendingWebsiteDataRemovals
     }
 
     private enum CodingKeys: String, CodingKey {
-        case spaces, activeSpaceID, sharedFavorites, favoritesProfileID, sessionProfiles, isSidebarVisible, sidebarWidth, adBlockSettings, darkModeSettings, appearanceSettings, translationSettings, powerSettings, experimentalSettings, bitwardenSettings, siteZoomLevels
+        case spaces, activeSpaceID, sharedFavorites, favoritesProfileID, sessionProfiles, isSidebarVisible, sidebarWidth, adBlockSettings, darkModeSettings, appearanceSettings, translationSettings, powerSettings, experimentalSettings, bitwardenSettings, siteZoomLevels, pendingWebsiteDataRemovals
     }
 
     public init(from decoder: Decoder) throws {
@@ -79,6 +83,7 @@ public struct PersistedBrowserState: Codable, Sendable {
         experimentalSettings = try c.decodeIfPresent(ExperimentalEngineSettings.self, forKey: .experimentalSettings) ?? ExperimentalEngineSettings()
         bitwardenSettings = try c.decodeIfPresent(BitwardenSettings.self, forKey: .bitwardenSettings) ?? BitwardenSettings()
         siteZoomLevels = try c.decodeIfPresent([String: Double].self, forKey: .siteZoomLevels) ?? [:]
+        pendingWebsiteDataRemovals = try c.decodeIfPresent([UUID].self, forKey: .pendingWebsiteDataRemovals) ?? []
     }
 }
 
@@ -106,7 +111,8 @@ extension BrowserStore {
             powerSettings: powerSettings,
             experimentalSettings: experimentalSettings,
             bitwardenSettings: bitwardenSettings,
-            siteZoomLevels: siteZoomLevels
+            siteZoomLevels: siteZoomLevels,
+            pendingWebsiteDataRemovals: pendingWebsiteDataRemovals.sorted { $0.uuidString < $1.uuidString }
         )
     }
 
@@ -114,7 +120,7 @@ extension BrowserStore {
         saveWorkItem?.cancel()
         let item = Self.makeStateSaveWorkItem(snapshot: makePersistedSnapshot(), url: stateFileURL)
         saveWorkItem = item
-        Self.persistenceQueue.asyncAfter(deadline: .now() + 1.5, execute: item)
+        Self.persistenceQueue.asyncAfter(deadline: .now() + stateSaveDebouncer.delay(), execute: item)
     }
 
     public func saveImmediately() {
@@ -122,6 +128,8 @@ extension BrowserStore {
         saveWorkItem = nil
         historySaveWorkItem?.cancel()
         historySaveWorkItem = nil
+        stateSaveDebouncer.reset()
+        historySaveDebouncer.reset()
 
         let snapshot = makePersistedSnapshot()
         let historySnapshot = history
@@ -139,7 +147,7 @@ extension BrowserStore {
         historySaveWorkItem?.cancel()
         let item = Self.makeHistorySaveWorkItem(entries: history, url: historyFileURL)
         historySaveWorkItem = item
-        Self.persistenceQueue.asyncAfter(deadline: .now() + 2.0, execute: item)
+        Self.persistenceQueue.asyncAfter(deadline: .now() + historySaveDebouncer.delay(), execute: item)
     }
 
     nonisolated private static func makeStateSaveWorkItem(
@@ -160,9 +168,14 @@ extension BrowserStore {
         }
     }
 
-    internal static func loadHistory(from url: URL) -> [HistoryEntry] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([HistoryEntry].self, from: data)) ?? []
+    /// 読めない履歴は退避してから空で始める。次の保存で元のファイルを失わないため。
+    internal static func loadHistory(from url: URL) -> (entries: [HistoryEntry], backup: URL?) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return ([], nil) }
+        guard let data = try? Data(contentsOf: url),
+              let entries = try? JSONDecoder().decode([HistoryEntry].self, from: data) else {
+            return ([], backupUnusableFile(at: url))
+        }
+        return (entries, nil)
     }
 
     nonisolated private static func saveHistory(_ entries: [HistoryEntry], to url: URL) {
@@ -203,11 +216,11 @@ extension BrowserStore {
         return .loaded(state)
     }
 
-    /// Copies an unusable state file aside as `state.backup-<timestamp>.json` next to
+    /// Copies an unusable file aside as `<name>.backup-<timestamp>.json` next to
     /// the original, so seeding the defaults never destroys the only copy of the
     /// user's spaces and tabs. Returns the backup URL, or nil when there was
     /// nothing to copy or the copy failed.
-    internal static func backupUnusableStateFile(at url: URL, now: Date = Date()) -> URL? {
+    internal static func backupUnusableFile(at url: URL, now: Date = Date()) -> URL? {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return nil }
         let formatter = DateFormatter()
@@ -215,10 +228,11 @@ extension BrowserStore {
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let stamp = formatter.string(from: now)
         let dir = url.deletingLastPathComponent()
-        var candidate = dir.appendingPathComponent("state.backup-\(stamp).json")
+        let name = url.deletingPathExtension().lastPathComponent
+        var candidate = dir.appendingPathComponent("\(name).backup-\(stamp).json")
         var suffix = 2
         while fm.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("state.backup-\(stamp)-\(suffix).json")
+            candidate = dir.appendingPathComponent("\(name).backup-\(stamp)-\(suffix).json")
             suffix += 1
         }
         do {
