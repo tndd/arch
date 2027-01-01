@@ -200,7 +200,7 @@ struct HistoryTimelineTests {
             primaryColor: RGBAColor.presets[4].primary,
             secondaryColor: RGBAColor.presets[4].secondary
         )
-        let now = Date()
+        let now = stableNow
         let entries = (0..<2000).map { i in
             HistoryEntry(
                 title: "Page \(i)",
@@ -231,7 +231,7 @@ struct HistoryTimelineTests {
             secondaryColor: RGBAColor.presets[2].secondary
         )
 
-        let now = Date()
+        let now = stableNow
         let e1 = HistoryEntry(title: "Dev1", urlString: "https://a.example", visitedAt: now, spaceID: devSpace.id)
         let e2 = HistoryEntry(title: "Personal1", urlString: "https://b.example", visitedAt: now.addingTimeInterval(-300), spaceID: personalSpace.id)
         let e3 = HistoryEntry(title: "Personal2", urlString: "https://c.example", visitedAt: now.addingTimeInterval(-600), spaceID: personalSpace.id)
@@ -357,7 +357,7 @@ struct HistoryTimelineTests {
             primaryColor: RGBAColor.presets[1].primary,
             secondaryColor: RGBAColor.presets[1].secondary
         )
-        let now = Date()
+        let now = stableNow
         let e1 = HistoryEntry(title: "PR #153", urlString: "https://github.com/tndd/arch/pull/153", visitedAt: now, spaceID: space.id)
         let e2 = HistoryEntry(title: "Issue #145", urlString: "https://github.com/tndd/arch/issues/145", visitedAt: now.addingTimeInterval(-120), spaceID: space.id)
         let e3 = HistoryEntry(title: "Repo Home", urlString: "https://github.com/tndd/arch", visitedAt: now.addingTimeInterval(-240), spaceID: space.id)
@@ -554,7 +554,7 @@ extension HistoryTimelineTests {
 
     @Test("単独行と束の先頭・途中のタイトル更新は全件再構築と一致する")
     func patchDefaultHistoryResult() throws {
-        let now = Date()
+        let now = stableNow
         let entries = ["a", "b", "b"].enumerated().map { offset, host in
             HistoryEntry(title: "旧", urlString: "https://\(host).example/\(offset)", visitedAt: now)
         }
@@ -658,4 +658,9 @@ extension HistoryTimelineTests {
             #expect(color.darkPrimary != color.lightPrimary)
         }
     }
+}
+
+/// 日付をまたがない基準時刻。実行時刻が 0 時過ぎでも、数十分前の項目が同じ日に収まる。
+private var stableNow: Date {
+    Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
 }
