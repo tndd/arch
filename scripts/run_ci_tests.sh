@@ -30,7 +30,7 @@ esac
 # AppKit のウィンドウ、クリップボード、WebKit のルールストア等の共有状態を操作しない
 # 純粋なテストスイート一覧（ここにあるスイートは --parallel で高速実行する）。
 # 新規の純粋スイートを追加する場合はここへスイート型名を 1 つ足すだけでよい。
-pure_suites='AdBlockEngineTests|CommandBarModeStateTests|DarkModeTests|LocalizationTests|MediaCompatibilityTests|ScriptEngineTests|SearchSuggestionTests|SettingsDecodingTests|ThemedContextMenuTests|URLResolverTests|UpdateCheckServiceTests|WebAuthnAndCBORTests'
+pure_suites='AdBlockEngineTests|AdjustmentSliderTests|CommandBarModeStateTests|DarkModeTests|LocalizationTests|MediaCompatibilityTests|ScriptEngineTests|SearchSuggestionTests|SettingsDecodingTests|ThemedContextMenuTests|URLResolverTests|UpdateCheckServiceTests|WebAuthnAndCBORTests'
 pure_filter="^ArchCoreTests\.(${pure_suites})/"
 
 # パイプ先では出力がまとめて書き出され、異常終了の行がテスト出力より前に出る。

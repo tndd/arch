@@ -141,41 +141,13 @@ public struct DarkModePopoverView: View {
 
                 Divider().opacity(0.5)
 
-                sliderRow(
-                    title: "明るさ",
-                    value: currentConfig.brightness,
-                    range: 50...150,
-                    unit: "%"
-                ) { newValue in
-                    mutateCurrent { $0.brightness = newValue }
-                }
+                adjustmentRow("明るさ", \.brightness, in: 50...150)
 
-                sliderRow(
-                    title: "コントラスト",
-                    value: currentConfig.contrast,
-                    range: 50...150,
-                    unit: "%"
-                ) { newValue in
-                    mutateCurrent { $0.contrast = newValue }
-                }
+                adjustmentRow("コントラスト", \.contrast, in: 50...150)
 
-                sliderRow(
-                    title: "セピア",
-                    value: currentConfig.sepia,
-                    range: 0...100,
-                    unit: "%"
-                ) { newValue in
-                    mutateCurrent { $0.sepia = newValue }
-                }
+                adjustmentRow("セピア", \.sepia, in: 0...100)
 
-                sliderRow(
-                    title: "グレースケール",
-                    value: currentConfig.grayscale,
-                    range: 0...100,
-                    unit: "%"
-                ) { newValue in
-                    mutateCurrent { $0.grayscale = newValue }
-                }
+                adjustmentRow("グレースケール", \.grayscale, in: 0...100)
             }
             .padding(11)
             .background(Color.primary.opacity(0.045), in: cardShape)
@@ -234,29 +206,19 @@ public struct DarkModePopoverView: View {
         }
     }
 
-    private func sliderRow(
-        title: String,
-        value: Double,
-        range: ClosedRange<Double>,
-        unit: String,
-        onChange: @escaping (Double) -> Void
+    private func adjustmentRow(
+        _ title: String,
+        _ keyPath: WritableKeyPath<DarkModeSiteConfig, Double>,
+        in bounds: ClosedRange<Double>
     ) -> some View {
-        HStack(spacing: 10) {
-            Text(title)
-                .font(.system(size: 12))
-            Spacer()
-            Text("\(Int(value.rounded()))\(unit)")
-                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 38, alignment: .trailing)
-            AdjustmentButtons(
-                value: Binding(
-                    get: { value },
-                    set: { onChange($0) }
-                ),
-                in: range,
-                step: 1
-            )
-        }
+        AdjustmentSlider(
+            title: title,
+            value: Binding(
+                get: { currentConfig[keyPath: keyPath] },
+                set: { newValue in mutateCurrent { $0[keyPath: keyPath] = newValue } }
+            ),
+            bounds: bounds,
+            step: 5
+        )
     }
 }

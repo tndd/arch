@@ -14,22 +14,41 @@ struct AdjustmentButtons: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            adjustment(-1, icon: "minus", label: "減らす")
-            adjustment(1, icon: "plus", label: "増やす")
+            AdjustmentButton(value: $value, in: bounds, step: step, direction: -1)
+            AdjustmentButton(value: $value, in: bounds, step: step, direction: 1)
         }
         .buttonStyle(PanelButtonStyle(compact: true))
     }
+}
 
-    private func adjustment(_ direction: Double, icon: String, label: String) -> some View {
-        let next = direction > 0 ? floor(value / step + 0.00001) + 1 : ceil(value / step - 0.00001) - 1
-        let target = min(bounds.upperBound, max(bounds.lowerBound, next * step))
-        return Button { value = target } label: {
-            Image(systemName: icon)
+/// 値を 1 段だけ動かすボタン。刻みから外れた値は、押した向きの次の刻みへ揃える。
+struct AdjustmentButton: View {
+    @Binding var value: Double
+    let bounds: ClosedRange<Double>
+    let step: Double
+    let direction: Double
+
+    init(value: Binding<Double>, in bounds: ClosedRange<Double>, step: Double, direction: Double) {
+        _value = value
+        self.bounds = bounds
+        self.step = step
+        self.direction = direction
+    }
+
+    var body: some View {
+        let target = Self.target(from: value, in: bounds, step: step, direction: direction)
+        Button { value = target } label: {
+            Image(systemName: direction > 0 ? "plus" : "minus")
                 .font(.system(size: 11, weight: .semibold))
                 .frame(width: 22, height: 14)
         }
         .disabled(abs(value - target) < 0.00001)
-        .accessibilityLabel(label)
+        .accessibilityLabel(direction > 0 ? "増やす" : "減らす")
+    }
+
+    static func target(from value: Double, in bounds: ClosedRange<Double>, step: Double, direction: Double) -> Double {
+        let next = direction > 0 ? floor(value / step + 0.00001) + 1 : ceil(value / step - 0.00001) - 1
+        return min(bounds.upperBound, max(bounds.lowerBound, next * step))
     }
 }
 
