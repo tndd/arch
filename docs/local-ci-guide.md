@@ -86,6 +86,12 @@ Heavy 層（同梱 15 万件 AdBlock ルール・WebKit フルコンパイル・
 ./scripts/verify.sh --install
 ```
 
+HEAD が最新の origin/main を含まない場合、インストールは中断します。古いブランチで上書きすると main の修正が巻き戻るためです（#186）。意図して入れる場合は `ARCH_ALLOW_STALE_INSTALL=1` を付けます。入っているアプリのビルド元は次で確認できます。
+
+```bash
+defaults read /Applications/Arch.app/Contents/Info ArchGitCommit
+```
+
 `dist/Arch.app` だけ作りたい場合は `--release` を使います（確認後は `rm -rf dist` で掃除してください）。
 
 ---
