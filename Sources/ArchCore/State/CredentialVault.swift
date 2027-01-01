@@ -26,11 +26,12 @@ public final class CredentialVault {
     public internal(set) var isUnlocked = false
     public internal(set) var isBusy = false
     public internal(set) var errorMessage: String?
-    public internal(set) var hasStoredSession = BitwardenKeychain.hasSavedUnlockCredentials
+    public internal(set) var hasStoredSession = UnlockSecretStore.live.hasSecrets
     public internal(set) var webAuthnPrompt: PendingWebAuthnPrompt?
     public internal(set) var savePasswordPrompt: PendingSavePasswordPrompt?
 
     @ObservationIgnored private var sessionToken: String?
+    @ObservationIgnored private let secretStore = UnlockSecretStore.live
     @ObservationIgnored internal weak var host: (any CredentialVaultHost)?
 
     internal init(settings: BitwardenSettings) {
@@ -44,7 +45,7 @@ public final class CredentialVault {
     }
 
     public func refreshKeychainState() {
-        hasStoredSession = BitwardenKeychain.hasSavedUnlockCredentials
+        hasStoredSession = secretStore.hasSecrets
     }
 
     public var itemsForActiveSite: [BitwardenVaultItem] {
@@ -75,7 +76,7 @@ public final class CredentialVault {
     public func updateSettings(_ mutate: (inout BitwardenSettings) -> Void) {
         mutate(&settings)
         if !settings.rememberSessionInKeychain {
-            BitwardenKeychain.deleteAll()
+            secretStore.deleteAll()
             refreshKeychainState()
         }
         host?.refreshUserScriptsInAllTabs()
@@ -124,9 +125,7 @@ public final class CredentialVault {
             let session = try await BitwardenBridge.unlock(cliPath: cli, masterPassword: masterPassword)
             sessionToken = session
             if settings.rememberSessionInKeychain {
-                BitwardenKeychain.saveSession(session)
-                BitwardenKeychain.saveMasterPassword(masterPassword)
-                refreshKeychainState()
+                rememberForTouchID(UnlockSecrets(session: session, masterPassword: masterPassword))
             }
             try await BitwardenBridge.sync(cliPath: cli, session: session)
             items = try await BitwardenBridge.listLoginItems(cliPath: cli, session: session)
@@ -136,6 +135,17 @@ public final class CredentialVault {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// 封じられないときは保存しない。平文では残さず、次回はマスターパスワードを求める。
+    private func rememberForTouchID(_ secrets: UnlockSecrets) {
+        do {
+            try secretStore.save(secrets)
+        } catch {
+            secretStore.deleteAll()
+            host?.presentToast(L10n.tr("Touch ID 用の保存ができませんでした。次回もマスターパスワードが必要です"))
+        }
+        refreshKeychainState()
     }
 
     public func unlockWithTouchID(reopenSiteControlOnPasswords: Bool = false) async {
@@ -161,11 +171,11 @@ public final class CredentialVault {
         errorMessage = nil
         defer { isBusy = false }
         do {
-            try await BitwardenKeychain.authenticateWithBiometrics(reason: L10n.tr("Bitwarden の保管庫のロックを解除"))
+            let saved = try await secretStore.unlock(reason: L10n.tr("Bitwarden の保管庫のロックを解除"))
 
             // 1. Try existing BW_SESSION first (fastest path)
             var activeSession: String?
-            if let savedSession = BitwardenKeychain.loadSession(), !savedSession.isEmpty {
+            if let savedSession = saved?.session, !savedSession.isEmpty {
                 let st = try? await BitwardenBridge.status(cliPath: cli, session: savedSession)
                 if st?.status == "unlocked" {
                     activeSession = savedSession
@@ -174,10 +184,9 @@ public final class CredentialVault {
             }
 
             // 2. If session expired or bw was locked, transparently re-unlock via Touch ID-protected master password
-            if activeSession == nil, let savedMaster = BitwardenKeychain.loadMasterPassword(), !savedMaster.isEmpty {
+            if activeSession == nil, let savedMaster = saved?.masterPassword, !savedMaster.isEmpty {
                 let refreshed = try await BitwardenBridge.unlock(cliPath: cli, masterPassword: savedMaster)
-                BitwardenKeychain.saveSession(refreshed)
-                refreshKeychainState()
+                rememberForTouchID(UnlockSecrets(session: refreshed, masterPassword: savedMaster))
                 activeSession = refreshed
             }
 
@@ -248,7 +257,7 @@ public final class CredentialVault {
         items = []
         isUnlocked = false
         errorMessage = nil
-        BitwardenKeychain.deleteAll()
+        secretStore.deleteAll()
         refreshKeychainState()
         if let cli = cliPath {
             await BitwardenBridge.lock(cliPath: cli)
