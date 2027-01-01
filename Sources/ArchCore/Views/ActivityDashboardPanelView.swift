@@ -24,11 +24,11 @@ internal struct ActivityDashboardPanelView: View {
             totalEvents: 0,
             activeSpaceCount: 0,
             issueCount: 0,
-            topIssueHint: "異常なし",
+            topIssueHint: L10n.tr("異常なし"),
             blockedCount: 0,
-            blockedHint: "遮断なし",
+            blockedHint: L10n.tr("遮断なし"),
             powerEventCount: 0,
-            powerHint: "待機中"
+            powerHint: L10n.tr("待機中")
         ),
         hourBuckets: (0..<24).map { ActivityHourBucket(hour: $0, totalCount: 0, errorCount: 0, warningCount: 0) },
         rows: [],
@@ -99,7 +99,7 @@ internal struct ActivityDashboardPanelView: View {
                                             onCopyDetail: { text in
                                                 NSPasteboard.general.clearContents()
                                                 NSPasteboard.general.setString(text, forType: .string)
-                                                store.showToast("ログ詳細をコピーしました")
+                                                store.showToast(L10n.tr("ログ詳細をコピーしました"))
                                             }
                                         )
                                     }
@@ -142,7 +142,7 @@ internal struct ActivityDashboardPanelView: View {
 
     private var topHeaderBar: some View {
         HStack(spacing: 10) {
-            Text("アクティビティ")
+            Text(L10n.tr("アクティビティ"))
                 .font(.system(size: 16.5, weight: .bold))
                 .foregroundStyle(.white.opacity(0.95))
 
@@ -154,7 +154,7 @@ internal struct ActivityDashboardPanelView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "calendar")
                         .font(.system(size: 11.5))
-                    Text(selectedDay.map(dayLabel) ?? "日付")
+                    Text(selectedDay.map(dayLabel) ?? L10n.tr("日付"))
                         .font(.system(size: 12, weight: .medium))
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))
@@ -179,7 +179,7 @@ internal struct ActivityDashboardPanelView: View {
                     store.stopResponseTiming()
                     reloadActivity()
                 } label: {
-                    Label("計測を停止", systemImage: "stop.circle.fill")
+                    Label(L10n.tr("計測を停止"), systemImage: "stop.circle.fill")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
@@ -187,15 +187,15 @@ internal struct ActivityDashboardPanelView: View {
                         .background(Color.red.opacity(0.80), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("実行中の通信計測を停止します。一時無効にしたフィルターも自動で元に戻ります。")
+                .help(L10n.tr("実行中の通信計測を停止します。一時無効にしたフィルターも自動で元に戻ります。"))
             } else if store.canStartResponseTiming {
                 ArchMenu(store: store, entries: {
                     [
-                        .item("フィルター有効で計測", systemImage: "stopwatch") {
+                        .item(L10n.tr("フィルター有効で計測"), systemImage: "stopwatch") {
                             store.startResponseTiming(bypassFilterForTab: false)
                             onClose()
                         },
-                        .item("一時的に無効化して再読み込み・比較", systemImage: "arrow.clockwise") {
+                        .item(L10n.tr("一時的に無効化して再読み込み・比較"), systemImage: "arrow.clockwise") {
                             store.startResponseTiming(bypassFilterForTab: true)
                             store.reloadActiveTab()
                             onClose()
@@ -205,7 +205,7 @@ internal struct ActivityDashboardPanelView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "stopwatch")
                             .font(.system(size: 11.5))
-                        Text("通信を計測")
+                        Text(L10n.tr("通信を計測"))
                             .font(.system(size: 11.5, weight: .medium))
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9, weight: .semibold))
@@ -221,7 +221,7 @@ internal struct ActivityDashboardPanelView: View {
                     )
                 }
                 .fixedSize()
-                .help("このタブの通信を最長2分計測します。フィルター一時無効での比較計測にも対応します。本文は記録しません。")
+                .help(L10n.tr("このタブの通信を最長2分計測します。フィルター一時無効での比較計測にも対応します。本文は記録しません。"))
             }
 
             Button {
@@ -234,7 +234,7 @@ internal struct ActivityDashboardPanelView: View {
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
-            .help("再読み込み")
+            .help(L10n.tr("再読み込み"))
         }
         .padding(.horizontal, 16)
         .padding(.top, 16)
@@ -251,9 +251,9 @@ internal struct ActivityDashboardPanelView: View {
 
         return HStack(spacing: 8) {
             kpiCard(
-                title: "本日の記録",
-                value: "\(s.totalEvents) 件",
-                subtitle: s.activeSpaceCount > 0 ? "\(s.activeSpaceCount) スペース" : "記録中",
+                title: L10n.tr("本日の記録"),
+                value: L10n.tr("\(s.totalEvents) 件"),
+                subtitle: s.activeSpaceCount > 0 ? L10n.tr("\(s.activeSpaceCount) スペース") : L10n.tr("記録中"),
                 accent: surface.accentColor,
                 isActive: !hasActiveFilter
             ) {
@@ -261,8 +261,8 @@ internal struct ActivityDashboardPanelView: View {
             }
 
             kpiCard(
-                title: "異常・遅延",
-                value: "\(s.issueCount) 件",
+                title: L10n.tr("異常・遅延"),
+                value: L10n.tr("\(s.issueCount) 件"),
                 subtitle: s.topIssueHint,
                 accent: s.issueCount > 0 ? redAccent : Color.white.opacity(0.65),
                 isActive: issuesOnly
@@ -272,8 +272,8 @@ internal struct ActivityDashboardPanelView: View {
             }
 
             kpiCard(
-                title: "広告ブロック",
-                value: "\(s.blockedCount) 件",
+                title: L10n.tr("広告ブロック"),
+                value: L10n.tr("\(s.blockedCount) 件"),
                 subtitle: s.blockedHint,
                 accent: amberAccent,
                 isActive: categoryFilter == .adBlock
@@ -283,8 +283,8 @@ internal struct ActivityDashboardPanelView: View {
             }
 
             kpiCard(
-                title: "省電力停止",
-                value: "\(s.powerEventCount) 件",
+                title: L10n.tr("省電力停止"),
+                value: L10n.tr("\(s.powerEventCount) 件"),
                 subtitle: s.powerHint,
                 accent: greenAccent,
                 isActive: categoryFilter == .power
@@ -349,19 +349,19 @@ internal struct ActivityDashboardPanelView: View {
 
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
-                Text("時間帯アクティビティ")
+                Text(L10n.tr("時間帯アクティビティ"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.76))
 
                 if let hour = selectedHour {
-                    Text("\(hour):00台")
+                    Text(L10n.tr("\(hour):00台"))
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(surface.accentColor)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 1.5)
                         .background(surface.accentColor.opacity(0.20), in: Capsule())
 
-                    Button("解除") {
+                    Button(L10n.tr("解除")) {
                         selectedHour = nil
                     }
                     .buttonStyle(.plain)
@@ -372,9 +372,9 @@ internal struct ActivityDashboardPanelView: View {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 10) {
-                    legendItem(color: Color(red: 0.97, green: 0.44, blue: 0.44), label: "エラー")
-                    legendItem(color: Color(red: 0.98, green: 0.75, blue: 0.24), label: "警告")
-                    legendItem(color: Color(red: 0.38, green: 0.65, blue: 0.98), label: "通常")
+                    legendItem(color: Color(red: 0.97, green: 0.44, blue: 0.44), label: L10n.tr("エラー"))
+                    legendItem(color: Color(red: 0.98, green: 0.75, blue: 0.24), label: L10n.tr("警告"))
+                    legendItem(color: Color(red: 0.38, green: 0.65, blue: 0.98), label: L10n.tr("通常"))
                 }
             }
 
@@ -416,7 +416,7 @@ internal struct ActivityDashboardPanelView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("\(bucket.hour):00台 — \(bucket.totalCount)件" + (bucket.errorCount > 0 ? "（エラー \(bucket.errorCount)件）" : ""))
+                    .help(L10n.tr("\(bucket.hour):00台 — \(bucket.totalCount)件") + (bucket.errorCount > 0 ? L10n.tr("（エラー \(bucket.errorCount)件）") : ""))
                 }
             }
         }
@@ -449,7 +449,7 @@ internal struct ActivityDashboardPanelView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.45))
 
-                TextField("ログを検索…", text: $searchQuery)
+                TextField(L10n.tr("ログを検索…"), text: $searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
 
@@ -473,14 +473,14 @@ internal struct ActivityDashboardPanelView: View {
             )
 
             ArchMenu(store: store, entries: {
-                [.item("すべて", isChecked: categoryFilter == nil) { categoryFilter = nil }, .divider]
+                [.item(L10n.tr("すべて"), isChecked: categoryFilter == nil) { categoryFilter = nil }, .divider]
                     + ActivityCategory.allCases.map { cat in
                         .item(cat.localizedName, swatchColor: cat.accentColor.color,
                               isChecked: categoryFilter == cat) { categoryFilter = cat }
                     }
             }) { _ in
                 filterMenuLabel(
-                    title: categoryFilter.map { "種別: \($0.localizedName)" } ?? "種別: すべて",
+                    title: categoryFilter.map { L10n.tr("種別: \($0.localizedName)") } ?? L10n.tr("種別: すべて"),
                     isActive: categoryFilter != nil,
                     accent: categoryFilter?.accentColor.color ?? surface.accentColor
                 )
@@ -489,7 +489,7 @@ internal struct ActivityDashboardPanelView: View {
 
             ArchMenu(store: store, entries: {
                 var items: [ThemedContextMenuEntry] = [
-                    .item("すべて", isChecked: spaceFilter == .all) { spaceFilter = .all },
+                    .item(L10n.tr("すべて"), isChecked: spaceFilter == .all) { spaceFilter = .all },
                     .divider
                 ]
                 for space in store.spaces {
@@ -498,7 +498,7 @@ internal struct ActivityDashboardPanelView: View {
                 }
                 if hasDeletedSpaceEvents {
                     items.append(.divider)
-                    items.append(.item("削除済みスペース", swatchColor: HistorySpaceBadge.deletedGray.color,
+                    items.append(.item(L10n.tr("削除済みスペース"), swatchColor: HistorySpaceBadge.deletedGray.color,
                                        isChecked: spaceFilter == .deletedSpaces) {
                         spaceFilter = .deletedSpaces
                     })
@@ -516,7 +516,7 @@ internal struct ActivityDashboardPanelView: View {
             Button {
                 issuesOnly.toggle()
             } label: {
-                Text("異常のみ")
+                Text(L10n.tr("異常のみ"))
                     .font(.system(size: 11.5, weight: issuesOnly ? .semibold : .regular))
                     .foregroundStyle(issuesOnly ? .white : .white.opacity(0.76))
                     .padding(.horizontal, 10)
@@ -533,7 +533,7 @@ internal struct ActivityDashboardPanelView: View {
             .buttonStyle(.plain)
 
             if hasActiveFilter {
-                Button("リセット") {
+                Button(L10n.tr("リセット")) {
                     resetFilters()
                 }
                 .buttonStyle(.plain)
@@ -541,7 +541,7 @@ internal struct ActivityDashboardPanelView: View {
                 .foregroundStyle(surface.accentColor)
                 .padding(.horizontal, 4)
             } else {
-                Text("\(snapshot.rows.count)件")
+                Text(L10n.tr("\(snapshot.rows.count)件"))
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.45))
                     .padding(.leading, 2)
@@ -575,14 +575,14 @@ internal struct ActivityDashboardPanelView: View {
     private var spaceFilterLabel: String {
         switch spaceFilter {
         case .all:
-            return "すべてのスペース"
+            return L10n.tr("すべてのスペース")
         case .deletedSpaces:
-            return "削除済み"
+            return L10n.tr("削除済み")
         case .space(let id):
             if let name = store.spaces.first(where: { $0.id == id })?.name {
                 return name
             }
-            return "削除済み"
+            return L10n.tr("削除済み")
         }
     }
 
@@ -594,10 +594,10 @@ internal struct ActivityDashboardPanelView: View {
             Image(systemName: "waveform.path.ecg")
                 .font(.system(size: 28, weight: .light))
                 .foregroundStyle(.white.opacity(0.30))
-            Text("アクティビティはまだありません")
+            Text(L10n.tr("アクティビティはまだありません"))
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.55))
-            Text("設定の Power タブで行動ログが有効な間、タブやアプリの行動がここに記録されます。")
+            Text(L10n.tr("設定の Power タブで行動ログが有効な間、タブやアプリの行動がここに記録されます。"))
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.40))
             Spacer()
@@ -610,7 +610,7 @@ internal struct ActivityDashboardPanelView: View {
             Image(systemName: "line.3.horizontal.decrease.circle")
                 .font(.system(size: 24, weight: .light))
                 .foregroundStyle(.white.opacity(0.32))
-            Text("条件に一致する記録はありません")
+            Text(L10n.tr("条件に一致する記録はありません"))
                 .font(.system(size: 13))
                 .foregroundStyle(.white.opacity(0.55))
         }
@@ -673,8 +673,8 @@ internal struct ActivityDashboardPanelView: View {
     private func dayLabel(_ dayStamp: String) -> String {
         let today = Self.dayStampFormatter.string(from: Date())
         let yesterday = Self.dayStampFormatter.string(from: Date().addingTimeInterval(-86_400))
-        if dayStamp == today { return "\(dayStamp)（今日）" }
-        if dayStamp == yesterday { return "\(dayStamp)（昨日）" }
+        if dayStamp == today { return L10n.tr("\(dayStamp)（今日）") }
+        if dayStamp == yesterday { return L10n.tr("\(dayStamp)（昨日）") }
         return dayStamp
     }
 }

@@ -149,7 +149,7 @@ public enum WebAuthnBridgeError: LocalizedError {
         switch self {
         case .invalidKeyValue: return "Invalid Bitwarden PKCS#8 P-256 private key"
         case .invalidChallenge: return "Invalid WebAuthn challenge"
-        case .originMismatch: return "このサイトではこのパスキーを使用できません"
+        case .originMismatch: return L10n.tr("このサイトではこのパスキーを使用できません")
         case .jsonSerializationFailed: return "Failed to encode WebAuthn response"
         }
     }

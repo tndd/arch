@@ -135,30 +135,30 @@ struct BackgroundVideoControls: View {
                     Button { store.returnToVideo() } label: {
                         Text(runtime.title).lineLimit(1).font(.caption)
                     }
-                    .help("動画のタブに戻る")
+                    .help(L10n.tr("動画のタブに戻る"))
                     Spacer(minLength: 0)
                     if store.videoMinimized {
                         Button {
                             store.videoMinimized = false
                             store.refreshVideoPanel()
                         } label: { Image(systemName: "pip.enter") }
-                        .help("小窓を再表示")
+                        .help(L10n.tr("小窓を再表示"))
                     }
-                    control(.back, "gobackward.15", "15秒戻る")
+                    control(.back, "gobackward.15", L10n.tr("15秒戻る"))
                     if runtime.isPlayingVideo {
-                        control(.pause, "pause.fill", "一時停止")
+                        control(.pause, "pause.fill", L10n.tr("一時停止"))
                     } else {
-                        control(.play, "play.fill", "再生")
+                        control(.play, "play.fill", L10n.tr("再生"))
                     }
-                    control(.forward, "goforward.15", "15秒進む")
+                    control(.forward, "goforward.15", L10n.tr("15秒進む"))
                 }
                 .buttonStyle(.plain)
                 .padding(6)
                 .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                 .themedContextMenu(theme: { .from(store: store) }, entries: {
                     [
-                        .item("ミニプレイヤーを自動表示", isChecked: enabled) { enabled.toggle() },
-                        .item("閉じる", systemImage: "xmark") { store.stopVideo() }
+                        .item(L10n.tr("ミニプレイヤーを自動表示"), isChecked: enabled) { enabled.toggle() },
+                        .item(L10n.tr("閉じる"), systemImage: "xmark") { store.stopVideo() }
                     ]
                 })
             }

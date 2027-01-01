@@ -10,19 +10,19 @@ public enum TranslationBehavior: String, Codable, CaseIterable, Identifiable, Se
 
     public var label: String {
         switch self {
-        case .prompt: return "ポップオーバーで確認する"
-        case .iconOnly: return "アイコンのみ表示"
-        case .autoTranslate: return "自動で翻訳する"
-        case .off: return "オフ"
+        case .prompt: return L10n.tr("ポップオーバーで確認する")
+        case .iconOnly: return L10n.tr("アイコンのみ表示")
+        case .autoTranslate: return L10n.tr("自動で翻訳する")
+        case .off: return L10n.tr("オフ")
         }
     }
 
     public var summary: String {
         switch self {
-        case .prompt: return "外国語ページを開いたとき URL バーに翻訳アイコンを表示し、翻訳するか確認します。"
-        case .iconOnly: return "ポップオーバーを自動で開かず、URL バーの翻訳アイコンを一回光らせてお知らせします。"
-        case .autoTranslate: return "外国語ページの読み込み後にオンデバイスで自動翻訳します。"
-        case .off: return "自動の言語検出を無効にします（⌘⌥T による手動翻訳は引き続き利用できます）。"
+        case .prompt: return L10n.tr("外国語ページを開いたとき URL バーに翻訳アイコンを表示し、翻訳するか確認します。")
+        case .iconOnly: return L10n.tr("ポップオーバーを自動で開かず、URL バーの翻訳アイコンを一回光らせてお知らせします。")
+        case .autoTranslate: return L10n.tr("外国語ページの読み込み後にオンデバイスで自動翻訳します。")
+        case .off: return L10n.tr("自動の言語検出を無効にします（⌘⌥T による手動翻訳は引き続き利用できます）。")
         }
     }
 }

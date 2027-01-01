@@ -346,7 +346,7 @@ internal struct FolderTreeView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 7)
-                .help("New Tab in \(folder.name)")
+                .help(L10n.tr("「\(folder.name)」に新規タブ"))
             }
         }
     }

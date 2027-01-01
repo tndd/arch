@@ -38,17 +38,17 @@ extension BrowserStore {
 
         switch policy {
         case .always:
-            showToast("「\(tabTitle)」を常に暖気（凍結待機）に設定しました")
+            showToast(L10n.tr("「\(tabTitle)」を常に暖気（凍結待機）に設定しました"))
             if powerSettings.prewarmFavoriteTabs && !loadedTabIDs.contains(tabID) {
                 scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(100))
             }
         case .automatic:
-            showToast("「\(tabTitle)」の暖気を自動（遅いサイト優先）に設定しました")
+            showToast(L10n.tr("「\(tabTitle)」の暖気を自動（遅いサイト優先）に設定しました"))
             if powerSettings.prewarmFavoriteTabs && !loadedTabIDs.contains(tabID) {
                 scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(250))
             }
         case .off:
-            showToast("「\(tabTitle)」のバックグラウンド暖気をオフにしました")
+            showToast(L10n.tr("「\(tabTitle)」のバックグラウンド暖気をオフにしました"))
             let wasPrewarming = prewarmingFavoriteTabIDs.remove(tabID) != nil
             if hoveredFavoriteTabID == tabID {
                 cancelHoverPrewarm()

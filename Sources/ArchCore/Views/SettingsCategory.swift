@@ -10,9 +10,9 @@ public enum SettingsCategoryGroup: String, CaseIterable, Identifiable, Sendable 
 
     public var title: String {
         switch self {
-        case .general: return "一般"
-        case .siteAndExtensions: return "サイトと拡張機能"
-        case .advanced: return "詳細"
+        case .general: return L10n.tr("一般")
+        case .siteAndExtensions: return L10n.tr("サイトと拡張機能")
+        case .advanced: return L10n.tr("詳細")
         }
     }
 }
@@ -43,25 +43,25 @@ public enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .appearance: return "外観"
-        case .translation: return "翻訳"
-        case .power: return "省電力"
-        case .passwords: return "パスワード"
-        case .adBlock: return "広告ブロック"
-        case .darkMode: return "ページの配色"
-        case .experimental: return "実験的機能"
+        case .appearance: return L10n.tr("外観")
+        case .translation: return L10n.tr("翻訳")
+        case .power: return L10n.tr("省電力")
+        case .passwords: return L10n.tr("パスワード")
+        case .adBlock: return L10n.tr("広告ブロック")
+        case .darkMode: return L10n.tr("ページの配色")
+        case .experimental: return L10n.tr("実験的機能")
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .appearance: return "フォント・UI スケール・レイアウト"
-        case .translation: return "オンデバイス翻訳の動作とサイト別ルール"
-        case .power: return "バックグラウンドタブの休止・バッテリー管理"
-        case .passwords: return "Bitwarden 連携・パスキー・Touch ID"
-        case .adBlock: return "広告・トラッカー遮断とカスタムフィルタ"
-        case .darkMode: return "ダーク / ライト配色と色調・カスタム CSS"
-        case .experimental: return "WebKit SPI・開発者ツール・プロセス診断"
+        case .appearance: return L10n.tr("フォント・UI スケール・レイアウト")
+        case .translation: return L10n.tr("オンデバイス翻訳の動作とサイト別ルール")
+        case .power: return L10n.tr("バックグラウンドタブの休止・バッテリー管理")
+        case .passwords: return L10n.tr("Bitwarden 連携・パスキー・Touch ID")
+        case .adBlock: return L10n.tr("広告・トラッカー遮断とカスタムフィルタ")
+        case .darkMode: return L10n.tr("ダーク / ライト配色と色調・カスタム CSS")
+        case .experimental: return L10n.tr("WebKit SPI・開発者ツール・プロセス診断")
         }
     }
 

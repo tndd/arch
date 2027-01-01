@@ -78,11 +78,11 @@ public enum StartupPrewarmBlocker: Equatable, Sendable {
     public var explanation: String {
         switch self {
         case .lowPowerWithoutAlwaysTile:
-            return "低電力モード中のため、起動時に暖気するタイルは 0 件です。タイルを右クリックして「バックグラウンド暖気」→「常に暖気」にすると対象になります。"
+            return L10n.tr("低電力モード中のため、起動時に暖気するタイルは 0 件です。タイルを右クリックして「バックグラウンド暖気」→「常に暖気」にすると対象になります。")
         case .thermalPressure:
-            return "本体が高温のため、起動時の暖気を止めています。"
+            return L10n.tr("本体が高温のため、起動時の暖気を止めています。")
         case .allTilesOff:
-            return "すべてのタイルの暖気がオフのため、起動時に暖気するタイルは 0 件です。"
+            return L10n.tr("すべてのタイルの暖気がオフのため、起動時に暖気するタイルは 0 件です。")
         }
     }
 }
@@ -100,17 +100,17 @@ public enum FavoriteWarmupPolicy: String, Codable, CaseIterable, Identifiable, H
 
     public var localizedTitle: String {
         switch self {
-        case .automatic: return "自動（遅いサイトを優先）"
-        case .always: return "常に暖気（凍結待機）"
-        case .off: return "オフ"
+        case .automatic: return L10n.tr("自動（遅いサイトを優先）")
+        case .always: return L10n.tr("常に暖気（凍結待機）")
+        case .off: return L10n.tr("オフ")
         }
     }
 
     public var shortLabel: String {
         switch self {
-        case .automatic: return "自動"
-        case .always: return "常に暖気"
-        case .off: return "オフ"
+        case .automatic: return L10n.tr("自動")
+        case .always: return L10n.tr("常に暖気")
+        case .off: return L10n.tr("オフ")
         }
     }
 }

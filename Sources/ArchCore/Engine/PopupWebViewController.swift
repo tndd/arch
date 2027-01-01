@@ -241,7 +241,7 @@ public final class PopupWebViewController: NSObject, NSWindowDelegate {
 
     internal static func addressLabel(for url: URL?) -> String {
         guard let url, let host = url.host, !host.isEmpty else { return "" }
-        return url.scheme?.lowercased() == "https" ? host : "\(host) — 保護されていない通信"
+        return url.scheme?.lowercased() == "https" ? host : L10n.tr("\(host) — 保護されていない通信")
     }
 
     public func close() {

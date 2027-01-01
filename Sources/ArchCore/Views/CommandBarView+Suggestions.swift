@@ -230,7 +230,7 @@ extension CommandBarView {
             results.append(
                 .action(
                     id: "open-full-history:\(trimmed)",
-                    title: "履歴ドロワーで「\(trimmed)」をすべて表示 (⌘↩)",
+                    title: L10n.tr("履歴ドロワーで「\(trimmed)」をすべて表示 (⌘↩)"),
                     icon: "clock.arrow.circlepath"
                 ) {
                     store.openHistoryDrawer(initialQuery: trimmed)
@@ -288,68 +288,68 @@ extension CommandBarView {
 
     internal func builtInActions() -> [CommandSuggestion] {
         [
-            .action(id: "pin-tab", title: "タブをストックに追加 / 解除 (⌘D)", keywords: "Add / Remove Active Tab from Stock (⌘D)", icon: "pin.fill") {
+            .action(id: "pin-tab", title: L10n.tr("タブをストックに追加 / 解除 (⌘D)"), keywords: "Add / Remove Active Tab from Stock (⌘D)", icon: "pin.fill") {
                 store.togglePinActiveTab()
             },
-            .action(id: "new-folder", title: "新規フォルダ (⌘⇧F)", keywords: "New Folder (⌘⇧F)", icon: "folder.badge.plus") {
+            .action(id: "new-folder", title: L10n.tr("新規フォルダ (⌘⇧F)"), keywords: "New Folder (⌘⇧F)", icon: "folder.badge.plus") {
                 store.beginNewFolderInline(parentFolderID: nil)
             },
-            .action(id: "reopen-closed-tab", title: "閉じたタブを復元 (⌘⇧T)", keywords: "Reopen Closed Tab (⌘⇧T)", icon: "arrow.uturn.backward.circle") {
+            .action(id: "reopen-closed-tab", title: L10n.tr("閉じたタブを復元 (⌘⇧T)"), keywords: "Reopen Closed Tab (⌘⇧T)", icon: "arrow.uturn.backward.circle") {
                 _ = store.reopenLastClosedTab()
             },
-            .action(id: "reload-page", title: "ページを再読み込み (⌘R)", keywords: "Reload Page (⌘R)", icon: "arrow.clockwise") {
+            .action(id: "reload-page", title: L10n.tr("ページを再読み込み (⌘R)"), keywords: "Reload Page (⌘R)", icon: "arrow.clockwise") {
                 store.reloadActiveTab()
             },
-            .action(id: "print-page", title: "印刷 / PDF に書き出し (⌘P)", keywords: "Print / Export PDF (⌘P)", icon: "printer") {
+            .action(id: "print-page", title: L10n.tr("印刷 / PDF に書き出し (⌘P)"), keywords: "Print / Export PDF (⌘P)", icon: "printer") {
                 store.printActiveTab()
             },
-            .action(id: "translate-page", title: "ページを翻訳 (⌘⌥T)", keywords: "Translate Page On-Device (⌘⌥T)", icon: "translate") {
+            .action(id: "translate-page", title: L10n.tr("ページを翻訳 (⌘⌥T)"), keywords: "Translate Page On-Device (⌘⌥T)", icon: "translate") {
                 store.translator.toggleActiveTab()
             },
-            .action(id: "toggle-dark", title: "ページの配色を切り替え (⌘⇧D)", keywords: "Switch Page Colors (⌘⇧D)", icon: "circle.lefthalf.filled") {
+            .action(id: "toggle-dark", title: L10n.tr("ページの配色を切り替え (⌘⇧D)"), keywords: "Switch Page Colors (⌘⇧D)", icon: "circle.lefthalf.filled") {
                 store.toggleDarkModeQuick()
             },
-            .action(id: "toggle-adblock", title: "このサイトの広告ブロックを切り替え (⌘⇧B)", keywords: "Toggle Ad Blocker for Site (⌘⇧B)", icon: "shield.lefthalf.filled") {
+            .action(id: "toggle-adblock", title: L10n.tr("このサイトの広告ブロックを切り替え (⌘⇧B)"), keywords: "Toggle Ad Blocker for Site (⌘⇧B)", icon: "shield.lefthalf.filled") {
                 store.toggleAdBlockForCurrentSite()
             },
-            .action(id: "toggle-history", title: "履歴を表示 / 非表示 (⌘Y)", keywords: "Toggle Browsing History (⌘Y)", icon: "clock.arrow.circlepath") {
+            .action(id: "toggle-history", title: L10n.tr("履歴を表示 / 非表示 (⌘Y)"), keywords: "Toggle Browsing History (⌘Y)", icon: "clock.arrow.circlepath") {
                 store.toggleHistoryDrawer()
             },
-            .action(id: "open-safari", title: "Safari で開く (⌘⇧O)", keywords: "Open in Safari — DRM Handoff (⌘⇧O)", icon: "safari") {
+            .action(id: "open-safari", title: L10n.tr("Safari で開く (⌘⇧O)"), keywords: "Open in Safari — DRM Handoff (⌘⇧O)", icon: "safari") {
                 store.openCurrentInSafari()
             },
-            .action(id: "toggle-sidebar", title: "サイドバーを表示 / 非表示 (⌘S)", keywords: "Toggle Sidebar (⌘S)", icon: "sidebar.left") {
+            .action(id: "toggle-sidebar", title: L10n.tr("サイドバーを表示 / 非表示 (⌘S)"), keywords: "Toggle Sidebar (⌘S)", icon: "sidebar.left") {
                 store.toggleSidebar()
             },
-            .action(id: "copy-url", title: "現在の URL をコピー (⌘⇧C)", keywords: "Copy Current URL (⌘⇧C)", icon: "link") {
+            .action(id: "copy-url", title: L10n.tr("現在の URL をコピー (⌘⇧C)"), keywords: "Copy Current URL (⌘⇧C)", icon: "link") {
                 store.copyCurrentURL()
             },
-            .action(id: "clear-today", title: "フローのタブをすべて閉じる (⌘⇧K)", keywords: "Clear Flow Tabs (⌘⇧K)", icon: "sparkles") {
+            .action(id: "clear-today", title: L10n.tr("フローのタブをすべて閉じる (⌘⇧K)"), keywords: "Clear Flow Tabs (⌘⇧K)", icon: "sparkles") {
                 store.clearTodayTabs()
             },
-            .action(id: "sleep-background", title: "裏のタブを休止してメモリを空ける", keywords: "Sleep Background Tabs (Free Memory)", icon: "leaf.fill") {
+            .action(id: "sleep-background", title: L10n.tr("裏のタブを休止してメモリを空ける"), keywords: "Sleep Background Tabs (Free Memory)", icon: "leaf.fill") {
                 store.sleepAllBackgroundTabs()
             },
-            .action(id: "spi-freeze-background", title: "裏のページを凍結 (WebKit SPI)", keywords: "Freeze Background Pages (WebKit SPI)", icon: "snowflake") {
+            .action(id: "spi-freeze-background", title: L10n.tr("裏のページを凍結 (WebKit SPI)"), keywords: "Freeze Background Pages (WebKit SPI)", icon: "snowflake") {
                 Task { _ = await store.suspendAllBackgroundTabsSPI() }
             },
-            .action(id: "toggle-resource-hud", title: "WebKit の資源使用量を表示 / 非表示", keywords: "Toggle WebKit Resource Usage HUD", icon: "gauge.with.dots.needle.67percent") {
+            .action(id: "toggle-resource-hud", title: L10n.tr("WebKit の資源使用量を表示 / 非表示"), keywords: "Toggle WebKit Resource Usage HUD", icon: "gauge.with.dots.needle.67percent") {
                 store.toggleResourceOverlayHUD()
             },
-            .action(id: "toggle-compositing-hud", title: "描画レイヤーの境界を表示 / 非表示", keywords: "Toggle Compositing Borders & Repaint HUD", icon: "square.grid.3x3") {
+            .action(id: "toggle-compositing-hud", title: L10n.tr("描画レイヤーの境界を表示 / 非表示"), keywords: "Toggle Compositing Borders & Repaint HUD", icon: "square.grid.3x3") {
                 store.toggleCompositingBordersHUD()
             },
-            .action(id: "bitwarden-sync", title: "Bitwarden: 保管庫とパスキーを同期", keywords: "Bitwarden: Sync Vault & Passkeys", icon: "arrow.triangle.2.circlepath") {
+            .action(id: "bitwarden-sync", title: L10n.tr("Bitwarden: 保管庫とパスキーを同期"), keywords: "Bitwarden: Sync Vault & Passkeys", icon: "arrow.triangle.2.circlepath") {
                 Task { await store.vault.sync() }
             },
-            .action(id: "bitwarden-lock", title: "Bitwarden: 保管庫をロック", keywords: "Bitwarden: Lock Vault", icon: "lock.fill") {
+            .action(id: "bitwarden-lock", title: L10n.tr("Bitwarden: 保管庫をロック"), keywords: "Bitwarden: Lock Vault", icon: "lock.fill") {
                 Task { await store.vault.lock() }
             },
-            .action(id: "split-view", title: "分割表示を開く / 閉じる (⌘E)", keywords: "Split View", icon: "rectangle.split.2x1") {
+            .action(id: "split-view", title: L10n.tr("分割表示を開く / 閉じる (⌘E)"), keywords: "Split View", icon: "rectangle.split.2x1") {
                 // コマンドバーを閉じる処理が先に走るよう、次の周回で開く。
                 DispatchQueue.main.async { store.toggleSplit() }
             },
-            .action(id: "new-space", title: "新規スペースを作成 (⌘⇧N)", keywords: "Create New Space (⌘⇧N)", icon: "plus.square.on.square") {
+            .action(id: "new-space", title: L10n.tr("新規スペースを作成 (⌘⇧N)"), keywords: "Create New Space (⌘⇧N)", icon: "plus.square.on.square") {
                 store.editingSpaceID = nil
                 store.isSpaceEditorPresented = true
             }
@@ -361,7 +361,7 @@ extension CommandBarView {
             return activeMode.placeholder
         }
         if modeState == .picker {
-            return "モードを選択…"
+            return L10n.tr("モードを選択…")
         }
         switch store.commandBarMode {
         case .newTab:
@@ -371,8 +371,8 @@ extension CommandBarView {
         case .splitView:
             return L10n.tr("右に並べるタブを選ぶか、URL を入力…")
         case .newTabInFolder(let folderID):
-            let name = store.activeSpace.folders.first(where: { $0.id == folderID })?.name ?? "フォルダ"
-            return "\(name) に新規タブ…"
+            let name = store.activeSpace.folders.first(where: { $0.id == folderID })?.name ?? L10n.tr("フォルダ")
+            return L10n.tr("\(name) に新規タブ…")
         }
     }
 }

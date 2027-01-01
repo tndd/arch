@@ -9,8 +9,8 @@ public enum UIFontWeightPreference: String, Codable, CaseIterable, Identifiable,
 
     public var displayName: String {
         switch self {
-        case .light: return "ライト"
-        case .medium: return "ミディアム (標準)"
+        case .light: return L10n.tr("ライト")
+        case .medium: return L10n.tr("ミディアム (標準)")
         }
     }
 
@@ -41,7 +41,7 @@ public enum WebFontRenderingMode: String, Codable, CaseIterable, Identifiable, S
 
     public var displayName: String {
         switch self {
-        case .system: return "システム標準"
+        case .system: return L10n.tr("システム標準")
         }
     }
 
@@ -79,13 +79,13 @@ public enum SidebarBlurMaterial: String, Codable, CaseIterable, Identifiable, Se
 
     public var displayName: String {
         switch self {
-        case .hudWindow: return "HUD ウィンドウ（高透過）"
-        case .popover: return "ポップオーバー"
-        case .menu: return "メニュー"
-        case .underWindowBackground: return "ウィンドウ背景"
-        case .sidebar: return "サイドバー（標準）"
-        case .headerView: return "ヘッダー"
-        case .fullScreenUI: return "フルスクリーン UI"
+        case .hudWindow: return L10n.tr("HUD ウィンドウ（高透過）")
+        case .popover: return L10n.tr("ポップオーバー")
+        case .menu: return L10n.tr("メニュー")
+        case .underWindowBackground: return L10n.tr("ウィンドウ背景")
+        case .sidebar: return L10n.tr("サイドバー（標準）")
+        case .headerView: return L10n.tr("ヘッダー")
+        case .fullScreenUI: return L10n.tr("フルスクリーン UI")
         }
     }
 }

@@ -24,7 +24,7 @@ extension BrowserStore {
         WebKitSPI.resetSafeMode()
         spiSafeModeRevision += 1
         applyEffectiveExperimentalSettingsToAllTabs()
-        showToast("Safe Mode cleared — Private SPIs re-enabled")
+        showToast(L10n.tr("セーフモードを解除しました"))
     }
 
     public func toggleResourceOverlayHUD() {
@@ -45,7 +45,7 @@ extension BrowserStore {
     @discardableResult
     public func suspendAllBackgroundTabsSPI() async -> Int {
         guard experimentalSettings.masterSPIEnabled, !WebKitSPI.isSafeModeActive else {
-            showToast("Private SPIs disabled or in Safe Mode")
+            showToast(L10n.tr("Private SPI が無効か、セーフモードです"))
             return 0
         }
         sampleAudibleTabs()

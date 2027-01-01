@@ -472,14 +472,14 @@ public final class BrowserStore {
         self.downloadManager.onDownloadCompleted = { [weak self] item in
             guard let self else { return }
             self.logBehavior("downloadCompleted", url: item.sourceURL?.absoluteString, detail: item.filename)
-            self.showToast("ダウンロード完了: \(item.filename)", actionTitle: "Finderで表示") { [weak self] in
+            self.showToast(L10n.tr("ダウンロード完了: \(item.filename)"), actionTitle: L10n.tr("Finderで表示")) { [weak self] in
                 self?.revealDownloadInFinder(id: item.id)
             }
         }
         self.downloadManager.onDownloadFailed = { [weak self] item, reason in
             guard let self else { return }
             self.logBehavior("downloadFailed", url: item.sourceURL?.absoluteString, detail: "\(item.filename): \(reason)")
-            self.showToast("ダウンロード失敗: \(item.filename)")
+            self.showToast(L10n.tr("ダウンロード失敗: \(item.filename)"))
         }
 
         if enableWebKitCompilation {

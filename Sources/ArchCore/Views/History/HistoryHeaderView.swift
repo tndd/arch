@@ -7,14 +7,14 @@ extension HistoryTimelinePanelView {
         return VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .center, spacing: 4) {
                 tabButton(
-                    title: "履歴",
+                    title: L10n.tr("履歴"),
                     tab: .history,
                     showArchiveIcon: false,
                     badgeCount: 0
                 )
 
                 tabButton(
-                    title: "アーカイブ",
+                    title: L10n.tr("アーカイブ"),
                     tab: .archive,
                     showArchiveIcon: archivedCount > 0,
                     badgeCount: archivedCount
@@ -25,7 +25,7 @@ extension HistoryTimelinePanelView {
                 Button {
                     withAnimation(reduceMotion ? nil : ArchMetrics.transition) { isOrganizeMode.toggle() }
                 } label: {
-                    Label(isOrganizeMode ? "完了" : "整理", systemImage: isOrganizeMode ? "checkmark" : "checklist")
+                    Label(isOrganizeMode ? L10n.tr("完了") : L10n.tr("整理"), systemImage: isOrganizeMode ? "checkmark" : "checklist")
                 }
                 .buttonStyle(PanelButtonStyle(prominent: isOrganizeMode))
                 .environment(\.colorScheme, .dark)
@@ -38,7 +38,7 @@ extension HistoryTimelinePanelView {
                         .foregroundStyle(.white.opacity(0.48))
 
                     TextField(
-                        activeTab == .history ? "履歴を検索" : "アーカイブを検索",
+                        activeTab == .history ? L10n.tr("履歴を検索") : L10n.tr("アーカイブを検索"),
                         text: $searchQuery
                     )
                     .textFieldStyle(.plain)
@@ -55,7 +55,7 @@ extension HistoryTimelinePanelView {
                                 .foregroundStyle(.white.opacity(0.48))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("検索をクリア")
+                        .accessibilityLabel(L10n.tr("検索をクリア"))
                     }
                 }
                 .padding(.horizontal, 12)

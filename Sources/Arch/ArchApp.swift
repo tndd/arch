@@ -99,7 +99,7 @@ final class ArchAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 backing: .buffered,
                 defer: false
             )
-            created.title = "Arch 設定"
+            created.title = L10n.tr("Arch 設定")
             created.isReleasedWhenClosed = false
             created.contentMinSize = NSSize(width: 680, height: 480)
             created.contentViewController = hosting

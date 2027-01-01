@@ -37,7 +37,7 @@ struct HistoryDayHeaderRowView: View {
                     .fill(Color.white.opacity(0.11))
                     .frame(height: 1)
 
-                Text("\(header.count)件")
+                Text(L10n.tr("\(header.count)件"))
                     .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.50))
             }
@@ -143,7 +143,7 @@ struct HistoryTimelineBundleRowView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    Text("\(bundle.displayDomain) ・ ほか\(bundle.entries.count - 1)ページ（\(bundle.timeRangeLabel)）")
+                    Text(L10n.tr("\(bundle.displayDomain) ・ ほか\(bundle.entries.count - 1)ページ（\(bundle.timeRangeLabel)）"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.white.opacity(0.54))
                         .lineLimit(1)
@@ -190,7 +190,7 @@ struct HistoryTimelineBundleRowView: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .help("まとめてアーカイブ")
+                        .help(L10n.tr("まとめてアーカイブ"))
                         .frame(width: HistoryTimelineStyle.spaceBadgeSlotWidth, alignment: .trailing)
                     } else {
                         HistoryTrailingSpaceBadgeView(badge: badge)
@@ -373,7 +373,7 @@ struct HistoryTimelineEntryRowView: View {
                         Image(systemName: "archivebox.fill")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(HistoryTimelineStyle.archiveOrange)
-                            .help("アーカイブ済み")
+                            .help(L10n.tr("アーカイブ済み"))
                     }
 
                     if !isBundledChild {
@@ -435,7 +435,7 @@ struct HistoryTimelineEntryRowView: View {
                     .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
-            .help("URL をコピー")
+            .help(L10n.tr("URL をコピー"))
 
             Button {
                 onToggleArchive()
@@ -450,7 +450,7 @@ struct HistoryTimelineEntryRowView: View {
                     )
             }
             .buttonStyle(.plain)
-            .help(item.entry.isArchived ? "アーカイブを解除" : "アーカイブに追加")
+            .help(item.entry.isArchived ? L10n.tr("アーカイブを解除") : L10n.tr("アーカイブに追加"))
 
             if isArchiveTab {
                 Button {
@@ -463,7 +463,7 @@ struct HistoryTimelineEntryRowView: View {
                         .background(Color.red.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("履歴から完全に削除")
+                .help(L10n.tr("履歴から完全に削除"))
             }
         }
     }

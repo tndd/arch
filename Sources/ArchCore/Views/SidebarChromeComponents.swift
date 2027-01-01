@@ -93,7 +93,7 @@ private struct FullScreenTrafficLightButtonsView: View {
                 symbol: "xmark",
                 symbolColor: Color.black.opacity(0.68),
                 enabled: true,
-                help: "閉じる"
+                help: L10n.tr("閉じる")
             ) {
                 NSApp.keyWindow?.performClose(nil)
             }
@@ -105,7 +105,7 @@ private struct FullScreenTrafficLightButtonsView: View {
                 symbol: "minus",
                 symbolColor: Color.clear,
                 enabled: false,
-                help: "最小化（全画面中は無効）"
+                help: L10n.tr("最小化（全画面中は無効）")
             ) {}
 
             trafficLight(
@@ -114,7 +114,7 @@ private struct FullScreenTrafficLightButtonsView: View {
                 symbol: "arrow.down.right.and.arrow.up.left",
                 symbolColor: Color.black.opacity(0.68),
                 enabled: true,
-                help: "全画面を終了"
+                help: L10n.tr("全画面を終了")
             ) {
                 // Dispatch on the next runloop turn so SwiftUI finishes the button click
                 // transaction cleanly before AppKit initiates the fullscreen exit animation (#97).
@@ -512,7 +512,7 @@ internal struct SidebarSpaceHeaderRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(isCollapsed ? "Expand Stock Tabs" : "Collapse Stock Tabs")
+            .help(isCollapsed ? L10n.tr("ストックを開く") : L10n.tr("ストックを閉じる"))
 
             if spaceOverride == nil {
                 ArchMenu(store: store, entries: { SpaceMenu.entries(store: store, header: true) }) { open in
@@ -523,8 +523,8 @@ internal struct SidebarSpaceHeaderRowView: View {
                         .contentShape(Rectangle())
                         .opacity(open || isHovered ? 1 : 0.45)
                 }
-                .accessibilityLabel("スペースの操作")
-                .help("スペースの操作")
+                .accessibilityLabel(L10n.tr("スペースの操作"))
+                .help(L10n.tr("スペースの操作"))
             }
         }
         .padding(.horizontal, 6)

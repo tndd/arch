@@ -144,7 +144,7 @@ public struct CommandBarView: View {
             } else if activeMode == .calc && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Divider()
                     .opacity(0.45)
-                Text("数式を認識できませんでした（例: 1200 * 1.1）")
+                Text(L10n.tr("数式を認識できませんでした（例: 1200 * 1.1）"))
                     .font(store.appearanceSettings.uiFont(size: 13.5, role: .body))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -153,7 +153,7 @@ public struct CommandBarView: View {
             } else if let mode = activeMode, mode != .calc {
                 Divider()
                     .opacity(0.45)
-                Text("\(mode.title)に一致する項目がありません")
+                Text(L10n.tr("\(mode.title)に一致する項目がありません"))
                     .font(store.appearanceSettings.uiFont(size: 13.5, role: .body))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -274,7 +274,7 @@ public struct CommandBarView: View {
         case .calculation(_, let formatted, let copyValue):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(copyValue, forType: .string)
-            store.showToast("計算結果 \(formatted) をコピーしました")
+            store.showToast(L10n.tr("計算結果 \(formatted) をコピーしました"))
             dismiss()
             return
         case .openURL(let input, _):

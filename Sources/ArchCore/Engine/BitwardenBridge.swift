@@ -223,11 +223,11 @@ public enum BitwardenError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .cliNotFound:
-            return "Bitwarden CLI (`bw`) not found. Install via `brew install bitwarden-cli`."
+            return L10n.tr("Bitwarden CLI（`bw`）が見つかりません。`brew install bitwarden-cli` で入れてください")
         case .notUnlocked:
-            return "Bitwarden vault is locked. Unlock with Master Password or Touch ID first."
+            return L10n.tr("保管庫がロックされています。先にロックを解除してください")
         case .commandFailed(let msg):
-            return msg.isEmpty ? "Bitwarden CLI command failed" : msg
+            return msg.isEmpty ? L10n.tr("Bitwarden CLI の実行に失敗しました") : msg
         case .touchIDFailed(let msg):
             return msg
         }
@@ -337,7 +337,7 @@ public enum BitwardenKeychain {
 
         guard context.canEvaluatePolicy(policy, error: &authError) else {
             // 本人確認の手段がない環境では、確認済みとして扱わずに止める。
-            throw BitwardenError.touchIDFailed(authError?.localizedDescription ?? "この Mac では本人確認を利用できません")
+            throw BitwardenError.touchIDFailed(authError?.localizedDescription ?? L10n.tr("この Mac では本人確認を利用できません"))
         }
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -635,7 +635,7 @@ public enum BitwardenBridge {
         watchdog.cancel()
 
         if timeoutBox.timedOut {
-            throw BitwardenError.commandFailed("Bitwarden CLI timed out after \(Int(timeoutSeconds))s.")
+            throw BitwardenError.commandFailed(L10n.tr("Bitwarden CLI が \(Int(timeoutSeconds)) 秒以内に応答しませんでした"))
         }
 
         let stdout = String(data: stdoutBox.data, encoding: .utf8) ?? ""

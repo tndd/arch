@@ -9,11 +9,17 @@ public enum CommandBarMode: Equatable, Sendable {
 }
 
 public enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
-    case spaces = "スペース"
-    case history = "履歴"
-    case downloads = "ダウンロード"
-    case activity = "アクティビティ"
+    case spaces, history, downloads, activity
     public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .spaces: return L10n.tr("スペース")
+        case .history: return L10n.tr("履歴")
+        case .downloads: return L10n.tr("ダウンロード")
+        case .activity: return L10n.tr("アクティビティ")
+        }
+    }
 }
 
 public enum SiteControlTab: String, CaseIterable, Identifiable, Sendable {

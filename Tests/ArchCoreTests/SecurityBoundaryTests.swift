@@ -232,7 +232,7 @@ struct SecurityBoundaryTests {
     @Test("子窓には接続先を表示し、暗号化されていなければ伝える")
     func popupShowsAddress() {
         #expect(PopupWebViewController.addressLabel(for: URL(string: "https://accounts.google.com/x")) == "accounts.google.com")
-        #expect(PopupWebViewController.addressLabel(for: URL(string: "http://a.example")).contains("保護されていない"))
+        #expect(PopupWebViewController.addressLabel(for: URL(string: "http://a.example")) == L10n.tr("\("a.example") — 保護されていない通信"))
         #expect(PopupWebViewController.addressLabel(for: URL(string: "about:blank")).isEmpty)
     }
 

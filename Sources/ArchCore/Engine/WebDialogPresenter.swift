@@ -103,7 +103,7 @@ public enum WebDialogPresenter {
         alert.messageText = (host?.isEmpty == false) ? host! : "Arch"
         alert.informativeText = prompt
         alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "キャンセル")
+        alert.addButton(withTitle: L10n.tr("キャンセル"))
 
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         input.stringValue = defaultText ?? ""
@@ -122,25 +122,25 @@ public enum WebDialogPresenter {
     ) async -> HTTPAuthCredentials? {
         guard let window else { return nil }
         let alert = NSAlert()
-        alert.messageText = "\(host) にサインイン"
+        alert.messageText = L10n.tr("\(host) にサインイン")
         var details: [String] = []
         if let realm, !realm.isEmpty {
-            details.append("レルム: \(realm)")
+            details.append(L10n.tr("レルム: \(realm)"))
         }
         if previousFailureCount > 0 {
-            details.append("認証に失敗しました。ユーザー名とパスワードを確認してください。")
+            details.append(L10n.tr("認証に失敗しました。ユーザー名とパスワードを確認してください。"))
         } else {
-            details.append("ユーザー名とパスワードを入力してください。")
+            details.append(L10n.tr("ユーザー名とパスワードを入力してください。"))
         }
         alert.informativeText = details.joined(separator: "\n")
-        alert.addButton(withTitle: "ログイン")
-        alert.addButton(withTitle: "キャンセル")
+        alert.addButton(withTitle: L10n.tr("ログイン"))
+        alert.addButton(withTitle: L10n.tr("キャンセル"))
 
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 58))
         let usernameField = NSTextField(frame: NSRect(x: 0, y: 32, width: 280, height: 24))
-        usernameField.placeholderString = "ユーザー名"
+        usernameField.placeholderString = L10n.tr("ユーザー名")
         let passwordField = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-        passwordField.placeholderString = "パスワード"
+        passwordField.placeholderString = L10n.tr("パスワード")
         usernameField.nextKeyView = passwordField
         container.addSubview(usernameField)
         container.addSubview(passwordField)

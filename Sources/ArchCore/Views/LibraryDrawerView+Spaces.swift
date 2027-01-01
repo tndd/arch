@@ -14,14 +14,14 @@ extension LibraryDrawerView {
             HStack(spacing: 10) {
                 HStack(spacing: 4) {
                     spaceSegmentButton(
-                        title: "アクティブ (\(activeList.count))",
+                        title: L10n.tr("アクティブ (\(activeList.count))"),
                         isSelected: !showArchivedSpaces
                     ) {
                         showArchivedSpaces = false
                     }
 
                     spaceSegmentButton(
-                        title: "アーカイブ済み (\(archivedList.count))",
+                        title: L10n.tr("アーカイブ済み (\(archivedList.count))"),
                         isSelected: showArchivedSpaces
                     ) {
                         showArchivedSpaces = true
@@ -42,11 +42,11 @@ extension LibraryDrawerView {
                     Image(systemName: showArchivedSpaces ? "archivebox" : "rectangle.on.rectangle")
                         .font(.system(size: 32, weight: .light))
                         .foregroundStyle(.white.opacity(0.3))
-                    Text(showArchivedSpaces ? "アーカイブ済みのスペースはありません" : "スペースがありません")
+                    Text(showArchivedSpaces ? L10n.tr("アーカイブ済みのスペースはありません") : L10n.tr("スペースがありません"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.white.opacity(0.65))
                     if showArchivedSpaces {
-                        Text("スペースカードの「•••」メニューからスペースをアーカイブして保管できます。")
+                        Text(L10n.tr("スペースカードの「•••」メニューからスペースをアーカイブして保管できます。"))
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.45))
                     }
@@ -73,7 +73,7 @@ extension LibraryDrawerView {
                                     .background(Color(red: 0.27, green: 0.42, blue: 0.64), in: Circle())
                             }
                             .buttonStyle(.plain)
-                            .help("新しいスペースを作成 (⌘⇧N)")
+                            .help(L10n.tr("新しいスペースを作成 (⌘⇧N)"))
                             .padding(.trailing, 18)
                         }
                     }
@@ -134,7 +134,7 @@ extension LibraryDrawerView {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help("スペースを編集")
+                .help(L10n.tr("スペースを編集"))
             }
             .padding(.horizontal, 14)
             .padding(.top, 14)
@@ -188,7 +188,7 @@ extension LibraryDrawerView {
                     }
 
                     if space.tabs.isEmpty && space.folders.isEmpty {
-                        Text("タブがありません")
+                        Text(L10n.tr("タブがありません"))
                             .font(.system(size: 12))
                             .foregroundStyle(.white.opacity(0.4))
                             .padding(.top, 12)
@@ -207,7 +207,7 @@ extension LibraryDrawerView {
                             showArchivedSpaces = false
                         }
                     } label: {
-                        Label("復元する", systemImage: "arrow.uturn.backward")
+                        Label(L10n.tr("復元する"), systemImage: "arrow.uturn.backward")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10)
@@ -229,7 +229,7 @@ extension LibraryDrawerView {
                             .frame(width: 24, height: 24)
                     }
                     .buttonStyle(.plain)
-                    .help("完全に削除")
+                    .help(L10n.tr("完全に削除"))
                 } else {
                     HStack(spacing: 4) {
                         Button {
@@ -244,7 +244,7 @@ extension LibraryDrawerView {
                         }
                         .buttonStyle(.plain)
                         .disabled((activePos ?? 0) == 0)
-                        .help("左へ移動")
+                        .help(L10n.tr("左へ移動"))
 
                         Button {
                             withAnimation(.easeInOut(duration: 0.18)) {
@@ -258,14 +258,14 @@ extension LibraryDrawerView {
                         }
                         .buttonStyle(.plain)
                         .disabled((activePos ?? 0) >= activeIDs.count - 1)
-                        .help("右へ移動")
+                        .help(L10n.tr("右へ移動"))
                     }
 
                     Spacer()
 
                     ArchMenu(store: store, entries: {
                         var items: [ThemedContextMenuEntry] = [
-                            .item("スペースを開く", systemImage: "arrow.up.right") {
+                            .item(L10n.tr("スペースを開く"), systemImage: "arrow.up.right") {
                                 store.selectSpace(space.id)
                                 closeDrawer()
                             }

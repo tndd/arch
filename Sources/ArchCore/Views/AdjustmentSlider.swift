@@ -32,11 +32,11 @@ struct AdjustmentSlider: View {
             HStack(spacing: Self.spacing) {
                 AdjustmentButton(value: $value, in: bounds, step: step, direction: -1)
                     .frame(width: Self.buttonWidth)
-                    .accessibilityLabel("\(title)を減らす")
+                    .accessibilityLabel(L10n.tr("\(title)を減らす"))
                 track
                 AdjustmentButton(value: $value, in: bounds, step: step, direction: 1)
                     .frame(width: Self.buttonWidth)
-                    .accessibilityLabel("\(title)を増やす")
+                    .accessibilityLabel(L10n.tr("\(title)を増やす"))
             }
             .buttonStyle(PanelButtonStyle(compact: true))
         }

@@ -74,7 +74,7 @@ extension BrowserStore {
     public func toggleMuteTab(_ tabID: UUID) {
         let nextMuted = !mutedTabIDs.contains(tabID)
         setTabMuted(tabID, muted: nextMuted)
-        showToast(nextMuted ? "タブをミュートしました" : "タブのミュートを解除しました")
+        showToast(nextMuted ? L10n.tr("タブをミュートしました") : L10n.tr("タブのミュートを解除しました"))
     }
 
     public func toggleMuteActiveTab() {

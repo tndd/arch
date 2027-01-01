@@ -86,7 +86,7 @@ public enum UpdateCheckService {
               let tagName = root["tag_name"] as? String,
               let htmlURLString = root["html_url"] as? String,
               let htmlURL = URL(string: htmlURLString) else {
-            return .failed("リリース情報の解析に失敗しました")
+            return .failed(L10n.tr("リリース情報の解析に失敗しました"))
         }
 
         let isDraft = (root["draft"] as? Bool) ?? false
@@ -131,7 +131,7 @@ public enum UpdateCheckService {
         session: URLSession = .archIsolated
     ) async -> UpdateCheckResult {
         guard let url = latestReleaseAPIURL(repo: repo) else {
-            return .failed("無効なリポジトリURLです")
+            return .failed(L10n.tr("無効なリポジトリURLです"))
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8.0
@@ -141,7 +141,7 @@ public enum UpdateCheckService {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                return .failed("サーバー応答が無効です")
+                return .failed(L10n.tr("サーバー応答が無効です"))
             }
             if http.statusCode == 404 {
                 return .upToDate(currentVersion: currentVersion)

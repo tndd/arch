@@ -71,8 +71,8 @@ extension ManagedWebTab: WKNavigationDelegate {
             runtime.loadError = TabLoadError(
                 url: webView.url ?? runtime.url, domain: WKError.errorDomain,
                 code: WKError.webContentProcessTerminated.rawValue,
-                title: "ページの処理が繰り返し停止しました",
-                message: "自動再読み込みを停止しました。再読み込みで復旧を試せます。",
+                title: L10n.tr("ページの処理が繰り返し停止しました"),
+                message: L10n.tr("自動再読み込みを停止しました。再読み込みで復旧を試せます。"),
                 technicalDetail: "WebContent process terminated twice within 60s",
                 iconName: "exclamationmark.triangle"
             )

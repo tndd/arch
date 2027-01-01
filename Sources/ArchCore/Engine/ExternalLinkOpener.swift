@@ -30,7 +30,7 @@ internal final class ExternalLinkOpener {
     func request(_ url: URL, from sourceURL: URL?, in window: NSWindow?) {
         guard Self.isExternal(url), !isAsking, let appName = applicationName(url) else { return }
         isAsking = true
-        let source = sourceURL?.host ?? "このページ"
+        let source = sourceURL?.host ?? L10n.tr("このページ")
         Task { @MainActor in
             defer { isAsking = false }
             let allowed: Bool
@@ -46,10 +46,10 @@ internal final class ExternalLinkOpener {
     private static func presentConfirmation(source: String, appName: String, in window: NSWindow?) async -> Bool {
         guard let window else { return false }
         let alert = NSAlert()
-        alert.messageText = "「\(appName)」を開きますか？"
-        alert.informativeText = "\(source) がこのアプリを開こうとしています。"
-        alert.addButton(withTitle: "開く")
-        alert.addButton(withTitle: "キャンセル")
+        alert.messageText = L10n.tr("「\(appName)」を開きますか？")
+        alert.informativeText = L10n.tr("\(source) がこのアプリを開こうとしています。")
+        alert.addButton(withTitle: L10n.tr("開く"))
+        alert.addButton(withTitle: L10n.tr("キャンセル"))
         return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
 }

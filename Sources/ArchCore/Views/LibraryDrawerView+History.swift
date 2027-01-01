@@ -254,27 +254,27 @@ internal struct HistoryTimelinePanelView: View {
     private func contextMenuEntriesForHoveredRow() -> [ThemedContextMenuEntry] {
         guard let item = hoveredEntryBox.item else { return [] }
         var entries: [ThemedContextMenuEntry] = [
-            .item("新しいタブで開く", systemImage: "plus.rectangle") {
+            .item(L10n.tr("新しいタブで開く"), systemImage: "plus.rectangle") {
                 openEntry(item.entry, activate: true)
             },
-            .item("バックグラウンドで開く", systemImage: "rectangle.stack") {
+            .item(L10n.tr("バックグラウンドで開く"), systemImage: "rectangle.stack") {
                 openEntry(item.entry, activate: false)
             },
-            .item("URL をコピー", systemImage: "link") {
+            .item(L10n.tr("URL をコピー"), systemImage: "link") {
                 copyURL(item.entry.urlString)
             },
             .divider
         ]
         if item.entry.isArchived {
-            entries.append(.item("アーカイブを解除", systemImage: "archivebox") {
+            entries.append(.item(L10n.tr("アーカイブを解除"), systemImage: "archivebox") {
                 toggleArchive(item.entry)
             })
         } else {
-            entries.append(.item("アーカイブに追加", systemImage: "archivebox.fill") {
+            entries.append(.item(L10n.tr("アーカイブに追加"), systemImage: "archivebox.fill") {
                 toggleArchive(item.entry)
             })
         }
-        entries.append(.item("履歴から削除", systemImage: "trash", isDestructive: true) {
+        entries.append(.item(L10n.tr("履歴から削除"), systemImage: "trash", isDestructive: true) {
             store.history.delete(item.id)
         })
         return entries
@@ -353,7 +353,7 @@ internal struct HistoryTimelinePanelView: View {
     private func copyURL(_ urlString: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(urlString, forType: .string)
-        store.showToast("URL をコピーしました")
+        store.showToast(L10n.tr("URL をコピーしました"))
     }
 
     private func moveKeyboardSelection(offset: Int) {

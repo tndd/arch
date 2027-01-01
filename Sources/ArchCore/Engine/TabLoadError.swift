@@ -52,8 +52,8 @@ public struct TabLoadError: Equatable, Sendable {
                     url: resolvedURL,
                     domain: nsError.domain,
                     code: nsError.code,
-                    title: "インターネットに接続されていません",
-                    message: "ネットワーク接続を確認してから、ページを再読み込みしてください。",
+                    title: L10n.tr("インターネットに接続されていません"),
+                    message: L10n.tr("ネットワーク接続を確認してから、ページを再読み込みしてください。"),
                     technicalDetail: detail,
                     iconName: "wifi.slash"
                 )
@@ -62,10 +62,10 @@ public struct TabLoadError: Equatable, Sendable {
                     url: resolvedURL,
                     domain: nsError.domain,
                     code: nsError.code,
-                    title: "サーバーが見つかりません",
+                    title: L10n.tr("サーバーが見つかりません"),
                     message: host.isEmpty
-                        ? "アドレスのスペルやDNS設定を確認してください。"
-                        : "「\(host)」のサーバーIPアドレスが見つかりませんでした。",
+                        ? L10n.tr("アドレスのスペルやDNS設定を確認してください。")
+                        : L10n.tr("「\(host)」のサーバーIPアドレスが見つかりませんでした。"),
                     technicalDetail: detail,
                     iconName: "network.slash"
                 )
@@ -74,10 +74,10 @@ public struct TabLoadError: Equatable, Sendable {
                     url: resolvedURL,
                     domain: nsError.domain,
                     code: nsError.code,
-                    title: "サーバーに接続できませんでした",
+                    title: L10n.tr("サーバーに接続できませんでした"),
                     message: host.isEmpty
-                        ? "サーバーが応答していないか、接続が拒否されました。"
-                        : "「\(host)」への接続が拒否されたか、応答がありませんでした。",
+                        ? L10n.tr("サーバーが応答していないか、接続が拒否されました。")
+                        : L10n.tr("「\(host)」への接続が拒否されたか、応答がありませんでした。"),
                     technicalDetail: detail,
                     iconName: "bolt.horizontal.circle"
                 )
@@ -86,10 +86,10 @@ public struct TabLoadError: Equatable, Sendable {
                     url: resolvedURL,
                     domain: nsError.domain,
                     code: nsError.code,
-                    title: "接続がタイムアウトしました",
+                    title: L10n.tr("接続がタイムアウトしました"),
                     message: host.isEmpty
-                        ? "サーバーからの応答に時間がかかりすぎています。"
-                        : "「\(host)」からの応答が時間内に返ってきませんでした。",
+                        ? L10n.tr("サーバーからの応答に時間がかかりすぎています。")
+                        : L10n.tr("「\(host)」からの応答が時間内に返ってきませんでした。"),
                     technicalDetail: detail,
                     iconName: "clock.badge.exclamationmark"
                 )
@@ -98,8 +98,8 @@ public struct TabLoadError: Equatable, Sendable {
                     url: resolvedURL,
                     domain: nsError.domain,
                     code: nsError.code,
-                    title: "ネットワーク接続が切断されました",
-                    message: "読み込みの途中で接続が切れました。再読み込みをお試しください。",
+                    title: L10n.tr("ネットワーク接続が切断されました"),
+                    message: L10n.tr("読み込みの途中で接続が切れました。再読み込みをお試しください。"),
                     technicalDetail: detail,
                     iconName: "wifi.exclamationmark"
                 )
@@ -114,10 +114,10 @@ public struct TabLoadError: Equatable, Sendable {
                     url: resolvedURL,
                     domain: nsError.domain,
                     code: nsError.code,
-                    title: "安全な接続を確立できません（SSL証明書エラー）",
+                    title: L10n.tr("安全な接続を確立できません（SSL証明書エラー）"),
                     message: host.isEmpty
-                        ? "このサイトのセキュリティ証明書を検証できませんでした。"
-                        : "「\(host)」のセキュリティ証明書が無効、または信頼されていません。",
+                        ? L10n.tr("このサイトのセキュリティ証明書を検証できませんでした。")
+                        : L10n.tr("「\(host)」のセキュリティ証明書が無効、または信頼されていません。"),
                     technicalDetail: detail,
                     iconName: "lock.trianglebadge.exclamationmark"
                 )
@@ -130,7 +130,7 @@ public struct TabLoadError: Equatable, Sendable {
             url: resolvedURL,
             domain: nsError.domain,
             code: nsError.code,
-            title: "ページを読み込めませんでした",
+            title: L10n.tr("ページを読み込めませんでした"),
             message: nsError.localizedDescription,
             technicalDetail: detail,
             iconName: "exclamationmark.triangle"

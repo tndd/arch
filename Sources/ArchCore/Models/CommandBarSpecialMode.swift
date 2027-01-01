@@ -18,34 +18,34 @@ public enum CommandBarSpecialMode: String, CaseIterable, Identifiable, Equatable
 
     public var title: String {
         switch self {
-        case .history: return "履歴"
-        case .stock:   return "ストック"
-        case .tabs:    return "タブ"
-        case .archive: return "アーカイブ"
-        case .actions: return "アクション"
-        case .calc:    return "クイック計算"
+        case .history: return L10n.tr("履歴")
+        case .stock:   return L10n.tr("ストック")
+        case .tabs:    return L10n.tr("タブ")
+        case .archive: return L10n.tr("アーカイブ")
+        case .actions: return L10n.tr("アクション")
+        case .calc:    return L10n.tr("クイック計算")
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .history: return "閲覧履歴を検索（スペース 1 回）"
-        case .stock:   return "全スペース横断でストック・グリッドを検索"
-        case .tabs:    return "全スペース横断で開いているタブを検索"
-        case .archive: return "アーカイブ済みの履歴を検索"
-        case .actions: return "ブラウザ操作・コマンドを実行"
-        case .calc:    return "数式を計算して結果をコピー"
+        case .history: return L10n.tr("閲覧履歴を検索（スペース 1 回）")
+        case .stock:   return L10n.tr("全スペース横断でストック・グリッドを検索")
+        case .tabs:    return L10n.tr("全スペース横断で開いているタブを検索")
+        case .archive: return L10n.tr("アーカイブ済みの履歴を検索")
+        case .actions: return L10n.tr("ブラウザ操作・コマンドを実行")
+        case .calc:    return L10n.tr("数式を計算して結果をコピー")
         }
     }
 
     public var placeholder: String {
         switch self {
-        case .history: return "履歴を検索…（もう 1 回スペースでモード選択）"
-        case .stock:   return "全スペースのストック・フォルダを検索…"
-        case .tabs:    return "全スペースのタブを検索…"
-        case .archive: return "アーカイブ済み履歴を検索…"
-        case .actions: return "コマンドを検索…"
-        case .calc:    return "例: (1980 + 500) * 1.1"
+        case .history: return L10n.tr("履歴を検索…（もう 1 回スペースでモード選択）")
+        case .stock:   return L10n.tr("全スペースのストック・フォルダを検索…")
+        case .tabs:    return L10n.tr("全スペースのタブを検索…")
+        case .archive: return L10n.tr("アーカイブ済み履歴を検索…")
+        case .actions: return L10n.tr("コマンドを検索…")
+        case .calc:    return L10n.tr("例: (1980 + 500) * 1.1")
         }
     }
 

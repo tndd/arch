@@ -199,21 +199,21 @@ public struct LibraryDrawerView: View {
             railButton(
                 section: .spaces,
                 icon: "rectangle.on.rectangle",
-                label: "スペース",
+                label: L10n.tr("スペース"),
                 accentColor: surface.accentColor
             )
 
             railButton(
                 section: .history,
                 icon: "clock.arrow.circlepath",
-                label: "履歴",
+                label: L10n.tr("履歴"),
                 accentColor: surface.accentColor
             )
 
             railButton(
                 section: .activity,
                 icon: "waveform.path.ecg",
-                label: "アクティビティ",
+                label: L10n.tr("アクティビティ"),
                 accentColor: surface.accentColor
             )
 
@@ -222,7 +222,7 @@ public struct LibraryDrawerView: View {
             railButton(
                 section: .downloads,
                 icon: "arrow.down.circle",
-                label: "ダウンロード",
+                label: L10n.tr("ダウンロード"),
                 badgeCount: store.activeDownloadCount,
                 accentColor: surface.accentColor
             )
@@ -238,7 +238,7 @@ public struct LibraryDrawerView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("閉じる (Esc)")
+                .help(L10n.tr("閉じる (Esc)"))
             }
             .padding(.bottom, 12)
         }

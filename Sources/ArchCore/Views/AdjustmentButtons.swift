@@ -43,7 +43,7 @@ struct AdjustmentButton: View {
                 .frame(width: 22, height: 14)
         }
         .disabled(abs(value - target) < 0.00001)
-        .accessibilityLabel(direction > 0 ? "増やす" : "減らす")
+        .accessibilityLabel(direction > 0 ? L10n.tr("増やす") : L10n.tr("減らす"))
     }
 
     nonisolated static func target(from value: Double, in bounds: ClosedRange<Double>, step: Double, direction: Double) -> Double {
@@ -222,7 +222,7 @@ struct PanelToggleSwitch: View {
         .opacity(isEnabled ? 1.0 : 0.4)
         .onHover { isHovered = $0 }
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(isOn ? "オン" : "オフ")
+        .accessibilityValue(isOn ? L10n.tr("オン") : L10n.tr("オフ"))
     }
 }
 

@@ -372,7 +372,7 @@ extension BrowserStore {
         let id = tab.tabID
         let native = tab.startResourceObserver()
         if !native && tab.webView.url?.host != "gemini.google.com" {
-            showToast("この環境では詳細な通信計測を利用できません")
+            showToast(L10n.tr("この環境では詳細な通信計測を利用できません"))
             return
         }
         if bypassFilterForTab {
@@ -391,7 +391,7 @@ extension BrowserStore {
             tabID: id,
             detail: "started native=\(native) filterActive=\(effectiveFilterActive) diagnosticBypass=\(bypassFilterForTab)"
         )
-        showToast(bypassFilterForTab ? "通信計測を開始しました（フィルター一時無効・最長2分）" : "通信計測を開始しました（最長2分）")
+        showToast(bypassFilterForTab ? L10n.tr("通信計測を開始しました（フィルター一時無効・最長2分）") : L10n.tr("通信計測を開始しました（最長2分）"))
         responseTimingTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(120))
             if !Task.isCancelled { self?.stopResponseTiming(for: id) }

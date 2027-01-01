@@ -90,7 +90,7 @@ public final class PageTranslator {
         switch rule {
         case .alwaysTranslate:
             dismissedHosts.remove(site)
-            host.presentToast("Always translate \(site)")
+            host.presentToast(L10n.tr("\(site) を常に翻訳します"))
             if host.activeHost == site {
                 translatePage()
             }
@@ -99,9 +99,9 @@ public final class PageTranslator {
             if let tabID = host.activeTab?.id {
                 detectedLanguages.removeValue(forKey: tabID)
             }
-            host.presentToast("Never translate \(site)")
+            host.presentToast(L10n.tr("\(site) は翻訳しません"))
         case .inheritDefault:
-            host.presentToast("Using default translation rule for \(site)")
+            host.presentToast(L10n.tr("\(site) の翻訳を既定の動作に戻しました"))
         }
     }
 
@@ -220,7 +220,7 @@ public final class PageTranslator {
                       let segments = try? JSONDecoder().decode([ExtractedTextSegment].self, from: data),
                       !segments.isEmpty else {
                     self.statuses[tabID] = .idle
-                    self.host.presentToast("No translatable text found")
+                    self.host.presentToast(L10n.tr("翻訳できる文章が見つかりません"))
                     return
                 }
 
@@ -234,7 +234,7 @@ public final class PageTranslator {
                 if detectedSource.lowercased() == normalizedTarget.lowercased() {
                     self.statuses[tabID] = .idle
                     let langName = PageTranslationEngine.languageDisplayName(for: normalizedTarget)
-                    self.host.presentToast("Page is already in \(langName)")
+                    self.host.presentToast(L10n.tr("このページはすでに\(langName)です"))
                     return
                 }
 
@@ -254,8 +254,8 @@ public final class PageTranslator {
                 self.startNextJobIfIdle()
             } catch {
                 guard self.tokens[tabID] == token else { return }
-                self.statuses[tabID] = .failed("Failed to read page text")
-                self.host.presentToast("Translation failed")
+                self.statuses[tabID] = .failed(L10n.tr("ページの文章を読み取れませんでした"))
+                self.host.presentToast(L10n.tr("翻訳に失敗しました"))
             }
         }
     }
@@ -332,11 +332,11 @@ public final class PageTranslator {
                 targetCode: job.targetCode,
                 count: translatedCount
             )
-            host.presentToast("Translated (\(job.sourceCode.uppercased()) → \(job.targetCode.uppercased()))")
+            host.presentToast(L10n.tr("翻訳しました（\(job.sourceCode.uppercased()) → \(job.targetCode.uppercased())）"))
         } catch {
             guard isCurrent() else { return }
             statuses[job.tabID] = .failed(error.localizedDescription)
-            host.presentToast("Translation unavailable: check language pack")
+            host.presentToast(L10n.tr("翻訳できません。言語パックを確認してください"))
         }
     }
 
@@ -344,6 +344,6 @@ public final class PageTranslator {
         guard let tab = host.activeTab, let managed = host.managedTabs[tab.id] else { return }
         managed.evaluateClientScriptWhenResumed(PageTranslationEngine.restoreOriginalJS)
         statuses[tab.id] = .idle
-        host.presentToast("Restored original text")
+        host.presentToast(L10n.tr("原文に戻しました"))
     }
 }

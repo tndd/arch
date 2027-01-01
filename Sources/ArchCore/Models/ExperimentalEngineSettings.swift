@@ -9,9 +9,9 @@ public enum InactiveSchedulingPolicyOption: Int, Codable, CaseIterable, Identifi
 
     public var label: String {
         switch self {
-        case .suspend: return "サスペンド（最大省電力・SPA注意）"
-        case .throttle: return "スロットル（推奨・バランス）"
-        case .none: return "なし（フルスピード維持）"
+        case .suspend: return L10n.tr("サスペンド（最大省電力・SPA注意）")
+        case .throttle: return L10n.tr("スロットル（推奨・バランス）")
+        case .none: return L10n.tr("なし（フルスピード維持）")
         }
     }
 }

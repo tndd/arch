@@ -29,7 +29,7 @@ public struct SettingsView: View {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Text("Arch 設定")
+                Text(L10n.tr("Arch 設定"))
                     .font(.system(size: 13.5, weight: .semibold))
             }
             .padding(.horizontal, 16)
@@ -72,7 +72,7 @@ public struct SettingsView: View {
                             ProgressView()
                                 .controlSize(.mini)
                         } else {
-                            Text("更新を確認")
+                            Text(L10n.tr("更新を確認"))
                                 .font(.system(size: 11, weight: .medium))
                         }
                     }
@@ -82,7 +82,7 @@ public struct SettingsView: View {
                 }
 
                 if case .updateAvailable(let release) = store.updateCheckResult {
-                    Button("v\(release.version) をダウンロード…") {
+                    Button(L10n.tr("v\(release.version) をダウンロード…")) {
                         store.openTab(url: release.dmgDownloadURL ?? release.htmlURL, activate: true)
                     }
                     .buttonStyle(.link)

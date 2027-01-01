@@ -525,7 +525,7 @@ extension BrowserStore {
         scheduleSave()
         // Today タブは閉じるのが日常なので通知しない。固定していたものを消したときだけ戻せるようにする。
         if recordForReopen, closing.isPinned || closing.isFavorite {
-            showUndoToast("「\(closing.displayTitle)」を削除しました", restoring: removed)
+            showUndoToast(L10n.tr("「\(closing.displayTitle)」を削除しました"), restoring: removed)
         }
     }
 
@@ -602,7 +602,7 @@ extension BrowserStore {
                 tab.lastInitialLoadDurationMs = record.lastInitialLoadDurationMs
             }
             scheduleSave()
-            showToast("閉じたタブを復元しました")
+            showToast(L10n.tr("閉じたタブを復元しました"))
             return tab(withID: restored.id) ?? restored
         }
         return nil
@@ -616,7 +616,7 @@ extension BrowserStore {
         }
         clearTabSelection()
         if removed.count > 1 {
-            showUndoToast("\(removed.count) 個のタブを削除しました", restoring: removed)
+            showUndoToast(L10n.tr("\(removed.count) 個のタブを削除しました"), restoring: removed)
         }
     }
 
@@ -650,7 +650,7 @@ extension BrowserStore {
     @discardableResult
     public func createSessionProfile(name: String? = nil, color: RGBAColor? = nil) -> TabSessionProfile {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let resolvedName = trimmed.isEmpty ? "セッション \(sessionProfiles.count + 1)" : trimmed
+        let resolvedName = trimmed.isEmpty ? L10n.tr("セッション \(sessionProfiles.count + 1)") : trimmed
         let resolvedColor = color ?? TabSessionProfile.presetColors[sessionProfiles.count % TabSessionProfile.presetColors.count]
         let profile = TabSessionProfile(name: resolvedName, color: resolvedColor)
         sessionProfiles.append(profile)
@@ -675,9 +675,9 @@ extension BrowserStore {
         if isCurrentlyActive {
             ensureActiveTabLoaded()
         }
-        let label = profileID.flatMap { id in sessionProfiles.first(where: { $0.id == id })?.name } ?? "スペース既定"
+        let label = profileID.flatMap { id in sessionProfiles.first(where: { $0.id == id })?.name } ?? L10n.tr("スペース既定")
         triggerTabPulse(tabID)
-        showToast("セッションを変更: \(label)")
+        showToast(L10n.tr("セッションを変更: \(label)"))
         scheduleSave()
     }
 
@@ -700,7 +700,7 @@ extension BrowserStore {
             isFavorite: false,
             sessionProfileID: profile.id
         )
-        showToast("\(profile.name) で開きました")
+        showToast(L10n.tr("\(profile.name) で開きました"))
         return created
     }
 
@@ -903,7 +903,7 @@ extension BrowserStore {
         guard let url = activeURL else { return }
         let label = MediaCompatibility.installedChromeName() ?? "external browser"
         if MediaCompatibility.openInChromiumOrFallback(url) {
-            showToast("Opened in \(label)")
+            showToast(L10n.tr("\(label) で開きました"))
         }
     }
 

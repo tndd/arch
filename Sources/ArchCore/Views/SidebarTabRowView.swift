@@ -207,7 +207,7 @@ internal struct SidebarTabRowView: View {
                                     .strokeBorder(palette.isDarkTheme ? Color.black.opacity(0.65) : Color.white.opacity(0.9), lineWidth: 1)
                             )
                             .offset(x: 2, y: 2)
-                            .help("セッション: \(sessionProfile.name)")
+                            .help(L10n.tr("セッション: \(sessionProfile.name)"))
                     }
                 }
             }
@@ -303,7 +303,7 @@ internal struct SidebarTabRowView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(isMuted ? "ミュートを解除" : "タブをミュート")
+                .help(isMuted ? L10n.tr("ミュートを解除") : L10n.tr("タブをミュート"))
             }
 
             if tab.isPinned {

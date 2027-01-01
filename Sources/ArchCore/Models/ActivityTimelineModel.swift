@@ -12,12 +12,12 @@ public enum ActivityCategory: String, CaseIterable, Identifiable, Equatable, Has
 
     public var localizedName: String {
         switch self {
-        case .network:     return "通信・読込"
-        case .adBlock:     return "広告ブロック"
-        case .performance: return "重さ・異常"
-        case .power:       return "省電力・音声"
-        case .browsing:    return "タブ・移動"
-        case .system:      return "システム"
+        case .network:     return L10n.tr("通信・読込")
+        case .adBlock:     return L10n.tr("広告ブロック")
+        case .performance: return L10n.tr("重さ・異常")
+        case .power:       return L10n.tr("省電力・音声")
+        case .browsing:    return L10n.tr("タブ・移動")
+        case .system:      return L10n.tr("システム")
         }
     }
 
@@ -90,54 +90,54 @@ public enum ActivityEventCatalog {
 
     public static func localizedLabel(for kind: String) -> String {
         switch kind {
-        case "tabLoadFailed":          return "読み込み失敗"
-        case "webProcessTerminated":   return "ページ異常終了"
-        case "pageClientError":        return "ページJSエラー"
-        case "mainThreadStall":        return "UI一時停止"
-        case "mainThreadHang":         return "UIフリーズ"
-        case "resourceBlocked":        return "広告ブロック"
-        case "resourceResponse":       return "リソース応答"
-        case "responseTiming":         return "通信計測"
-        case "tabLoadTiming":          return "読込時間"
-        case "powerDecision":          return "省電力判定"
-        case "powerProfileChanged":    return "電力モード変更"
-        case "tabSlept":               return "タブ省電力停止"
-        case "audioStarted":           return "音声再生開始"
-        case "audioStopped":           return "音声再生停止"
-        case "sleepDisablerAcquired":  return "スリープ抑止"
-        case "sleepDisablerReleased":  return "抑止解除"
-        case "tabMuted":               return "タブミュート"
-        case "tabUnmuted":             return "ミュート解除"
-        case "navigation":             return "ページ移動"
-        case "tabOpened":              return "タブを開く"
-        case "tabShown":               return "タブ切替"
-        case "tabHidden":              return "タブ非表示"
-        case "tabWebViewAttached":     return "WebView接続"
-        case "tabWebViewDetached":     return "WebView解放"
-        case "spaceSwitched":          return "スペース切替"
-        case "spaceCreated":           return "スペース作成"
-        case "spaceArchived":          return "スペース保管"
-        case "spaceRestored":          return "スペース復元"
-        case "spaceDeleted":           return "スペース削除"
-        case "downloadStarted":        return "DL開始"
-        case "downloadCompleted":      return "DL完了"
-        case "downloadFailed":         return "DL失敗"
-        case "printPage":              return "ページ印刷"
-        case "appLaunched":            return "アプリ起動"
-        case "appDidBecomeActive":     return "アプリ復帰"
-        case "appWillResignActive":    return "非アクティブ"
-        case "appTerminating":         return "アプリ終了"
-        case "windowVisible":          return "ウィンドウ表示"
-        case "windowOccluded":         return "ウィンドウ隠蔽"
-        case "windowClosed":           return "ウィンドウ終了"
-        case "screensDidSleep":        return "画面スリープ"
-        case "screensDidWake":         return "画面復帰"
-        case "systemWillSleep":        return "Macスリープ"
-        case "systemDidWake":          return "Mac復帰"
-        case "sessionDidResignActive": return "セッション離脱"
-        case "sessionDidBecomeActive": return "セッション復帰"
+        case "tabLoadFailed":          return L10n.tr("読み込み失敗")
+        case "webProcessTerminated":   return L10n.tr("ページ異常終了")
+        case "pageClientError":        return L10n.tr("ページJSエラー")
+        case "mainThreadStall":        return L10n.tr("UI一時停止")
+        case "mainThreadHang":         return L10n.tr("UIフリーズ")
+        case "resourceBlocked":        return L10n.tr("広告ブロック")
+        case "resourceResponse":       return L10n.tr("リソース応答")
+        case "responseTiming":         return L10n.tr("通信計測")
+        case "tabLoadTiming":          return L10n.tr("読込時間")
+        case "powerDecision":          return L10n.tr("省電力判定")
+        case "powerProfileChanged":    return L10n.tr("電力モード変更")
+        case "tabSlept":               return L10n.tr("タブ省電力停止")
+        case "audioStarted":           return L10n.tr("音声再生開始")
+        case "audioStopped":           return L10n.tr("音声再生停止")
+        case "sleepDisablerAcquired":  return L10n.tr("スリープ抑止")
+        case "sleepDisablerReleased":  return L10n.tr("抑止解除")
+        case "tabMuted":               return L10n.tr("タブミュート")
+        case "tabUnmuted":             return L10n.tr("ミュート解除")
+        case "navigation":             return L10n.tr("ページ移動")
+        case "tabOpened":              return L10n.tr("タブを開く")
+        case "tabShown":               return L10n.tr("タブ切替")
+        case "tabHidden":              return L10n.tr("タブ非表示")
+        case "tabWebViewAttached":     return L10n.tr("WebView接続")
+        case "tabWebViewDetached":     return L10n.tr("WebView解放")
+        case "spaceSwitched":          return L10n.tr("スペース切替")
+        case "spaceCreated":           return L10n.tr("スペース作成")
+        case "spaceArchived":          return L10n.tr("スペース保管")
+        case "spaceRestored":          return L10n.tr("スペース復元")
+        case "spaceDeleted":           return L10n.tr("スペース削除")
+        case "downloadStarted":        return L10n.tr("DL開始")
+        case "downloadCompleted":      return L10n.tr("DL完了")
+        case "downloadFailed":         return L10n.tr("DL失敗")
+        case "printPage":              return L10n.tr("ページ印刷")
+        case "appLaunched":            return L10n.tr("アプリ起動")
+        case "appDidBecomeActive":     return L10n.tr("アプリ復帰")
+        case "appWillResignActive":    return L10n.tr("非アクティブ")
+        case "appTerminating":         return L10n.tr("アプリ終了")
+        case "windowVisible":          return L10n.tr("ウィンドウ表示")
+        case "windowOccluded":         return L10n.tr("ウィンドウ隠蔽")
+        case "windowClosed":           return L10n.tr("ウィンドウ終了")
+        case "screensDidSleep":        return L10n.tr("画面スリープ")
+        case "screensDidWake":         return L10n.tr("画面復帰")
+        case "systemWillSleep":        return L10n.tr("Macスリープ")
+        case "systemDidWake":          return L10n.tr("Mac復帰")
+        case "sessionDidResignActive": return L10n.tr("セッション離脱")
+        case "sessionDidBecomeActive": return L10n.tr("セッション復帰")
         default:
-            if kind.hasPrefix("spi") { return "SPI診断" }
+            if kind.hasPrefix("spi") { return L10n.tr("SPI診断") }
             return kind
         }
     }
@@ -385,20 +385,20 @@ public enum ActivityTimelineBuilder {
 
         let topIssueHint: String
         if issueCount == 0 {
-            topIssueHint = "異常なし"
+            topIssueHint = L10n.tr("異常なし")
         } else if let top = issueLabelCounts.max(by: { $0.value < $1.value }) {
-            topIssueHint = "\(top.key) \(top.value)件"
+            topIssueHint = L10n.tr("\(top.key) \(top.value)件")
         } else {
-            topIssueHint = "要確認"
+            topIssueHint = L10n.tr("要確認")
         }
 
         let blockedHint = blockedHosts.isEmpty
-            ? (blockedCount == 0 ? "遮断なし" : "フィルター稼働中")
-            : "\(blockedHosts.count) ドメイン"
+            ? (blockedCount == 0 ? L10n.tr("遮断なし") : L10n.tr("フィルター稼働中"))
+            : L10n.tr("\(blockedHosts.count) ドメイン")
 
         let powerHint = audibleProtectCount > 0
-            ? "音声保護 \(audibleProtectCount)件"
-            : (powerCount > 0 ? "自動スリープ稼働" : "待機中")
+            ? L10n.tr("音声保護 \(audibleProtectCount)件")
+            : (powerCount > 0 ? L10n.tr("自動スリープ稼働") : L10n.tr("待機中"))
 
         let summary = ActivityDashboardSummary(
             totalEvents: events.count,

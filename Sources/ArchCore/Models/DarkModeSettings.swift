@@ -8,17 +8,17 @@ public enum DarkModeStrategy: String, Codable, CaseIterable, Identifiable, Senda
 
     public var localizedTitle: String {
         switch self {
-        case .dynamic: return "ダイナミック"
-        case .filter: return "フィルター"
+        case .dynamic: return L10n.tr("ダイナミック")
+        case .filter: return L10n.tr("フィルター")
         }
     }
 
     public var description: String {
         switch self {
         case .dynamic:
-            return "画像や動画を保護しながら、ページの色を自然に整えます"
+            return L10n.tr("画像や動画を保護しながら、ページの色を自然に整えます")
         case .filter:
-            return "ページ全体に CSS フィルターをまとめてかけます"
+            return L10n.tr("ページ全体に CSS フィルターをまとめてかけます")
         }
     }
 }
@@ -36,10 +36,10 @@ public enum DarkModeActivation: String, Codable, CaseIterable, Identifiable, Sen
 
     public var localizedTitle: String {
         switch self {
-        case .off: return "オフ"
-        case .auto: return "自動"
-        case .light: return "ライト"
-        case .on: return "ダーク"
+        case .off: return L10n.tr("オフ")
+        case .auto: return L10n.tr("自動")
+        case .light: return L10n.tr("ライト")
+        case .on: return L10n.tr("ダーク")
         }
     }
 

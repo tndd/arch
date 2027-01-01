@@ -267,7 +267,7 @@ public final class BrowsingHistory {
         revision += 1
         scheduleSave()
         schedulePrewarm()
-        host.showToast("アーカイブにマークしました", actionTitle: "元に戻す") { [weak self] in
+        host.showToast(L10n.tr("アーカイブにマークしました"), actionTitle: L10n.tr("元に戻す")) { [weak self] in
             self?.unarchive(id)
         }
     }
@@ -285,7 +285,7 @@ public final class BrowsingHistory {
         revision += 1
         scheduleSave()
         schedulePrewarm()
-        host.presentToast("\(changed) 件をアーカイブに追加しました")
+        host.presentToast(L10n.tr("\(changed) 件をアーカイブに追加しました"))
     }
 
     public func unarchive(_ id: UUID) {
@@ -325,7 +325,7 @@ public final class BrowsingHistory {
         scheduleSave()
         schedulePrewarm()
         host.redactBehaviorLog(urls: removedURLs)
-        host.presentToast("\(removed) 件の履歴を削除しました")
+        host.presentToast(L10n.tr("\(removed) 件の履歴を削除しました"))
     }
 
     public func clear(includeArchived: Bool = false) {
@@ -338,7 +338,7 @@ public final class BrowsingHistory {
         scheduleSave()
         schedulePrewarm()
         host.redactBehaviorLog(urls: nil)
-        host.presentToast("履歴を消去しました")
+        host.presentToast(L10n.tr("履歴を消去しました"))
     }
 
     public func clearArchived() {
@@ -348,7 +348,7 @@ public final class BrowsingHistory {
         revision += 1
         scheduleSave()
         schedulePrewarm()
-        host.presentToast("アーカイブを消去しました")
+        host.presentToast(L10n.tr("アーカイブを消去しました"))
     }
 
     // MARK: - 自動整理

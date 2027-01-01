@@ -25,7 +25,7 @@ public struct HistorySpaceBadge: Equatable, Sendable {
         guard let space = spacesByID[spaceID] else {
             return HistorySpaceBadge(
                 spaceID: spaceID,
-                name: "削除済み",
+                name: L10n.tr("削除済み"),
                 accentColor: deletedGray,
                 isDeletedSpace: true
             )
@@ -190,7 +190,7 @@ public enum HistoryTimelineBuilder {
 
     private static let dayHeaderFormatter: DateFormatter = {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
+        f.locale = L10n.locale
         f.dateFormat = "M/d EEEE"
         return f
     }()
@@ -339,7 +339,7 @@ public enum HistoryTimelineBuilder {
             activeDayHeaderFormatter = dayHeaderFormatter
         } else {
             let headerF = DateFormatter()
-            headerF.locale = Locale(identifier: "ja_JP")
+            headerF.locale = L10n.locale
             headerF.calendar = calendar
             headerF.timeZone = calendar.timeZone
             headerF.dateFormat = "M/d EEEE"

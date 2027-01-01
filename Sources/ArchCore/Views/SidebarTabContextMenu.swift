@@ -18,7 +18,7 @@ internal enum SidebarTabContextMenuBuilder {
             let allFavorite = tabs.allSatisfy(\.isFavorite)
 
             var folderSubItems: [ThemedContextMenuEntry] = [
-                .item("Top Level (Stock)", systemImage: "tray") {
+                .item(L10n.tr("ストックの直下"), systemImage: "tray") {
                     store.moveTabsToPinned(actionIDs, folderID: nil, before: nil)
                 }
             ]
@@ -35,7 +35,7 @@ internal enum SidebarTabContextMenuBuilder {
             }
             folderSubItems.append(.divider)
             folderSubItems.append(
-                .item("New Folder with Selection…", systemImage: "folder.badge.plus") {
+                .item(L10n.tr("選択したタブで新規フォルダ…"), systemImage: "folder.badge.plus") {
                     let folder = store.createFolder(name: "", parentFolderID: nil)
                     store.moveTabsToPinned(actionIDs, folderID: folder.id, before: nil)
                     store.beginFolderRename(folderID: folder.id, placeholderName: folder.name)
@@ -44,20 +44,20 @@ internal enum SidebarTabContextMenuBuilder {
 
             return [
                 .item(
-                    allPinned ? "Remove \(bulkCount) Tabs from Stock" : "Add \(bulkCount) Tabs to Stock",
+                    allPinned ? L10n.tr("\(bulkCount) 個のタブをストックから外す") : L10n.tr("\(bulkCount) 個のタブをストックに追加"),
                     systemImage: allPinned ? "pin.slash" : "pin"
                 ) {
                     store.togglePinTabs(actionIDs, pin: !allPinned)
                 },
                 .item(
-                    allFavorite ? "Remove \(bulkCount) Tabs from Grid" : "Add \(bulkCount) Tabs to Grid",
+                    allFavorite ? L10n.tr("\(bulkCount) 個のタブをグリッドから外す") : L10n.tr("\(bulkCount) 個のタブをグリッドに追加"),
                     systemImage: allFavorite ? "heart.slash" : "heart"
                 ) {
                     store.toggleFavoriteTabs(actionIDs, favorite: !allFavorite)
                 },
-                .submenu("Move \(bulkCount) Tabs to Folder", systemImage: "folder", items: folderSubItems),
+                .submenu(L10n.tr("\(bulkCount) 個のタブをフォルダへ移動"), systemImage: "folder", items: folderSubItems),
                 .divider,
-                .item("Close \(bulkCount) Tabs", systemImage: "xmark", isDestructive: true) {
+                .item(L10n.tr("\(bulkCount) 個のタブを閉じる"), systemImage: "xmark", isDestructive: true) {
                     store.deleteTabs(actionIDs)
                 }
             ]
@@ -104,7 +104,7 @@ internal enum SidebarTabContextMenuBuilder {
                     store.setFavoriteWarmupPolicy(policy, forTabID: tab.id)
                 }
             }
-            entries.append(.submenu("バックグラウンド暖気", systemImage: "flame", items: policies))
+            entries.append(.submenu(L10n.tr("バックグラウンド暖気"), systemImage: "flame", items: policies))
         }
 
         var folderItems: [ThemedContextMenuEntry] = []
@@ -158,7 +158,7 @@ internal enum SidebarTabContextMenuBuilder {
             let isMuted = store.isTabMuted(tab.id)
             entries.append(
                 .item(
-                    isMuted ? "ミュートを解除" : "タブをミュート",
+                    isMuted ? L10n.tr("ミュートを解除") : L10n.tr("タブをミュート"),
                     systemImage: isMuted ? "speaker.wave.2" : "speaker.slash"
                 ) {
                     store.toggleMuteTab(tab.id)
@@ -167,7 +167,7 @@ internal enum SidebarTabContextMenuBuilder {
         }
 
         var sessionItems: [ThemedContextMenuEntry] = [
-            .item("スペース既定", isChecked: tab.sessionProfileID == nil) {
+            .item(L10n.tr("スペース既定"), isChecked: tab.sessionProfileID == nil) {
                 store.setTabSessionProfile(tab.id, profileID: nil)
             }
         ]
@@ -183,25 +183,25 @@ internal enum SidebarTabContextMenuBuilder {
         }
         sessionItems.append(.divider)
         sessionItems.append(
-            .item("新しい独立セッションを割り当て", systemImage: "person.badge.plus") {
+            .item(L10n.tr("新しい独立セッションを割り当て"), systemImage: "person.badge.plus") {
                 let profile = store.createSessionProfile()
                 store.setTabSessionProfile(tab.id, profileID: profile.id)
             }
         )
         sessionItems.append(
-            .item("新しい独立セッションで複製", systemImage: "plus.square.on.square") {
+            .item(L10n.tr("新しい独立セッションで複製"), systemImage: "plus.square.on.square") {
                 _ = store.duplicateTabInNewSession(tab.id)
             }
         )
         if let profile = store.sessionProfile(for: tab) {
             sessionItems.append(
-                .item("「\(profile.name)」を削除（ログイン情報も消去）", systemImage: "trash", isDestructive: true) {
+                .item(L10n.tr("「\(profile.name)」を削除（ログイン情報も消去）"), systemImage: "trash", isDestructive: true) {
                     store.deleteSessionProfile(id: profile.id)
                 }
             )
         }
         entries.append(
-            .submenu("セッション", systemImage: "person.2", items: sessionItems)
+            .submenu(L10n.tr("セッション"), systemImage: "person.2", items: sessionItems)
         )
 
         entries.append(.divider)

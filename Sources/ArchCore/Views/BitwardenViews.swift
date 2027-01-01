@@ -29,10 +29,10 @@ public struct PasskeyApprovalOverlayView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             switch prompt {
                             case .get:
-                                Text("Bitwarden パスキーでサインイン")
+                                Text(L10n.tr("Bitwarden パスキーでサインイン"))
                                     .font(.system(size: 15, weight: .semibold))
                             case .create:
-                                Text("新しいパスキーを Bitwarden に保存")
+                                Text(L10n.tr("新しいパスキーを Bitwarden に保存"))
                                     .font(.system(size: 15, weight: .semibold))
                             }
                             Text(prompt.rpId)
@@ -62,7 +62,7 @@ public struct PasskeyApprovalOverlayView: View {
                     Divider().opacity(0.25)
 
                     HStack {
-                        Button("システム標準へ切替") {
+                        Button(L10n.tr("システム標準へ切替")) {
                             store.vault.fallbackWebAuthnToSystem()
                         }
                         .buttonStyle(.borderless)
@@ -71,7 +71,7 @@ public struct PasskeyApprovalOverlayView: View {
 
                         Spacer()
 
-                        Button("キャンセル") {
+                        Button(L10n.tr("キャンセル")) {
                             store.vault.cancelWebAuthnPrompt()
                         }
                         .keyboardShortcut(.escape, modifiers: [])
@@ -94,7 +94,7 @@ public struct PasskeyApprovalOverlayView: View {
 
     private var inlineUnlockSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Bitwarden Vault がロックされています。アンロックするとパスキーを使用できます。")
+            Text(L10n.tr("Bitwarden Vault がロックされています。アンロックするとパスキーを使用できます。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -102,7 +102,7 @@ public struct PasskeyApprovalOverlayView: View {
                 Button {
                     Task { await store.vault.unlockWithTouchID(reopenSiteControlOnPasswords: false) }
                 } label: {
-                    Label("Touch ID で Bitwarden をアンロック", systemImage: "touchid")
+                    Label(L10n.tr("Touch ID で Bitwarden をアンロック"), systemImage: "touchid")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -110,14 +110,14 @@ public struct PasskeyApprovalOverlayView: View {
             }
 
             HStack {
-                SecureField("マスターパスワード", text: $masterPassword)
+                SecureField(L10n.tr("マスターパスワード"), text: $masterPassword)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
                         let pw = masterPassword
                         masterPassword = ""
                         Task { await store.vault.unlock(masterPassword: pw) }
                     }
-                Button("解錠") {
+                Button(L10n.tr("解錠")) {
                     let pw = masterPassword
                     masterPassword = ""
                     Task { await store.vault.unlock(masterPassword: pw) }
@@ -141,10 +141,10 @@ public struct PasskeyApprovalOverlayView: View {
         let matches = store.vault.matchingPasskeys(for: req)
         if matches.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Bitwarden に `\(req.rpId)` 用のパスキーが見つかりません。")
+                Text(L10n.tr("Bitwarden に \(req.rpId) 用のパスキーが見つかりません。"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
-                Button("Vault を今すぐ同期") {
+                Button(L10n.tr("Vault を今すぐ同期")) {
                     Task { await store.vault.sync() }
                 }
                 .controlSize(.small)
@@ -169,7 +169,7 @@ public struct PasskeyApprovalOverlayView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text("サインイン")
+                            Text(L10n.tr("サインイン"))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10)
@@ -188,9 +188,9 @@ public struct PasskeyApprovalOverlayView: View {
     private func createPasskeyBody(_ req: WebAuthnCreateRequest) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                LabeledContent("サイト", value: req.rpName.isEmpty ? req.rpId : req.rpName)
-                LabeledContent("アカウント", value: req.userName.isEmpty ? req.userDisplayName : req.userName)
-                LabeledContent("保存先", value: "Bitwarden Vault (自動同期)")
+                LabeledContent(L10n.tr("サイト"), value: req.rpName.isEmpty ? req.rpId : req.rpName)
+                LabeledContent(L10n.tr("アカウント"), value: req.userName.isEmpty ? req.userDisplayName : req.userName)
+                LabeledContent(L10n.tr("保存先"), value: L10n.tr("Bitwarden Vault (自動同期)"))
             }
             .font(.system(size: 12.5))
 
@@ -203,7 +203,7 @@ public struct PasskeyApprovalOverlayView: View {
                     } else {
                         Image(systemName: store.vault.settings.requireTouchIDForPasskeys ? "touchid" : "key.fill")
                     }
-                    Text("パスキーを作成して Bitwarden に保存")
+                    Text(L10n.tr("パスキーを作成して Bitwarden に保存"))
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -231,7 +231,7 @@ public struct SavePasswordBannerOverlayView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "key.fill")
                                 .foregroundStyle(Color.accentColor)
-                            Text("Bitwarden にログインを保存しますか？")
+                            Text(L10n.tr("Bitwarden にログインを保存しますか？"))
                                 .font(.system(size: 13, weight: .semibold))
                         }
 
@@ -246,12 +246,12 @@ public struct SavePasswordBannerOverlayView: View {
                         }
 
                         HStack {
-                            Button("保存しない") {
+                            Button(L10n.tr("保存しない")) {
                                 store.vault.dismissSavePasswordPrompt()
                             }
                             .controlSize(.small)
                             Spacer()
-                            Button("Bitwarden に保存") {
+                            Button(L10n.tr("Bitwarden に保存")) {
                                 Task { await store.vault.confirmSavePassword() }
                             }
                             .buttonStyle(.borderedProminent)

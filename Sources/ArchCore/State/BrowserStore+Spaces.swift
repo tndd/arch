@@ -119,7 +119,7 @@ extension BrowserStore {
         guard activeSpaces.count > 1,
               let idx = spaces.firstIndex(where: { $0.id == spaceID }),
               !spaces[idx].isArchived else {
-            showToast("At least one active Space is required")
+            showToast(L10n.tr("スペースは 1 つ以上必要です"))
             return
         }
         if activeSpaceID == spaceID {
@@ -142,7 +142,7 @@ extension BrowserStore {
         }
         scheduleSave()
         history.schedulePrewarm()
-        showToast("Archived space \"\(name)\"")
+        showToast(L10n.tr("スペース「\(name)」をアーカイブしました"))
     }
 
     public func unarchiveSpace(_ spaceID: UUID, activate: Bool = true) {
@@ -158,7 +158,7 @@ extension BrowserStore {
         }
         scheduleSave()
         history.schedulePrewarm()
-        showToast("Restored space \"\(spaces[idx].name)\"")
+        showToast(L10n.tr("スペース「\(spaces[idx].name)」を復元しました"))
     }
 
     public func toggleActiveSpacePinnedCollapsed() {
@@ -248,7 +248,7 @@ extension BrowserStore {
     public func deleteSpace(_ spaceID: UUID) {
         guard let idx = spaces.firstIndex(where: { $0.id == spaceID }) else { return }
         if !spaces[idx].isArchived && activeSpaces.count <= 1 {
-            showToast("At least one active Space is required")
+            showToast(L10n.tr("スペースは 1 つ以上必要です"))
             return
         }
         if activeSpaceID == spaceID {
@@ -272,7 +272,7 @@ extension BrowserStore {
         }
         scheduleWebsiteDataRemoval(deleted.profileID)
         history.schedulePrewarm()
-        showToast("スペース「\(deleted.name)」を削除しました", actionTitle: "元に戻す") { [weak self] in
+        showToast(L10n.tr("スペース「\(deleted.name)」を削除しました"), actionTitle: L10n.tr("元に戻す")) { [weak self] in
             self?.restoreDeletedSpace(deleted, at: idx, wasActive: wasActive)
         }
     }
@@ -337,7 +337,7 @@ extension BrowserStore {
     public func handleDownloadCreated(_ download: WKDownload, suggestedURL: URL?) {
         _ = downloadManager.attach(download, suggestedURL: suggestedURL)
         logBehavior("downloadStarted", url: suggestedURL?.absoluteString)
-        showToast("ダウンロードを開始しました", actionTitle: "一覧を表示") { [weak self] in
+        showToast(L10n.tr("ダウンロードを開始しました"), actionTitle: L10n.tr("一覧を表示")) { [weak self] in
             self?.openDownloadsLibrary()
         }
     }
@@ -386,18 +386,18 @@ extension BrowserStore {
             switch result {
             case .updateAvailable(let release):
                 self.showToast(
-                    "Arch v\(release.version) が利用可能です",
-                    actionTitle: "リリースを開く"
+                    L10n.tr("Arch v\(release.version) が利用可能です"),
+                    actionTitle: L10n.tr("リリースを開く")
                 ) { [weak self] in
                     self?.openTab(url: release.htmlURL, activate: true)
                 }
             case .upToDate(let current):
                 if userInitiated {
-                    self.showToast("Arch v\(current) は最新バージョンです")
+                    self.showToast(L10n.tr("Arch v\(current) は最新バージョンです"))
                 }
             case .failed(let reason):
                 if userInitiated {
-                    self.showToast("更新の確認に失敗しました: \(reason)")
+                    self.showToast(L10n.tr("更新の確認に失敗しました: \(reason)"))
                 }
             }
         }

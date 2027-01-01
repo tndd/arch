@@ -129,18 +129,18 @@ final class VideoCard: NSView {
         overlay.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.36).cgColor
         overlay.isHidden = true
         addSubview(overlay)
-        configure(site, "arrow.up.left", "動画のタブに戻る", #selector(goBack))
+        configure(site, "arrow.up.left", L10n.tr("動画のタブに戻る"), #selector(goBack))
         site.title = " " + (tab.webView.url?.host ?? tab.runtime.title)
         site.font = .systemFont(ofSize: 12, weight: .medium)
         site.imagePosition = .imageLeading
         site.alignment = .left
         site.cell?.lineBreakMode = .byTruncatingTail
-        configure(pin, "sidebar.left", "サイドバーに固定", #selector(togglePin))
-        configure(minimize, "minus", "しまう", #selector(fold))
-        configure(dismiss, "xmark", "閉じる", #selector(stop))
-        configure(back, "gobackward.15", "15秒戻る", #selector(rewind))
-        configure(play, "pause.fill", "一時停止", #selector(togglePlay))
-        configure(forward, "goforward.15", "15秒進む", #selector(advance))
+        configure(pin, "sidebar.left", L10n.tr("サイドバーに固定"), #selector(togglePin))
+        configure(minimize, "minus", L10n.tr("しまう"), #selector(fold))
+        configure(dismiss, "xmark", L10n.tr("閉じる"), #selector(stop))
+        configure(back, "gobackward.15", L10n.tr("15秒戻る"), #selector(rewind))
+        configure(play, "pause.fill", L10n.tr("一時停止"), #selector(togglePlay))
+        configure(forward, "goforward.15", L10n.tr("15秒進む"), #selector(advance))
         progress.minValue = 0
         progress.maxValue = 1
         progress.controlSize = .small
@@ -148,7 +148,7 @@ final class VideoCard: NSView {
         progress.isContinuous = false
         progress.target = self
         progress.action = #selector(seek)
-        progress.setAccessibilityLabel("再生位置")
+        progress.setAccessibilityLabel(L10n.tr("再生位置"))
         overlay.addSubview(progress)
         addTrackingArea(NSTrackingArea(rect: .zero,
             options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self, userInfo: nil))
@@ -169,7 +169,7 @@ final class VideoCard: NSView {
 
     func setDocked(_ value: Bool) {
         docked = value
-        pin.toolTip = value ? "小窓に戻す" : "サイドバーに固定"
+        pin.toolTip = value ? L10n.tr("小窓に戻す") : L10n.tr("サイドバーに固定")
         pin.image = NSImage(systemSymbolName: value ? "pip.enter" : "sidebar.left", accessibilityDescription: pin.toolTip)
         overlay.isHidden = true
     }
@@ -181,7 +181,7 @@ final class VideoCard: NSView {
         }
         if paused != measurement.paused {
             paused = measurement.paused
-            play.toolTip = paused ? "再生" : "一時停止"
+            play.toolTip = paused ? L10n.tr("再生") : L10n.tr("一時停止")
             play.image = NSImage(systemSymbolName: paused ? "play.fill" : "pause.fill", accessibilityDescription: play.toolTip)
         }
         progress.isHidden = measurement.progress < 0
@@ -248,7 +248,7 @@ final class VideoCard: NSView {
                 button.sendAction(action, to: button.target)
             }
         }
-        entries += [.divider, .item("ミニプレイヤーをオフにする", systemImage: "pip.exit") { [weak self] in
+        entries += [.divider, .item(L10n.tr("ミニプレイヤーをオフにする"), systemImage: "pip.exit") { [weak self] in
             self?.disable()
         }]
         ThemedContextMenuPresenter.shared.show(entries: entries, theme: .from(store: store), at: event)

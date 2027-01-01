@@ -162,7 +162,7 @@ internal struct ActivityTimelineBundleRowView: View {
         .onHover { hovering in
             isHovered = hovering
         }
-        .help("\(bundle.localizedLabel) ×\(bundle.count)（\(bundle.timeRangeLabel)）— クリックで展開")
+        .help(L10n.tr("\(bundle.localizedLabel) ×\(bundle.count)（\(bundle.timeRangeLabel)）— クリックで展開"))
     }
 }
 
@@ -309,7 +309,7 @@ internal struct ActivityTimelineRowView: View {
                             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
-                    .help("このログ行をコピー")
+                    .help(L10n.tr("このログ行をコピー"))
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)

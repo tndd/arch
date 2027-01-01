@@ -79,7 +79,7 @@ extension CommandBarView {
                         .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    let subtitle = folderName.map { "\(tab.displayHost) ・ \($0)" } ?? tab.displayHost
+                    let subtitle = folderName.map { L10n.tr("\(tab.displayHost) ・ \($0)") } ?? tab.displayHost
                     Text(subtitle)
                         .font(store.appearanceSettings.uiFont(size: 11.5, role: .body))
                         .foregroundStyle(isSelected ? .white.opacity(0.76) : .secondary.opacity(0.75))
@@ -90,9 +90,10 @@ extension CommandBarView {
                 Spacer(minLength: 10)
 
                 let badge: String = {
+                    if store.commandBarMode == .splitView { return L10n.tr("右に並べる") }
                     if tab.isFavorite { return L10n.string("commandBar.switchGridTile") }
-                    if tab.isPinned && space.id != store.activeSpaceID { return "ストック (\(space.name))" }
-                    if tab.isPinned { return "ストック" }
+                    if tab.isPinned && space.id != store.activeSpaceID { return L10n.tr("ストック (\(space.name))") }
+                    if tab.isPinned { return L10n.tr("ストック") }
                     if space.id != store.activeSpaceID { return "\(L10n.string("commandBar.switchTab")) (\(space.name))" }
                     return L10n.string("commandBar.switchTab")
                 }()
@@ -114,7 +115,7 @@ extension CommandBarView {
                         .foregroundStyle(isSelected ? .white : .primary.opacity(0.92))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    let hostText = spaceBadge.map { "\(entry.displayHost) ・ \($0.name)" } ?? entry.displayHost
+                    let hostText = spaceBadge.map { L10n.tr("\(entry.displayHost) ・ \($0.name)") } ?? entry.displayHost
                     Text(hostText)
                         .font(store.appearanceSettings.uiFont(size: 11.5, role: .body))
                         .foregroundStyle(isSelected ? .white.opacity(0.76) : .secondary.opacity(0.75))
@@ -124,7 +125,7 @@ extension CommandBarView {
 
                 Spacer(minLength: 10)
 
-                trailingPill(label: entry.isArchived ? "アーカイブ" : L10n.string("commandBar.history"), isSelected: isSelected)
+                trailingPill(label: entry.isArchived ? L10n.tr("アーカイブ") : L10n.string("commandBar.history"), isSelected: isSelected)
 
             case .selectMode(let mode):
                 let accent = modeAccentColor(mode)
@@ -150,7 +151,7 @@ extension CommandBarView {
 
                 Spacer(minLength: 10)
 
-                trailingPill(label: "モードを開く", isSelected: isSelected)
+                trailingPill(label: L10n.tr("モードを開く"), isSelected: isSelected)
 
             case .calculation(let expr, let formatted, _):
                 Image(systemName: "equal.square.fill")
@@ -171,7 +172,7 @@ extension CommandBarView {
 
                 Spacer(minLength: 10)
 
-                trailingPill(label: "結果をコピー", isSelected: isSelected)
+                trailingPill(label: L10n.tr("結果をコピー"), isSelected: isSelected)
 
             case .action(_, let title, _, let icon, _):
                 Image(systemName: icon)

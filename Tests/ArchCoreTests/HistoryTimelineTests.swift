@@ -116,7 +116,7 @@ struct HistoryTimelineTests {
         #expect(items[0].spaceBadge.accentColor != HistorySpaceBadge.deletedGray)
 
         #expect(items[1].spaceBadge.isDeletedSpace == true)
-        #expect(items[1].spaceBadge.name == "削除済み")
+        #expect(items[1].spaceBadge.name == L10n.tr("削除済み"))
         #expect(items[1].spaceBadge.accentColor == HistorySpaceBadge.deletedGray)
 
         #expect(items[2].spaceBadge.isDeletedSpace == true)
@@ -316,10 +316,10 @@ struct HistoryTimelineTests {
         #expect(snapshot.hourBuckets[10].warningCount == 1)
 
         // Japanese labels
-        #expect(snapshot.rows[0].localizedLabel == "読み込み失敗")
-        #expect(snapshot.rows[1].localizedLabel == "広告ブロック")
-        #expect(snapshot.rows[2].localizedLabel == "タブ省電力停止")
-        #expect(snapshot.rows[3].localizedLabel == "UI一時停止")
+        #expect(snapshot.rows[0].localizedLabel == L10n.tr("読み込み失敗"))
+        #expect(snapshot.rows[1].localizedLabel == L10n.tr("広告ブロック"))
+        #expect(snapshot.rows[2].localizedLabel == L10n.tr("タブ省電力停止"))
+        #expect(snapshot.rows[3].localizedLabel == L10n.tr("UI一時停止"))
 
         // 11:48 (red error) -> 11:45 (amber adBlock) is 3m gap with differing colors -> solid + gradient
         #expect(snapshot.rows[0].bottomConnector == .solid)
@@ -338,7 +338,7 @@ struct HistoryTimelineTests {
             calendar: cal
         )
         #expect(issuesOnly.rows.count == 2)
-        #expect(issuesOnly.rows.map(\.localizedLabel) == ["読み込み失敗", "UI一時停止"])
+        #expect(issuesOnly.rows.map(\.localizedLabel) == [L10n.tr("読み込み失敗"), L10n.tr("UI一時停止")])
 
         // Filtering by hour 11 isolates 11h events
         let hour11 = ActivityTimelineBuilder.build(
@@ -421,7 +421,7 @@ struct HistoryTimelineTests {
             return
         }
         #expect(bundle.count == 3)
-        #expect(bundle.localizedLabel == "ページJSエラー")
+        #expect(bundle.localizedLabel == L10n.tr("ページJSエラー"))
 
         let expanded = ActivityTimelineBuilder.build(
             events: events,

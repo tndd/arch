@@ -24,7 +24,7 @@ internal struct FindInPageBarView: View {
                 .foregroundStyle(.secondary)
 
             TextField(
-                "ページ内を検索",
+                L10n.tr("ページ内を検索"),
                 text: Binding(
                     get: { store.findBarQuery },
                     set: { store.updateFindQuery($0) }
@@ -62,7 +62,7 @@ internal struct FindInPageBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(store.findBarQuery.isEmpty)
-            .help("前を検索 (⌘⇧G)")
+            .help(L10n.tr("前を検索 (⌘⇧G)"))
 
             Button {
                 store.findNextInPage()
@@ -74,7 +74,7 @@ internal struct FindInPageBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(store.findBarQuery.isEmpty)
-            .help("次を検索 (⌘G)")
+            .help(L10n.tr("次を検索 (⌘G)"))
 
             Button {
                 store.dismissFindBar()
@@ -86,7 +86,7 @@ internal struct FindInPageBarView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("閉じる (Esc)")
+            .help(L10n.tr("閉じる (Esc)"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

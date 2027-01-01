@@ -117,14 +117,14 @@ internal struct PageLoadErrorOverlayView: View {
 
                     HStack(spacing: 10) {
                         if runtime.canGoBack {
-                            Button("戻る") {
+                            Button(L10n.tr("戻る")) {
                                 store.selectTab(tabID)
                                 store.goBack()
                             }
                             .buttonStyle(.bordered)
                         }
 
-                        Button("再読み込み") {
+                        Button(L10n.tr("再読み込み")) {
                             store.selectTab(tabID)
                             store.reloadOrStop()
                         }
@@ -132,7 +132,7 @@ internal struct PageLoadErrorOverlayView: View {
                         .keyboardShortcut(.defaultAction)
                     }
 
-                    DisclosureGroup("詳細情報", isExpanded: $isShowingDetails) {
+                    DisclosureGroup(L10n.tr("詳細情報"), isExpanded: $isShowingDetails) {
                         Text(loadError.technicalDetail)
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
@@ -200,7 +200,7 @@ internal struct DRMBannerContainerView: View {
                 .controlSize(.mini)
 
                 if let chromeName = MediaCompatibility.installedChromeName() {
-                    Button("Open in \(chromeName)") {
+                    Button(L10n.tr("\(chromeName) で開く")) {
                         store.openCurrentInChromium()
                     }
                     .buttonStyle(.bordered)
@@ -215,7 +215,7 @@ internal struct DRMBannerContainerView: View {
                         .foregroundStyle(.white.opacity(0.65))
                 }
                 .buttonStyle(.plain)
-                .help("Dismiss for \(match.domain)")
+                .help(L10n.tr("\(match.domain) では表示しない"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)

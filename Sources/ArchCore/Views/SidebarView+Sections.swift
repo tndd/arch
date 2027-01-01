@@ -125,7 +125,7 @@ extension SidebarView {
                                 }
                                 .buttonStyle(.plain)
                                 .padding(3)
-                                .help(tileMuted ? "ミュートを解除" : "タブをミュート")
+                                .help(tileMuted ? L10n.tr("ミュートを解除") : L10n.tr("タブをミュート"))
                             }
                         }
                         .overlay(alignment: .bottomLeading) {

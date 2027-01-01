@@ -142,15 +142,15 @@ extension BrowserStore {
             // 全体と違うオン・オフにしたサイトでは、そのサイトだけを切り替える。
             setDarkModeEnabledForCurrentSite(!darkModeSettings.effectiveConfig(forHost: host).isEnabled)
             let mode = darkModeSettings.effectiveConfig(forHost: host).activation
-            showToast("ページの配色: \(mode.localizedTitle)（\(host)）")
+            showToast(L10n.tr("ページの配色: \(mode.localizedTitle)（\(host)）"))
         } else if let host = activeHost, darkModeSettings.hasOverride(forHost: host) {
             let next = darkModeSettings.effectiveConfig(forHost: host).activation.next
             if next != .off { darkModeSettings.siteOverrides[host]?.activation = next }
             setDarkModeEnabledForCurrentSite(next != .off)
-            showToast("ページの配色: \(next.localizedTitle)（\(host)）")
+            showToast(L10n.tr("ページの配色: \(next.localizedTitle)（\(host)）"))
         } else {
             updateDarkModeGlobal { $0.activation = $0.activation.next }
-            showToast("ページの配色: \(darkModeSettings.global.activation.localizedTitle)")
+            showToast(L10n.tr("ページの配色: \(darkModeSettings.global.activation.localizedTitle)"))
         }
     }
 
@@ -337,6 +337,6 @@ extension BrowserStore {
         applyOverlayScrollbarEverywhere()
         applyWebFontEverywhere()
         scheduleSave()
-        showToast("Reset appearance to defaults")
+        showToast(L10n.tr("外観を初期設定に戻しました"))
     }
 }
