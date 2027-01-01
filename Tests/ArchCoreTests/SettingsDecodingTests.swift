@@ -140,8 +140,8 @@ struct SettingsDecodingTests {
             .appearance,
             .translation,
             .power,
-            .adBlock,
             .darkMode,
+            .adBlock,
             .passwords,
             .experimental
         ])

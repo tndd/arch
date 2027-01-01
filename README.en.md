@@ -46,7 +46,7 @@ Arch is a native macOS browser that pairs an Arc-inspired workflow with WebKit's
 - **Everyday Polish & Diagnostics**
   - Find in Page (`⌘F` / `⌘G` / `⌘⇧G`), Back/Forward snapshots, and overlay scrollbars
   - Open current page in Safari for DRM handoff (`⌘⇧O`)
-  - Settings window (`⌘,`) with 7 categories: Appearance, Translation, Power, Ad Block, Page Colors, Passwords, and Experimental
+  - Settings window (`⌘,`) with 7 categories: Appearance, Translation, Power, Page Colors, Ad Block, Passwords, and Experimental
 
 ## Requirements
 

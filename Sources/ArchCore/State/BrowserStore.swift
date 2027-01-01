@@ -21,8 +21,8 @@ public enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
 
 public enum SiteControlTab: String, CaseIterable, Identifiable, Sendable {
     case overview = "Site"
-    case adBlock = "AdBlock"
     case darkMode = "Dark"
+    case adBlock = "AdBlock"
     case passwords = "Passwords"
 
     public var id: String { rawValue }

@@ -18,13 +18,13 @@ public enum SettingsCategoryGroup: String, CaseIterable, Identifiable, Sendable 
 }
 
 /// Ordered categories displayed in the vertical settings sidebar.
-/// Order: app-specific settings -> same order as URL-bar Site Control Center (Ad Blocker, Dark Mode, Passwords) -> Experimental last.
+/// Order: app-specific settings -> same order as URL-bar Site Control Center (Dark Mode, Ad Blocker, Passwords) -> Experimental last.
 public enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
     case appearance
     case translation
     case power
-    case adBlock
     case darkMode
+    case adBlock
     case passwords
     case experimental
 
