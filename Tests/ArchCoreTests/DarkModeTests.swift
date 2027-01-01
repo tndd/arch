@@ -78,7 +78,7 @@ struct DarkModeTests {
 
     @Test("DarkModeActivation.auto wraps CSS in prefers-color-scheme:dark and migrates legacy JSON")
     func autoActivationAndLegacyMigration() {
-        let autoCfg = DarkModeSiteConfig(activation: .auto, strategy: .dynamic)
+        let autoCfg = DarkModeSiteConfig(activation: .auto, strategy: .filter)
         let autoCSS = DarkModeEngine.buildCSS(for: autoCfg)
         let hasMediaQuery = autoCSS.contains("@media (prefers-color-scheme: dark)")
         let usesDark = autoCfg.activation.usesDarkColors(systemIsDark: true) == true
@@ -94,7 +94,7 @@ struct DarkModeTests {
 
     @Test("ライト配色は反転せず、明るさの調整が効く")
     func lightColorsDoNotInvert() {
-        let css = DarkModeEngine.buildCSS(for: .init(activation: .light, brightness: 50, sepia: 20))
+        let css = DarkModeEngine.buildCSS(for: .init(activation: .light, strategy: .filter, brightness: 50, sepia: 20))
         #expect(!css.contains("invert(") && css.contains("brightness(0.43)") && css.contains("sepia(0.20)"))
     }
 
