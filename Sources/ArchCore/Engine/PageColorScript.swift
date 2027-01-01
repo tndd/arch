@@ -629,6 +629,8 @@ enum PageColorScript {
             cancelCanvas();
             if (!options || paused || !base || !base.sheet || !base.sheet.cssRules.length) return;
             hasCanvas = !!document.body;
+            // アニメーションの途中の色を読むと、下地が要らないと誤って外してしまう。
+            if (skipFrame) finishTransitions();
             const style = base.sheet.cssRules[0].cssRules[0].style;
             const isClear = (element) => {
                 const computed = getComputedStyle(element), color = archParseColor(computed.backgroundColor);
@@ -863,6 +865,19 @@ enum PageColorScript {
             if (!curtain.isConnected) (document.head || document.documentElement).append(curtain);
         };
 
+        // ---- 読み込み中のアニメーション ----
+        // 判定や変換の前後で色が変わると、ページの transition 指定により、元の色からゆっくり変わって見える。
+        // 描画の直前に終わらせる。描画のためのスタイル計算と 1 回で済み、変換する側で全体を計算し直さなくてよい。
+        let skipFrame = 0;
+        const skipTransitions = () => { if (!skipFrame) skipFrame = requestAnimationFrame(finishTransitions); };
+        const finishTransitions = () => {
+            cancelAnimationFrame(skipFrame);
+            skipFrame = 0;
+            for (const animation of document.getAnimations()) {
+                if (animation instanceof CSSTransition && /color|background|fill|stroke|shadow/.test(animation.transitionProperty)) animation.finish();
+            }
+        };
+
         // ---- 監視 ----
         const watchPaint = () => {
             if (!options || hasPainted) return;
@@ -1000,8 +1015,8 @@ enum PageColorScript {
 
         /// 切り替え中に、ページのアニメーション指定で色がゆっくり変わって見えるのを防ぐ。
         const withoutTransitions = (action) => {
-            // 読み込みの途中なら、まだ見せている色がない。全体の再計算を避ける。
-            if (document.readyState !== 'complete') { action(); return; }
+            // 読み込みの途中なら、全体の再計算を避け、描画の直前にまとめて終わらせる。
+            if (document.readyState !== 'complete') { action(); skipTransitions(); return; }
             const freeze = ownStyle('freeze');
             freeze.textContent = '*, ::before, ::after { transition: none !important }';
             (document.head || document.documentElement).append(freeze);
@@ -1011,6 +1026,7 @@ enum PageColorScript {
         };
         return {
             luminance,
+            skipTransitions,
             start(next) {
                 // 明暗の判定し直しのたびに呼ばれる。テーマが変わった可能性があるので下地も見直す。
                 if (options && JSON.stringify(options) === JSON.stringify(next)) { hasCanvas = false; flush(); return; }

@@ -313,8 +313,9 @@ public enum DarkModeEngine {
                 archColors.setBaseDisabled(false);
                 if (element.sheet) element.sheet.disabled = false;
                 write(element, dark ? custom : css);
-                // 読み込み中はまだ見せている色がない。色の変換も後に続くため、ここで全体を計算し直さない。
+                // 読み込み中は色の変換も後に続くため、ここで全体を計算し直さず、描画の直前にまとめて落ち着かせる。
                 if (!colors || document.readyState === 'complete') void getComputedStyle(document.body).backgroundColor;
+                else archColors.skipTransitions();
                 freeze.remove();
             } else {
                 write(element, css);

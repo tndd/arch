@@ -306,6 +306,30 @@ struct DarkColorTests: PageColorTesting {
         #expect(try await lightness(webView, "div", "border-top-color") < 0.4)
     }
 
+    /// 判定や変換で色が変わっても、ページの transition 指定で元の色からゆっくり変わって見えないようにする。
+    @Test func transitionsDoNotShowOriginalColorsWhileLoading() async throws {
+        let webView = try await load("""
+        <head><style>html, body, p { transition: background-color 2s, color 2s }</style><script>
+        window.seen = [];
+        document.addEventListener('DOMContentLoaded', () => {
+            let count = 0;
+            // 描画の直前の処理がすべて済んだ後、つまり画面に出る色を記録する。
+            const channel = new MessageChannel();
+            const record = () => requestAnimationFrame(() => channel.port2.postMessage(0));
+            channel.port1.onmessage = () => {
+                seen.push(getComputedStyle(document.documentElement).backgroundColor + ' ' + getComputedStyle(document.querySelector('p')).color);
+                if (++count < 30) record();
+            };
+            record();
+        });
+        </script></head><body><p>a</p></body>
+        """, inWindow: true)
+        defer { webView.window?.close() }
+        try await wait(webView, until: "window.seen.length >= 30")
+        let seen = try #require(try await webView.evaluateJavaScript("Array.from(new Set(window.seen))") as? [String])
+        #expect(seen == ["\(paper) \(ink)"])
+    }
+
     @Test func canvasFollowsThePageBackground() async throws {
         let webView = try await load("<body><p>a</p></body>")
         try await expect(webView, "html", "background-color", paper)

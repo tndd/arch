@@ -12,10 +12,16 @@ protocol PageColorTesting {
 extension PageColorTesting {
     func load(_ html: String) async throws -> WKWebView { try await load(html, config: Self.defaultConfig) }
 
+    /// 描画の直前に動く処理（requestAnimationFrame）は、画面に出ているときだけ動く。
+    func load(_ html: String, inWindow: Bool) async throws -> WKWebView {
+        try await load(html, config: Self.defaultConfig, inWindow: inWindow)
+    }
+
     func load(
         _ html: String,
         config: DarkModeSiteConfig,
-        appearance: NSAppearance.Name = .aqua
+        appearance: NSAppearance.Name = .aqua,
+        inWindow: Bool = false
     ) async throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(
@@ -24,6 +30,12 @@ extension PageColorTesting {
         configuration.userContentController.add(PageColorFrames.shared, contentWorld: .defaultClient, name: PageColorFrames.handlerName)
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
         webView.appearance = NSAppearance(named: appearance)
+        if inWindow {
+            let window = NSWindow(contentRect: webView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = webView
+            window.orderFrontRegardless()
+        }
         webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/"))
         try await wait(webView, until: "location.href !== 'about:blank' && document.readyState === 'complete' && document.body !== null")
         return webView
