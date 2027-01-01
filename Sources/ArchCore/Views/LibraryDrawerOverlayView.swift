@@ -69,17 +69,6 @@ internal struct SidebarDrawerSwapWrapper<Content: View>: View {
     }
 }
 
-internal extension View {
-    @ViewBuilder
-    func clippedIf(_ condition: Bool) -> some View {
-        if condition {
-            self.clipped()
-        } else {
-            self
-        }
-    }
-}
-
 /// ドロワーの移動とフェード。準備中の見えないパネルは、サイドバーの操作を奪わないよう画面外に置く。
 /// 退避位置は補間しないため、表示の瞬間は移動距離の始点から動き出す。
 internal struct DrawerMotion: ViewModifier, @preconcurrency Animatable {

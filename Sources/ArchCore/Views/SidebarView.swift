@@ -8,8 +8,7 @@ public struct SidebarView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Namespace internal var tabFlightNamespace
     @State internal var dragSession = SidebarDragSession()
-    /// リアルタイム指追従スワイプおよび切替スライドの正規化進捗（`-1...1`、`0` で静止、#159）。
-    @State internal var spaceSwipeProgress: CGFloat = 0
+    @State internal var swipe = SidebarSwipeState()
     @State internal var isInteractiveSwiping: Bool = false
     /// スワイプ確定・クリック・ショートカット切替時の着地アニメーション中に表示する元スペース。
     @State internal var transitionSourceSpace: Space? = nil
@@ -27,6 +26,12 @@ public struct SidebarView: View {
         self.store = store
         self.isFloatingOverlay = isFloatingOverlay
         self.drawerGestureState = drawerGestureState
+    }
+
+    /// `body` から読まない。読むと指の移動のたびにサイドバー全体が作り直される (#200)。
+    internal var spaceSwipeProgress: CGFloat {
+        get { swipe.progress }
+        nonmutating set { swipe.progress = newValue }
     }
 
     internal var appearance: AppearanceSettings {
@@ -116,32 +121,27 @@ public struct SidebarView: View {
                             }
 
                             // スペース固有領域のみが左右に指追従スライドする（お気に入りグリッドは固定、#159）
-                            ZStack(alignment: .topLeading) {
-                                activeSpaceContent(palette: p)
-                                    .offset(x: spaceSwipeProgress * pageWidth)
-
-                                if let adjacent = adjacentPreviewSpace(
-                                    activeSpaces: activeSpaces,
-                                    activeIndex: activeIndex
-                                ) {
-                                    SidebarSpacePreviewColumnView(
-                                        store: store,
-                                        space: adjacent.space,
-                                        fontSize: fontSize,
-                                        rowIconSize: rowIconSize,
-                                        uiScale: uiScale,
-                                        palette: SidebarThemePalette(
-                                            isDarkTheme: adjacent.space.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
-                                        )
+                            SidebarSwipePagerView(
+                                swipe: swipe,
+                                pageWidth: pageWidth,
+                                halo: halo.leading,
+                                isInteractiveSwiping: isInteractiveSwiping,
+                                transitionSource: transitionSourceSpace.map { ($0, transitionSourceSide) },
+                                previousSpace: activeSpaces.indices.contains(activeIndex - 1) ? activeSpaces[activeIndex - 1] : nil,
+                                nextSpace: activeSpaces.indices.contains(activeIndex + 1) ? activeSpaces[activeIndex + 1] : nil,
+                                content: activeSpaceContent(palette: p)
+                            ) { space in
+                                SidebarSpacePreviewColumnView(
+                                    store: store,
+                                    space: space,
+                                    fontSize: fontSize,
+                                    rowIconSize: rowIconSize,
+                                    uiScale: uiScale,
+                                    palette: SidebarThemePalette(
+                                        isDarkTheme: space.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
                                     )
-                                    .frame(width: pageWidth, alignment: .topLeading)
-                                    .offset(x: (adjacent.side + spaceSwipeProgress) * pageWidth)
-                                    .allowsHitTesting(false)
-                                }
+                                )
                             }
-                            .frame(width: pageWidth, alignment: .topLeading)
-                            // スワイプ遷移中のみ左右のはみ出しをクリップし、静止時のタブ波紋 (halo) を維持する
-                            .clippedIf(isInteractiveSwiping || abs(spaceSwipeProgress) > 0.001)
 
                             Spacer(minLength: 24)
                         }
@@ -288,23 +288,6 @@ public struct SidebarView: View {
                     dragSession.todaySectionFrame = frame
                 }
         }
-    }
-
-    internal func adjacentPreviewSpace(
-        activeSpaces: [Space],
-        activeIndex: Int
-    ) -> (space: Space, side: CGFloat)? {
-        if let source = transitionSourceSpace, abs(spaceSwipeProgress) > 0.001 {
-            return (source, transitionSourceSide)
-        }
-        guard isInteractiveSwiping || abs(spaceSwipeProgress) > 0.001 else { return nil }
-        if spaceSwipeProgress < -0.001, activeSpaces.indices.contains(activeIndex + 1) {
-            return (activeSpaces[activeIndex + 1], 1)
-        }
-        if spaceSwipeProgress > 0.001, activeSpaces.indices.contains(activeIndex - 1) {
-            return (activeSpaces[activeIndex - 1], -1)
-        }
-        return nil
     }
 
     internal func handleInteractiveSwipe(_ event: SidebarSpaceSwipeEvent) {

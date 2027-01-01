@@ -97,6 +97,109 @@ extension SidebarView {
     }
 }
 
+/// 指に追従するスワイプの状態。進捗は毎コマ変わるので、読むビューを横移動するものだけに絞る (#200)。
+@Observable
+@MainActor
+internal final class SidebarSwipeState {
+    /// リアルタイム指追従スワイプおよび切替スライドの正規化進捗（`-1...1`、`0` で静止、#159）。
+    var progress: CGFloat = 0 {
+        didSet {
+            let new = progress > 0.001 ? 1 : (progress < -0.001 ? -1 : 0)
+            if new != direction { direction = new }
+        }
+    }
+    /// 進捗の向き。向きが変わる時だけ通知するので、プレビューの出し入れはこちらを読む。
+    private(set) var direction = 0
+}
+
+private struct SidebarSwipeOffset: ViewModifier {
+    let swipe: SidebarSwipeState
+    let side: CGFloat
+    let pageWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        content.offset(x: (side + swipe.progress) * pageWidth)
+    }
+}
+
+/// 表示中のスペースと、隣または退場中のスペースを横に並べる。
+internal struct SidebarSwipePagerView<Content: View, Preview: View>: View {
+    let swipe: SidebarSwipeState
+    let pageWidth: CGFloat
+    let halo: CGFloat
+    let isInteractiveSwiping: Bool
+    let transitionSource: (space: Space, side: CGFloat)?
+    let previousSpace: Space?
+    let nextSpace: Space?
+    let content: Content
+    @ViewBuilder let preview: (Space) -> Preview
+
+    private var adjacent: (space: Space, side: CGFloat)? {
+        guard swipe.direction != 0 else { return nil }
+        if let transitionSource { return transitionSource }
+        if swipe.direction < 0 { return nextSpace.map { ($0, 1) } }
+        return previousSpace.map { ($0, -1) }
+    }
+
+    var body: some View {
+        let isSliding = isInteractiveSwiping || swipe.direction != 0
+        ZStack(alignment: .topLeading) {
+            content
+                .modifier(SidebarSwipeOffset(swipe: swipe, side: 0, pageWidth: pageWidth))
+
+            if let adjacent {
+                preview(adjacent.space)
+                    .frame(width: pageWidth, alignment: .topLeading)
+                    .modifier(SidebarSwipeOffset(swipe: swipe, side: adjacent.side, pageWidth: pageWidth))
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: pageWidth, alignment: .topLeading)
+        // 遷移中だけ左右のはみ出しを切り、静止時はタブ波紋 (halo) を残す。
+        // 分岐でビューを包み替えると行がすべて作り直されるので、範囲だけを変える (#200)。
+        .clipShape(Rectangle().inset(by: isSliding ? 0 : -halo))
+    }
+}
+
+/// 下部のスペース表示のうち、指に追従して動く点と選択ピル。
+internal struct SidebarSpaceIndicatorMarksView: View {
+    let swipe: SidebarSwipeState
+    let spaceIDs: [UUID]
+    let activeIndex: Int
+    let palette: SidebarThemePalette
+
+    private typealias Layout = SidebarView.SpaceIndicatorLayout
+
+    var body: some View {
+        let count = spaceIDs.count
+        let continuousIdx = Layout.continuousActiveIndex(
+            activeIndex: activeIndex,
+            swipeProgress: swipe.progress,
+            count: count
+        )
+
+        ZStack(alignment: .leading) {
+            // 非選択ドット（スペース色は反映せず白系モノトーンで統一、スワイプ進捗に連動遷移）
+            ForEach(Array(spaceIDs.enumerated()), id: \.element) { index, _ in
+                Circle()
+                    .fill(palette.secondaryText.opacity(0.55))
+                    .frame(width: Layout.dotWidth, height: Layout.dotWidth)
+                    .opacity(Layout.interpolatedDotOpacity(at: index, continuousActiveIndex: continuousIdx))
+                    .scaleEffect(Layout.interpolatedDotScale(at: index, continuousActiveIndex: continuousIdx))
+                    .offset(x: Layout.interpolatedDotMinX(at: index, continuousActiveIndex: continuousIdx, count: count))
+                    .allowsHitTesting(false)
+            }
+
+            // スワイプ・切替にリアルタイム連動して左右へ滑らかにスライドする常駐の白い選択ピル (#143, #159)
+            Capsule()
+                .fill(palette.primaryText.opacity(0.92))
+                .frame(width: Layout.pillWidth, height: Layout.dotWidth)
+                .offset(x: Layout.interpolatedPillMinX(continuousActiveIndex: continuousIdx, count: count))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 /// スワイプ・スライド遷移中に隣接／退場スペースを軽量プレビュー描画するビュー (#159)。
 internal struct SidebarSpacePreviewColumnView: View {
     let store: BrowserStore

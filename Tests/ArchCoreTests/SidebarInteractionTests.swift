@@ -33,6 +33,41 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
+    @Test("スペースのスワイプ中と取り消し後で、タブ行を作り直さない (#200)")
+    func spaceSwipeKeepsRows() async throws {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.spaces[0].tabs = (0..<5).map { BrowserTab(title: "\($0)", urlString: "https://\($0).example/") }
+        var second = Space(name: "次")
+        second.tabs = [BrowserTab(title: "次", urlString: "https://next.example/")]
+        store.spaces.append(second)
+        store.activeSpaceID = store.spaces[0].id
+        let window = UnconstrainedTestWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 260, height: 700),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        let host = NSHostingView(rootView: SidebarView(store: store))
+        window.contentView = host
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        window.orderFront(nil)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        let sidebar = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
+        let rows = findViews(of: SidebarItemInteractionNSView.self, in: host)
+        #expect(rows.count >= 5)
+        for event in [SidebarSpaceSwipeEvent.changed(progress: -0.3), .cancelled] {
+            sidebar.onInteractiveSwipe?(event)
+            try await Task.sleep(for: .milliseconds(500))
+            host.layoutSubtreeIfNeeded()
+            let current = findViews(of: SidebarItemInteractionNSView.self, in: host)
+            #expect(rows.allSatisfy { row in current.contains { $0 === row } })
+        }
+    }
+
+    @MainActor
     @Test("履歴開閉中はタブごとに最後のタイトルだけ反映し、遷移先には持ち越さない")
     func historyDrawerDefersTitles() async {
         let (store, directory) = makeTestStore()
