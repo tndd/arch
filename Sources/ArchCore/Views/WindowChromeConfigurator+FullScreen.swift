@@ -13,8 +13,12 @@ extension WindowChromeConfigurator.Coordinator {
                 object: window,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.notifyWindowVisibility()
+                // Task はメインキューが止まると実行されないので、監視の再開だけはその場で行う。
+                MainActor.assumeIsolated {
+                    self?.onWindowVisibilityEvent?()
+                    Task { @MainActor [weak self] in
+                        self?.notifyWindowVisibility()
+                    }
                 }
             }
         }
@@ -69,8 +73,11 @@ extension WindowChromeConfigurator.Coordinator {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.handleActiveSpaceChanged()
+                MainActor.assumeIsolated {
+                    self?.onWindowVisibilityEvent?()
+                    Task { @MainActor [weak self] in
+                        self?.handleActiveSpaceChanged()
+                    }
                 }
             }
             resources.setWorkspaceObserver(spaceToken)
