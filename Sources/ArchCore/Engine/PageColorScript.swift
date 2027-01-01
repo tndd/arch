@@ -30,6 +30,8 @@ enum PageColorScript {
         const darkEnd = toHSL([0x18, 0x1a, 0x1b]), lightEnd = toHSL([0xdc, 0xda, 0xd7]);
         const paperEnd = darkEnd, inkEnd = toHSL([0xe8, 0xe6, 0xe3]);
         let options = null;
+        /// 0...255 の色の明るさ（0...1）。
+        const luminance = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
         const isDarkScheme = () => options.scheme === 'dark';
         const scale = (x, a, b, c, d) => (x - a) * (d - c) / (b - a) + c;
         /// ダークでの背景。元から暗いものは暗いまま、明るいものほど下地の色に近づける。
@@ -78,8 +80,8 @@ enum PageColorScript {
         /// 変換後の色 → 元が暗かったか。変換中のページでも、本来の配色を判定できるようにする。
         /// 明るい色と暗い色が同じ結果になることがあるため、青の奇数・偶数（見た目では分からない差）で分ける。
         let tones = new Map();
-        const noteTone = (result, [r, g, b], role) => {
-            const isDark = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.4;
+        const noteTone = (result, rgb, role) => {
+            const isDark = luminance(rgb) < 0.4;
             if ((result[2] % 2 === 1) !== (isDark === (role === 'text'))) result[2] += result[2] < 255 ? 1 : -1;
             tones.set(role + result.join(), isDark);
         };
@@ -645,9 +647,10 @@ enum PageColorScript {
             const box = element.getBoundingClientRect();
             return box.width >= 40 && box.height >= 20 && !(element.parentElement && element.parentElement.isContentEditable);
         };
+        const hasOwnText = (element) => Array.from(element.childNodes).some((node) => node.nodeType === 3 && node.data.trim());
         /// 変換した文字は必ず明るくなるため、暗い下地に残った暗い文字は変換し漏れ。
         const isLostText = (element) => {
-            if (element.isContentEditable || !Array.from(element.childNodes).some((node) => node.nodeType === 3 && node.data.trim())) return false;
+            if (element.isContentEditable || !hasOwnText(element)) return false;
             const color = archParseColor(getComputedStyle(element).color);
             if (!color || color[3] < 0.5 || toHSL(color)[2] > 0.35) return false;
             for (let node = element; node; node = node.parentElement) {
@@ -709,7 +712,7 @@ enum PageColorScript {
         };
         /// 明るい写真に載せた暗い文字は、明るくすると読めなくなる。元の暗さに戻す。
         const isTextOnPhoto = (element, photos) => {
-            if (element.isContentEditable || !Array.from(element.childNodes).some((node) => node.nodeType === 3 && node.data.trim())) return false;
+            if (element.isContentEditable || !hasOwnText(element)) return false;
             const color = archParseColor(getComputedStyle(element).color);
             if (!color || tones.get('text' + color.slice(0, 3).join()) !== true) return false;
             const box = element.getBoundingClientRect();
@@ -972,6 +975,7 @@ enum PageColorScript {
             freeze.remove();
         };
         return {
+            luminance,
             start(next) {
                 // 明暗の判定し直しのたびに呼ばれる。テーマが変わった可能性があるので下地も見直す。
                 if (options && JSON.stringify(options) === JSON.stringify(next)) { hasCanvas = false; flush(); return; }
@@ -1015,7 +1019,7 @@ enum PageColorScript {
                     if (!color || color[3] < 0.5) continue;
                     if (element === document.documentElement && isCanvasColor(color)) continue;
                     if (isDarkScheme()) return tones.get('bg' + color.slice(0, 3).join()) === false;
-                    return (0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255 >= 0.5;
+                    return luminance(color) >= 0.5;
                 }
                 return false;
             }

@@ -143,7 +143,7 @@ public enum DarkModeEngine {
                 const color = archParseColor(getComputedStyle(node).getPropertyValue(name));
                 if (!color || color[3] < 0.5) return undefined;
                 const known = archColors.wasDark(color, role);
-                return known === undefined ? judge((0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255) : known;
+                return known === undefined ? judge(archColors.luminance(color)) : known;
             };
             const background = [document.body, document.documentElement]
                 .map((node) => isDark(node, 'background-color', 'bg', (value) => value < 0.4))
