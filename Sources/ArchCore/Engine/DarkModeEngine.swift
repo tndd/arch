@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// ページの配色（ダーク / ライト）を整える。
 /// 「ダイナミック」は `PageColorScript` が色を 1 つずつ変換し、「フィルター」は CSS フィルターを全体にかける。
@@ -22,6 +22,9 @@ public enum DarkModeEngine {
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
     }
+
+    /// 変換後の白と同じ、ダーク配色の下地 `#181a1b`。
+    static let darkBackdrop = NSColor(srgbRed: 24 / 255, green: 26 / 255, blue: 27 / 255, alpha: 1)
 
     private static func media(_ query: String, _ css: String) -> String {
         "@media \(query) {\n\(css)\n}"
@@ -189,7 +192,35 @@ public enum DarkModeEngine {
             if (pending.size && !scanTimer) scanTimer = setTimeout(scan, 200);
         };
 
+        // 読み込み中は、ページの配色が決まりしだい描画の前に判定する。
+        // 後回しにすると、元から暗いページを一度変換してから戻すことになる。
+        const judgeWhileLoading = (isUrgent) => {
+            if (document.readyState !== 'loading' || !document.body) return;
+            if (isUrgent || performance.now() - judgedAt > 50) judge();
+            else if (!judgeTimer) judgeTimer = setTimeout(judge, 50);
+        };
+        // CSS が届くと、load イベントより先に描画されることがある。描画の直前に、増えていないか確かめる。
+        let watchedSheets = 0, isWatching = false;
+        const watchSheets = () => {
+            if (mode === 'Off' || document.readyState !== 'loading') { isWatching = false; return; }
+            const count = Array.from(document.styleSheets).filter((sheet) => sheet.href).length;
+            if (count !== watchedSheets) judgeWhileLoading(true);
+            watchedSheets = count;
+            requestAnimationFrame(watchSheets);
+        };
+
         const observer = new MutationObserver((records) => {
+            if (document.readyState === 'loading') {
+                let isUrgent = false, hasStyle = false;
+                for (const { type, target, addedNodes } of records) {
+                    if (type === 'attributes') isUrgent ||= target === document.documentElement || target === document.body;
+                    else for (const node of addedNodes) {
+                        if (node === document.body) isUrgent = true;
+                        else if (node.localName === 'style' && !node.hasAttribute('data-arch-color')) hasStyle = true;
+                    }
+                }
+                if (isUrgent || hasStyle) judgeWhileLoading(isUrgent);
+            }
             for (const record of records) {
                 if (record.type === 'attributes') {
                     if (record.target === document.documentElement || record.target === document.body) {
@@ -239,6 +270,7 @@ public enum DarkModeEngine {
             if (document.body) {
                 // 配色の切り替えアニメーションの途中の色を読まないよう、判定の間だけ止める。
                 const freeze = document.createElement('style');
+                freeze.setAttribute('data-arch-color', 'freeze');
                 freeze.textContent = 'html, body { transition: none !important; }';
                 parent.appendChild(freeze);
                 if (element.sheet) element.sheet.disabled = true;
@@ -269,6 +301,7 @@ public enum DarkModeEngine {
                 custom = nextCustom;
                 mode = nextMode;
                 judge();
+                if (!isWatching) { isWatching = true; requestAnimationFrame(watchSheets); }
             },
             // スタイルシートが揃ってから、配色と背景画像を確かめ直す。
             refresh() {

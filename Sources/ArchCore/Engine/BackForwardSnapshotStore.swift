@@ -146,6 +146,21 @@ public enum SwipeSnapshotLayerInjector {
 @MainActor
 public final class ArchWebView: WKWebView {
     var onPowerTransition: ((String, String) -> Void)?
+    /// 最初のページが描かれるまで見せる下地。WebKit の既定では、読み込み中ずっと白いままになる。
+    /// 描画後は不透明に戻し、背後との合成を避ける。
+    var loadingBackdrop: NSColor? {
+        didSet {
+            guard loadingBackdrop != oldValue else { return }
+            setValue(loadingBackdrop == nil, forKey: "drawsBackground")
+            needsDisplay = true
+        }
+    }
+
+    public override func updateLayer() {
+        super.updateLayer()
+        if let loadingBackdrop { layer?.backgroundColor = loadingBackdrop.cgColor }
+    }
+
     let videoFullscreenZoom = VideoFullscreenZoom()
     public var swipeSnapshotProvider: ((SwipeNavigationDirection) -> CGImage?)?
     public var onBecameVisibleInWindow: (() -> Void)?

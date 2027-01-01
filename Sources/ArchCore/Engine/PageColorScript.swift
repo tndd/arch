@@ -380,18 +380,34 @@ enum PageColorScript {
             visitRules(rules, owner);
         };
         /// 別ドメインの CSS は中身を読めないため、本文を取り寄せ、直後に写しを置いて変換する。
-        const requestCopy = async (href, owner) => {
+        const fetchCopy = (href) => {
             const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.archStylesheet;
-            if (!handler || !href || !owner || !/^https?:/.test(href)) return;
-            const known = copies.get(href);
-            if (known && (known.loading || !known.text || (known.element && known.element.isConnected))) return;
-            const copy = known || { text: null, element: null };
-            copies.set(href, copy);
-            if (!copy.text) {
+            if (!handler || !href || !/^https?:/.test(href)) return null;
+            let copy = copies.get(href);
+            if (!copy) {
+                copy = { text: null, element: null, isFetched: false };
+                copies.set(href, copy);
+                copy.fetching = handler.postMessage(href).then((text) => { copy.text = text; }, () => {})
+                    .then(() => { copy.isFetched = true; });
+            }
+            return copy;
+        };
+        /// 読み込みの完了を待たず、link が見つかった時点で取り寄せ始める。
+        const prefetchCopy = (link) => {
+            if (link.localName !== 'link' || !link.relList.contains('stylesheet') || link.relList.contains('alternate')) return;
+            if (link.disabled || link.crossOrigin !== null || !link.href || (link.media && !window.matchMedia(link.media).matches)) return;
+            try { if (new URL(link.href).origin !== location.origin) fetchCopy(link.href); } catch (error) { /* 不正な URL */ }
+        };
+        const requestCopy = async (href, owner) => {
+            const copy = owner && fetchCopy(href);
+            if (!copy || copy.loading || (copy.isFetched && !copy.text) || (copy.element && copy.element.isConnected)) return;
+            if (!copy.isFetched) {
                 copy.loading = true;
+                // 本文が見え始めた後なら覆わない。表示済みの部品が一瞬消えて見えるため。
+                if (loadingCopies === 0) coversBody = !hasPainted;
                 loadingCopies++;
                 updateCurtain();
-                try { copy.text = await handler.postMessage(href); } catch (error) { copy.text = null; }
+                await copy.fetching;
                 copy.loading = false;
                 loadingCopies--;
                 if (loadingCopies === 0) setTimeout(updateCurtain, 0);
@@ -568,6 +584,8 @@ enum PageColorScript {
                 inline = ownStyle('inline');
                 parent.append(inline);
                 inlineSheet = inline.sheet;
+                gradients.clear();
+                for (const element of document.querySelectorAll(`[${gradientAttribute}]`)) element.removeAttribute(gradientAttribute);
                 for (const rule of whiteRules()) insert(inline.sheet, rule);
                 if (document.body) visitTree(document.documentElement);
             }
@@ -592,7 +610,7 @@ enum PageColorScript {
         // OS 標準の入力欄や、中身を取り寄せられなかった CSS の白は、表示された色を見て弱める。文字と画像には触らない。
         const whiteAttribute = 'data-arch-color-white';
         const whiteCandidates = new Set();
-        let whiteTimer = 0, loadingCopies = 0;
+        let whiteTimer = 0, loadingCopies = 0, coversBody = false, hasPainted = false;
         const isField = (element) => /^(textarea|select)$/.test(element.localName)
             || (element.localName === 'input' && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/.test(element.type));
         const isTooWhite = (element) => {
@@ -682,17 +700,38 @@ enum PageColorScript {
             }
             return false;
         };
+        // background の一括指定に変数と個別指定が混ざると、CSSOM からは元の値を読めない。
+        // 変換できずに残った明るいグラデーションは、表示された値から変換する。
+        const gradientAttribute = 'data-arch-color-gradient';
+        const gradients = new Map();
+        const softenGradient = (element) => {
+            const value = getComputedStyle(element).backgroundImage;
+            if (!value.includes('gradient(') || value.includes('url(') || !element.textContent.trim()) return;
+            const isLight = (value.match(/(?:rgba?|color|oklch|oklab|lab|lch)\([^()]*\)/g) || []).some((text) => {
+                const color = archParseColor(text);
+                return !!color && color[3] >= 0.5 && toHSL(color)[2] >= 0.65;
+            });
+            if (!isLight) return;
+            if (!gradients.has(value)) {
+                if (gradients.size >= 100) return;
+                const id = String(gradients.size);
+                gradients.set(value, id);
+                insert(inline.sheet, `[${gradientAttribute}="${id}"]:not(#arch-none#arch-none) { background-image: ${softenValue(value, false, 'bg')} !important }`);
+            }
+            element.setAttribute(gradientAttribute, gradients.get(value));
+        };
         const scanWhite = () => {
             whiteTimer = 0;
             if (!options || paused) return;
             // 読み込みの途中で決めると、後から届く CSS の色を隠してしまう。
             if (document.readyState !== 'complete' || loadingCopies) { scheduleWhite(); return; }
-            const found = [], lost = [], moving = [];
+            const found = [], lost = [], moving = [], filled = [];
             let count = 0;
             for (const element of whiteCandidates) {
                 whiteCandidates.delete(element);
                 if (isDarkScheme() && element.isConnected) {
                     inspectIcon(element);
+                    if (!element.hasAttribute(gradientAttribute)) filled.push(element);
                     if (element.hasAttribute(keepAttribute)) {
                         // 図の中の currentColor も、元の暗い色に合わせる。
                         const color = archParseColor(getComputedStyle(element).color);
@@ -708,6 +747,7 @@ enum PageColorScript {
                 if (++count >= 400) break;
             }
             for (const element of found) element.setAttribute(whiteAttribute, isField(element) ? 'field' : '');
+            for (const element of filled) softenGradient(element);
             // 下地の補正が決まってから、文字の漏れを見る。
             for (const element of lost.filter(isLostText)) element.setAttribute(textAttribute, '');
             if (lost.length) {
@@ -742,38 +782,78 @@ enum PageColorScript {
 
         // ---- 読み込み中の幕 ----
         // ダークでは、CSS が揃うまでの白い画面がまぶしい。変換が済むまで暗い下地で覆う。
-        let curtain = null, curtainSince = 0;
+        // 一度見せた後は覆わない。後から足された CSS のたびに、表示済みの部品が消えて見えるため。
+        let curtain = null, curtainSince = 0, isRevealed = false;
         const updateCurtain = () => {
-            const isWaiting = !!options && !paused && isDarkScheme() && (document.readyState === 'loading' || loadingCopies > 0);
+            const isWaiting = !!options && !paused && !isRevealed && isDarkScheme() && (document.readyState === 'loading' || (loadingCopies > 0 && coversBody));
             curtainSince = isWaiting ? curtainSince || performance.now() : 0;
-            if (!isWaiting || performance.now() - curtainSince > 4000) { if (curtain) curtain.remove(); curtain = null; return; }
+            if (!isWaiting || performance.now() - curtainSince > 4000) {
+                if (curtain) curtain.remove();
+                curtain = null;
+                isRevealed = !!options && !paused;
+                return;
+            }
             if (!curtain) {
                 curtain = ownStyle('curtain');
                 setTimeout(updateCurtain, 4100);
             }
             const colors = `background-color: ${softenLiteral('#fff', 'bg')} !important`;
-            const text = `html, body { ${colors} }` + (loadingCopies ? ` body :not(iframe, img, picture, video, canvas, object, embed, svg, svg *) {
+            const text = `html, body { ${colors} }` + (loadingCopies && coversBody ? ` body :not(iframe, img, picture, video, canvas, object, embed, svg, svg *) {
                 ${colors}; color: ${softenLiteral('#000', 'text')} !important; border-color: ${softenLiteral('#ccc', 'border')} !important }` : '');
             if (curtain.textContent !== text) curtain.textContent = text;
             if (!curtain.isConnected) (document.head || document.documentElement).append(curtain);
         };
 
         // ---- 監視 ----
-        let timer = 0;
+        const watchPaint = () => {
+            if (!options || hasPainted) return;
+            if (document.body && document.body.childElementCount) hasPainted = true;
+            else requestAnimationFrame(watchPaint);
+        };
+        let timer = 0, sheetsCost = 0;
         const added = new Set();
+        // 要素を足した直後に Shadow DOM を作る部品は、描画前の変換では見つからない。flush でもう一度見る。
+        // 読み込み中は後続のスクリプトが作ることもあるため、終わるまで候補を残す。重いページでは終わってから見る。
+        const possibleHosts = new Set();
+        let hostsCost = 0;
+        const visitNewShadowRoots = () => {
+            const isLoading = document.readyState === 'loading', start = performance.now();
+            if (isLoading && hostsCost > 3) return;
+            for (const root of possibleHosts) {
+                if (!root.isConnected) continue;
+                for (const element of [root, ...root.querySelectorAll('*')]) {
+                    if (element.shadowRoot && !shadowRoots.has(element.shadowRoot)) visitTree(element);
+                }
+            }
+            if (isLoading) hostsCost = performance.now() - start; else possibleHosts.clear();
+        };
+        /// 追加された要素を変換する。時間切れの分は残し、次の flush に任せる。
+        const visitAdded = (limit) => {
+            const end = performance.now() + limit, roots = new Set();
+            for (const node of added) {
+                // 親も追加されたものは、親と一緒に調べる。
+                let parent = node.parentElement;
+                while (parent && !added.has(parent)) parent = parent.parentElement;
+                if (parent) continue;
+                if (node.isConnected) { visitTree(node); possibleHosts.add(node); }
+                roots.add(node);
+                if (performance.now() > end) break;
+            }
+            for (const node of added) {
+                let parent = node;
+                while (parent && !roots.has(parent)) parent = parent.parentElement;
+                if (parent) added.delete(node);
+            }
+        };
         const flush = () => {
             clearTimeout(timer);
             timer = 0;
             if (!options || paused) return;
             updateCurtain();
             mount();
+            visitNewShadowRoots();
             visitSheets();
-            for (const node of added) {
-                // 親も追加されたものは、親と一緒に調べる。
-                let parent = node.parentElement;
-                while (parent && !added.has(parent)) parent = parent.parentElement;
-                if (node.isConnected && !parent) visitTree(node);
-            }
+            visitAdded(Infinity);
             added.clear();
             // 下地の確認はページ全体のスタイルを計算し直すため、CSS が変わったときだけ行う。
             if (hasNewRules || !hasCanvas) updateCanvas();
@@ -793,11 +873,19 @@ enum PageColorScript {
                 for (const node of addedNodes) {
                     if (node.nodeType !== 1 || node.hasAttribute(ownAttribute)) continue;
                     if (node.localName === 'style' || node.localName === 'link') hasSheet = true;
+                    prefetchCopy(node);
                     added.add(node);
                 }
             }
-            // 新しいスタイルは描画される前に、それ以外はまとめて処理する。
-            if (hasSheet && base && !paused) visitSheets();
+            // 元の色が一瞬見えるのを防ぐため、描画される前に変換する。重いページでは残りを flush に回す。
+            if (base && !paused) {
+                if (hasSheet || (added.size && sheetsCost < 2)) {
+                    const start = performance.now();
+                    visitSheets();
+                    sheetsCost = performance.now() - start;
+                }
+                if (base.isConnected && inline.isConnected && inline.sheet === inlineSheet) visitAdded(8);
+            }
             schedule();
         });
         const onLoad = (event) => {
@@ -818,18 +906,20 @@ enum PageColorScript {
                 }
             }
             records.clear();
+            possibleHosts.clear();
             for (const copy of copies.values()) if (copy.element) { copy.element.remove(); copy.element = null; }
             for (const element of [base, inline]) if (element) element.remove();
             base = inline = null;
             clearTimeout(whiteTimer);
             whiteTimer = 0;
             whiteCandidates.clear();
-            for (const name of [whiteAttribute, textAttribute, iconAttribute, keepAttribute]) {
+            for (const name of [whiteAttribute, textAttribute, iconAttribute, keepAttribute, gradientAttribute]) {
                 for (const element of document.querySelectorAll(`[${name}]`)) element.removeAttribute(name);
             }
             if (curtain) curtain.remove();
             curtain = null;
             curtainSince = 0;
+            isRevealed = hasPainted = false;
             hasCanvas = false;
             sheetCount = 0;
             sheets = new WeakMap();
@@ -871,7 +961,9 @@ enum PageColorScript {
                         for (const root of shadowRoots) observer.observe(root, { childList: true, subtree: true });
                     }
                     options = next;
+                    requestAnimationFrame(watchPaint);
                     literals = new Map();
+                    for (const link of document.querySelectorAll('link[rel~=stylesheet]')) prefetchCopy(link);
                     flush();
                 });
             },

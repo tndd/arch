@@ -208,4 +208,53 @@ struct DarkColorTests: PageColorTesting {
         try await expect(code, "#plain", "fill", "rgb(0, 0, 0)")
         try await expect(code, "#current", "fill", paper)
     }
+
+    /// 元から暗いページを一度変換してから戻すと、読み込みのたびに配色がちらつく。
+    /// ページ内の script は最初の描画より前に動くため、その時点の色で確かめる。
+    @Test func nativeDarkPageIsNotConvertedWhileLoading() async throws {
+        let webView = try await load("""
+        <head><meta name='color-scheme' content='light dark'><style>body { background: #fff } @media (prefers-color-scheme: dark) { body { background: #202124; color: #eee } }</style></head>
+        <body><p>a</p><script>window.seen = getComputedStyle(document.body).backgroundColor</script></body>
+        """, config: Self.defaultConfig, appearance: .darkAqua)
+        #expect(try await webView.evaluateJavaScript("window.seen") as? String == "rgb(32, 33, 36)")
+    }
+
+    @Test func colorsInMarkupAreConvertedBeforePaint() async throws {
+        let webView = try await load("""
+        <body><p>a</p><table bgcolor='#ffeecc' id='t'><tr><td>a</td></tr></table>
+        <script>window.seen = getComputedStyle(document.getElementById('t')).backgroundColor</script></body>
+        """)
+        let seen = try #require(try await webView.evaluateJavaScript("window.seen") as? String)
+        #expect(seen != "rgb(255, 238, 204)")
+    }
+
+    @Test func addedElementIsConvertedBeforePaint() async throws {
+        let webView = try await load("<body><p>a</p></body>")
+        try await expect(webView, "html", "background-color", paper)
+        let color = try await webView.callAsyncJavaScript("""
+        const box = document.createElement('div'); box.innerHTML = '<b style="background: #fff">b</b>'; document.body.append(box);
+        await new Promise((resolve) => setTimeout(resolve, 0)); return getComputedStyle(box.firstChild).backgroundColor;
+        """, contentWorld: .page) as? String
+        #expect(color == paper)
+    }
+
+    /// 一括指定の変数と個別指定が混ざると、CSSOM では元の値を読めない。
+    @Test func unreadableLightGradientIsConverted() async throws {
+        let webView = try await load("""
+        <style>:root { --light: linear-gradient(90deg, #d3e3fd 50%, transparent 50%) } mark { background: var(--light); background-size: 200% 100%; color: #001d35 }</style>
+        <body><p><mark>a</mark></p></body>
+        """)
+        try await wait(webView, until: "!getComputedStyle(document.querySelector('mark')).backgroundImage.includes('211, 227, 253')")
+        #expect(try await lightness(webView, "mark", "color") > 0.7)
+    }
+
+    @Test func webViewShowsBackdropOnlyUntilItIsCleared() {
+        let webView = ArchWebView(frame: NSRect(x: 0, y: 0, width: 100, height: 100), configuration: WKWebViewConfiguration())
+        webView.loadingBackdrop = DarkModeEngine.darkBackdrop
+        webView.updateLayer()
+        #expect(webView.layer?.backgroundColor == DarkModeEngine.darkBackdrop.cgColor)
+        #expect(webView.value(forKey: "drawsBackground") as? Bool == false)
+        webView.loadingBackdrop = nil
+        #expect(webView.value(forKey: "drawsBackground") as? Bool == true)
+    }
 }
