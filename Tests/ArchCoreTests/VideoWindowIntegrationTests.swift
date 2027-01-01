@@ -5,6 +5,8 @@ import Testing
 import WebKit
 @testable import ArchCore
 
+// 書き込みの受け口は専用キューで呼ばれる。`@Sendable` を明示しないと、CI の Swift では呼び出し元の隔離を
+// 引き継いだとみなされ、実行時の検査で異常終了する (#180)。
 private func makeSyntheticMP4(at url: URL, includeAudioTrack: Bool, durationSeconds: Double = 3.0) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
     let width = 160
@@ -79,7 +81,7 @@ private func makeSyntheticMP4(at url: URL, includeAudioTrack: Bool, durationSeco
     nonisolated(unsafe) var videoFinished = false
     nonisolated(unsafe) let boxVideoInput = videoInput
     nonisolated(unsafe) let boxAdaptor = adaptor
-    videoInput.requestMediaDataWhenReady(on: DispatchQueue(label: "dev.arch.test.mp4.video")) {
+    videoInput.requestMediaDataWhenReady(on: DispatchQueue(label: "dev.arch.test.mp4.video")) { @Sendable in
         while boxVideoInput.isReadyForMoreMediaData && frame < totalFrames {
             var pixelBuffer: CVPixelBuffer?
             CVPixelBufferCreate(
@@ -114,7 +116,7 @@ private func makeSyntheticMP4(at url: URL, includeAudioTrack: Bool, durationSeco
         nonisolated(unsafe) var audioFinished = false
         nonisolated(unsafe) let boxAudioInput = audioInput
         let fmt = audioFormat
-        audioInput.requestMediaDataWhenReady(on: DispatchQueue(label: "dev.arch.test.mp4.audio")) {
+        audioInput.requestMediaDataWhenReady(on: DispatchQueue(label: "dev.arch.test.mp4.audio")) { @Sendable in
             while boxAudioInput.isReadyForMoreMediaData && sampleIndex < totalSamples {
                 let count = min(samplesPerBuffer, totalSamples - sampleIndex)
                 let byteCount = count * 2

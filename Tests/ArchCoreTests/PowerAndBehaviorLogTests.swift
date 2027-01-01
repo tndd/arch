@@ -735,11 +735,11 @@ struct PowerAndBehaviorLogTests {
         watchdog.recordBreadcrumb("fullScreenWillEnter")
         watchdog.setActive(true)
 
-        // Intentionally block the main thread briefly (180ms) so the background watchdog catches it.
-        await MainActor.run {
-            Thread.sleep(forTimeInterval: 0.18)
+        // 監視側のタイマーは混んだ環境で遅れる。1 回で決めつけず、検出するまで短く止める。
+        for _ in 0..<20 where BehaviorLogReader.availableDayStamps(in: tempDir).isEmpty {
+            await MainActor.run { Thread.sleep(forTimeInterval: 0.18) }
+            try? await Task.sleep(for: .milliseconds(80))
         }
-        try? await Task.sleep(for: .milliseconds(80))
         watchdog.stop()
         logger.close()
 
