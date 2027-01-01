@@ -135,7 +135,7 @@ public enum DarkModeEngine {
         const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
         const pending = new Set();
         let css = '', custom = '', mode = 'Off', colors = null;
-        let inverted = false, judgeTimer = 0, scanTimer = 0, judgedAt = -Infinity;
+        let inverted = false, startedScheme = null, judgeTimer = 0, scanTimer = 0, judgedAt = -Infinity;
 
         const isDarkPage = () => {
             // 変換中のページでは、表示中の色から元の明暗をたどる。
@@ -194,15 +194,38 @@ public enum DarkModeEngine {
 
         // 読み込み中は、ページの配色が決まりしだい描画の前に判定する。
         // 後回しにすると、元から暗いページを一度変換してから戻すことになる。
+        let isSettled = false, judgeCost = null;
         const judgeWhileLoading = (isUrgent) => {
-            if (document.readyState !== 'loading' || !document.body) return;
-            if (isUrgent || performance.now() - judgedAt > 50) judge();
-            else if (!judgeTimer) judgeTimer = setTimeout(judge, 50);
+            // CSS を何十件も順に読み込むページがある。1 件ごとには判定せず、揃うのを待つ。
+            // 本文を読み終えた後に一度決まれば、以降の CSS は部品用とみなす。
+            if (isSettled || document.readyState === 'complete' || !document.body || isWaitingForStyles()) return;
+            isSettled = document.readyState !== 'loading';
+            // 大きなページでは 1 回の判定が重い。最初の 1 回は待たせず、以降は掛かった時間の 10 倍は空ける。
+            const wait = judgeCost === null || (isUrgent && judgeCost < 8) ? 0 : Math.max(50, judgeCost * 10) - (performance.now() - judgedAt);
+            const run = () => {
+                const start = performance.now();
+                judge(true);
+                judgeCost = performance.now() - start;
+            };
+            if (wait <= 0) run();
+            else if (!judgeTimer) judgeTimer = setTimeout(run, wait);
         };
-        // CSS が届くと、load イベントより先に描画されることがある。描画の直前に、増えていないか確かめる。
+        // 届いていない CSS があるうちは、元から暗いページかどうか決められない。
+        const failedLinks = new WeakSet();
+        const isWaitingForStyles = () => document.readyState !== 'complete'
+            && Array.from(document.querySelectorAll('link[rel~=stylesheet][href]')).some((link) => !link.sheet && !link.disabled
+                && !failedLinks.has(link) && !link.relList.contains('alternate') && (!link.media || window.matchMedia(link.media).matches));
+        for (const name of ['load', 'error']) {
+            document.addEventListener(name, (event) => {
+                if (mode === 'Off' || event.target.localName !== 'link') return;
+                if (name === 'error') failedLinks.add(event.target);
+                judgeWhileLoading(true);
+            }, true);
+        }
+        // load イベントより先に描画されることもある。描画の直前にも、増えていないか確かめる。
         let watchedSheets = 0, isWatching = false;
         const watchSheets = () => {
-            if (mode === 'Off' || document.readyState !== 'loading') { isWatching = false; return; }
+            if (mode === 'Off' || isSettled || document.readyState === 'complete') { isWatching = false; return; }
             const count = Array.from(document.styleSheets).filter((sheet) => sheet.href).length;
             if (count !== watchedSheets) judgeWhileLoading(true);
             watchedSheets = count;
@@ -210,7 +233,7 @@ public enum DarkModeEngine {
         };
 
         const observer = new MutationObserver((records) => {
-            if (document.readyState === 'loading') {
+            if (!isSettled && document.readyState !== 'complete') {
                 let isUrgent = false, hasStyle = false;
                 for (const { type, target, addedNodes } of records) {
                     if (type === 'attributes') isUrgent ||= target === document.documentElement || target === document.body;
@@ -219,13 +242,13 @@ public enum DarkModeEngine {
                         else if (node.localName === 'style' && !node.hasAttribute('data-arch-color')) hasStyle = true;
                     }
                 }
-                if (isUrgent || hasStyle) judgeWhileLoading(isUrgent);
+                if (isUrgent || (hasStyle && document.readyState === 'loading')) judgeWhileLoading(isUrgent);
             }
             for (const record of records) {
                 if (record.type === 'attributes') {
                     if (record.target === document.documentElement || record.target === document.body) {
                         // body の style を動かし続けるページでも、判定は 0.5 秒に 1 回までに抑える。
-                        if (!judgeTimer) judgeTimer = setTimeout(judge, Math.max(50, judgedAt + 500 - performance.now()));
+                        if (!judgeTimer) judgeTimer = setTimeout(() => judge(), Math.max(50, judgedAt + 500 - performance.now()));
                     } else if (inverted && (record.attributeName === 'class' || record.target.hasAttribute(marker)
                         || (record.target.style && record.target.style.backgroundImage.includes('url(')))) {
                         enqueue(record.target);
@@ -240,7 +263,8 @@ public enum DarkModeEngine {
         const write = (element, text) => {
             if (element.textContent !== text) element.textContent = text;
         };
-        const judge = () => {
+        /// keepsSame: 変換を続けるだけなら、変換し直さない。新しい CSS は変換側が自分で見つける。
+        const judge = (keepsSame = false) => {
             clearTimeout(judgeTimer);
             judgeTimer = 0;
             judgedAt = performance.now();
@@ -248,6 +272,7 @@ public enum DarkModeEngine {
             let element = document.getElementById(id);
             if (mode === 'Off') {
                 archColors.stop();
+                startedScheme = null;
                 if (element) element.remove();
                 observer.disconnect();
                 inverted = false;
@@ -275,7 +300,7 @@ public enum DarkModeEngine {
                 parent.appendChild(freeze);
                 if (element.sheet) element.sheet.disabled = true;
                 archColors.setBaseDisabled(true);
-                dark = isDarkPage();
+                dark = isDarkPage() && !isWaitingForStyles();
                 archColors.setBaseDisabled(false);
                 if (element.sheet) element.sheet.disabled = false;
                 write(element, dark ? custom : css);
@@ -284,7 +309,10 @@ public enum DarkModeEngine {
             } else {
                 write(element, css);
             }
-            if (colors && !dark) archColors.start({ ...colors, scheme: wantsDark ? 'dark' : 'light' }); else archColors.stop();
+            const scheme = colors && !dark ? (wantsDark ? 'dark' : 'light') : null;
+            if (!scheme) archColors.stop();
+            else if (!keepsSame || startedScheme !== scheme) archColors.start({ ...colors, scheme });
+            startedScheme = scheme;
             const wasInverted = inverted;
             inverted = wantsDark && !dark && !colors;
             if (inverted && !wasInverted && document.body) {
@@ -292,7 +320,7 @@ public enum DarkModeEngine {
                 scheduleScan();
             }
         };
-        systemDark.addEventListener('change', judge);
+        systemDark.addEventListener('change', () => judge());
 
         return {
             apply(nextCSS, nextCustom, nextMode, nextColors) {
