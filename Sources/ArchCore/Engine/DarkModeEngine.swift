@@ -385,13 +385,15 @@ public enum DarkModeEngine {
         }
     }
 
+    static func payloadJSON(for config: DarkModeSiteConfig) -> String {
+        encodeJSON(Payload(config))
+    }
+
     /// Generates JS that applies or removes Dark Mode immediately on the current document.
     public static func liveUpdateScript(for config: DarkModeSiteConfig) -> String {
         """
         (function() {
-            const selected = \(encodeJSON(Payload(config)));
-            // 見えない埋め込みでは動かさず、見えたときに使う設定だけを渡す。
-            if (window.__archWaiting) { window.__archWaiting.config = selected; return; }
+            const selected = \(payloadJSON(for: config));
             \(controllerScript)
             archDark.apply(selected.css, selected.custom, selected.mode, selected.colors);
         })();
@@ -408,7 +410,7 @@ public enum DarkModeEngine {
 
         return """
         (function() {
-            const start = () => {
+            const start = (latest = null) => {
             \(controllerScript)
             const globalConfig = \(encodeJSON(Payload(settings.global)));
             const overrides = \(encodeJSON(overrides));
@@ -418,29 +420,49 @@ public enum DarkModeEngine {
             const origin = isEmbedded && origins && origins.length ? origins[origins.length - 1] : '';
             const host = (origin ? origin.replace(/^[a-z]+:\\/\\//, '').replace(/:\\d+$/, '') : window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
             // 見えるのを待つ間に設定が変わっていれば、そちらを使う。
-            const changed = window.__archWaiting && window.__archWaiting.config;
-            const selected = changed || (Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig);
-            window.__archWaiting = null;
+            const selected = latest || (Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig);
 
             archDark.apply(selected.css, selected.custom, selected.mode, selected.colors);
             // ページの配色は本文とスタイルシートの読み込み後に確定するため、そこで判定し直す。
             document.addEventListener('DOMContentLoaded', archDark.refresh, { once: true });
             window.addEventListener('load', archDark.refresh, { once: true });
             };
-            const register = () => {
-                try { window.webkit.messageHandlers.\(PageColorFrames.handlerName).postMessage(''); } catch (error) { /* ハンドラのない WebView */ }
+            const notify = async (id) => {
+                try { return await window.webkit.messageHandlers.\(PageColorFrames.handlerName).postMessage(id); }
+                catch (error) { return null; }
             };
-            register();
-            // 「戻る」で復元されたページではこのスクリプトが動き直さないため、埋め込みだけ登録し直す。
-            if (window !== window.top) window.addEventListener('pageshow', (event) => { if (event.persisted) register(); });
-            // 計測用などの見えない埋め込みでは動かさない。広告の多いページには何十個もある。
-            const isVisible = () => window === window.top || (window.innerWidth >= 40 && window.innerHeight >= 20);
-            if (isVisible()) { start(); return; }
-            window.__archWaiting = { config: null };
+            if (window === window.top) { notify(''); start(); return; }
+            // 文書の寿命に合わせて登録する。非表示の広告が増えても、表示中の文書を追い出さない。
+            const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('.');
+            const isVisible = () => window.innerWidth >= 40 && window.innerHeight >= 20;
+            let registered = false, revision = 0;
+            window.__archApplyFrame = (config) => {
+                revision++;
+                if (!window.__archDark) start(config);
+                else window.__archDark.apply('', '', config.mode, config.colors);
+            };
+            const register = async () => {
+                registered = true;
+                const before = revision;
+                const latest = await notify(id);
+                // 応答を待つ間に届いた設定を古い値で上書きしない。
+                if (!registered || before !== revision) return;
+                if (latest) window.__archApplyFrame(JSON.parse(latest));
+                else if (!window.__archDark) start();
+            };
+            window.addEventListener('pagehide', () => {
+                if (registered) notify('-' + id);
+                registered = false;
+                revision++;
+            });
+            window.addEventListener('pageshow', (event) => {
+                if (event.persisted && (window.__archDark || isVisible())) register();
+            });
+            if (isVisible()) { start(); register(); return; }
             const onResize = () => {
                 if (!isVisible()) return;
                 window.removeEventListener('resize', onResize);
-                start();
+                if (!registered) register();
             };
             window.addEventListener('resize', onResize);
         })();

@@ -67,7 +67,7 @@ struct PageColorFrameTests: PageColorTesting {
         controller.addUserScript(WKUserScript(
             source: DarkModeEngine.documentStartScript(settings: DarkModeSettings(global: Self.defaultConfig)),
             injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
-        controller.add(PageColorFrames.shared, contentWorld: .defaultClient, name: PageColorFrames.handlerName)
+        controller.addScriptMessageHandler(PageColorFrames.shared, contentWorld: .defaultClient, name: PageColorFrames.handlerName)
         if let stylesheets {
             controller.addScriptMessageHandler(stylesheets, contentWorld: .defaultClient, name: PageColorScript.stylesheetHandlerName)
         }
@@ -142,6 +142,32 @@ struct PageColorFrameTests: PageColorTesting {
         try await Task.sleep(for: .milliseconds(400))
         #expect(try await brightness(light, x: 100, y: 150) < 0.2)
         #expect(try await brightness(light, x: 300, y: 150) < 0.2)
+    }
+
+    @Test func hiddenAdsDoNotDisplaceVisibleFrame() async throws {
+        let webView = try await load("<body><iframe srcdoc=\"<body style='background:white'>a\"></iframe>")
+        let color = "getComputedStyle(document.querySelector('iframe').contentDocument.body).backgroundColor"
+        try await wait(webView, until: "\(color) === '\(paper)'")
+        _ = try await webView.evaluateJavaScript("""
+        window.loadedAds = 0;
+        document.body.insertAdjacentHTML('beforeend', '<iframe width=1 height=1 onload="loadedAds++" srcdoc=x></iframe>'.repeat(101)); 0
+        """)
+        try await wait(webView, until: "loadedAds === 101")
+        try await apply(.init(activation: .off), to: webView)
+        try await wait(webView, until: "\(color) === 'rgb(255, 255, 255)'")
+    }
+
+    @Test func newFrameUsesLiveSettings() async throws {
+        let webView = try await load("<body>main</body>")
+        try await apply(.init(activation: .off), to: webView)
+        _ = try await webView.evaluateJavaScript("""
+        document.body.innerHTML = '<iframe srcdoc="<body style=background:white>a"></iframe>'; 0
+        """)
+        try await wait(webView, until: "document.querySelector('iframe').contentDocument.body?.textContent === 'a'")
+        let color = "getComputedStyle(document.querySelector('iframe').contentDocument.body).backgroundColor"
+        try await wait(webView, until: "\(color) === 'rgb(255, 255, 255)'")
+        try await apply(Self.defaultConfig, to: webView)
+        try await wait(webView, until: "\(color) === '\(paper)'")
     }
 
     @Test func hiddenFrameUsesTheLatestSetting() async throws {

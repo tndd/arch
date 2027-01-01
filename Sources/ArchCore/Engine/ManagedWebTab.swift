@@ -399,7 +399,7 @@ public final class ManagedWebTab: NSObject {
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archNWStream")
         controller.addScriptMessageHandler(
             StylesheetLoader.shared, contentWorld: .defaultClient, name: PageColorScript.stylesheetHandlerName)
-        controller.add(PageColorFrames.shared, contentWorld: .defaultClient, name: PageColorFrames.handlerName)
+        controller.addScriptMessageHandler(PageColorFrames.shared, contentWorld: .defaultClient, name: PageColorFrames.handlerName)
 
         let nwBridge = GeminiWebChannelBridge(webView: archWebView)
         nwBridge.onDiagnosticEvent = { [weak self] detail in
@@ -1014,7 +1014,7 @@ public final class ManagedWebTab: NSObject {
             self.appliedColorConfig = (host, config)
             let script = DarkModeEngine.liveUpdateScript(for: config)
             self.webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
-            PageColorFrames.shared.evaluate(script, in: self.webView)
+            PageColorFrames.shared.apply(config, in: self.webView)
         }
     }
 
