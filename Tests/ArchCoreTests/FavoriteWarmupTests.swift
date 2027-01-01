@@ -12,6 +12,10 @@ struct FavoriteWarmupTests {
         let store = BrowserStore(stateFileURL: directory.appendingPathComponent("state.json"), enableWebKitCompilation: false)
         store.sharedFavorites.removeAll()
         store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
+        store.favoriteSettleTimeout = .seconds(10)
+        store.favoriteSettlePollInterval = .milliseconds(50)
+        store.favoriteNetworkQuietDuration = .milliseconds(200)
+        store.favoriteScreenStableDuration = .milliseconds(200)
         return store
     }
 
@@ -122,7 +126,10 @@ struct FavoriteWarmupTests {
         managed.onDidFinishLoad = { _, url in
             if url?.host == "chatgpt.com" { finished = true }
         }
+        // ウィンドウに載せない検証でも画面を撮れるように大きさを与える。
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         managed.webView.loadHTMLString("""
+            <h1 style="font-size:64px">会話の画面</h1>
             <button hidden data-testid="stop-button"></button>
             <button style="position:fixed" data-testid="stop-button">Stop</button>
             """, baseURL: URL(string: "https://chatgpt.com/"))
@@ -161,9 +168,10 @@ struct FavoriteWarmupTests {
         managed.onDidFinishLoad = { _, url in
             if url?.host == "example.test" { finished = true }
         }
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
         // 接続を拒否されるポートのスクリプトで error イベントを起こす。
         managed.webView.loadHTMLString(
-            "<script async src=\"http://127.0.0.1:1/missing.js\"></script><p>shell</p>",
+            "<script async src=\"http://127.0.0.1:1/missing.js\"></script><h1 style=\"font-size:64px\">shell</h1>",
             baseURL: URL(string: "http://example.test/")
         )
         for _ in 0..<100 where !(finished && !managed.webView.isLoading) {
@@ -172,14 +180,55 @@ struct FavoriteWarmupTests {
         try #require(finished)
         try #require(store.isFavoriteFreezeAvailable)
         #expect(await managed.hasPendingScriptWork())
+        store.favoriteSettleTimeout = .zero
         await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
         #expect(!store.isTabWarmFrozen(tab.id))
+        store.favoriteSettleTimeout = .seconds(10)
         for _ in 0..<100 {
             if await managed.hasPendingScriptWork() == false { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
         #expect(store.isTabWarmFrozen(tab.id))
+    }
+
+    @Test("白紙と画面の変化を見分ける")
+    func fingerprint() {
+        let count = PageFingerprint.width * PageFingerprint.height
+        let white = PageFingerprint(pixels: Array(repeating: 255, count: count))
+        var text = white.pixels
+        for index in 0..<200 { text[index * 7] = 0 }
+        let page = PageFingerprint(pixels: text)
+        var caret = text
+        for index in 0..<20 { caret[count - 1 - index] = 0 }
+        #expect(white.isBlank)
+        #expect(!page.isBlank)
+        #expect(page.differs(from: white))
+        #expect(!page.differs(from: PageFingerprint(pixels: caret)))
+    }
+
+    @Test("通信が続く間と白紙の間は凍結せず、収まれば凍結する")
+    func freezeWaitsForNetworkAndContent() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = try await SlowPageServer.start()
+        defer { server.stop() }
+        let store = makeStore()
+        let tab = store.openTab(url: server.url("/settle"), activate: false, isFavorite: true)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        managed.startInitialLoadIfNeeded()
+        for _ in 0..<200 where !(managed.hasSettledInitialLoad && !managed.webView.isLoading) {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try #require(managed.hasSettledInitialLoad)
+        try #require(store.isFavoriteFreezeAvailable)
+        // didFinish の時点では白紙で、データの取得が続いている。
+        #expect(await managed.capturePageFingerprint()?.isBlank == true)
+        #expect(!managed.isNetworkQuiet(for: .zero))
+        let started = ContinuousClock.now
+        await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
+        #expect(store.isTabWarmFrozen(tab.id))
+        #expect(ContinuousClock.now - started >= .seconds(1))
     }
 
     @Test("総スイッチがオフなら凍結は使えない (#184)")

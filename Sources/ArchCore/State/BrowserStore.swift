@@ -242,6 +242,16 @@ public final class BrowserStore {
     internal var hoverPrewarmDelay: Duration = .milliseconds(100)
     /// 暖気時の `didFinish` 後に SPA ハイドレーション完了を待つ標準猶予時間 (#162)。
     internal var postFinishHydrationSettleDelay: Duration = .seconds(3)
+    /// 凍結前に画面と通信が収まるのを待つ上限・確認の間隔・静かだとみなす時間。
+    internal var favoriteSettleTimeout: Duration = .seconds(60)
+    internal var favoriteSettlePollInterval: Duration = .seconds(1)
+    internal var favoriteNetworkQuietDuration: Duration = .seconds(3)
+    internal var favoriteScreenStableDuration: Duration = .seconds(5)
+    @ObservationIgnored
+    internal var favoriteSettleTasks: [UUID: Task<Void, Never>] = [:]
+    /// 待っても収まらなかったタイルと、その時刻。すぐには確認し直さない。
+    @ObservationIgnored
+    internal var favoriteSettleFailedAt: [UUID: Date] = [:]
     /// 使用済みタイルを非表示にしてから凍結待機へ戻すまでの待機時間（秒、#162）。
     internal var favoriteRefreezeIdleInterval: TimeInterval = 2 * 60
     @ObservationIgnored
