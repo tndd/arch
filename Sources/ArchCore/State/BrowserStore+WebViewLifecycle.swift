@@ -95,8 +95,8 @@ extension BrowserStore {
         }
         managed.onInitialLoadMilestone = { [weak self] tabID, milestone, elapsedMs, url, detail in
             guard let self else { return }
-            if milestone == "didFinish", elapsedMs > 0 {
-                self.recordInitialLoadDuration(tabID: tabID, elapsedMs: elapsedMs)
+            if milestone == "didFinish" {
+                self.measureTileContentReady(tabID: tabID)
             }
             self.logBehavior(
                 "tabLoadTiming",
@@ -151,6 +151,10 @@ extension BrowserStore {
         }
 
         if tab.id == activeTab?.id { managed.markActivatedByUser() }
+        // 読み込みの最初から通信を数えるため、開始前に監視を付ける。
+        if powerSettings.freezePrewarmedFavorites, sharedFavorites.contains(where: { $0.id == tab.id }) {
+            managed.startNetworkActivityTracking()
+        }
         managedTabs[tab.id] = managed
         loadedTabIDs.insert(tab.id)
         syncIdleSleepMonitorState()
@@ -194,6 +198,9 @@ extension BrowserStore {
         }
         prewarmingFavoriteTabIDs.remove(tabID)
         warmFrozenTabIDs.remove(tabID)
+        favoriteSettleTasks.removeValue(forKey: tabID)?.cancel()
+        favoriteSettleFailedAt.removeValue(forKey: tabID)
+        tileLoadMeasureTasks.removeValue(forKey: tabID)?.cancel()
         if hoveredFavoriteTabID == tabID {
             hoverPrewarmTask?.cancel()
             hoverPrewarmTask = nil

@@ -99,6 +99,7 @@ struct BrowserDiagnosticsTests {
         #expect(!events.joined().contains("private"))
         let observer = ResourceObserver()
         observer.tab = tab
+        observer.beginDiagnostics()
         var native: [String] = []
         tab.onTransportEvent = { _,value in native.append(value) }
         let url = URL(string:"https://example.invalid/secret?private")!
@@ -245,6 +246,7 @@ struct BrowserDiagnosticsTests {
         try await load(tab)
         let observer = ResourceObserver()
         observer.tab = tab
+        observer.beginDiagnostics()
         var native: [String] = []
         tab.onTransportEvent = { _, value in native.append(value) }
 

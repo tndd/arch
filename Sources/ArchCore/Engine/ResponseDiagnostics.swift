@@ -189,11 +189,18 @@ enum ResponseDiagnostics {
     """#
 }
 
-// 詳細診断中だけネイティブの応答を参照する。ページのResource Timingに
-// responseStatusがない環境でも、再リクエストせずにHTTPエラー・TTFB・所要時間・ホスト名を把握できる。
+// ネイティブ側で通信の開始と完了を見る。タイルでは凍結前に通信が収まったかを調べ、
+// 詳細診断中はページのResource TimingにresponseStatusがない環境でも、
+// 再リクエストせずにHTTPエラー・TTFB・所要時間・ホスト名を記録する。
 @MainActor
 final class ResourceObserver: NSObject {
     weak var tab: ManagedWebTab?
+    /// 通信を行動ログに残すのは詳細診断の間だけ。件数の把握は常に行う。
+    var reportsDiagnostics = false
+    var tracksNetworkActivity = false
+    /// SSE やロングポーリングは完了しないため、これより長く続く通信は待たない。
+    static let longLivedRequestLimit: Duration = .seconds(10)
+    private var lastActivityAt = ContinuousClock.now
     private var successes = 0
     private var failures = 0
     private var requestStartedAt: [UInt64: ContinuousClock.Instant] = [:]
@@ -205,9 +212,24 @@ final class ResourceObserver: NSObject {
         return max(0, Int(comps.seconds * 1000) + Int(comps.attoseconds / 1_000_000_000_000_000))
     }
 
+    /// 詳細診断を始める。件数は診断ごとに数え直す。
+    func beginDiagnostics() {
+        successes = 0
+        failures = 0
+        reportsDiagnostics = true
+    }
+
+    /// 完了待ちの通信がなく、最後の開始・完了から `duration` が過ぎているか。
+    func isQuiet(for duration: Duration) -> Bool {
+        let now = ContinuousClock.now
+        return now - lastActivityAt >= duration
+            && !requestStartedAt.values.contains { now - $0 < Self.longLivedRequestLimit }
+    }
+
     @objc(webView:resourceLoad:didSendRequest:)
     func sent(_ web: WKWebView, info: NSObject, request: URLRequest) {
         guard let tab, tab.webView === web, !WebKitSPI.isSafeModeActive else { return }
+        lastActivityAt = ContinuousClock.now
         if let rid = Self.resourceLoadID(from: info) {
             if requestStartedAt.count > 512 {
                 requestStartedAt.removeAll(keepingCapacity: true)
@@ -240,6 +262,8 @@ final class ResourceObserver: NSObject {
         let startedAt = rid.flatMap { requestStartedAt.removeValue(forKey: $0) }
         let ttfbMs = rid.flatMap { requestTTFBMs.removeValue(forKey: $0) }
         let fallbackHost = rid.flatMap { requestHost.removeValue(forKey: $0) }
+        lastActivityAt = ContinuousClock.now
+        guard reportsDiagnostics else { return }
         let durationMs = startedAt.map(Self.elapsedMs(since:))
         let http = response as? HTTPURLResponse
         let mime = response?.mimeType ?? ""
@@ -295,17 +319,35 @@ final class ResourceObserver: NSObject {
 
 extension ManagedWebTab {
     func startResourceObserver() -> Bool {
-        guard latestExperimentalSettings.masterSPIEnabled, !WebKitSPI.isSafeModeActive else { return false }
-        let observer = ResourceObserver()
-        observer.tab = self
-        guard WebKitSPI.setResourceObserver(observer, on: webView) else { return false }
-        resourceObserver = observer
+        guard let observer = installResourceObserver() else { return false }
+        observer.beginDiagnostics()
         return true
     }
 
+    /// 詳細診断を終える。通信の静まりを調べているタブでは監視を残す。
     func stopResourceObserver() {
+        resourceObserver?.reportsDiagnostics = false
+        if resourceObserver?.tracksNetworkActivity != true { removeResourceObserver() }
+    }
+
+    /// 凍結の前に通信が収まったかを調べるための監視を始める。何度呼んでもよい。
+    func startNetworkActivityTracking() {
+        installResourceObserver()?.tracksNetworkActivity = true
+    }
+
+    func removeResourceObserver() {
         if resourceObserver != nil { WebKitSPI.setResourceObserver(nil, on: webView) }
         resourceObserver = nil
+    }
+
+    private func installResourceObserver() -> ResourceObserver? {
+        guard latestExperimentalSettings.masterSPIEnabled, !WebKitSPI.isSafeModeActive else { return nil }
+        if let resourceObserver { return resourceObserver }
+        let observer = ResourceObserver()
+        observer.tab = self
+        guard WebKitSPI.setResourceObserver(observer, on: webView) else { return nil }
+        resourceObserver = observer
+        return observer
     }
 }
 
