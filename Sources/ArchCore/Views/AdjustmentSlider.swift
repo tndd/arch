@@ -87,7 +87,7 @@ struct AdjustmentSlider: View {
     }
 
     /// 0...1 の位置を、範囲内で刻みに揃えた値へ変換する。
-    static func snapped(fraction: Double, in bounds: ClosedRange<Double>, step: Double) -> Double {
+    nonisolated static func snapped(fraction: Double, in bounds: ClosedRange<Double>, step: Double) -> Double {
         let raw = bounds.lowerBound + min(1, max(0, fraction)) * (bounds.upperBound - bounds.lowerBound)
         return min(bounds.upperBound, max(bounds.lowerBound, (raw / step).rounded() * step))
     }

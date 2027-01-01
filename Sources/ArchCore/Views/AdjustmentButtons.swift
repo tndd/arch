@@ -46,7 +46,7 @@ struct AdjustmentButton: View {
         .accessibilityLabel(direction > 0 ? "増やす" : "減らす")
     }
 
-    static func target(from value: Double, in bounds: ClosedRange<Double>, step: Double, direction: Double) -> Double {
+    nonisolated static func target(from value: Double, in bounds: ClosedRange<Double>, step: Double, direction: Double) -> Double {
         let next = direction > 0 ? floor(value / step + 0.00001) + 1 : ceil(value / step - 0.00001) - 1
         return min(bounds.upperBound, max(bounds.lowerBound, next * step))
     }
