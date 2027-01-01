@@ -98,11 +98,193 @@ extension LibraryDrawerView {
 
     private func spaceOverviewCard(_ space: Space) -> some View {
         let isActiveSpace = !space.isArchived && store.activeSpaceID == space.id
+        let activeIDs = store.activeSpaces.map(\.id)
+        let activePos = activeIDs.firstIndex(of: space.id)
 
         return VStack(alignment: .leading, spacing: 0) {
-            spaceCardHeader(space)
-            spaceCardContent(space)
-            spaceCardFooter(space)
+            // Card Header
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(space.themeColor.accentDarkRGBA.color)
+                    .frame(width: 9, height: 9)
+
+                Text(space.name)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.94))
+                    .lineLimit(1)
+
+                if space.isArchived {
+                    Text("Archived")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                }
+
+                Spacer()
+
+                Button {
+                    store.editingSpaceID = space.id
+                    store.isSpaceEditorPresented = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.tr("スペースを編集"))
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if !space.isArchived {
+                    store.selectSpace(space.id)
+                    closeDrawer()
+                }
+            }
+
+            // Card Content: Favorites, Pinned, Folders, Divider, Today
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !space.favoriteTabs.isEmpty {
+                        ForEach(space.favoriteTabs) { tab in
+                            spaceCardTabRow(tab: tab, space: space, indent: 0)
+                        }
+                    }
+
+                    ForEach(space.topLevelPinnedTabs) { tab in
+                        spaceCardTabRow(tab: tab, space: space, indent: 0)
+                    }
+
+                    ForEach(space.childFolders(of: nil)) { folder in
+                        SpaceCardFolderTreeView(
+                            store: store,
+                            folder: folder,
+                            space: space,
+                            depth: 0,
+                            onSelectTab: { selectedTab in
+                                if space.isArchived {
+                                    store.unarchiveSpace(space.id, activate: true)
+                                }
+                                store.selectTab(selectedTab.id, inSpaceID: space.id)
+                                closeDrawer()
+                            }
+                        )
+                    }
+
+                    if !space.todayTabs.isEmpty {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.12))
+                            .frame(height: 1)
+                            .padding(.vertical, 6)
+
+                        ForEach(space.todayTabs) { tab in
+                            spaceCardTabRow(tab: tab, space: space, indent: 0)
+                        }
+                    }
+
+                    if space.tabs.isEmpty && space.folders.isEmpty {
+                        Text(L10n.tr("タブがありません"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.4))
+                            .padding(.top, 12)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 14)
+            }
+
+            // Card Footer
+            HStack(spacing: 8) {
+                if space.isArchived {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            store.unarchiveSpace(space.id, activate: true)
+                            showArchivedSpaces = false
+                        }
+                    } label: {
+                        Label(L10n.tr("復元する"), systemImage: "arrow.uturn.backward")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.accentColor.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button(role: .destructive) {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            store.deleteSpace(space.id)
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.tr("完全に削除"))
+                } else {
+                    HStack(spacing: 4) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                store.moveSpace(space.id, offset: -1)
+                            }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity((activePos ?? 0) > 0 ? 0.65 : 0.22))
+                                .frame(width: 20, height: 20)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled((activePos ?? 0) == 0)
+                        .help(L10n.tr("左へ移動"))
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                store.moveSpace(space.id, offset: 1)
+                            }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity((activePos ?? 0) < activeIDs.count - 1 ? 0.65 : 0.22))
+                                .frame(width: 20, height: 20)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled((activePos ?? 0) >= activeIDs.count - 1)
+                        .help(L10n.tr("右へ移動"))
+                    }
+
+                    Spacer()
+
+                    ArchMenu(store: store, entries: {
+                        var items: [ThemedContextMenuEntry] = [
+                            .item(L10n.tr("スペースを開く"), systemImage: "arrow.up.right") {
+                                store.selectSpace(space.id)
+                                closeDrawer()
+                            }
+                        ]
+                        items.append(contentsOf: SpaceMenu.management(store: store, id: space.id))
+                        return items
+                    }) { _ in
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .frame(width: 26, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.black.opacity(0.14))
         }
         .frame(width: 248)
         .frame(maxHeight: .infinity)
@@ -120,199 +302,6 @@ extension LibraryDrawerView {
             RoundedRectangle(cornerRadius: 14)
                 .stroke(isActiveSpace ? Color.white.opacity(0.28) : Color.white.opacity(0.08), lineWidth: isActiveSpace ? 1.5 : 1)
         )
-    }
-
-    // カードは 3 つの関数に分けている。1 つにまとめると型検査だけで 8 秒を超えた。
-    private func spaceCardHeader(_ space: Space) -> some View {
-        // Card Header
-        HStack(spacing: 8) {
-            Circle()
-                .fill(space.themeColor.accentDarkRGBA.color)
-                .frame(width: 9, height: 9)
-
-            Text(space.name)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.94))
-                .lineLimit(1)
-
-            if space.isArchived {
-                Text("Archived")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.14), in: Capsule())
-            }
-
-            Spacer()
-
-            Button {
-                store.editingSpaceID = space.id
-                store.isSpaceEditorPresented = true
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.62))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .help(L10n.tr("スペースを編集"))
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if !space.isArchived {
-                store.selectSpace(space.id)
-                closeDrawer()
-            }
-        }
-    }
-
-    private func spaceCardContent(_ space: Space) -> some View {
-        // Card Content: Favorites, Pinned, Folders, Divider, Today
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 6) {
-                if !space.favoriteTabs.isEmpty {
-                    ForEach(space.favoriteTabs) { tab in
-                        spaceCardTabRow(tab: tab, space: space, indent: 0)
-                    }
-                }
-
-                ForEach(space.topLevelPinnedTabs) { tab in
-                    spaceCardTabRow(tab: tab, space: space, indent: 0)
-                }
-
-                ForEach(space.childFolders(of: nil)) { folder in
-                    SpaceCardFolderTreeView(
-                        store: store,
-                        folder: folder,
-                        space: space,
-                        depth: 0,
-                        onSelectTab: { selectedTab in
-                            if space.isArchived {
-                                store.unarchiveSpace(space.id, activate: true)
-                            }
-                            store.selectTab(selectedTab.id, inSpaceID: space.id)
-                            closeDrawer()
-                        }
-                    )
-                }
-
-                if !space.todayTabs.isEmpty {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.12))
-                        .frame(height: 1)
-                        .padding(.vertical, 6)
-
-                    ForEach(space.todayTabs) { tab in
-                        spaceCardTabRow(tab: tab, space: space, indent: 0)
-                    }
-                }
-
-                if space.tabs.isEmpty && space.folders.isEmpty {
-                    Text(L10n.tr("タブがありません"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.4))
-                        .padding(.top, 12)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 14)
-        }
-    }
-
-    private func spaceCardFooter(_ space: Space) -> some View {
-        let activeIDs: [UUID] = store.activeSpaces.map(\.id)
-        let activePos: Int? = activeIDs.firstIndex(of: space.id)
-
-        return HStack(spacing: 8) {
-            if space.isArchived {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        store.unarchiveSpace(space.id, activate: true)
-                        showArchivedSpaces = false
-                    }
-                } label: {
-                    Label(L10n.tr("復元する"), systemImage: "arrow.uturn.backward")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.accentColor.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Button(role: .destructive) {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        store.deleteSpace(space.id)
-                    }
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .help(L10n.tr("完全に削除"))
-            } else {
-                HStack(spacing: 4) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            store.moveSpace(space.id, offset: -1)
-                        }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity((activePos ?? 0) > 0 ? 0.65 : 0.22))
-                            .frame(width: 20, height: 20)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled((activePos ?? 0) == 0)
-                    .help(L10n.tr("左へ移動"))
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            store.moveSpace(space.id, offset: 1)
-                        }
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity((activePos ?? 0) < activeIDs.count - 1 ? 0.65 : 0.22))
-                            .frame(width: 20, height: 20)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled((activePos ?? 0) >= activeIDs.count - 1)
-                    .help(L10n.tr("右へ移動"))
-                }
-
-                Spacer()
-
-                ArchMenu(store: store, entries: {
-                    var items: [ThemedContextMenuEntry] = [
-                        .item(L10n.tr("スペースを開く"), systemImage: "arrow.up.right") {
-                            store.selectSpace(space.id)
-                            closeDrawer()
-                        }
-                    ]
-                    items.append(contentsOf: SpaceMenu.management(store: store, id: space.id))
-                    return items
-                }) { _ in
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.68))
-                        .frame(width: 26, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .fixedSize()
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Color.black.opacity(0.14))
     }
 
     private func spaceCardTabRow(tab: BrowserTab, space: Space, indent: Int) -> some View {

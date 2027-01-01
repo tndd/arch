@@ -380,7 +380,43 @@ internal struct ActivityDashboardPanelView: View {
 
             HStack(alignment: .bottom, spacing: 3) {
                 ForEach(snapshot.hourBuckets) { bucket in
-                    hourBar(bucket, maxCount: maxCount)
+                    let isSelected = selectedHour == bucket.hour
+                    let ratio = bucket.totalCount == 0 ? 0.0 : Double(bucket.totalCount) / Double(maxCount)
+                    let barHeight: CGFloat = bucket.totalCount == 0 ? 3 : max(6, CGFloat(ratio) * 24)
+
+                    Button {
+                        if bucket.totalCount > 0 || isSelected {
+                            selectedHour = isSelected ? nil : bucket.hour
+                        }
+                    } label: {
+                        VStack(spacing: 3) {
+                            Spacer(minLength: 0)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(bucket.barColor.color.opacity(bucket.totalCount > 0 ? 0.92 : 0.42))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: barHeight)
+
+                            Text(bucket.hour % 3 == 0 || isSelected ? "\(bucket.hour)" : "")
+                                .font(.system(size: 9).monospacedDigit())
+                                .foregroundStyle(isSelected ? .white : .white.opacity(0.42))
+                                .frame(height: 10)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .padding(.horizontal, 1)
+                        .padding(.vertical, 2)
+                        .background(
+                            isSelected ? surface.accentColor.opacity(0.20) : .clear,
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(isSelected ? surface.accentColor.opacity(0.75) : .clear, lineWidth: 0.85)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.tr("\(bucket.hour):00台 — \(bucket.totalCount)件") + (bucket.errorCount > 0 ? L10n.tr("（エラー \(bucket.errorCount)件）") : ""))
                 }
             }
         }
@@ -391,51 +427,6 @@ internal struct ActivityDashboardPanelView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
         )
-    }
-
-    // 1本分は別の関数に分けている。`hourlyActivityBar` に直接書くと型検査だけで 20 秒を超えた。
-    private func hourBar(_ bucket: ActivityHourBucket, maxCount: Int) -> some View {
-        let isSelected: Bool = selectedHour == bucket.hour
-        let ratio: Double = bucket.totalCount == 0 ? 0 : Double(bucket.totalCount) / Double(maxCount)
-        let barHeight: CGFloat = bucket.totalCount == 0 ? 3 : max(6, CGFloat(ratio) * 24)
-        let barOpacity: Double = bucket.totalCount > 0 ? 0.92 : 0.42
-        let hourLabel: String = bucket.hour % 3 == 0 || isSelected ? "\(bucket.hour)" : ""
-        let labelColor: Color = isSelected ? Color.white : Color.white.opacity(0.42)
-        let fillColor: Color = isSelected ? surface.accentColor.opacity(0.20) : Color.clear
-        let borderColor: Color = isSelected ? surface.accentColor.opacity(0.75) : Color.clear
-        var tooltip: String = L10n.tr("\(bucket.hour):00台 — \(bucket.totalCount)件")
-        if bucket.errorCount > 0 {
-            tooltip += L10n.tr("（エラー \(bucket.errorCount)件）")
-        }
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-
-        return Button {
-            if bucket.totalCount > 0 || isSelected {
-                selectedHour = isSelected ? nil : bucket.hour
-            }
-        } label: {
-            VStack(spacing: 3) {
-                Spacer(minLength: 0)
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(bucket.barColor.color.opacity(barOpacity))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: barHeight)
-
-                Text(hourLabel)
-                    .font(.system(size: 9).monospacedDigit())
-                    .foregroundStyle(labelColor)
-                    .frame(height: 10)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 40)
-            .padding(.horizontal, 1)
-            .padding(.vertical, 2)
-            .background(fillColor, in: shape)
-            .overlay(shape.strokeBorder(borderColor, lineWidth: 0.85))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(tooltip)
     }
 
     private func legendItem(color: Color, label: String) -> some View {
