@@ -125,7 +125,8 @@ public struct MainWindowView: View {
                 },
                 onDiagnostic: { kind, detail in
                     store.logDiagnostic(kind, detail: detail)
-                }
+                },
+                onWindowVisibilityEvent: { store.syncHangWatchdogState() }
             )
         )
         .sheet(isPresented: $store.isSpaceEditorPresented) {
