@@ -106,6 +106,8 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
     public var onFullScreenChanged: ((Bool) -> Void)?
     public var onSidebarPeekChanged: ((Bool) -> Void)?
     public var onDiagnostic: ((String, String) -> Void)?
+    /// 遮蔽や Space の通知を受けた瞬間に同期で呼ぶ。停止監視の再開に使う。
+    public var onWindowVisibilityEvent: (() -> Void)?
 
     public init(
         isWindowTranslucent: Bool = false,
@@ -121,7 +123,8 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         onFullScreenTransitionChanged: ((Bool) -> Void)? = nil,
         onFullScreenChanged: ((Bool) -> Void)? = nil,
         onSidebarPeekChanged: ((Bool) -> Void)? = nil,
-        onDiagnostic: ((String, String) -> Void)? = nil
+        onDiagnostic: ((String, String) -> Void)? = nil,
+        onWindowVisibilityEvent: (() -> Void)? = nil
     ) {
         self.isWindowTranslucent = isWindowTranslucent
         self.sidebarWidth = sidebarWidth
@@ -137,10 +140,11 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         self.onFullScreenChanged = onFullScreenChanged
         self.onSidebarPeekChanged = onSidebarPeekChanged
         self.onDiagnostic = onDiagnostic
+        self.onWindowVisibilityEvent = onWindowVisibilityEvent
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(
+        let coordinator = Coordinator(
             sidebarWidth: sidebarWidth,
             isCompactSidebarMode: isCompactSidebarMode,
             isSidebarPeekVisible: isSidebarPeekVisible,
@@ -155,6 +159,8 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
             onSidebarPeekChanged: onSidebarPeekChanged,
             onDiagnostic: onDiagnostic
         )
+        coordinator.onWindowVisibilityEvent = onWindowVisibilityEvent
+        return coordinator
     }
 
     public func makeNSView(context: Context) -> NSView {
@@ -188,6 +194,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         coordinator.onFullScreenChanged = onFullScreenChanged
         coordinator.onSidebarPeekChanged = onSidebarPeekChanged
         coordinator.onDiagnostic = onDiagnostic
+        coordinator.onWindowVisibilityEvent = onWindowVisibilityEvent
         let translucent = isWindowTranslucent
         let hideButtons = shouldHideStandardWindowButtons
         coordinator.desiredWindowTranslucent = translucent
@@ -234,6 +241,7 @@ public struct WindowChromeConfigurator: NSViewRepresentable {
         var onFullScreenChanged: ((Bool) -> Void)?
         var onSidebarPeekChanged: ((Bool) -> Void)?
         var onDiagnostic: ((String, String) -> Void)?
+        var onWindowVisibilityEvent: (() -> Void)?
         internal let resources = WindowChromeResourceBag()
         /// True while AppKit is animating native fullscreen entry or exit so occlusion
         /// changes and window-chrome mutations mid-transition never freeze/suspend the window (#97).
