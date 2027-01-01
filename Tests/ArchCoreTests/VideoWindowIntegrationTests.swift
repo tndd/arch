@@ -5,8 +5,8 @@ import Testing
 import WebKit
 @testable import ArchCore
 
-// 書き込みの受け口は専用キューで呼ばれる。`@Sendable` を明示しないと、CI の Swift では呼び出し元の隔離を
-// 引き継いだとみなされ、実行時の検査で異常終了する (#180)。
+// `requestMediaDataWhenReady` は使わない。専用キューから呼ばれるクロージャに CI の Swift が隔離の検査を入れ、
+// `@Sendable` を明示しても異常終了するため、空きを待ちながら順に書き込む (#180)。
 private func makeSyntheticMP4(at url: URL, includeAudioTrack: Bool, durationSeconds: Double = 3.0) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
     let width = 160
@@ -17,9 +17,9 @@ private func makeSyntheticMP4(at url: URL, includeAudioTrack: Bool, durationSeco
         AVVideoWidthKey: width,
         AVVideoHeightKey: height
     ]
-    nonisolated(unsafe) let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+    let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
     videoInput.expectsMediaDataInRealTime = false
-    nonisolated(unsafe) let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
         assetWriterInput: videoInput,
         sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -29,7 +29,7 @@ private func makeSyntheticMP4(at url: URL, includeAudioTrack: Bool, durationSeco
     )
     writer.add(videoInput)
 
-    nonisolated(unsafe) var audioInput: AVAssetWriterInput?
+    var audioInput: AVAssetWriterInput?
     if includeAudioTrack {
         let audioSettings: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC,
@@ -75,108 +75,89 @@ private func makeSyntheticMP4(at url: URL, includeAudioTrack: Bool, durationSeco
         )
     }
 
-    let group = DispatchGroup()
-    group.enter()
-    nonisolated(unsafe) var frame = 0
-    nonisolated(unsafe) var videoFinished = false
-    nonisolated(unsafe) let boxVideoInput = videoInput
-    nonisolated(unsafe) let boxAdaptor = adaptor
-    videoInput.requestMediaDataWhenReady(on: DispatchQueue(label: "dev.arch.test.mp4.video")) { @Sendable in
-        while boxVideoInput.isReadyForMoreMediaData && frame < totalFrames {
-            var pixelBuffer: CVPixelBuffer?
-            CVPixelBufferCreate(
-                kCFAllocatorDefault,
-                width,
-                height,
-                kCVPixelFormatType_32BGRA,
-                nil,
-                &pixelBuffer
-            )
-            if let buffer = pixelBuffer {
-                CVPixelBufferLockBaseAddress(buffer, [])
-                if let base = CVPixelBufferGetBaseAddress(buffer) {
-                    let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
-                    memset(base, Int32((frame * 5) % 255), bytesPerRow * height)
-                }
-                CVPixelBufferUnlockBaseAddress(buffer, [])
-                boxAdaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps))
+    var frame = 0
+    var sampleIndex = 0
+    var videoFinished = false
+    var audioFinished = audioInput == nil
+    let deadline = ContinuousClock.now + .seconds(30)
+    while !(videoFinished && audioFinished) {
+        try #require(writer.status == .writing, "AVAssetWriter failed: \(String(describing: writer.error))")
+        try #require(ContinuousClock.now < deadline, "動画の書き込みが進まない")
+        var progressed = false
+        if !videoFinished, videoInput.isReadyForMoreMediaData {
+            if frame < totalFrames {
+                let buffer = try makeFrameBuffer(width: width, height: height, brightness: Int32((frame * 5) % 255))
+                try #require(adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps)))
+                frame += 1
+            } else {
+                videoInput.markAsFinished()
+                videoFinished = true
             }
-            frame += 1
+            progressed = true
         }
-        if frame >= totalFrames && !videoFinished {
-            videoFinished = true
-            boxVideoInput.markAsFinished()
-            group.leave()
-        }
-    }
-
-    if let audioInput, let audioFormat {
-        group.enter()
-        nonisolated(unsafe) var sampleIndex = 0
-        nonisolated(unsafe) var audioFinished = false
-        nonisolated(unsafe) let boxAudioInput = audioInput
-        let fmt = audioFormat
-        audioInput.requestMediaDataWhenReady(on: DispatchQueue(label: "dev.arch.test.mp4.audio")) { @Sendable in
-            while boxAudioInput.isReadyForMoreMediaData && sampleIndex < totalSamples {
+        if !audioFinished, let audioInput, let audioFormat, audioInput.isReadyForMoreMediaData {
+            if sampleIndex < totalSamples {
                 let count = min(samplesPerBuffer, totalSamples - sampleIndex)
-                let byteCount = count * 2
-                var blockBuffer: CMBlockBuffer?
-                CMBlockBufferCreateWithMemoryBlock(
-                    allocator: kCFAllocatorDefault,
-                    memoryBlock: nil,
-                    blockLength: byteCount,
-                    blockAllocator: kCFAllocatorDefault,
-                    customBlockSource: nil,
-                    offsetToData: 0,
-                    dataLength: byteCount,
-                    flags: 0,
-                    blockBufferOut: &blockBuffer
-                )
-                if let block = blockBuffer {
-                    var samples = [Int16](repeating: 0, count: count)
-                    for i in 0..<count {
-                        let t = Double(sampleIndex + i) / sampleRate
-                        samples[i] = Int16(sin(2.0 * .pi * 440.0 * t) * 4000.0)
-                    }
-                    samples.withUnsafeBytes { raw in
-                        _ = CMBlockBufferReplaceDataBytes(
-                            with: raw.baseAddress!,
-                            blockBuffer: block,
-                            offsetIntoDestination: 0,
-                            dataLength: byteCount
-                        )
-                    }
-                    var sampleBuffer: CMSampleBuffer?
-                    CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-                        allocator: kCFAllocatorDefault,
-                        dataBuffer: block,
-                        formatDescription: fmt,
-                        sampleCount: count,
-                        presentationTimeStamp: CMTime(value: CMTimeValue(sampleIndex), timescale: Int32(sampleRate)),
-                        packetDescriptions: nil,
-                        sampleBufferOut: &sampleBuffer
-                    )
-                    if let sampleBuffer {
-                        boxAudioInput.append(sampleBuffer)
-                    }
-                }
+                let buffer = try makeToneBuffer(format: audioFormat, startSample: sampleIndex, count: count, sampleRate: sampleRate)
+                try #require(audioInput.append(buffer))
                 sampleIndex += count
-            }
-            if sampleIndex >= totalSamples && !audioFinished {
+            } else {
+                audioInput.markAsFinished()
                 audioFinished = true
-                boxAudioInput.markAsFinished()
-                group.leave()
             }
+            progressed = true
         }
+        if !progressed { try await Task.sleep(for: .milliseconds(5)) }
     }
 
-    await withCheckedContinuation { continuation in
-        group.notify(queue: .global()) {
-            continuation.resume()
-        }
-    }
     await writer.finishWriting()
     try #require(writer.status == .completed, "AVAssetWriter failed: \(String(describing: writer.error))")
+}
+
+private func makeFrameBuffer(width: Int, height: Int, brightness: Int32) throws -> CVPixelBuffer {
+    var pixelBuffer: CVPixelBuffer?
+    CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &pixelBuffer)
+    let buffer = try #require(pixelBuffer)
+    CVPixelBufferLockBaseAddress(buffer, [])
+    defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+    if let base = CVPixelBufferGetBaseAddress(buffer) {
+        memset(base, brightness, CVPixelBufferGetBytesPerRow(buffer) * height)
+    }
+    return buffer
+}
+
+private func makeToneBuffer(format: CMAudioFormatDescription, startSample: Int, count: Int, sampleRate: Double) throws -> CMSampleBuffer {
+    let byteCount = count * 2
+    var blockBuffer: CMBlockBuffer?
+    CMBlockBufferCreateWithMemoryBlock(
+        allocator: kCFAllocatorDefault,
+        memoryBlock: nil,
+        blockLength: byteCount,
+        blockAllocator: kCFAllocatorDefault,
+        customBlockSource: nil,
+        offsetToData: 0,
+        dataLength: byteCount,
+        flags: 0,
+        blockBufferOut: &blockBuffer
+    )
+    let block = try #require(blockBuffer)
+    let samples = (0..<count).map { i in
+        Int16(sin(2.0 * .pi * 440.0 * Double(startSample + i) / sampleRate) * 4000.0)
+    }
+    samples.withUnsafeBytes { raw in
+        _ = CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: byteCount)
+    }
+    var sampleBuffer: CMSampleBuffer?
+    CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+        allocator: kCFAllocatorDefault,
+        dataBuffer: block,
+        formatDescription: format,
+        sampleCount: count,
+        presentationTimeStamp: CMTime(value: CMTimeValue(startSample), timescale: Int32(sampleRate)),
+        packetDescriptions: nil,
+        sampleBufferOut: &sampleBuffer
+    )
+    return try #require(sampleBuffer)
 }
 
 @MainActor
