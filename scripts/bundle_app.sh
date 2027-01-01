@@ -18,11 +18,31 @@ if [[ "$INSTALL_FLAG" == "--install" || "$CONFIG" == "--install" ]]; then
         CONFIG="release"
     fi
     DIST_DIR="/Applications"
-    rm -rf "$ROOT_DIR/dist/${APP_NAME}.app"
 else
     DIST_DIR="$ROOT_DIR/dist"
 fi
+# ビルド元のコミット。インストール済みアプリがどの内容かを後から確かめられるようにする。
+GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+if [[ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+    GIT_COMMIT="${GIT_COMMIT}-dirty"
+fi
+
+# 古いブランチからのインストールは、main に入った修正を巻き戻す (#186)。
+if [[ "$DIST_DIR" == "/Applications" && "${ARCH_ALLOW_STALE_INSTALL:-0}" != "1" ]]; then
+    git -C "$ROOT_DIR" fetch --quiet origin main 2>/dev/null \
+        || echo "Warning: origin/main を取得できないため、手元の情報で確認します" >&2
+    if git -C "$ROOT_DIR" rev-parse --verify --quiet origin/main >/dev/null \
+        && ! git -C "$ROOT_DIR" merge-base --is-ancestor origin/main HEAD; then
+        echo "Error: HEAD が最新の origin/main を含んでいないため、インストールを中断します。" >&2
+        echo "       main を取り込んでから実行してください（意図する場合は ARCH_ALLOW_STALE_INSTALL=1）。" >&2
+        exit 1
+    fi
+fi
+
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
+if [[ "$DIST_DIR" == "/Applications" ]]; then
+    rm -rf "$ROOT_DIR/dist/${APP_NAME}.app"
+fi
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -79,6 +99,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <string>${APP_SHORT_VERSION}</string>
     <key>CFBundleVersion</key>
     <string>${APP_BUILD_NUMBER}</string>
+    <key>ArchGitCommit</key>
+    <string>${GIT_COMMIT}</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>NSHighResolutionCapable</key>
