@@ -1,26 +1,30 @@
 import SwiftUI
 
+/// ページの配色の設定。一番上の切り替えで「すべてのサイト」か「このサイトだけ」を選び、下の項目はすべて選んだ方に効く。
+/// このサイト専用のときは全体を青く囲み、どちらを変えているかをひと目で分かるようにする。
 public struct DarkModePopoverView: View {
     @Bindable public var store: BrowserStore
     public let embeddedInSettings: Bool
     public let embeddedInControlCenter: Bool
-    @State private var showCustomCSS: Bool = false
+    @State private var showsDetails: Bool
 
-    /// 配色と色調の適用先。
     private enum Scope: String, CaseIterable, Identifiable {
-        case all = "すべてのサイト"
-        case site = "このサイトのみ"
+        case all, site
         var id: String { rawValue }
+        var symbolName: String { self == .all ? "globe" : "pin.fill" }
+        var isSite: Bool { self == .site }
     }
 
     public init(
         store: BrowserStore,
         embeddedInSettings: Bool = false,
-        embeddedInControlCenter: Bool = false
+        embeddedInControlCenter: Bool = false,
+        showsDetails: Bool = false
     ) {
         self.store = store
         self.embeddedInSettings = embeddedInSettings
         self.embeddedInControlCenter = embeddedInControlCenter
+        _showsDetails = State(initialValue: embeddedInSettings || showsDetails)
     }
 
     /// 設定画面では全体だけを扱う。
@@ -28,16 +32,15 @@ public struct DarkModePopoverView: View {
         embeddedInSettings ? nil : store.activeHost
     }
 
-    /// 色調をこのサイト専用にしているか。
     private var isEditingSite: Bool {
-        store.darkModeSettings.hasOverride(forHost: activeHost)
+        store.darkModeSettings.hasSiteRule(forHost: activeHost)
     }
 
     private var currentConfig: DarkModeSiteConfig {
         store.darkModeSettings.effectiveConfig(forHost: activeHost)
     }
 
-    private func mutateCurrent(_ transform: @escaping (inout DarkModeSiteConfig) -> Void) {
+    private func mutateCurrent(_ transform: (inout DarkModeSiteConfig) -> Void) {
         if isEditingSite {
             store.updateDarkModeForCurrentSite(transform)
         } else {
@@ -45,189 +48,221 @@ public struct DarkModePopoverView: View {
         }
     }
 
-    private var activationSummary: String {
-        switch currentConfig.activation {
-        case .off:
-            return "ページ本来の配色で表示します"
-        case .auto:
-            return store.isSystemDarkMode
-                ? "macOS の外観に連動 — ダークで表示中"
-                : "macOS の外観に連動 — ライトで表示中"
-        case .light:
-            return "明るいまま、白の強さを和らげます"
-        case .on:
-            return "macOS の外観にかかわらず常にダークにします"
+    private func setEnabled(_ isOn: Bool) {
+        guard isEditingSite else {
+            store.updateDarkModeGlobal { $0.isEnabled = isOn }
+            return
         }
+        // 全体と同じオン・オフに戻しても、共通の設定には勝手に切り替えない。
+        store.setDarkModeUsesSiteTheme(true)
+        store.setDarkModeEnabledForCurrentSite(isOn)
     }
 
     public var body: some View {
         let isFlexibleWidth = embeddedInSettings || embeddedInControlCenter
-        let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let frameShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
 
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: currentConfig.lastMode.symbolName)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(currentConfig.isEnabled ? .yellow : .secondary)
-                Text("ページの配色")
-                    .font(.system(size: 13.5, weight: .semibold))
+            header
+
+            if let host = activeHost {
+                scopePicker(host)
             }
 
-            VStack(spacing: 9) {
-                switchRow(
-                    "すべてのサイト", symbol: "globe", isOn: store.darkModeSettings.global.isEnabled
-                ) { isOn in store.updateDarkModeGlobal { $0.isEnabled = isOn } }
+            VStack(alignment: .leading, spacing: 12) {
+                modePicker
 
-                if let host = activeHost {
-                    Divider().opacity(0.5)
-                    switchRow(
-                        host, symbol: "macwindow", isOn: currentConfig.isEnabled,
-                        note: store.darkModeSettings.siteStates[host] == nil ? nil : "全体と別の設定"
-                    ) { isOn in store.setDarkModeEnabledForCurrentSite(isOn) }
-                }
-            }
-            .padding(11)
-            .background(Color.primary.opacity(0.045), in: cardShape)
-            .overlay(cardShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-
-            if activeHost != nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("配色と色調の適用先")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    PanelSegmentedControl(
-                        options: Scope.allCases,
-                        selection: Binding(
-                            get: { isEditingSite ? Scope.site : .all },
-                            set: { scope in store.setDarkModeUsesSiteTheme(scope == .site) }
-                        ),
-                        title: \.rawValue
-                    )
-                }
-                .disabled(!currentConfig.isEnabled)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                PanelSegmentedControl(
-                    options: DarkModeActivation.modes,
-                    selection: Binding(
-                        get: { currentConfig.lastMode },
-                        set: { value in mutateCurrent { $0.selectMode(value) } }
-                    ),
-                    title: \.localizedTitle,
-                    symbol: \.symbolName
-                )
-                .disabled(!currentConfig.isEnabled)
-
-                Text(activationSummary)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("変換方式")
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    PanelSegmentedControl(
-                        options: DarkModeStrategy.allCases,
-                        selection: Binding(
-                            get: { currentConfig.strategy },
-                            set: { value in mutateCurrent { $0.strategy = value } }
-                        ),
-                        title: \.localizedTitle,
-                        compact: true
-                    )
-                    .frame(width: 184)
+                VStack(alignment: .leading, spacing: 10) {
+                    adjustmentRow("明るさ", \.brightness, in: 50...150)
+                    adjustmentRow("コントラスト", \.contrast, in: 50...150)
                 }
 
-                Divider().opacity(0.5)
+                detailsHeader
 
-                adjustmentRow("明るさ", \.brightness, in: 50...150)
-
-                adjustmentRow("コントラスト", \.contrast, in: 50...150)
-
-                adjustmentRow("セピア", \.sepia, in: 0...100)
-
-                adjustmentRow("グレースケール", \.grayscale, in: 0...100)
+                if showsDetails {
+                    details
+                }
             }
-            .padding(11)
-            .background(Color.primary.opacity(0.045), in: cardShape)
-            .overlay(cardShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             .disabled(!currentConfig.isEnabled)
             .opacity(currentConfig.isEnabled ? 1.0 : 0.48)
-
-            HStack {
-                Button("値をリセット") {
-                    mutateCurrent {
-                        $0.brightness = 100
-                        $0.contrast = 100
-                        $0.sepia = 0
-                        $0.grayscale = 0
-                    }
-                }
-                .buttonStyle(PanelButtonStyle(compact: true))
-
-                Spacer()
-
-                Button(showCustomCSS ? "カスタム CSS を閉じる" : "カスタム CSS…") {
-                    showCustomCSS.toggle()
-                }
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .buttonStyle(.plain)
-            }
-
-            if showCustomCSS {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("すぐに適用されます（「自動」ではダーク表示中のみ）：")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                    TextEditor(text: Binding(
-                        get: { currentConfig.customCSS },
-                        set: { newValue in mutateCurrent { $0.customCSS = newValue } }
-                    ))
-                    .font(.system(size: 11, design: .monospaced))
-                    .frame(height: embeddedInSettings ? 110 : 84)
-                    .padding(4)
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
-                    )
-                }
-            }
 
             if embeddedInSettings, !store.darkModeSettings.configuredHosts.isEmpty {
                 Divider().opacity(0.5)
                 siteList
             }
         }
-        .padding(embeddedInSettings ? 0 : 14)
+        .padding(embeddedInSettings ? 0 : 12)
+        .background {
+            if isEditingSite {
+                frameShape.fill(Color.accentColor.opacity(0.10))
+                    .overlay(frameShape.strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1))
+            }
+        }
+        .padding(embeddedInSettings ? 0 : 6)
         .frame(width: isFlexibleWidth ? nil : 330)
         .frame(maxWidth: isFlexibleWidth ? .infinity : nil, alignment: .leading)
     }
 
-    private func switchRow(
-        _ title: String, symbol: String, isOn: Bool, note: String? = nil, onChange: @escaping (Bool) -> Void
-    ) -> some View {
+    private var switchLabel: String {
+        let target = (isEditingSite ? activeHost : nil) ?? "すべてのサイト"
+        return "\(target)のページの配色"
+    }
+
+    private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            Image(systemName: currentConfig.lastMode.symbolName)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(currentConfig.isEnabled ? .yellow : .secondary)
+            Text("ページの配色")
+                .font(.system(size: 13.5, weight: .semibold))
             Spacer(minLength: 6)
-            if let note {
-                Text(note)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
+            PanelToggleSwitch(
+                isOn: Binding(get: { currentConfig.isEnabled }, set: { setEnabled($0) }),
+                accessibilityLabel: switchLabel
+            )
+        }
+    }
+
+    private func scopePicker(_ host: String) -> some View {
+        let selection = Binding<Scope>(
+            get: { isEditingSite ? .site : .all },
+            set: { store.setDarkModeUsesSiteTheme($0.isSite) }
+        )
+        let title: (Scope) -> String = { $0.isSite ? "\(host) だけ" : "すべてのサイト" }
+
+        return VStack(alignment: .leading, spacing: 7) {
+            PanelSegmentedControl(
+                options: Scope.allCases, selection: selection, title: title,
+                symbol: \.symbolName, emphasized: \.isSite
+            )
+            .help(host)
+
+            if isEditingSite {
+                HStack(spacing: 8) {
+                    Text("ここでの変更は、このサイトだけに効きます")
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 6)
+                    Button { store.setDarkModeUsesSiteTheme(false) } label: {
+                        Label("共通に戻す", systemImage: "arrow.uturn.backward")
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .fontWeight(.medium)
+                }
+                .font(.system(size: 11))
             }
-            PanelToggleSwitch(isOn: Binding(get: { isOn }, set: onChange), accessibilityLabel: "\(title)のページの配色")
+        }
+    }
+
+    private var modePicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            PanelSegmentedControl(
+                options: DarkModeActivation.modes,
+                selection: Binding(
+                    get: { currentConfig.lastMode },
+                    set: { value in mutateCurrent { $0.selectMode(value) } }
+                ),
+                title: \.localizedTitle,
+                symbol: \.symbolName
+            )
+            if currentConfig.lastMode == .auto {
+                Text("macOS の外観に合わせます（いまは\(store.isSystemDarkMode ? "ダーク" : "ライト")）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// 畳んでいる間も、中に既定と違う値があることを示す。
+    private var hasHiddenChanges: Bool {
+        let config = currentConfig
+        return config.sepia != 0 || config.grayscale != 0 || config.strategy != .dynamic || !config.customCSS.isEmpty
+    }
+
+    private var detailsHeader: some View {
+        HStack(spacing: 8) {
+            Button {
+                showsDetails.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .rotationEffect(.degrees(showsDetails ? 90 : 0))
+                    Text("詳細")
+                        .font(.system(size: 12, weight: .medium))
+                    if !showsDetails, hasHiddenChanges {
+                        Text("変更あり")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showsDetails ? "開いています" : "閉じています")
+
+            Button("値をリセット") {
+                mutateCurrent {
+                    $0.brightness = 100
+                    $0.contrast = 100
+                    $0.sepia = 0
+                    $0.grayscale = 0
+                }
+            }
+            .buttonStyle(PanelButtonStyle(compact: true))
+            .help("明るさ・コントラスト・セピア・グレースケールを既定に戻す")
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            adjustmentRow("セピア", \.sepia, in: 0...100)
+            adjustmentRow("グレースケール", \.grayscale, in: 0...100)
+
+            HStack {
+                Text("変換方式")
+                    .font(.system(size: 12))
+                Spacer()
+                PanelSegmentedControl(
+                    options: DarkModeStrategy.allCases,
+                    selection: Binding(
+                        get: { currentConfig.strategy },
+                        set: { value in mutateCurrent { $0.strategy = value } }
+                    ),
+                    title: \.localizedTitle,
+                    compact: true
+                )
+                .frame(width: 184)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("カスタム CSS")
+                        .font(.system(size: 12))
+                    Spacer()
+                    if currentConfig.lastMode == .auto {
+                        Text("ダーク表示中のみ")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                TextEditor(text: Binding(
+                    get: { currentConfig.customCSS },
+                    set: { store.updateCustomCSSForCurrentContext($0, sharedOnly: embeddedInSettings) }
+                ))
+                .accessibilityLabel("カスタム CSS")
+                .font(.system(size: 11, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .frame(height: embeddedInSettings ? 110 : 72)
+                .padding(4)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                )
+            }
         }
     }
 

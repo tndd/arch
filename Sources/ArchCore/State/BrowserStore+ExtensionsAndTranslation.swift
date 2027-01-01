@@ -82,7 +82,7 @@ extension BrowserStore {
 
     /// サイト専用の設定があればそれを、なければ全体設定を変える。
     public func updateDarkModeForCurrentContext(_ mutate: (inout DarkModeSiteConfig) -> Void) {
-        if darkModeSettings.hasOverride(forHost: activeHost) {
+        if darkModeSettings.hasSiteRule(forHost: activeHost) {
             updateDarkModeForCurrentSite(mutate)
         } else {
             updateDarkModeGlobal(mutate)
@@ -100,14 +100,17 @@ extension BrowserStore {
         scheduleSave()
     }
 
-    /// 色調をこのサイト専用にするか、全体と共通にするか。
-    /// 共通に戻しても、アプリを終了するまでは専用の値を覚えておき、選び直したときに戻す。
+    /// このサイト専用の設定にするか、全体と共通にするか。共通に戻すと、サイトだけのオン・オフもなくなる。
+    /// 共通に戻しても、アプリを終了するまでは専用の色調を覚えておき、選び直したときに戻す。
     public func setDarkModeUsesSiteTheme(_ isSiteOnly: Bool) {
-        guard let host = activeHost, isSiteOnly != darkModeSettings.hasOverride(forHost: host) else { return }
+        guard let host = activeHost else { return }
         if isSiteOnly {
+            guard !darkModeSettings.hasOverride(forHost: host) else { return }
             darkModeSettings.siteOverrides[host] = discardedSiteThemes.removeValue(forKey: host) ?? darkModeSettings.global
         } else {
-            discardedSiteThemes[host] = darkModeSettings.siteOverrides.removeValue(forKey: host)
+            guard darkModeSettings.hasSiteRule(forHost: host) else { return }
+            if let theme = darkModeSettings.siteOverrides[host] { discardedSiteThemes[host] = theme }
+            darkModeSettings.removeSite(host)
         }
         applyDarkModeEverywhere()
         scheduleSave()

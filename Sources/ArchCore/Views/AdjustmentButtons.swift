@@ -118,6 +118,8 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
     /// 文字を出さずアイコンだけにする。名前は読み上げとツールチップで伝える。
     var iconOnly = false
     var compact: Bool = false
+    /// 選択中を目立たせたい項目。青地に白で示す。
+    var emphasized: (Option) -> Bool = { _ in false }
 
     @Namespace private var selectionPill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -148,12 +150,14 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
                         .font(.system(size: compact ? 11 : 11.5, weight: isSelected ? .semibold : .medium))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .foregroundStyle(!isSelected ? Color.secondary : emphasized(option) ? Color.white : Color.primary)
                         .frame(maxWidth: .infinity)
                         .frame(height: compact ? 22 : 24)
                         .padding(.horizontal, compact ? 6 : 8)
                         .background {
-                            if isSelected {
+                            if isSelected, emphasized(option) {
+                                pillShape.fill(Color.accentColor)
+                            } else if isSelected {
                                 ArchSelectionPill(namespace: selectionPill)
                             } else if isHovered {
                                 pillShape.fill(Color.primary.opacity(0.06))
