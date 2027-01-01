@@ -30,7 +30,7 @@ public enum DarkModeEngine {
         String(format: "%.2f", max(bounds.lowerBound, min(bounds.upperBound, percent)) / 100 * scale)
     }
 
-    /// 反転せずに白だけを和らげる。既定では白が #e4e1dd 前後の、わずかに温かい灰色になる。
+    /// 反転せずに白だけを和らげる。既定では白が #dedbd7 前後の、わずかに温かい灰色になる。
     private static func lightRules(for config: DarkModeSiteConfig) -> String {
         let filter = [
             "brightness(\(ratio(config.brightness, in: 50...150, scale: 0.86)))",

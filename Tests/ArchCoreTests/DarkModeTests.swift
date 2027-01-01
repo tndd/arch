@@ -113,4 +113,14 @@ struct DarkModeTests {
         for _ in 0..<3 { visited.append(visited.last!.next) }
         #expect(Set(visited) == Set(DarkModeActivation.allCases) && visited.last!.next == .off)
     }
+
+    @Test("スイッチを入れ直すと、保存をまたいでも直前の配色に戻る", arguments: DarkModeActivation.modes)
+    func switchRestoresLastMode(mode: DarkModeActivation) throws {
+        var config = DarkModeSiteConfig(activation: mode)
+        config.isEnabled = false
+        #expect(config.activation == .off)
+        var restored = try JSONDecoder().decode(DarkModeSiteConfig.self, from: JSONEncoder().encode(config))
+        restored.isEnabled = true
+        #expect(restored.activation == mode)
+    }
 }

@@ -69,22 +69,31 @@ public struct DarkModePopoverView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Image(systemName: currentConfig.activation.symbolName)
+                    Image(systemName: currentConfig.lastMode.symbolName)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(currentConfig.isEnabled ? .yellow : .secondary)
                     Text("ページの配色")
                         .font(.system(size: 13.5, weight: .semibold))
                     Spacer()
+                    PanelToggleSwitch(
+                        isOn: Binding(
+                            get: { currentConfig.isEnabled },
+                            set: { isOn in mutateCurrent { $0.isEnabled = isOn } }
+                        ),
+                        accessibilityLabel: "ページの配色"
+                    )
                 }
 
                 PanelSegmentedControl(
-                    options: DarkModeActivation.allCases,
+                    options: DarkModeActivation.modes,
                     selection: Binding(
-                        get: { currentConfig.activation },
+                        get: { currentConfig.lastMode },
                         set: { value in mutateCurrent { $0.activation = value } }
                     ),
-                    title: \.localizedTitle
+                    title: \.localizedTitle,
+                    symbol: \.symbolName
                 )
+                .disabled(!currentConfig.isEnabled)
 
                 Text(activationSummary)
                     .font(.system(size: 11))
@@ -118,7 +127,7 @@ public struct DarkModePopoverView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 // 変換方式の違いはダーク配色にだけある。
-                if currentConfig.activation != .light {
+                if currentConfig.lastMode != .light {
                     HStack {
                         Text("変換方式")
                             .font(.system(size: 12, weight: .medium))

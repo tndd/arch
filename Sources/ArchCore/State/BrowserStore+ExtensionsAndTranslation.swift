@@ -80,11 +80,12 @@ extension BrowserStore {
         scheduleSave()
     }
 
-    public func setDarkModeActivationForCurrentContext(_ activation: DarkModeActivation) {
-        if let host = activeHost, darkModeSettings.hasOverride(forHost: host) {
-            updateDarkModeForCurrentSite { $0.activation = activation }
+    /// サイト専用の設定があればそれを、なければ全体設定を変える。
+    public func updateDarkModeForCurrentContext(_ mutate: (inout DarkModeSiteConfig) -> Void) {
+        if darkModeSettings.hasOverride(forHost: activeHost) {
+            updateDarkModeForCurrentSite(mutate)
         } else {
-            updateDarkModeGlobal { $0.activation = activation }
+            updateDarkModeGlobal(mutate)
         }
     }
 

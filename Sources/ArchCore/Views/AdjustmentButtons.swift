@@ -114,10 +114,14 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
     let options: [Option]
     @Binding var selection: Option
     let title: (Option) -> String
+    var symbol: ((Option) -> String)?
+    /// 文字を出さずアイコンだけにする。名前は読み上げとツールチップで伝える。
+    var iconOnly = false
     var compact: Bool = false
 
     @Namespace private var selectionPill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
     @State private var hoveredID: Option.ID?
 
     var body: some View {
@@ -133,7 +137,14 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
                         selection = option
                     }
                 } label: {
-                    Text(title(option))
+                    HStack(spacing: 5) {
+                        if let symbol {
+                            Image(systemName: symbol(option))
+                        }
+                        if !iconOnly {
+                            Text(title(option))
+                        }
+                    }
                         .font(.system(size: compact ? 11 : 11.5, weight: isSelected ? .semibold : .medium))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -151,6 +162,9 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
                         .contentShape(pillShape)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(title(option))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .help(iconOnly ? title(option) : "")
                 .onHover { hovering in
                     hoveredID = hovering ? option.id : (hoveredID == option.id ? nil : hoveredID)
                 }
@@ -161,6 +175,7 @@ struct PanelSegmentedControl<Option: Hashable & Identifiable>: View {
         .overlay(
             trackShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
         )
+        .opacity(isEnabled ? 1 : 0.4)
     }
 }
 

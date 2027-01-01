@@ -139,6 +139,9 @@ public enum DarkModeActivation: String, Codable, CaseIterable, Identifiable, Sen
         }
     }
 
+    /// スイッチがオンのときに選べる配色。
+    public static let modes: [DarkModeActivation] = [.auto, .light, .on]
+
     public var symbolName: String {
         switch self {
         case .off, .auto: return "circle.lefthalf.filled"
@@ -169,7 +172,11 @@ public enum DarkModeActivation: String, Codable, CaseIterable, Identifiable, Sen
 }
 
 public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
-    public var activation: DarkModeActivation
+    public var activation: DarkModeActivation {
+        didSet { if activation != .off { lastMode = activation } }
+    }
+    /// 最後に使っていた配色（オフ以外）。スイッチを入れ直したときに戻す。
+    public private(set) var lastMode: DarkModeActivation = .auto
     public var strategy: DarkModeStrategy
     /// 50...150 (100 = default)
     public var brightness: Double
@@ -184,7 +191,7 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
     /// Backward-compatible convenience: true whenever activation is not `.off`.
     public var isEnabled: Bool {
         get { activation != .off }
-        set { activation = newValue ? .on : .off }
+        set { if newValue != isEnabled { activation = newValue ? lastMode : .off } }
     }
 
     public init(
@@ -197,6 +204,7 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
         customCSS: String = ""
     ) {
         self.activation = activation
+        if activation != .off { lastMode = activation }
         self.strategy = strategy
         self.brightness = brightness
         self.contrast = contrast
@@ -226,7 +234,7 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case activation, isLight, isEnabled, strategy, brightness, contrast, sepia, grayscale, customCSS
+        case activation, isLight, lastMode, isEnabled, strategy, brightness, contrast, sepia, grayscale, customCSS
     }
 
     public init(from decoder: Decoder) throws {
@@ -237,6 +245,13 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
         } else {
             let legacyEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
             self.activation = legacyEnabled ? .on : .off
+        }
+        // 読めない値でも保存データ全体を失わないよう、文字列から変換する。
+        let savedMode = try c.decodeIfPresent(String.self, forKey: .lastMode).flatMap(DarkModeActivation.init(rawValue:))
+        if activation != .off {
+            lastMode = activation
+        } else if let savedMode, savedMode != .off {
+            lastMode = savedMode
         }
         self.strategy = try c.decodeIfPresent(DarkModeStrategy.self, forKey: .strategy) ?? .dynamic
         self.brightness = try c.decodeIfPresent(Double.self, forKey: .brightness) ?? 100
@@ -252,6 +267,7 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
         // 既知の値で書き、ライト配色かどうかは別の項目に分ける。
         try c.encode(activation == .light ? .on : activation, forKey: .activation)
         try c.encode(activation == .light, forKey: .isLight)
+        try c.encode(lastMode, forKey: .lastMode)
         try c.encode(activation != .off, forKey: .isEnabled)
         try c.encode(strategy, forKey: .strategy)
         try c.encode(brightness, forKey: .brightness)
