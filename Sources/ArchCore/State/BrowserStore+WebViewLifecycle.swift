@@ -182,6 +182,7 @@ extension BrowserStore {
     /// recorded in the behavior log, so power decisions can be audited afterwards.
     internal func unloadWebView(for tabID: UUID, reason: String = "other") {
         deferredDrawerTitles.removeValue(forKey: tabID)
+        dismissWebAuthnPrompt(forTab: tabID)
         stopResponseTiming(for: tabID)
         pendingNavigationKindByTabID.removeValue(forKey: tabID)
         if loadedTabIDs.contains(tabID) {

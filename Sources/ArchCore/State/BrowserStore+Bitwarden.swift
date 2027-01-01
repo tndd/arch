@@ -23,9 +23,8 @@ extension BrowserStore {
         var results: [BitwardenFido2Credential] = []
         for item in bitwardenItems {
             for cred in item.passkeys {
-                let credRP = cred.rpId.lowercased()
-                let rpMatch = (rp == credRP || rp.hasSuffix("." + credRP) || credRP.hasSuffix("." + rp))
-                guard rpMatch else { continue }
+                // 鍵は登録時と完全に同じ rpId にだけ提示する（WebAuthn の規定）。
+                guard cred.rpId.lowercased() == rp else { continue }
                 if !allowSet.isEmpty {
                     if allowSet.contains(cred.credentialIDBase64URL) || allowSet.contains(cred.credentialId) {
                         results.append(cred)
@@ -205,6 +204,7 @@ extension BrowserStore {
         bitwardenItems = []
         isBitwardenUnlocked = false
         bitwardenErrorMessage = nil
+        pendingSavePasswordPrompt = nil
         showToast("Bitwarden locked (Touch ID ready)")
     }
 
@@ -224,7 +224,11 @@ extension BrowserStore {
 
     public func autofillBitwardenItem(_ item: BitwardenVaultItem) {
         guard let managed = activeManagedTab, let login = item.login else { return }
-        managed.fillCredentials(username: login.username ?? "", password: login.password ?? "")
+        managed.fillCredentials(
+            username: login.username ?? "",
+            password: login.password ?? "",
+            onHost: managed.webView.url?.host ?? ""
+        )
         showToast("Filled credentials for \(item.name)")
     }
 
@@ -252,7 +256,7 @@ extension BrowserStore {
             managedTabs[req.tabID]?.resolveWebAuthnRequest(requestId: req.id, resultJSON: #"{"fallback":true}"#)
             return
         }
-        pendingWebAuthnPrompt = .create(req)
+        presentWebAuthnPrompt(.create(req))
     }
 
     internal func handleWebAuthnGet(_ req: WebAuthnGetRequest) {
@@ -260,7 +264,24 @@ extension BrowserStore {
             managedTabs[req.tabID]?.resolveWebAuthnRequest(requestId: req.id, resultJSON: #"{"fallback":true}"#)
             return
         }
-        pendingWebAuthnPrompt = .get(req)
+        presentWebAuthnPrompt(.get(req))
+    }
+
+    /// 確認中に次の依頼が来たら、前の依頼を断ってから差し替える。返答のない依頼を残さないため。
+    private func presentWebAuthnPrompt(_ prompt: PendingWebAuthnPrompt) {
+        cancelWebAuthnPrompt()
+        bitwardenErrorMessage = nil
+        pendingWebAuthnPrompt = prompt
+    }
+
+    /// 依頼元のページが移動した、またはタブが閉じたときに確認画面を残さない。
+    internal func dismissWebAuthnPrompt(forTab tabID: UUID) {
+        if pendingWebAuthnPrompt?.tabID == tabID { cancelWebAuthnPrompt() }
+    }
+
+    /// 本人確認を待つ間に、確認中の依頼が別のものへ替わっていないか。
+    private func isStillPending(_ id: String, tabID: UUID) -> Bool {
+        pendingWebAuthnPrompt?.id == id && pendingWebAuthnPrompt?.tabID == tabID
     }
 
     public func approveWebAuthnGet(credential: BitwardenFido2Credential) async {
@@ -271,7 +292,10 @@ extension BrowserStore {
                     reason: "Sign in to \(req.rpId) with Bitwarden Passkey (\(credential.displayAccount))"
                 )
             }
-            let result = try WebAuthnBridge.signAssertion(for: req, credential: credential)
+            guard isStillPending(req.id, tabID: req.tabID) else { return }
+            let result = try WebAuthnBridge.signAssertion(
+                for: req, credential: credential, userVerified: bitwardenSettings.requireTouchIDForPasskeys
+            )
             pendingWebAuthnPrompt = nil
             managedTabs[req.tabID]?.resolveWebAuthnRequest(
                 requestId: req.id,
@@ -298,7 +322,10 @@ extension BrowserStore {
                     reason: "Create and save Passkey for \(req.rpId) in Bitwarden"
                 )
             }
-            let reg = try WebAuthnBridge.createPasskey(for: req)
+            guard isStillPending(req.id, tabID: req.tabID) else { return }
+            let reg = try WebAuthnBridge.createPasskey(
+                for: req, userVerified: bitwardenSettings.requireTouchIDForPasskeys
+            )
             let existing = bitwardenItems.first { item in
                 item.matchesHost(req.rpId)
                     && (req.userName.isEmpty || (item.login?.username?.lowercased() == req.userName.lowercased()))
@@ -315,6 +342,7 @@ extension BrowserStore {
             } else {
                 bitwardenItems.insert(savedItem, at: 0)
             }
+            guard isStillPending(req.id, tabID: req.tabID) else { return }
             pendingWebAuthnPrompt = nil
             managedTabs[req.tabID]?.resolveWebAuthnRequest(
                 requestId: req.id,

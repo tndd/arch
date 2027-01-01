@@ -53,6 +53,11 @@ public struct BitwardenURI: Codable, Equatable, Sendable {
     }
 }
 
+/// `bw` が返す URI の一致方法。
+internal enum BitwardenURIMatch: Int {
+    case domain = 0, host, startsWith, exact, regularExpression, never
+}
+
 public struct BitwardenFido2Credential: Codable, Equatable, Identifiable, Sendable {
     public var credentialId: String
     public var keyType: String
@@ -170,11 +175,23 @@ public struct BitwardenVaultItem: Codable, Equatable, Identifiable, Sendable {
         }
         if let uris = login?.uris {
             for entry in uris {
-                guard let uriStr = entry.uri, !uriStr.isEmpty else { continue }
+                let rule = entry.match.flatMap(BitwardenURIMatch.init)
+                guard rule != .never, let uriStr = entry.uri, !uriStr.isEmpty else { continue }
+                if rule == .regularExpression {
+                    if "https://\(cleanHost)/".range(of: uriStr, options: [.regularExpression, .caseInsensitive]) != nil {
+                        return true
+                    }
+                    continue
+                }
                 let parsedHost = URLResolver.host(for: URL(string: uriStr))
                     ?? URLResolver.host(for: URL(string: "https://\(uriStr)"))
                     ?? URLResolver.normalizeHost(uriStr)
                 guard let itemHost = parsedHost else { continue }
+                // 「ホスト」「前方一致」「完全一致」を選んだ項目は、サブドメインへ広げない。
+                if let rule, rule != .domain {
+                    if cleanHost == itemHost { return true }
+                    continue
+                }
                 if cleanHost == itemHost || cleanHost.hasSuffix("." + itemHost) || itemHost.hasSuffix("." + cleanHost) {
                     return true
                 }
@@ -319,8 +336,8 @@ public enum BitwardenKeychain {
             : .deviceOwnerAuthentication
 
         guard context.canEvaluatePolicy(policy, error: &authError) else {
-            // If no biometric / passcode is configured on the machine, allow proceeding cleanly
-            return
+            // 本人確認の手段がない環境では、確認済みとして扱わずに止める。
+            throw BitwardenError.touchIDFailed(authError?.localizedDescription ?? "この Mac では本人確認を利用できません")
         }
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -426,7 +443,7 @@ public enum BitwardenBridge {
         ]
         let jsonData = try JSONSerialization.data(withJSONObject: payload)
         let b64 = jsonData.base64EncodedString()
-        let out = try await runBW(cliPath: cliPath, args: ["create", "item", b64], session: session)
+        let out = try await runBW(cliPath: cliPath, args: ["create", "item"], session: session, stdinText: b64)
         try? await sync(cliPath: cliPath, session: session)
         if let data = out.data(using: .utf8),
            let created = try? JSONDecoder().decode(BitwardenVaultItem.self, from: data) {
@@ -470,7 +487,7 @@ public enum BitwardenBridge {
 
             let updatedData = try JSONSerialization.data(withJSONObject: itemObj)
             let b64 = updatedData.base64EncodedString()
-            let editedOut = try await runBW(cliPath: cliPath, args: ["edit", "item", existing.id, b64], session: session)
+            let editedOut = try await runBW(cliPath: cliPath, args: ["edit", "item", existing.id], session: session, stdinText: b64)
             try? await sync(cliPath: cliPath, session: session)
             if let d = editedOut.data(using: .utf8),
                let decoded = try? JSONDecoder().decode(BitwardenVaultItem.self, from: d) {
@@ -495,7 +512,7 @@ public enum BitwardenBridge {
             ]
             let jsonData = try JSONSerialization.data(withJSONObject: payload)
             let b64 = jsonData.base64EncodedString()
-            let createdOut = try await runBW(cliPath: cliPath, args: ["create", "item", b64], session: session)
+            let createdOut = try await runBW(cliPath: cliPath, args: ["create", "item"], session: session, stdinText: b64)
             try? await sync(cliPath: cliPath, session: session)
             if let d = createdOut.data(using: .utf8),
                let decoded = try? JSONDecoder().decode(BitwardenVaultItem.self, from: d) {
@@ -516,7 +533,7 @@ public enum BitwardenBridge {
 
     // MARK: - Subprocess Runner (Concurrent Pipe Drain + Non-Interactive Guard + Timeout)
 
-    private static func runBW(
+    internal static func runBW(
         cliPath: String,
         args: [String],
         session: String?,

@@ -1150,6 +1150,7 @@ public final class BrowserStore {
     /// Called when WebKit commits a navigation response. Pulses the tab for user-visible
     /// transitions, including background favorite prewarms (#184), and reveals Display Hold after a short grace.
     internal func handleTabDidCommitNavigation(tabID: UUID) {
+        dismissWebAuthnPrompt(forTab: tabID)
         triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
         guard !contentReadyTabIDs.contains(tabID) else { return }
         displayHoldReleaseTasks.removeValue(forKey: tabID)?.cancel()

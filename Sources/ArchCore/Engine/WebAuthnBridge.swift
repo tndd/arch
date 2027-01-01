@@ -142,12 +142,14 @@ public struct WebAuthnAssertionResult: Sendable {
 public enum WebAuthnBridgeError: LocalizedError {
     case invalidKeyValue
     case invalidChallenge
+    case originMismatch
     case jsonSerializationFailed
 
     public var errorDescription: String? {
         switch self {
         case .invalidKeyValue: return "Invalid Bitwarden PKCS#8 P-256 private key"
         case .invalidChallenge: return "Invalid WebAuthn challenge"
+        case .originMismatch: return "このサイトではこのパスキーを使用できません"
         case .jsonSerializationFailed: return "Failed to encode WebAuthn response"
         }
     }
@@ -162,7 +164,10 @@ public enum WebAuthnBridge {
     ]
 
     /// Creates a new W3C WebAuthn P-256 Passkey credential + matching Bitwarden `fido2Credentials` entry.
-    public static func createPasskey(for request: WebAuthnCreateRequest) throws -> WebAuthnRegistrationResult {
+    public static func createPasskey(
+        for request: WebAuthnCreateRequest,
+        userVerified: Bool = true
+    ) throws -> WebAuthnRegistrationResult {
         let privateKey = P256.Signing.PrivateKey()
         let pkcs8DER = privateKey.derRepresentation
         let spkiDER = privateKey.publicKey.derRepresentation
@@ -195,7 +200,8 @@ public enum WebAuthnBridge {
         // Flags: UP(0x01) | UV(0x04) | BE(0x08) | BS(0x10) | AT(0x40) = 0x5D (synced passkey + attested cred)
         var authData = Data()
         authData.append(Data(SHA256.hash(data: Data(request.rpId.utf8))))
-        authData.append(0x5D)
+        // 本人確認をしていないときは UV を立てない。サイト側に確認済みと誤って伝えないため。
+        authData.append(userVerified ? 0x5D : 0x59)
         authData.append(contentsOf: [0, 0, 0, 0]) // signCount = 0 (standard for multi-device passkeys)
         authData.append(contentsOf: bitwardenAAGUIDBytes)
         var credLenBE = UInt16(rawCredentialID.count).bigEndian
@@ -258,8 +264,14 @@ public enum WebAuthnBridge {
     /// Signs a W3C WebAuthn assertion using a Bitwarden-stored PKCS#8 P-256 Passkey credential.
     public static func signAssertion(
         for request: WebAuthnGetRequest,
-        credential: BitwardenFido2Credential
+        credential: BitwardenFido2Credential,
+        userVerified: Bool = true
     ) throws -> WebAuthnAssertionResult {
+        // 鍵は登録時と同じ rpId にだけ使う。
+        guard credential.rpId.lowercased() == request.rpId.lowercased(),
+              WebAuthnOriginPolicy.isAllowed(rpId: request.rpId, forOrigin: request.origin) else {
+            throw WebAuthnBridgeError.originMismatch
+        }
         guard let pkcs8Data = Data(base64URLEncoded: credential.keyValue),
               let privateKey = try? P256.Signing.PrivateKey(derRepresentation: pkcs8Data) else {
             throw WebAuthnBridgeError.invalidKeyValue
@@ -282,7 +294,7 @@ public enum WebAuthnBridge {
 
         var authData = Data()
         authData.append(Data(SHA256.hash(data: Data(request.rpId.utf8))))
-        authData.append(0x1D)
+        authData.append(userVerified ? 0x1D : 0x19)
         authData.append(Data(bytes: &counterBE, count: 4))
 
         // 3) ECDSA-SHA256 signature over (authData || SHA256(clientDataJSON)) in ASN.1 DER format
