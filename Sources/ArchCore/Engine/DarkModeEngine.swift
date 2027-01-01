@@ -335,10 +335,12 @@ public enum DarkModeEngine {
 
         return {
             apply(nextCSS, nextCustom, nextMode, nextColors) {
+                // 「フィルター」は埋め込みごとページ本体で変える。追加の CSS もページ本体だけのもの。
+                const isEmbedded = window !== window.top;
                 colors = nextColors || null;
-                css = nextCSS;
-                custom = nextCustom;
-                mode = nextMode;
+                css = isEmbedded ? '' : nextCSS;
+                custom = isEmbedded ? '' : nextCustom;
+                mode = isEmbedded && !colors ? 'Off' : nextMode;
                 judge();
                 if (!isWatching) { isWatching = true; requestAnimationFrame(watchSheets); }
             },
@@ -403,17 +405,32 @@ public enum DarkModeEngine {
 
         return """
         (function() {
+            const start = () => {
             \(controllerScript)
             const globalConfig = \(encodeJSON(Payload(settings.global)));
-            const start = () => {
             const overrides = \(encodeJSON(overrides));
-            const host = (window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
+            const isEmbedded = window !== window.top;
+            // 埋め込みは、それを載せているページの設定に合わせる。
+            const origins = window.location.ancestorOrigins;
+            const origin = isEmbedded && origins && origins.length ? origins[origins.length - 1] : '';
+            const host = (origin ? origin.replace(/^[a-z]+:\\/\\//, '').replace(/:\\d+$/, '') : window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
             const selected = Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig;
 
             archDark.apply(selected.css, selected.custom, selected.mode, selected.colors);
             // ページの配色は本文とスタイルシートの読み込み後に確定するため、そこで判定し直す。
             document.addEventListener('DOMContentLoaded', archDark.refresh, { once: true });
             window.addEventListener('load', archDark.refresh, { once: true });
+            };
+            try { window.webkit.messageHandlers.\(PageColorFrames.handlerName).postMessage(''); } catch (error) { /* ハンドラのない WebView */ }
+            // 計測用などの見えない埋め込みでは動かさない。広告の多いページには何十個もある。
+            const isVisible = () => window === window.top || (window.innerWidth >= 40 && window.innerHeight >= 20);
+            if (isVisible()) { start(); return; }
+            const onResize = () => {
+                if (!isVisible()) return;
+                window.removeEventListener('resize', onResize);
+                start();
+            };
+            window.addEventListener('resize', onResize);
         })();
         """
     }

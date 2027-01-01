@@ -399,6 +399,7 @@ public final class ManagedWebTab: NSObject {
         controller.add(weakHandler, contentWorld: .defaultClient, name: "archNWStream")
         controller.addScriptMessageHandler(
             StylesheetLoader.shared, contentWorld: .defaultClient, name: PageColorScript.stylesheetHandlerName)
+        controller.add(PageColorFrames.shared, contentWorld: .defaultClient, name: PageColorFrames.handlerName)
 
         let nwBridge = GeminiWebChannelBridge(webView: archWebView)
         nwBridge.onDiagnosticEvent = { [weak self] detail in
@@ -526,6 +527,7 @@ public final class ManagedWebTab: NSObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "archNWStream", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: PageColorScript.stylesheetHandlerName, contentWorld: .defaultClient)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: PageColorFrames.handlerName, contentWorld: .defaultClient)
         geminiWebChannelBridge?.invalidate()
         geminiWebChannelBridge = nil
         retryController.cancelPendingTasks()
@@ -842,7 +844,7 @@ public final class ManagedWebTab: NSObject {
         controller.addUserScript(WKUserScript(
             source: darkStartSource,
             injectionTime: .atDocumentStart,
-            forMainFrameOnly: true,
+            forMainFrameOnly: false,
             in: .defaultClient
         ))
 
@@ -1007,11 +1009,12 @@ public final class ManagedWebTab: NSObject {
             guard let self else { return }
             let host = URLResolver.host(for: self.webView.url ?? self.runtime.url)
             let config = settings.effectiveConfig(forHost: host)
-            let script = DarkModeEngine.liveUpdateScript(for: config)
-            self.webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
             // 全体の設定を変えても、このタブの見え方が変わらないことがある。判定し直しを避ける。
             guard self.appliedColorConfig?.host != host || self.appliedColorConfig?.config != config else { return }
             self.appliedColorConfig = (host, config)
+            let script = DarkModeEngine.liveUpdateScript(for: config)
+            self.webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+            PageColorFrames.shared.evaluate(script, in: self.webView)
         }
     }
 

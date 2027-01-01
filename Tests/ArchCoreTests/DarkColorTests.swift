@@ -257,4 +257,62 @@ struct DarkColorTests: PageColorTesting {
         webView.loadingBackdrop = nil
         #expect(webView.value(forKey: "drawsBackground") as? Bool == true)
     }
+
+    private func expectInFrame(_ webView: WKWebView, _ id: String, _ selector: String, _ property: String, _ value: String) async throws {
+        try await wait(webView, until: """
+        (() => { const page = document.getElementById('\(id)').contentDocument, node = page.querySelector('\(selector)');
+        return !!node && page.defaultView.getComputedStyle(node).getPropertyValue('\(property)') === '\(value)' })()
+        """)
+    }
+
+    @Test func embeddedPagesAreConvertedWithoutCoveringThePage() async throws {
+        let webView = try await load("""
+        <body><iframe id="white" srcdoc="<body style='background: #fff'><p>a</p>"></iframe>
+        <iframe id="clear" srcdoc="<p>a</p>"></iframe>
+        <iframe id="dark" srcdoc="<body style='background: #000; color: #fff'><p>a</p>"></iframe></body>
+        """)
+        try await expectInFrame(webView, "white", "body", "background-color", paper)
+        try await expectInFrame(webView, "white", "p", "color", ink)
+        // 透明な埋め込みは下のページが見えたまま、文字だけを読める色にする。
+        try await expectInFrame(webView, "clear", "p", "color", ink)
+        try await expectInFrame(webView, "clear", "html", "background-color", "rgba(0, 0, 0, 0)")
+        try await expectInFrame(webView, "dark", "body", "background-color", "rgb(0, 0, 0)")
+        try await expectInFrame(webView, "dark", "p", "color", "rgb(255, 255, 255)")
+        try await expect(webView, "iframe", "filter", "none")
+
+        try await apply(.init(activation: .off), to: webView)
+        try await expectInFrame(webView, "white", "body", "background-color", "rgb(255, 255, 255)")
+        try await expectInFrame(webView, "clear", "p", "color", "rgb(0, 0, 0)")
+        // 「フィルター」は埋め込みごと本体で反転するため、中では何もしない。
+        try await apply(.init(activation: .on, strategy: .filter), to: webView)
+        try await expectInFrame(webView, "white", "html", "filter", "none")
+    }
+
+    @Test func hiddenEmbeddedPageIsConvertedWhenItAppears() async throws {
+        let webView = try await load("<body><iframe id='a' width='1' height='1' srcdoc=\"<body style='background: #fff'>a\"></iframe></body>")
+        try await Task.sleep(for: .milliseconds(200))
+        try await expectInFrame(webView, "a", "body", "background-color", "rgb(255, 255, 255)")
+        _ = try await webView.evaluateJavaScript("const f = document.getElementById('a'); f.width = 300; f.height = 200; 0")
+        try await expectInFrame(webView, "a", "body", "background-color", paper)
+    }
+
+    @Test func logicalBorderWithVariablesIsConverted() async throws {
+        let webView = try await load("""
+        <style>:root { --w: 1px; --line: #e4ebe6 } p { border-inline: var(--w) solid var(--line) } div { border-block: var(--w) solid var(--line) }</style>
+        <body><p>a</p><div>b</div></body>
+        """)
+        try await expect(webView, "p", "border-left-width", "1px")
+        #expect(try await lightness(webView, "p", "border-left-color") < 0.4)
+        #expect(try await lightness(webView, "div", "border-top-color") < 0.4)
+    }
+
+    @Test func canvasFollowsThePageBackground() async throws {
+        let webView = try await load("<body><p>a</p></body>")
+        try await expect(webView, "html", "background-color", paper)
+        // 本文が自分の背景を持ったら、余白までその色が広がるよう下地を外す。
+        _ = try await webView.evaluateJavaScript("document.head.insertAdjacentHTML('beforeend', '<style id=\"s\">body { background: #036 }</style>'); 0")
+        try await expect(webView, "html", "background-color", "rgba(0, 0, 0, 0)")
+        _ = try await webView.evaluateJavaScript("document.getElementById('s').textContent = ''; 0")
+        try await expect(webView, "html", "background-color", paper)
+    }
 }

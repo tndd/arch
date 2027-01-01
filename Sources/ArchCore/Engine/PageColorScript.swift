@@ -11,6 +11,8 @@ enum PageColorScript {
     static let source = #"""
     const archColors = (() => {
         const ownAttribute = 'data-arch-color';
+        /// 埋め込みページの中か。透明な埋め込みは下のページに重ねて使われるため、下地を敷くと下のページを隠してしまう。
+        const isEmbedded = window !== window.top;
         // ---- 色の変換 ----
         const toHSL = ([r, g, b]) => {
             r /= 255; g /= 255; b /= 255;
@@ -178,13 +180,13 @@ enum PageColorScript {
         const colorProperty = /^--|color$|^(background-image|fill|stroke|box-shadow|text-shadow|border-image-source)$/;
         const colorShorthand = /^(background|border(-(top|right|bottom|left|block|inline|image)(-(start|end))?)?|outline|column-rule|text-decoration|-webkit-text-stroke)$/;
         const mayHaveColor = /--|color|background|border|shadow|fill|stroke|outline|column-rule|text-decoration/;
-        const shorthands = (name) => /^background/.test(name) ? ['background']
-            : /^border/.test(name) ? [name.replace(/-color$/, ''), name.replace(/-(start|end)-color$/, '-color'), name.replace(/-(start|end)-color$/, ''), 'border-color', 'border']
         /// 色を変える余地のない宣言しか持たないルールを、中を読まずに除く。`cssText` で使う。
         /// 何万件ものルールを持つページでは、1 件ずつプロパティを読むだけで表示が遅れる。
         const hasColorDeclaration = new RegExp(String.raw`(?:^|[;\s])(?:--[\w-]+|[\w-]*color|background(?:-image)?|fill|stroke|(?:box|text)-shadow`
             + String.raw`|border(?:-(?:top|right|bottom|left|block|inline|image)(?:-(?:start|end|source))?)?|outline|column-rule|text-decoration|-webkit-text-stroke)\s*:`
             + String.raw`\s*(?!(?:0(?:px)?|none|inherit|initial|unset|transparent|currentcolor)(?: !important)?;)`, 'i');
+        const shorthands = (name) => /^background/.test(name) ? ['background']
+            : /^border/.test(name) ? [name.replace(/-color$/, ''), name.replace(/-(start|end)-color$/, '-color'), name.replace(/-(start|end)-color$/, ''), 'border-color', 'border']
             : [name.replace(/-color$/, '')];
         const hasMask = (style) => /url\(|var\(/.test(style.getPropertyValue('mask-image') || style.getPropertyValue('-webkit-mask-image') || style.getPropertyValue('mask'));
         const roleOf = (name, style) => {
@@ -577,7 +579,7 @@ enum PageColorScript {
                 base = ownStyle('base');
                 const color = (text, role = 'text') => softenLiteral(text, role);
                 // 先頭で宣言したレイヤーは最も弱い。@layer を使うページの指定にも勝たないようにする。
-                base.textContent = `@layer arch-page-color { :where(html) { color: ${color('#000')} }
+                base.textContent = `@layer arch-page-color { :where(html) { color: ${color('#000')}; ${isEmbedded ? '' : `background-color: ${color('#fff', 'bg')}`} }
                     :where(a:any-link) { color: ${color('#0000ee')} }
                     :where(a:visited) { color: ${color('#551a8b')} }
                     :where(a:active) { color: ${color('#f00')} }
@@ -610,9 +612,22 @@ enum PageColorScript {
                 const computed = getComputedStyle(element), color = archParseColor(computed.backgroundColor);
                 return computed.backgroundImage === 'none' && (!color || color[3] === 0 || isCanvasColor(color));
             };
-            if ([document.documentElement, document.body].every((element) => !element || isClear(element))) {
-                style.setProperty('background-color', softenLiteral('#fff', 'bg'));
-            }
+            const wanted = [document.documentElement, document.body].every((element) => !element || isClear(element));
+            if (wanted === (style.getPropertyValue('background-color') !== '')) return;
+            if (wanted) style.setProperty('background-color', softenLiteral('#fff', 'bg'));
+            else style.removeProperty('background-color');
+        };
+        const cancelCanvas = () => {
+            cancelAnimationFrame(canvasFrame);
+            clearTimeout(canvasTimer);
+            canvasFrame = canvasTimer = 0;
+        };
+        /// 描画の直前にまとめて確かめ、描画のためのスタイル計算と 1 回で済ませる。
+        /// 画面に出ていないタブでは描画が来ないため、時間でも動かす。
+        const scheduleCanvas = () => {
+            if (isEmbedded) return;
+            if (!canvasFrame) canvasFrame = requestAnimationFrame(updateCanvas);
+            if (!canvasTimer) canvasTimer = setTimeout(updateCanvas, 200);
         };
 
         // ---- 変換し漏れた白 ----
@@ -773,14 +788,11 @@ enum PageColorScript {
         };
         /// 色の調整値に合わせた、白を弱めるルール。
         const whiteRules = () => {
-            const white = soften([255, 255, 255, 1], 'bg'), isDark = isDarkScheme();
-            const level = (0.2126 * white[0] + 0.7152 * white[1] + 0.0722 * white[2]) / 255;
+            const white = soften([255, 255, 255, 1], 'bg');
             return [
                 // ページ側の !important な指定にも勝てるよう、ID 2 つ分の詳細度を足す。
                 `[${whiteAttribute}]:not(#arch-none#arch-none) { background-color: ${hex(white)} !important }`,
-                // 埋め込みページの中は読めないため、まとめて明るさを下げる。動画プレーヤーは除く。
-                `iframe:not([allowfullscreen], [webkitallowfullscreen], [allow*="fullscreen"], [allow*="encrypted-media"]) { filter: brightness(${isDark ? 0.8 : level.toFixed(3)}) }`,
-                ...(isDark ? [
+                ...(isDarkScheme() ? [
                     `[${textAttribute}]:not(#arch-none#arch-none) { color: ${hex(soften([0, 0, 0], 'text'))} !important }`,
                     `[${textAttribute}=photo]:not(#arch-none#arch-none) { color: #181a1b !important }`,
                     `[${keepAttribute}=dark]:not(#arch-none#arch-none) { color: #181a1b !important }`,
@@ -794,7 +806,7 @@ enum PageColorScript {
         // 一度見せた後は覆わない。後から足された CSS のたびに、表示済みの部品が消えて見えるため。
         let curtain = null, curtainSince = 0, isRevealed = false;
         const updateCurtain = () => {
-            const isWaiting = !!options && !paused && !isRevealed && isDarkScheme() && (document.readyState === 'loading' || (loadingCopies > 0 && coversBody));
+            const isWaiting = !isEmbedded && !!options && !paused && !isRevealed && isDarkScheme() && (document.readyState === 'loading' || (loadingCopies > 0 && coversBody));
             curtainSince = isWaiting ? curtainSince || performance.now() : 0;
             if (!isWaiting || performance.now() - curtainSince > 4000) {
                 if (curtain) curtain.remove();
@@ -930,6 +942,7 @@ enum PageColorScript {
             curtainSince = 0;
             isRevealed = hasPainted = false;
             hasCanvas = false;
+            cancelCanvas();
             sheetCount = 0;
             sheets = new WeakMap();
             componentKinds = new Map(); componentUses = new Map(); aliases = new Map();
@@ -942,7 +955,6 @@ enum PageColorScript {
             paused = value;
             if (!options) return;
             if (paused) restore(); else flush();
-            cancelCanvas();
         };
         printing.addEventListener('change', () => setPaused(printing.matches));
         window.addEventListener('beforeprint', () => setPaused(true));

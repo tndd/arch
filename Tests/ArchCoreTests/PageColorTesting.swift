@@ -20,7 +20,8 @@ extension PageColorTesting {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(
             source: DarkModeEngine.documentStartScript(settings: DarkModeSettings(global: config)),
-            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+            injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+        configuration.userContentController.add(PageColorFrames.shared, contentWorld: .defaultClient, name: PageColorFrames.handlerName)
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
         webView.appearance = NSAppearance(named: appearance)
         webView.loadHTMLString(html, baseURL: URL(string: "https://example.com/"))
@@ -51,6 +52,7 @@ extension PageColorTesting {
     }
 
     func apply(_ config: DarkModeSiteConfig, to webView: WKWebView) async throws {
+        PageColorFrames.shared.evaluate(DarkModeEngine.liveUpdateScript(for: config), in: webView)
         _ = try await webView.evaluateJavaScript(DarkModeEngine.liveUpdateScript(for: config) + ";0", in: nil, contentWorld: .defaultClient)
     }
 }
