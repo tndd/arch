@@ -402,19 +402,34 @@ enum PageColorScript {
             }
             return copy;
         };
-        /// 読み込みの完了を待たず、link が見つかった時点で取り寄せ始める。
+        /// 取り寄せはアプリの通信なので、広告ブロックが効かない。WebKit が CSS を読み込めた配信元だけを相手にする。
+        const readableOrigins = new Set(), waitingLinks = new Map();
+        const allowOrigin = (href) => {
+            try {
+                const origin = new URL(href).origin;
+                readableOrigins.add(origin);
+                for (const waiting of waitingLinks.get(origin) || []) fetchCopy(waiting);
+                waitingLinks.delete(origin);
+            } catch (error) { /* 不正な URL */ }
+        };
+        /// 読めると分かっている配信元なら、読み込みの完了を待たず、link が見つかった時点で取り寄せ始める。
         const prefetchCopy = (link) => {
             if (link.localName !== 'link' || !link.relList.contains('stylesheet') || link.relList.contains('alternate')) return;
             if (link.disabled || link.crossOrigin !== null || !link.href || (link.media && !window.matchMedia(link.media).matches)) return;
-            try { if (new URL(link.href).origin !== location.origin) fetchCopy(link.href); } catch (error) { /* 不正な URL */ }
+            try {
+                const origin = new URL(link.href).origin;
+                if (origin === location.origin) return;
+                if (readableOrigins.has(origin)) fetchCopy(link.href); else push(waitingLinks, origin, link.href);
+            } catch (error) { /* 不正な URL */ }
         };
         const requestCopy = async (href, owner) => {
+            if (owner && href) allowOrigin(href);
             const copy = owner && fetchCopy(href);
             if (!copy || copy.loading || (copy.isFetched && !copy.text) || (copy.element && copy.element.isConnected)) return;
             if (!copy.isFetched) {
                 copy.loading = true;
                 // 本文が見え始めた後なら覆わない。表示済みの部品が一瞬消えて見えるため。
-                if (loadingCopies === 0) coversBody = !hasPainted;
+                if (loadingCopies === 0) coversBody = isEmbedded ? isFreshFrame() : !hasPainted;
                 loadingCopies++;
                 updateCurtain();
                 await copy.fetching;
@@ -526,7 +541,7 @@ enum PageColorScript {
                 const value = shape.getAttribute('fill').toLowerCase(), color = notColors.has(value) ? null : archParseColor(value);
                 return !!color && color[3] > 0.5 && toHSL(color)[2] > 0.9;
             });
-            if (isMixed) svg.setAttribute(keepAttribute, '');
+            if (isMixed && !isEdited(svg)) svg.setAttribute(keepAttribute, '');
             return isMixed;
         };
         const visitAttributes = (element) => {
@@ -567,6 +582,9 @@ enum PageColorScript {
         };
 
         // ---- 下地 ----
+        /// 埋め込みの要素と中のページで color-scheme が違うと、WebKit は埋め込みに不透明な下地を敷く。透明な埋め込みは下を隠し、
+        /// 読み込み待ちの埋め込みは白く光る。埋め込みの要素には引き継がせず、中では html を避けて body に指定する。
+        const frameTags = 'iframe, frame, object, embed';
         const ownStyle = (kind) => {
             const element = document.createElement('style');
             element.setAttribute(ownAttribute, kind);
@@ -586,7 +604,9 @@ enum PageColorScript {
                     :where(a:visited) { color: ${color('#551a8b')} }
                     :where(a:active) { color: ${color('#f00')} }
                     :where([${whiteAttribute}=field]) { border: 1px solid ${color('#a0a0a0', 'border')}; border-radius: 4px; padding: 2px }
-                    ${isDarkScheme() ? `html { color-scheme: dark !important } :where(svg:not([fill])) { fill: ${color('#000')} }
+                    ${isDarkScheme() ? `${isEmbedded ? 'body' : 'html'} { color-scheme: dark !important } :where(${frameTags}) { color-scheme: normal }
+                        ${isEmbedded ? `:where(html) { scrollbar-color: ${color('#a0a0a0', 'border')} transparent }` : ''}
+                        :where(svg:not([fill])) { fill: ${color('#000')} }
                         :where(svg[${keepAttribute}]:not([fill])) { fill: #000 }` : ''} }`;
                 parent.prepend(base);
                 inlineKeys = new Set();
@@ -640,12 +660,18 @@ enum PageColorScript {
         const isField = (element) => /^(textarea|select)$/.test(element.localName)
             || (element.localName === 'input' && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/.test(element.type));
         const isTooWhite = (element) => {
+            if (isEdited(element.parentElement)) return false;
             const color = archParseColor(getComputedStyle(element).backgroundColor);
             if (!color || color[3] < 0.5 || toHSL(color)[2] < (isDarkScheme() ? 0.65 : lightEnd[2] + 0.04)) return false;
             if (isField(element)) return true;
             // つまみや色見本のような小さい部品は、白いことに意味があるので残す。
             const box = element.getBoundingClientRect();
-            return box.width >= 40 && box.height >= 20 && !(element.parentElement && element.parentElement.isContentEditable);
+            return box.width >= 40 && box.height >= 20;
+        };
+        /// 編集中の文書の中か。目印の属性を付けると、文書と一緒に保存されてしまう。
+        const isEdited = (element) => {
+            while (element && !('isContentEditable' in element)) element = element.parentElement;
+            return !!element && element.isContentEditable;
         };
         const hasOwnText = (element) => Array.from(element.childNodes).some((node) => node.nodeType === 3 && node.data.trim());
         /// 変換した文字は必ず明るくなるため、暗い下地に残った暗い文字は変換し漏れ。
@@ -692,6 +718,7 @@ enum PageColorScript {
             return iconResults.get(url);
         };
         const inspectIcon = (element) => {
+            if (isEdited(element)) return;
             let url = null;
             const mask = getComputedStyle(element);
             if (/url\(/.test(mask.maskImage)) {
@@ -732,6 +759,7 @@ enum PageColorScript {
         const gradientAttribute = 'data-arch-color-gradient';
         const gradients = new Map();
         const softenGradient = (element) => {
+            if (isEdited(element)) return;
             const value = getComputedStyle(element).backgroundImage;
             if (!value.includes('gradient(') || value.includes('url(') || !element.textContent.trim()) return;
             const isLight = (value.match(/(?:rgba?|color|oklch|oklab|lab|lch)\([^()]*\)/g) || []).some((text) => {
@@ -808,13 +836,19 @@ enum PageColorScript {
         // ダークでは、CSS が揃うまでの白い画面がまぶしい。変換が済むまで暗い下地で覆う。
         // 一度見せた後は覆わない。後から足された CSS のたびに、表示済みの部品が消えて見えるため。
         let curtain = null, curtainSince = 0, isRevealed = false;
+        /// 埋め込みの読み込み中か、終わった直後か。CSS を読めないと分かるのは、読み込みが終わってからになることがある。
+        let completedAt = document.readyState === 'complete' ? performance.now() : Infinity;
+        window.addEventListener('load', () => { completedAt = performance.now(); }, { once: true });
+        const isFreshFrame = () => isEmbedded && performance.now() < completedAt + 200;
         const updateCurtain = () => {
-            const isWaiting = !isEmbedded && !!options && !paused && !isRevealed && isDarkScheme() && (document.readyState === 'loading' || (loadingCopies > 0 && coversBody));
+            const isWaiting = !!options && !paused && !isRevealed && isDarkScheme()
+                && ((!isEmbedded && document.readyState === 'loading') || (loadingCopies > 0 && coversBody));
             curtainSince = isWaiting ? curtainSince || performance.now() : 0;
             if (!isWaiting || performance.now() - curtainSince > 4000) {
+                // 埋め込みの幕は写しを待つ間だけなので、一度も覆わないうちは済んだことにしない。
+                isRevealed = !!options && !paused && (!!curtain || !isFreshFrame());
                 if (curtain) curtain.remove();
                 curtain = null;
-                isRevealed = !!options && !paused;
                 return;
             }
             if (!curtain) {
@@ -822,7 +856,8 @@ enum PageColorScript {
                 setTimeout(updateCurtain, 4100);
             }
             const colors = `background-color: ${softenLiteral('#fff', 'bg')} !important`;
-            const text = `html, body { ${colors} }` + (loadingCopies && coversBody ? ` body :not(iframe, img, picture, video, canvas, object, embed, svg, svg *) {
+            // 透明な埋め込みを塗ると下のページを隠すため、塗らずに暗くする。透明な部分は透明のまま残る。
+            const text = isEmbedded ? 'html { filter: brightness(0.1) !important }' : `html, body { ${colors} }` + (loadingCopies && coversBody ? ` body :not(iframe, img, picture, video, canvas, object, embed, svg, svg *) {
                 ${colors}; color: ${softenLiteral('#000', 'text')} !important; border-color: ${softenLiteral('#ccc', 'border')} !important }` : '');
             if (curtain.textContent !== text) curtain.textContent = text;
             if (!curtain.isConnected) (document.head || document.documentElement).append(curtain);

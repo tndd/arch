@@ -388,8 +388,10 @@ public enum DarkModeEngine {
     public static func liveUpdateScript(for config: DarkModeSiteConfig) -> String {
         """
         (function() {
-            \(controllerScript)
             const selected = \(encodeJSON(Payload(config)));
+            // 見えない埋め込みでは動かさず、見えたときに使う設定だけを渡す。
+            if (window.__archWaiting) { window.__archWaiting.config = selected; return; }
+            \(controllerScript)
             archDark.apply(selected.css, selected.custom, selected.mode, selected.colors);
         })();
         """
@@ -414,17 +416,26 @@ public enum DarkModeEngine {
             const origins = window.location.ancestorOrigins;
             const origin = isEmbedded && origins && origins.length ? origins[origins.length - 1] : '';
             const host = (origin ? origin.replace(/^[a-z]+:\\/\\//, '').replace(/:\\d+$/, '') : window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
-            const selected = Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig;
+            // 見えるのを待つ間に設定が変わっていれば、そちらを使う。
+            const changed = window.__archWaiting && window.__archWaiting.config;
+            const selected = changed || (Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig);
+            window.__archWaiting = null;
 
             archDark.apply(selected.css, selected.custom, selected.mode, selected.colors);
             // ページの配色は本文とスタイルシートの読み込み後に確定するため、そこで判定し直す。
             document.addEventListener('DOMContentLoaded', archDark.refresh, { once: true });
             window.addEventListener('load', archDark.refresh, { once: true });
             };
-            try { window.webkit.messageHandlers.\(PageColorFrames.handlerName).postMessage(''); } catch (error) { /* ハンドラのない WebView */ }
+            const register = () => {
+                try { window.webkit.messageHandlers.\(PageColorFrames.handlerName).postMessage(''); } catch (error) { /* ハンドラのない WebView */ }
+            };
+            register();
+            // 「戻る」で復元されたページではこのスクリプトが動き直さないため、埋め込みだけ登録し直す。
+            if (window !== window.top) window.addEventListener('pageshow', (event) => { if (event.persisted) register(); });
             // 計測用などの見えない埋め込みでは動かさない。広告の多いページには何十個もある。
             const isVisible = () => window === window.top || (window.innerWidth >= 40 && window.innerHeight >= 20);
             if (isVisible()) { start(); return; }
+            window.__archWaiting = { config: null };
             const onResize = () => {
                 if (!isVisible()) return;
                 window.removeEventListener('resize', onResize);
