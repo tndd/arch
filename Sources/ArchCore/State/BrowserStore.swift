@@ -252,6 +252,9 @@ public final class BrowserStore {
     /// 待っても収まらなかったタイルと、その時刻。すぐには確認し直さない。
     @ObservationIgnored
     internal var favoriteSettleFailedAt: [UUID: Date] = [:]
+    /// タイルの本文が出るまでの時間を測っているタスク。
+    @ObservationIgnored
+    internal var tileLoadMeasureTasks: [UUID: Task<Void, Never>] = [:]
     /// 使用済みタイルを非表示にしてから凍結待機へ戻すまでの待機時間（秒、#162）。
     internal var favoriteRefreezeIdleInterval: TimeInterval = 2 * 60
     @ObservationIgnored

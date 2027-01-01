@@ -231,6 +231,25 @@ struct FavoriteWarmupTests {
         #expect(ContinuousClock.now - started >= .seconds(1))
     }
 
+    @Test("白紙の中継ページではなく、本文が出るまでを読み込み時間にする")
+    func loadDurationSkipsRelayPage() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = try await SlowPageServer.start()
+        defer { server.stop() }
+        let store = makeStore()
+        let tab = store.openTab(url: server.url("/relay"), activate: false, isFavorite: true)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        managed.webView.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        var duration: Int?
+        for _ in 0..<300 {
+            duration = store.sharedFavorites.first { $0.id == tab.id }?.lastInitialLoadDurationMs
+            if duration != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(managed.webView.url?.path == "/app")
+        #expect(try #require(duration) >= 1400)
+    }
+
     @Test("起動時の暖気が0件になる理由を返す")
     func startupBlocker() {
         defer { try? FileManager.default.removeItem(at: directory) }

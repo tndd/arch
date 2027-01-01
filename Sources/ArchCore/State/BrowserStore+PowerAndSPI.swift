@@ -527,6 +527,30 @@ extension BrowserStore {
         }
     }
 
+    /// タイルの初回読み込みにかかった時間を測る。最初の `didFinish` は白紙の中継ページの
+    /// こともあるため、スクリプトが揃って画面に中身が出るまでを所要時間にする。
+    internal func measureTileContentReady(tabID: UUID) {
+        guard sharedFavorites.contains(where: { $0.id == tabID }), let managed = managedTabs[tabID] else { return }
+        tileLoadMeasureTasks[tabID]?.cancel()
+        tileLoadMeasureTasks[tabID] = Task { @MainActor [weak self, weak managed] in
+            let deadline = ContinuousClock.now + .seconds(60)
+            while !Task.isCancelled, ContinuousClock.now < deadline {
+                guard let self, let managed, self.managedTabs[tabID] === managed,
+                      !WebKitSPI.isSuspendedOrSuspending(managed.webView) else { return }
+                if managed.hasSettledInitialLoad, !managed.webView.isLoading,
+                   await !managed.hasPendingScriptWork(),
+                   await managed.capturePageFingerprint()?.isBlank == false,
+                   !Task.isCancelled, let elapsedMs = managed.millisecondsSinceInitialLoadStart {
+                    self.recordInitialLoadDuration(tabID: tabID, elapsedMs: elapsedMs)
+                    self.logBehavior("tabLoadTiming", tabID: tabID, spaceID: self.spaceID(ofTab: tabID),
+                                     detail: "contentReady +\(elapsedMs)ms")
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
     /// 初回コールドロード時間（ms）を指数移動平均で記録し、重い SPA（muse.ai, ChatGPT 等）の優先選出に活かす (#162)。
     internal func recordInitialLoadDuration(tabID: UUID, elapsedMs: Int) {
         guard elapsedMs > 0 else { return }
