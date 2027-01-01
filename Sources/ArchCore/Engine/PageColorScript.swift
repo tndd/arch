@@ -179,7 +179,12 @@ enum PageColorScript {
         const colorShorthand = /^(background|border(-(top|right|bottom|left|block|inline|image)(-(start|end))?)?|outline|column-rule|text-decoration|-webkit-text-stroke)$/;
         const mayHaveColor = /--|color|background|border|shadow|fill|stroke|outline|column-rule|text-decoration/;
         const shorthands = (name) => /^background/.test(name) ? ['background']
-            : /^border/.test(name) ? [name.replace(/-color$/, ''), 'border-color', 'border']
+            : /^border/.test(name) ? [name.replace(/-color$/, ''), name.replace(/-(start|end)-color$/, '-color'), name.replace(/-(start|end)-color$/, ''), 'border-color', 'border']
+        /// 色を変える余地のない宣言しか持たないルールを、中を読まずに除く。`cssText` で使う。
+        /// 何万件ものルールを持つページでは、1 件ずつプロパティを読むだけで表示が遅れる。
+        const hasColorDeclaration = new RegExp(String.raw`(?:^|[;\s])(?:--[\w-]+|[\w-]*color|background(?:-image)?|fill|stroke|(?:box|text)-shadow`
+            + String.raw`|border(?:-(?:top|right|bottom|left|block|inline|image)(?:-(?:start|end|source))?)?|outline|column-rule|text-decoration|-webkit-text-stroke)\s*:`
+            + String.raw`\s*(?!(?:0(?:px)?|none|inherit|initial|unset|transparent|currentcolor)(?: !important)?;)`, 'i');
             : [name.replace(/-color$/, '')];
         const hasMask = (style) => /url\(|var\(/.test(style.getPropertyValue('mask-image') || style.getPropertyValue('-webkit-mask-image') || style.getPropertyValue('mask'));
         const roleOf = (name, style) => {
@@ -227,7 +232,7 @@ enum PageColorScript {
             for (const [role, kind] of variableUses.get(name) || []) defineVariable(name, declaration, role, kind);
         };
         const visitDarkStyle = (style, text) => {
-            if (!mayHaveColor.test(text) && !text.includes('mix-blend-mode')) return;
+            if (!hasColorDeclaration.test(text) && !text.includes('mix-blend-mode')) return;
             records.set(style, { rule: style.parentRule, changes: [], added: new Set() });
             // 乗算で重ねた画像は、暗い下地の上では見えなくなる。
             if (/^(multiply|darken|color-burn)$/.test(style.getPropertyValue('mix-blend-mode'))) {
@@ -326,7 +331,8 @@ enum PageColorScript {
         };
         const colorDeclarations = (style, skipsVariables = false) => {
             const found = new Map();
-            for (const name of Array.from(style)) {
+            for (let i = 0, length = style.length; i < length; i++) {
+                const name = style[i];
                 if (!colorProperty.test(name) || (skipsVariables && name.startsWith('--'))) continue;
                 let target = name, value = style.getPropertyValue(name);
                 // var() を含む一括指定は、個別のプロパティでは空になる。
@@ -339,7 +345,7 @@ enum PageColorScript {
             if (records.has(style)) return;
             const text = style.cssText;
             if (isDarkScheme()) { visitDarkStyle(style, text); return; }
-            if (!mayHaveColor.test(text)) return;
+            if (!hasColorDeclaration.test(text)) return;
             for (const [, kind, name] of text.matchAll(/\b(rgb|hsl)a?\(\s*var\(\s*(--[\w-]+)/gi)) markComponent(name, kind.toLowerCase());
             if (style.length > 40 && Array.from(style).filter((name) => name.startsWith('--')).length > 40) { changeTogether(style, text); return; }
             for (const [name, value] of colorDeclarations(style)) {
@@ -591,15 +597,18 @@ enum PageColorScript {
             }
         };
         /// ページに背景の指定がないときだけ、白い下地を和らげる。
-        let hasCanvas = false;
+        /// 確かめるにはページ全体のスタイル計算が要り、重いページでは 1 回 0.2 秒かかる。
+        /// 敷いた下地の色で見分けられるため、外して確かめることはせず、変わるときだけ書き換える。
+        let hasCanvas = false, canvasFrame = 0, canvasTimer = 0;
+        const isCanvasColor = (color) => color[3] === 1 && hex(color.slice(0, 3)) === softenLiteral('#fff', 'bg');
         const updateCanvas = () => {
-            if (!base || !base.sheet || !base.sheet.cssRules.length) return;
+            cancelCanvas();
+            if (!options || paused || !base || !base.sheet || !base.sheet.cssRules.length) return;
             hasCanvas = !!document.body;
             const style = base.sheet.cssRules[0].cssRules[0].style;
-            style.removeProperty('background-color');
             const isClear = (element) => {
                 const computed = getComputedStyle(element), color = archParseColor(computed.backgroundColor);
-                return computed.backgroundImage === 'none' && (!color || color[3] === 0);
+                return computed.backgroundImage === 'none' && (!color || color[3] === 0 || isCanvasColor(color));
             };
             if ([document.documentElement, document.body].every((element) => !element || isClear(element))) {
                 style.setProperty('background-color', softenLiteral('#fff', 'bg'));
@@ -856,7 +865,7 @@ enum PageColorScript {
             visitAdded(Infinity);
             added.clear();
             // 下地の確認はページ全体のスタイルを計算し直すため、CSS が変わったときだけ行う。
-            if (hasNewRules || !hasCanvas) updateCanvas();
+            if (hasNewRules || !hasCanvas) scheduleCanvas();
             hasNewRules = false;
         };
         const schedule = () => { if (!timer) timer = setTimeout(flush, 100); };
@@ -933,6 +942,7 @@ enum PageColorScript {
             paused = value;
             if (!options) return;
             if (paused) restore(); else flush();
+            cancelCanvas();
         };
         printing.addEventListener('change', () => setPaused(printing.matches));
         window.addEventListener('beforeprint', () => setPaused(true));
@@ -982,7 +992,21 @@ enum PageColorScript {
                 for (const element of [base, curtain]) if (element && element.sheet) element.sheet.disabled = value;
             },
             /// 変換後の色が、元は暗かったか。こちらが作った色でなければ undefined。
-            wasDark(rgb, role) { return tones.get(role + rgb.slice(0, 3).join()); }
+            wasDark(rgb, role) { return tones.get(role + rgb.slice(0, 3).join()); },
+            /// 変換中のページに、元は明るい背景の指定があるか。こちらの色を外さずに確かめるので軽い。
+            /// 背景の指定がないなど、言い切れないときは false。
+            hasLightBackground() {
+                // 読み込み中の幕がある間は、幕の色しか見えない。
+                if (!options || paused || curtain || !document.body) return false;
+                for (const element of [document.body, document.documentElement]) {
+                    const color = archParseColor(getComputedStyle(element).backgroundColor);
+                    if (!color || color[3] < 0.5) continue;
+                    if (element === document.documentElement && isCanvasColor(color)) continue;
+                    if (isDarkScheme()) return tones.get('bg' + color.slice(0, 3).join()) === false;
+                    return (0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255 >= 0.5;
+                }
+                return false;
+            }
         };
     })();
     """#

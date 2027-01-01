@@ -204,7 +204,8 @@ public enum DarkModeEngine {
             const wait = judgeCost === null || (isUrgent && judgeCost < 8) ? 0 : Math.max(50, judgeCost * 10) - (performance.now() - judgedAt);
             const run = () => {
                 const start = performance.now();
-                judge(true);
+                if (isUnchanged()) { clearTimeout(judgeTimer); judgeTimer = 0; judgedAt = start; }
+                else judge(true);
                 judgeCost = performance.now() - start;
             };
             if (wait <= 0) run();
@@ -263,6 +264,14 @@ public enum DarkModeEngine {
         const write = (element, text) => {
             if (element.textContent !== text) element.textContent = text;
         };
+        /// 前回の判定が今も正しいと、軽く確かめられるか。読み込みの節目ごとの判定を省くために使う。
+        /// 判定し直すと、ページ全体のスタイルを何度も計算し直すことになる。
+        let isNativelyDark = false;
+        const isUnchanged = () => {
+            if (mode === 'Off' || !colors || !document.body) return false;
+            if (startedScheme) return archColors.hasLightBackground();
+            return isNativelyDark && !custom && isDarkPage();
+        };
         /// keepsSame: 変換を続けるだけなら、変換し直さない。新しい CSS は変換側が自分で見つける。
         const judge = (keepsSame = false) => {
             clearTimeout(judgeTimer);
@@ -304,7 +313,8 @@ public enum DarkModeEngine {
                 archColors.setBaseDisabled(false);
                 if (element.sheet) element.sheet.disabled = false;
                 write(element, dark ? custom : css);
-                void getComputedStyle(document.body).backgroundColor;
+                // 読み込み中はまだ見せている色がない。色の変換も後に続くため、ここで全体を計算し直さない。
+                if (!colors || document.readyState === 'complete') void getComputedStyle(document.body).backgroundColor;
                 freeze.remove();
             } else {
                 write(element, css);
@@ -313,6 +323,7 @@ public enum DarkModeEngine {
             if (!scheme) archColors.stop();
             else if (!keepsSame || startedScheme !== scheme) archColors.start({ ...colors, scheme });
             startedScheme = scheme;
+            isNativelyDark = !!document.body && dark;
             const wasInverted = inverted;
             inverted = wantsDark && !dark && !colors;
             if (inverted && !wasInverted && document.body) {
@@ -333,7 +344,8 @@ public enum DarkModeEngine {
             },
             // スタイルシートが揃ってから、配色と背景画像を確かめ直す。
             refresh() {
-                judge();
+                if (!isUnchanged()) judge();
+                else if (startedScheme) archColors.start({ ...colors, scheme: startedScheme });
                 if (inverted && document.body) {
                     enqueueTree(document.body);
                     scheduleScan();
@@ -393,6 +405,7 @@ public enum DarkModeEngine {
         (function() {
             \(controllerScript)
             const globalConfig = \(encodeJSON(Payload(settings.global)));
+            const start = () => {
             const overrides = \(encodeJSON(overrides));
             const host = (window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
             const selected = Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig;

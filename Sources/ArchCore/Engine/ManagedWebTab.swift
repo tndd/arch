@@ -250,6 +250,8 @@ public final class ManagedWebTab: NSObject {
     internal var reportedInitialMilestones: Set<String> = []
     internal let retryController = NavigationRetryController()
     internal private(set) var latestExperimentalSettings: ExperimentalEngineSettings
+    /// 読み込み済みのページへ最後に反映した配色。
+    private var appliedColorConfig: (host: String?, config: DarkModeSiteConfig)?
     /// Answers open-panel (file chooser) requests in place of an NSOpenPanel.
     /// Production leaves this nil so a real panel is presented; tests set it to
     /// observe and answer requests without UI. The handler must eventually call
@@ -1007,6 +1009,9 @@ public final class ManagedWebTab: NSObject {
             let config = settings.effectiveConfig(forHost: host)
             let script = DarkModeEngine.liveUpdateScript(for: config)
             self.webView.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+            // 全体の設定を変えても、このタブの見え方が変わらないことがある。判定し直しを避ける。
+            guard self.appliedColorConfig?.host != host || self.appliedColorConfig?.config != config else { return }
+            self.appliedColorConfig = (host, config)
         }
     }
 
