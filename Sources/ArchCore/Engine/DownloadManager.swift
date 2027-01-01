@@ -371,6 +371,24 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
         progressObservations.removeValue(forKey: id)?.forEach { $0.invalidate() }
     }
 
+    /// ネットから届いたファイルの印を付け、開くときに macOS の安全確認（Gatekeeper）を通す。
+    internal static func quarantineIfNeeded(_ file: URL, source: URL?) {
+        var file = file
+        file.removeAllCachedResourceValues()
+        if let known = try? file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties,
+           !known.isEmpty { return }
+        var properties: [String: Any] = [
+            kLSQuarantineAgentNameKey as String: "Arch",
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String
+        ]
+        if let source, ManagedWebTab.isWebNavigationURL(source) {
+            properties[kLSQuarantineDataURLKey as String] = source
+        }
+        var values = URLResourceValues()
+        values.quarantineProperties = properties
+        try? file.setResourceValues(values)
+    }
+
     private func notifyChanged() {
         onItemsChanged?(items)
     }
@@ -407,6 +425,9 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
 
     public func downloadDidFinish(_ download: WKDownload) {
         guard let id = downloadIDsByObject[ObjectIdentifier(download)] else { return }
+        if let item = items.first(where: { $0.id == id }), let file = item.destinationURL {
+            Self.quarantineIfNeeded(file, source: item.sourceURL)
+        }
         markCompleted(id: id)
     }
 

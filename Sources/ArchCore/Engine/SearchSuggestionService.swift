@@ -55,7 +55,7 @@ public enum SearchSuggestionService {
         for query: String,
         languageCode: String = "ja",
         limit: Int = defaultLimit,
-        session: URLSession = .shared
+        session: URLSession = .archIsolated
     ) async -> [String] {
         guard let url = buildSuggestURL(for: query, languageCode: languageCode) else {
             return []

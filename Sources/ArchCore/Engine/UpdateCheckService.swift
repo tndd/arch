@@ -128,7 +128,7 @@ public enum UpdateCheckService {
     public static func checkForUpdates(
         currentVersion: String = currentAppVersion,
         repo: String = defaultRepo,
-        session: URLSession = .shared
+        session: URLSession = .archIsolated
     ) async -> UpdateCheckResult {
         guard let url = latestReleaseAPIURL(repo: repo) else {
             return .failed("無効なリポジトリURLです")

@@ -411,7 +411,7 @@ public final class FaviconCache {
         var request = URLRequest(url: pageURL)
         request.timeoutInterval = 5
         request.setValue(MediaCompatibility.safariCompatibleUserAgent, forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await URLSession.archIsolated.data(for: request),
               let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode) else {
             return []
@@ -429,11 +429,13 @@ public final class FaviconCache {
     }
 
     private func fetchAndRenderIcon(url: URL, isDarkBackground: Bool) async -> NSImage? {
+        // ページが指定した URL なので、Web 以外（`file:` など）は読まない。
+        guard ManagedWebTab.isWebNavigationURL(url) else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 6
         request.setValue(MediaCompatibility.safariCompatibleUserAgent, forHTTPHeaderField: "User-Agent")
 
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await URLSession.archIsolated.data(for: request),
               let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
               !data.isEmpty else {
