@@ -20,6 +20,9 @@ internal final class ThemedContextMenuViewModel {
     var openSubmenuID: UUID?
     var rowFrames: [UUID: CGRect] = [:]
 
+    private let mouseLocation: () -> CGPoint
+    private let mouseLocationAtOpen: CGPoint
+
     init(
         entries: [ThemedContextMenuEntry],
         theme: ThemedContextMenuTheme,
@@ -27,8 +30,11 @@ internal final class ThemedContextMenuViewModel {
         maxWidth: CGFloat,
         onTriggerAction: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void,
         onHoverSubmenu: @escaping @MainActor (UUID, [ThemedContextMenuEntry], CGRect) -> Void,
-        onHoverNonSubmenu: @escaping @MainActor () -> Void
+        onHoverNonSubmenu: @escaping @MainActor () -> Void,
+        mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation }
     ) {
+        self.mouseLocation = mouseLocation
+        mouseLocationAtOpen = mouseLocation()
         self.entries = entries
         interactiveIDs = entries.compactMap(\.entryID)
         self.theme = theme
@@ -37,6 +43,14 @@ internal final class ThemedContextMenuViewModel {
         self.onTriggerAction = onTriggerAction
         self.onHoverSubmenu = onHoverSubmenu
         self.onHoverNonSubmenu = onHoverNonSubmenu
+    }
+
+    /// マウスが指す行を選ぶ。選び直したら true。
+    /// メニューがカーソルの下に開いただけでは選ばない。矢印キーの起点が途中の行にずれるため。
+    func hover(_ id: UUID) -> Bool {
+        guard highlightedID != id, mouseLocation() != mouseLocationAtOpen else { return false }
+        highlightedID = id
+        return true
     }
 
     func moveHighlight(by delta: Int) {
@@ -197,12 +211,12 @@ internal struct ThemedContextMenuView: View {
                 .fill(isHighlighted ? hoverFill : action.isChecked ? hoverFill.opacity(0.5) : .clear)
         )
         .contentShape(RoundedRectangle(cornerRadius: ArchMetrics.rowRadius, style: .continuous))
-        .onHover { hovering in
-            if hovering {
-                viewModel.highlightedID = action.id
-                viewModel.onHoverNonSubmenu()
-            } else if viewModel.highlightedID == action.id {
-                viewModel.highlightedID = nil
+        .onContinuousHover { phase in
+            switch phase {
+            case .active:
+                if viewModel.hover(action.id) { viewModel.onHoverNonSubmenu() }
+            case .ended:
+                if viewModel.highlightedID == action.id { viewModel.highlightedID = nil }
             }
         }
         .animation(reduceMotion ? nil : ArchMetrics.hover, value: isHighlighted)
@@ -258,13 +272,16 @@ internal struct ThemedContextMenuView: View {
         } action: { rect in
             viewModel.rowFrames[id] = rect
         }
-        .onHover { hovering in
-            if hovering {
-                viewModel.highlightedID = id
+        .onContinuousHover { phase in
+            switch phase {
+            case .active:
+                guard viewModel.hover(id) else { return }
                 let rect = viewModel.rowFrames[id] ?? CGRect(x: 0, y: 0, width: viewModel.minWidth, height: 28)
                 viewModel.onHoverSubmenu(id, items, rect)
-            } else if viewModel.highlightedID == id && viewModel.openSubmenuID != id {
-                viewModel.highlightedID = nil
+            case .ended:
+                if viewModel.highlightedID == id && viewModel.openSubmenuID != id {
+                    viewModel.highlightedID = nil
+                }
             }
         }
         .accessibilityElement(children: .combine)

@@ -975,6 +975,30 @@ extension SidebarInteractionTests {
 }
 
 extension SidebarInteractionTests {
+    @MainActor @Test("カーソルの下に開いたメニューは、マウスを動かすまで行を選ばず、矢印キーは先頭から動く")
+    func menuIgnoresStationaryMouse() throws {
+        let (store, dir) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var mouse = CGPoint(x: 100, y: 100)
+        let entries: [ThemedContextMenuEntry] = (0..<3).map { .item("項目 \($0)") {} }
+        let ids = entries.compactMap(\.entryID)
+        let vm = ThemedContextMenuViewModel(
+            entries: entries, theme: .from(store: store), minWidth: 228, maxWidth: 300,
+            onTriggerAction: { $0() }, onHoverSubmenu: { _, _, _ in }, onHoverNonSubmenu: {},
+            mouseLocation: { mouse }
+        )
+        #expect(!vm.hover(ids[1]))
+        vm.moveHighlight(by: 1)
+        #expect(vm.highlightedID == ids[0])
+
+        mouse.x += 1
+        #expect(vm.hover(ids[1]))
+        #expect(!vm.hover(ids[1]))
+        #expect(vm.highlightedID == ids[1])
+    }
+}
+
+extension SidebarInteractionTests {
     @MainActor @Test("履歴フィルターのクリック、矢印選択、確定、Escの順で入力を確認")
     func historyFilterInput() async throws {
         let (store, dir) = makeTestStore()
