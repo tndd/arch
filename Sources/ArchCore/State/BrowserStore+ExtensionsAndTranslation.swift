@@ -100,6 +100,16 @@ extension BrowserStore {
         scheduleSave()
     }
 
+    /// サイト専用の設定のまま、オン・オフを変える。全体と同じ値に戻しても、共通の設定には切り替えない。
+    /// 専用の色調がなければ、いまの全体の値から作る。以前に共通へ戻したときの色調は復活させない。
+    public func setSiteOnlyDarkModeEnabled(_ isEnabled: Bool) {
+        guard let host = activeHost else { return }
+        if !darkModeSettings.hasOverride(forHost: host) {
+            darkModeSettings.siteOverrides[host] = darkModeSettings.global
+        }
+        setDarkModeEnabledForCurrentSite(isEnabled)
+    }
+
     /// このサイト専用の設定にするか、全体と共通にするか。共通に戻すと、サイトだけのオン・オフもなくなる。
     /// 共通に戻しても、アプリを終了するまでは専用の色調を覚えておき、選び直したときに戻す。
     public func setDarkModeUsesSiteTheme(_ isSiteOnly: Bool) {

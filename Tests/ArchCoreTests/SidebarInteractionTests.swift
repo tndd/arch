@@ -770,6 +770,16 @@ struct SidebarInteractionTests {
         store.setDarkModeUsesSiteTheme(false)
         #expect(!store.darkModeSettings.hasSiteRule(forHost: host))
         #expect(store.isPageColorAdjustedForCurrentSite)
+
+        // 共通に戻して捨てた色調は、スイッチを操作しただけでは復活しない。
+        store.setDarkModeUsesSiteTheme(true)
+        store.updateDarkModeForCurrentSite { $0.brightness = 60 }
+        store.setDarkModeUsesSiteTheme(false)
+        store.setDarkModeEnabledForCurrentSite(false)
+        store.setSiteOnlyDarkModeEnabled(true)
+        #expect(store.isPageColorAdjustedForCurrentSite)
+        #expect(store.darkModeSettings.hasSiteRule(forHost: host))
+        #expect(store.darkModeSettings.effectiveConfig(forHost: host).brightness == store.darkModeSettings.global.brightness)
     }
 
     @MainActor

@@ -49,13 +49,11 @@ public struct DarkModePopoverView: View {
     }
 
     private func setEnabled(_ isOn: Bool) {
-        guard isEditingSite else {
+        if isEditingSite {
+            store.setSiteOnlyDarkModeEnabled(isOn)
+        } else {
             store.updateDarkModeGlobal { $0.isEnabled = isOn }
-            return
         }
-        // 全体と同じオン・オフに戻しても、共通の設定には勝手に切り替えない。
-        store.setDarkModeUsesSiteTheme(true)
-        store.setDarkModeEnabledForCurrentSite(isOn)
     }
 
     public var body: some View {
