@@ -6,6 +6,7 @@ set -euo pipefail
 #
 # 使い方:
 #   ./scripts/verify.sh                 # デフォルト: fast（ビルド + Pure並列 + Integration直列 + Python）
+#   ./scripts/verify.sh --only <名前>   # 作業中の確認: 名前（正規表現）に当たるテストだけ
 #   ./scripts/verify.sh --unit          # 超高速: Pure ユニットテストのみ（並列）+ Python
 #   ./scripts/verify.sh --fast          # 日常検証: Heavy テストを除いた全テスト + Python
 #   ./scripts/verify.sh --full          # 完全検証: Heavy（15万件 AdBlock / YouTube監査）含む全テスト + Python
@@ -26,13 +27,22 @@ RUN_RELEASE=0
 INSTALL_APP=0
 SKIP_BUILD=0
 SKIP_PYTHON=0
+ONLY=""
 
 usage() {
-    sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-for arg in "$@"; do
-    case "$arg" in
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --only)
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "--only にはテスト名かスイート名を指定してください" >&2
+                exit 2
+            fi
+            ONLY="$2"
+            shift
+            ;;
         --unit)
             MODE="unit"
             MODE_EXPLICIT=1
@@ -65,12 +75,18 @@ for arg in "$@"; do
             exit 0
             ;;
         *)
-            echo "Unknown option: $arg" >&2
+            echo "Unknown option: $1" >&2
             usage >&2
             exit 2
             ;;
     esac
+    shift
 done
+
+if [[ -n "$ONLY" && ( "$MODE_EXPLICIT" -eq 1 || "$RUN_RELEASE" -eq 1 ) ]]; then
+    echo "--only は --unit / --fast / --full / --release / --install と併用できません" >&2
+    exit 2
+fi
 
 START_SECONDS=$SECONDS
 
@@ -79,6 +95,18 @@ echo "==> [Arch Local Verify] mode=${MODE} release=${RUN_RELEASE} install=${INST
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
     echo "==> Building Swift test targets..."
     swift build --build-tests --disable-index-store
+fi
+
+if [[ -n "$ONLY" ]]; then
+    echo "==> Running Swift tests matching '${ONLY}'..."
+    log=".build/test-only.log"
+    swift test --skip-build --no-parallel --filter "$ONLY" 2>&1 | tee "$log"
+    if ! grep -qE 'Test run with [1-9][0-9]* tests?' "$log"; then
+        echo "'${ONLY}' に当たるテストがありません。" >&2
+        exit 1
+    fi
+    echo "==> [Arch Local Verify] PASSED in $((SECONDS - START_SECONDS))s (一部のテストのみ。仕上げは verify.sh で全体を確認)"
+    exit 0
 fi
 
 echo "==> Running Swift tests (${MODE})..."
