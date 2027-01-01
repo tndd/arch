@@ -212,6 +212,13 @@ final class ResourceObserver: NSObject {
         return max(0, Int(comps.seconds * 1000) + Int(comps.attoseconds / 1_000_000_000_000_000))
     }
 
+    /// 詳細診断を始める。件数は診断ごとに数え直す。
+    func beginDiagnostics() {
+        successes = 0
+        failures = 0
+        reportsDiagnostics = true
+    }
+
     /// 完了待ちの通信がなく、最後の開始・完了から `duration` が過ぎているか。
     func isQuiet(for duration: Duration) -> Bool {
         let now = ContinuousClock.now
@@ -313,7 +320,7 @@ final class ResourceObserver: NSObject {
 extension ManagedWebTab {
     func startResourceObserver() -> Bool {
         guard let observer = installResourceObserver() else { return false }
-        observer.reportsDiagnostics = true
+        observer.beginDiagnostics()
         return true
     }
 
