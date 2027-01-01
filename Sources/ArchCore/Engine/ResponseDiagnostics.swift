@@ -199,7 +199,7 @@ final class ResourceObserver: NSObject {
     var reportsDiagnostics = false
     var tracksNetworkActivity = false
     /// SSE やロングポーリングは完了しないため、これより長く続く通信は待たない。
-    static let longLivedRequestLimit: Duration = .seconds(15)
+    static let longLivedRequestLimit: Duration = .seconds(10)
     private var lastActivityAt = ContinuousClock.now
     private var successes = 0
     private var failures = 0

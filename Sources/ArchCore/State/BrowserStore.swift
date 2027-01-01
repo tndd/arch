@@ -245,8 +245,8 @@ public final class BrowserStore {
     /// 凍結前に画面と通信が収まるのを待つ上限・確認の間隔・静かだとみなす時間。
     internal var favoriteSettleTimeout: Duration = .seconds(60)
     internal var favoriteSettlePollInterval: Duration = .seconds(1)
-    internal var favoriteNetworkQuietDuration: Duration = .seconds(3)
-    internal var favoriteScreenStableDuration: Duration = .seconds(5)
+    internal var favoriteNetworkQuietDuration: Duration = .milliseconds(1500)
+    internal var favoriteScreenStableDuration: Duration = .seconds(2)
     @ObservationIgnored
     internal var favoriteSettleTasks: [UUID: Task<Void, Never>] = [:]
     /// 待っても収まらなかったタイルと、その時刻。すぐには確認し直さない。
