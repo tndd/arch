@@ -75,6 +75,8 @@ public struct DarkModePopoverView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     adjustmentRow("明るさ", \.brightness, in: 50...150)
                     adjustmentRow("コントラスト", \.contrast, in: 50...150)
+                    adjustmentRow("セピア", \.sepia, in: 0...100)
+                    adjustmentRow("グレースケール", \.grayscale, in: 0...100)
                 }
 
                 detailsHeader
@@ -185,7 +187,7 @@ public struct DarkModePopoverView: View {
     /// 畳んでいる間も、中に既定と違う値があることを示す。
     private var hasHiddenChanges: Bool {
         let config = currentConfig
-        return config.sepia != 0 || config.grayscale != 0 || config.strategy != .dynamic || !config.customCSS.isEmpty
+        return config.strategy != .dynamic || !config.customCSS.isEmpty
     }
 
     private var detailsHeader: some View {
@@ -227,9 +229,6 @@ public struct DarkModePopoverView: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
-            adjustmentRow("セピア", \.sepia, in: 0...100)
-            adjustmentRow("グレースケール", \.grayscale, in: 0...100)
-
             HStack {
                 Text("変換方式")
                     .font(.system(size: 12))

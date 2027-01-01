@@ -140,9 +140,9 @@ struct SettingsDecodingTests {
             .appearance,
             .translation,
             .power,
-            .passwords,
-            .adBlock,
             .darkMode,
+            .adBlock,
+            .passwords,
             .experimental
         ])
         #expect(SettingsCategory.allCases.last == .experimental)

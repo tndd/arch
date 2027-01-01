@@ -263,11 +263,11 @@ public struct SiteControlPopoverView: View {
                     .padding(.leading, 2)
 
                 VStack(spacing: 0) {
-                    adBlockControlRow
+                    darkModeControlRow
 
                     rowDivider
 
-                    darkModeControlRow
+                    adBlockControlRow
 
                     if store.bitwardenSettings.isEnabled {
                         rowDivider
