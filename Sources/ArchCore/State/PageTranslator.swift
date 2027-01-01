@@ -43,7 +43,7 @@ public final class PageTranslator {
     @ObservationIgnored internal var runningJob: PendingTranslationJob?
     /// タブごとの通し番号。ページ移動や再依頼のあとに、古い翻訳を書き込ませない。
     @ObservationIgnored internal var tokens: [UUID: UUID] = [:]
-    @ObservationIgnored internal unowned var host: (any PageTranslatorHost)!
+    @ObservationIgnored internal weak var host: (any PageTranslatorHost)?
 
     internal init(settings: TranslationSettings) {
         self.settings = settings
@@ -59,18 +59,18 @@ public final class PageTranslator {
     // MARK: - On-Device Page Translation (Apple Translation.framework)
 
     public var activeStatus: PageTranslationStatus {
-        guard let tabID = host.activeTab?.id else { return .idle }
+        guard let tabID = host?.activeTab?.id else { return .idle }
         return statuses[tabID] ?? .idle
     }
 
     public var activeDetectedLanguage: String? {
-        guard let tabID = host.activeTab?.id else { return nil }
+        guard let tabID = host?.activeTab?.id else { return nil }
         return detectedLanguages[tabID]
     }
 
     /// Shows the translate button in the URL bar when a foreign language is detected or translation is active/done.
     public var showsURLBarIcon: Bool {
-        guard host.activeTab != nil else { return false }
+        guard host?.activeTab != nil else { return false }
         if activeStatus != .idle {
             return true
         }
@@ -81,7 +81,7 @@ public final class PageTranslator {
 
     public func updateSettings(_ mutate: (inout TranslationSettings) -> Void) {
         mutate(&settings)
-        host.scheduleSave()
+        host?.scheduleSave()
     }
 
     public func setRule(_ rule: SiteTranslationRule, forHost rawHost: String?) {
@@ -90,24 +90,24 @@ public final class PageTranslator {
         switch rule {
         case .alwaysTranslate:
             dismissedHosts.remove(site)
-            host.presentToast(L10n.tr("\(site) を常に翻訳します"))
-            if host.activeHost == site {
+            host?.presentToast(L10n.tr("\(site) を常に翻訳します"))
+            if host?.activeHost == site {
                 translatePage()
             }
         case .neverTranslate:
             isPopoverPresented = false
-            if let tabID = host.activeTab?.id {
+            if let tabID = host?.activeTab?.id {
                 detectedLanguages.removeValue(forKey: tabID)
             }
-            host.presentToast(L10n.tr("\(site) は翻訳しません"))
+            host?.presentToast(L10n.tr("\(site) は翻訳しません"))
         case .inheritDefault:
-            host.presentToast(L10n.tr("\(site) の翻訳を既定の動作に戻しました"))
+            host?.presentToast(L10n.tr("\(site) の翻訳を既定の動作に戻しました"))
         }
     }
 
     public func dismissPrompt() {
         isPopoverPresented = false
-        if let site = host.activeHost {
+        if let site = host?.activeHost {
             dismissedHosts.insert(site)
         }
     }
@@ -120,14 +120,14 @@ public final class PageTranslator {
             detectedLanguages.removeValue(forKey: tabID)
             return
         }
-        guard host.managedTabs[tabID] != nil else { return }
+        guard host?.managedTabs[tabID] != nil else { return }
 
         Task { @MainActor [weak self] in
             // Wait briefly for SPA hydration before sampling text
             try? await Task.sleep(for: .milliseconds(450))
-            guard let self, let liveManaged = self.host.managedTabs[tabID] else { return }
+            guard let self, let liveManaged = self.host?.managedTabs[tabID] else { return }
             // Never wake or evaluate JS on a tab that was deep-suspended in the background during the 450ms delay
-            let isCurrentlyActive = (self.host.activeTab?.id == tabID)
+            let isCurrentlyActive = (self.host?.activeTab?.id == tabID)
             guard let sample = try? await liveManaged.evaluateJSInClientWorld(
                 PageTranslationEngine.sampleTextForDetectionJS,
                 wakeIfSuspended: isCurrentlyActive
@@ -158,16 +158,16 @@ public final class PageTranslator {
                 }
             case .prompt:
                 if NSApp?.isActive == true,
-                   self.host.activeTab?.id == tabID,
+                   self.host?.activeTab?.id == tabID,
                    let currentHost,
                    !self.dismissedHosts.contains(currentHost),
-                   !self.host.isCommandBarPresented,
-                   !self.host.isHistoryDrawerPresented,
-                   !self.host.isSiteControlPresented {
+                   self.host?.isCommandBarPresented != true,
+                   self.host?.isHistoryDrawerPresented != true,
+                   self.host?.isSiteControlPresented != true {
                     self.isPopoverPresented = true
                 }
             case .iconOnly:
-                if self.host.activeTab?.id == tabID {
+                if self.host?.activeTab?.id == tabID {
                     self.flashIcon()
                 }
             case .off:
@@ -182,7 +182,7 @@ public final class PageTranslator {
     }
 
     public func toggleActiveTab(sourceLanguageCode: String? = nil, targetLanguageCode: String? = nil) {
-        guard let tab = host.activeTab else { return }
+        guard let tab = host?.activeTab else { return }
         if case .translated = statuses[tab.id],
            sourceLanguageCode == nil,
            targetLanguageCode == nil {
@@ -201,8 +201,8 @@ public final class PageTranslator {
         sourceLanguageCode: String? = nil,
         targetLanguageCode: String? = nil
     ) {
-        guard let tabID = explicitTabID ?? host.activeTab?.id,
-              let managed = host.managedTabs[tabID] ?? host.activeManagedTab else { return }
+        guard let tabID = explicitTabID ?? host?.activeTab?.id,
+              let managed = host?.managedTabs[tabID] ?? host?.activeManagedTab else { return }
 
         let targetCode = targetLanguageCode ?? settings.targetLanguage
         let token = UUID()
@@ -220,7 +220,7 @@ public final class PageTranslator {
                       let segments = try? JSONDecoder().decode([ExtractedTextSegment].self, from: data),
                       !segments.isEmpty else {
                     self.statuses[tabID] = .idle
-                    self.host.presentToast(L10n.tr("翻訳できる文章が見つかりません"))
+                    self.host?.presentToast(L10n.tr("翻訳できる文章が見つかりません"))
                     return
                 }
 
@@ -234,7 +234,7 @@ public final class PageTranslator {
                 if detectedSource.lowercased() == normalizedTarget.lowercased() {
                     self.statuses[tabID] = .idle
                     let langName = PageTranslationEngine.languageDisplayName(for: normalizedTarget)
-                    self.host.presentToast(L10n.tr("このページはすでに\(langName)です"))
+                    self.host?.presentToast(L10n.tr("このページはすでに\(langName)です"))
                     return
                 }
 
@@ -255,7 +255,7 @@ public final class PageTranslator {
             } catch {
                 guard self.tokens[tabID] == token else { return }
                 self.statuses[tabID] = .failed(L10n.tr("ページの文章を読み取れませんでした"))
-                self.host.presentToast(L10n.tr("翻訳に失敗しました"))
+                self.host?.presentToast(L10n.tr("翻訳に失敗しました"))
             }
         }
     }
@@ -295,7 +295,7 @@ public final class PageTranslator {
             startNextJobIfIdle()
         }
         func isCurrent() -> Bool { tokens[job.tabID] == job.token }
-        guard isCurrent(), let managed = host.managedTabs[job.tabID] else { return }
+        guard isCurrent(), let managed = host?.managedTabs[job.tabID] else { return }
 
         do {
             try await session.prepareTranslation()
@@ -332,18 +332,18 @@ public final class PageTranslator {
                 targetCode: job.targetCode,
                 count: translatedCount
             )
-            host.presentToast(L10n.tr("翻訳しました（\(job.sourceCode.uppercased()) → \(job.targetCode.uppercased())）"))
+            host?.presentToast(L10n.tr("翻訳しました（\(job.sourceCode.uppercased()) → \(job.targetCode.uppercased())）"))
         } catch {
             guard isCurrent() else { return }
             statuses[job.tabID] = .failed(error.localizedDescription)
-            host.presentToast(L10n.tr("翻訳できません。言語パックを確認してください"))
+            host?.presentToast(L10n.tr("翻訳できません。言語パックを確認してください"))
         }
     }
 
     public func restoreActiveTab() {
-        guard let tab = host.activeTab, let managed = host.managedTabs[tab.id] else { return }
+        guard let tab = host?.activeTab, let managed = host?.managedTabs[tab.id] else { return }
         managed.evaluateClientScriptWhenResumed(PageTranslationEngine.restoreOriginalJS)
         statuses[tab.id] = .idle
-        host.presentToast(L10n.tr("原文に戻しました"))
+        host?.presentToast(L10n.tr("原文に戻しました"))
     }
 }

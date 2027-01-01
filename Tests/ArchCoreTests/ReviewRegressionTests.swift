@@ -219,4 +219,21 @@ struct ReviewRegressionTests {
         #expect(!downloads("inline; filename=\"attachment.pdf\""))
         #expect(downloads(" Attachment ; filename=a.pdf"))
     }
+
+    @Test("本体が先に破棄されても、残った処理は安全に終わる")
+    func separatedStoresOutliveTheBrowser() async {
+        var store: BrowserStore? = makeStore()
+        weak var released = store
+        let history = store!.history, translator = store!.translator, vault = store!.vault
+        store = nil
+        #expect(released == nil)
+        history.record(title: "A", urlString: "https://a.example/")
+        history.clear()
+        await history.prepareIfNeeded()
+        translator.translatePage(forTabID: UUID())
+        translator.detectLanguage(ofTab: UUID(), url: URL(string: "https://a.example/"))
+        #expect(translator.activeStatus == .idle)
+        #expect(vault.itemsForActiveSite.isEmpty)
+        await vault.lock()
+    }
 }

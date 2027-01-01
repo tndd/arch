@@ -34,7 +34,7 @@ public final class BrowsingHistory {
     @ObservationIgnored private let fileURL: URL
     /// 読めなかった履歴の退避先。
     @ObservationIgnored internal let unusableFileBackup: URL?
-    @ObservationIgnored internal unowned var host: (any BrowsingHistoryHost)!
+    @ObservationIgnored internal weak var host: (any BrowsingHistoryHost)?
 
     internal init(fileURL: URL) {
         self.fileURL = fileURL
@@ -66,12 +66,12 @@ public final class BrowsingHistory {
 
     /// 履歴ドロワーの初回・再展開を 0ms にするためのタブ別軽量データキャッシュ (#157)。
     internal func cachedTimeline(for tab: HistoryPanelSubTab) -> CachedHistoryTimeline {
-        let key = HistorySourceKey(revision: revision, tab: tab, spacesRevision: host.spacesThemeRevision)
+        let key = HistorySourceKey(revision: revision, tab: tab, spacesRevision: host?.spacesThemeRevision ?? 0)
         if let cached = timelineCaches[tab], cached.key == key {
             return cached
         }
         let source = (tab == .history) ? entries : archivedEntries
-        let index = HistoryTimelineBuilder.prepare(entries: source, spaces: host.spaces)
+        let index = HistoryTimelineBuilder.prepare(entries: source, spaces: host?.spaces ?? [])
         let defaultResult = index.result(query: "", filter: .all, bundle: true, expanded: [])
         let archivedCount = source.reduce(into: 0) { if $1.isArchived { $0 += 1 } }
         let built = CachedHistoryTimeline(
@@ -105,12 +105,12 @@ public final class BrowsingHistory {
     }
 
     private var preparationKey: HistorySourceKey {
-        HistorySourceKey(revision: revision, tab: .history, spacesRevision: host.spacesThemeRevision)
+        HistorySourceKey(revision: revision, tab: .history, spacesRevision: host?.spacesThemeRevision ?? 0)
     }
 
     // データ先読みと非表示パネルの準備可否は同じ条件で決める。
     internal var preparationSource: HistorySourceKey? {
-        guard !entries.isEmpty, !host.isHistoryPreparationDeferred,
+        guard !entries.isEmpty, host?.isHistoryPreparationDeferred != true,
               suppressedRevision != revision else { return nil }
         return preparationKey
     }
@@ -128,7 +128,7 @@ public final class BrowsingHistory {
         if let existing = preparation, existing.key == key { return existing.task }
         preparation?.task.cancel()
         let entriesSnapshot = entries
-        let spacesSnapshot = host.spaces
+        let spacesSnapshot = host?.spaces ?? []
         let task = Task(priority: .utility) { [weak self] in
             defer {
                 if !Task.isCancelled { self?.preparation = nil }
@@ -182,7 +182,7 @@ public final class BrowsingHistory {
                 entries[firstIdx].title = title
                 let entry = entries[firstIdx]
                 updateCache { cached in
-                    guard let index = cached.index.replacingTitle(at: firstIdx, entry: entry, spaces: host.spaces),
+                    guard let index = cached.index.replacingTitle(at: firstIdx, entry: entry, spaces: host?.spaces ?? []),
                           let result = cached.defaultResult.replacingTitle(with: index.items[firstIdx]) else { return nil }
                     return (index, result)
                 }
@@ -194,7 +194,7 @@ public final class BrowsingHistory {
             title: title,
             urlString: urlString,
             visitedAt: Date(),
-            spaceID: spaceID ?? host.activeSpaceID
+            spaceID: spaceID ?? host?.activeSpaceID
         )
         entries.insert(entry, at: 0)
 
@@ -206,7 +206,7 @@ public final class BrowsingHistory {
             return activeCount > 2000
         }
         updateCache(newHost: URLResolver.host(for: entry.url)) {
-            let index = $0.index.prepending(entry: entry, spaces: host.spaces)
+            let index = $0.index.prepending(entry: entry, spaces: host?.spaces ?? [])
             return (index, index.result(query: "", filter: .all, bundle: true, expanded: []))
         }
     }
@@ -220,7 +220,7 @@ public final class BrowsingHistory {
         entries[index].title = title
         let entry = entries[index]
         updateCache { cached in
-            guard let updated = cached.index.replacingTitle(at: index, entry: entry, spaces: host.spaces),
+            guard let updated = cached.index.replacingTitle(at: index, entry: entry, spaces: host?.spaces ?? []),
                   let result = cached.defaultResult.replacingTitle(with: updated.items[index]) else { return nil }
             return (updated, result)
         }
@@ -267,7 +267,7 @@ public final class BrowsingHistory {
         revision += 1
         scheduleSave()
         schedulePrewarm()
-        host.showToast(L10n.tr("アーカイブにマークしました"), actionTitle: L10n.tr("元に戻す")) { [weak self] in
+        host?.showToast(L10n.tr("アーカイブにマークしました"), actionTitle: L10n.tr("元に戻す")) { [weak self] in
             self?.unarchive(id)
         }
     }
@@ -285,7 +285,7 @@ public final class BrowsingHistory {
         revision += 1
         scheduleSave()
         schedulePrewarm()
-        host.presentToast(L10n.tr("\(changed) 件をアーカイブに追加しました"))
+        host?.presentToast(L10n.tr("\(changed) 件をアーカイブに追加しました"))
     }
 
     public func unarchive(_ id: UUID) {
@@ -308,7 +308,7 @@ public final class BrowsingHistory {
 
     public func delete(_ id: UUID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        host.redactBehaviorLog(urls: [entries.remove(at: index).urlString])
+        host?.redactBehaviorLog(urls: [entries.remove(at: index).urlString])
         revision += 1
         scheduleSave()
         schedulePrewarm()
@@ -324,8 +324,8 @@ public final class BrowsingHistory {
         revision += 1
         scheduleSave()
         schedulePrewarm()
-        host.redactBehaviorLog(urls: removedURLs)
-        host.presentToast(L10n.tr("\(removed) 件の履歴を削除しました"))
+        host?.redactBehaviorLog(urls: removedURLs)
+        host?.presentToast(L10n.tr("\(removed) 件の履歴を削除しました"))
     }
 
     public func clear(includeArchived: Bool = false) {
@@ -337,8 +337,8 @@ public final class BrowsingHistory {
         revision += 1
         scheduleSave()
         schedulePrewarm()
-        host.redactBehaviorLog(urls: nil)
-        host.presentToast(L10n.tr("履歴を消去しました"))
+        host?.redactBehaviorLog(urls: nil)
+        host?.presentToast(L10n.tr("履歴を消去しました"))
     }
 
     public func clearArchived() {
@@ -348,7 +348,7 @@ public final class BrowsingHistory {
         revision += 1
         scheduleSave()
         schedulePrewarm()
-        host.presentToast(L10n.tr("アーカイブを消去しました"))
+        host?.presentToast(L10n.tr("アーカイブを消去しました"))
     }
 
     // MARK: - 自動整理

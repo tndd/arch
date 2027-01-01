@@ -31,7 +31,7 @@ public final class CredentialVault {
     public internal(set) var savePasswordPrompt: PendingSavePasswordPrompt?
 
     @ObservationIgnored private var sessionToken: String?
-    @ObservationIgnored internal unowned var host: (any CredentialVaultHost)!
+    @ObservationIgnored internal weak var host: (any CredentialVaultHost)?
 
     internal init(settings: BitwardenSettings) {
         self.settings = settings
@@ -49,7 +49,7 @@ public final class CredentialVault {
 
     public var itemsForActiveSite: [BitwardenVaultItem] {
         guard isUnlocked else { return [] }
-        return items.filter { $0.matchesHost(host.activeHost) }
+        return items.filter { $0.matchesHost(host?.activeHost) }
     }
 
     public func matchingPasskeys(for request: WebAuthnGetRequest) -> [BitwardenFido2Credential] {
@@ -78,8 +78,8 @@ public final class CredentialVault {
             BitwardenKeychain.deleteAll()
             refreshKeychainState()
         }
-        host.refreshUserScriptsInAllTabs()
-        host.scheduleSave()
+        host?.refreshUserScriptsInAllTabs()
+        host?.scheduleSave()
     }
 
     public func refreshStatus() async {
@@ -106,7 +106,7 @@ public final class CredentialVault {
         do {
             try await BitwardenBridge.configureServer(cliPath: cli, serverURL: url)
             await refreshStatus()
-            host.presentToast(L10n.tr("Bitwarden のサーバーを更新しました"))
+            host?.presentToast(L10n.tr("Bitwarden のサーバーを更新しました"))
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -132,7 +132,7 @@ public final class CredentialVault {
             items = try await BitwardenBridge.listLoginItems(cliPath: cli, session: session)
             isUnlocked = true
             await refreshStatus()
-            host.presentToast(L10n.tr("Bitwarden のロックを解除しました（\(items.count) 件）"))
+            host?.presentToast(L10n.tr("Bitwarden のロックを解除しました（\(items.count) 件）"))
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -148,13 +148,13 @@ public final class CredentialVault {
             errorMessage = L10n.tr("初回のみマスターパスワードでアンロックすると、次回から Touch ID で開けます。")
             return
         }
-        let shouldRestorePopover = reopenSiteControlOnPasswords || host.isSiteControlPresented
-        let targetTab: SiteControlTab = reopenSiteControlOnPasswords ? .passwords : host.siteControlActiveTab
+        let shouldRestorePopover = reopenSiteControlOnPasswords || host?.isSiteControlPresented == true
+        let targetTab: SiteControlTab = reopenSiteControlOnPasswords ? .passwords : host?.siteControlActiveTab ?? .passwords
 
         // Explicitly close the SwiftUI popover BEFORE launching the system Touch ID dialog
         // so its `isPresented` state transitions cleanly `false -> true` when we restore it afterwards.
-        if host.isSiteControlPresented {
-            host.isSiteControlPresented = false
+        if host?.isSiteControlPresented == true {
+            host?.isSiteControlPresented = false
         }
 
         isBusy = true
@@ -191,12 +191,12 @@ public final class CredentialVault {
             items = try await BitwardenBridge.listLoginItems(cliPath: cli, session: session)
             isUnlocked = true
             await refreshStatus()
-            host.presentToast(L10n.tr("Touch ID で Bitwarden のロックを解除しました"))
+            host?.presentToast(L10n.tr("Touch ID で Bitwarden のロックを解除しました"))
 
             // Restore the Site Control popover cleanly on the Passwords tab after Touch ID finishes.
             if shouldRestorePopover {
-                host.siteControlActiveTab = targetTab
-                host.isSiteControlPresented = false
+                host?.siteControlActiveTab = targetTab
+                host?.isSiteControlPresented = false
                 NSApp.activate(ignoringOtherApps: true)
                 if let mainWindow = NSApp.windows.first(where: { $0.isVisible && !$0.isMiniaturized && !($0 is NSPanel) }) {
                     mainWindow.ignoresMouseEvents = false
@@ -208,7 +208,7 @@ public final class CredentialVault {
                 }
                 if NSApp.isActive {
                     try? await Task.sleep(for: .milliseconds(60))
-                    host.isSiteControlPresented = true
+                    host?.isSiteControlPresented = true
                 }
             }
         } catch {
@@ -228,7 +228,7 @@ public final class CredentialVault {
             try await BitwardenBridge.sync(cliPath: cli, session: session)
             items = try await BitwardenBridge.listLoginItems(cliPath: cli, session: session)
             await refreshStatus()
-            host.presentToast(L10n.tr("Bitwarden を同期しました（\(items.count) 件）"))
+            host?.presentToast(L10n.tr("Bitwarden を同期しました（\(items.count) 件）"))
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -240,7 +240,7 @@ public final class CredentialVault {
         isUnlocked = false
         errorMessage = nil
         savePasswordPrompt = nil
-        host.presentToast(L10n.tr("Bitwarden をロックしました"))
+        host?.presentToast(L10n.tr("Bitwarden をロックしました"))
     }
 
     public func forgetTouchIDCredentials() async {
@@ -254,41 +254,41 @@ public final class CredentialVault {
             await BitwardenBridge.lock(cliPath: cli)
             await refreshStatus()
         }
-        host.presentToast(L10n.tr("保存済みの Touch ID 情報を削除しました"))
+        host?.presentToast(L10n.tr("保存済みの Touch ID 情報を削除しました"))
     }
 
     public func autofill(_ item: BitwardenVaultItem) {
-        guard let managed = host.activeManagedTab, let login = item.login else { return }
+        guard let managed = host?.activeManagedTab, let login = item.login else { return }
         managed.fillCredentials(
             username: login.username ?? "",
             password: login.password ?? "",
             onHost: managed.webView.url?.host ?? ""
         )
-        host.presentToast(L10n.tr("「\(item.name)」の情報を入力しました"))
+        host?.presentToast(L10n.tr("「\(item.name)」の情報を入力しました"))
     }
 
     public func copyUsername(for item: BitwardenVaultItem) {
         guard let username = item.login?.username, !username.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(username, forType: .string)
-        host.presentToast(L10n.tr("ユーザー名をコピーしました"))
+        host?.presentToast(L10n.tr("ユーザー名をコピーしました"))
     }
 
     public func copyPassword(for item: BitwardenVaultItem) {
         guard let password = item.login?.password, !password.isEmpty else { return }
         SecureClipboard.copySecret(password, clearAfterSeconds: 20)
-        host.presentToast(L10n.tr("パスワードをコピーしました（20 秒後に消去）"))
+        host?.presentToast(L10n.tr("パスワードをコピーしました（20 秒後に消去）"))
     }
 
     public func copyTOTP(for item: BitwardenVaultItem) {
         guard let secret = item.login?.totp, let code = TOTPGenerator.generate(from: secret) else { return }
         SecureClipboard.copySecret(code.digits, clearAfterSeconds: 20)
-        host.presentToast(L10n.tr("TOTP コードをコピーしました（20 秒後に消去）"))
+        host?.presentToast(L10n.tr("TOTP コードをコピーしました（20 秒後に消去）"))
     }
 
     internal func handleWebAuthnCreate(_ req: WebAuthnCreateRequest) {
         guard settings.isEnabled, settings.enablePasskeyBridge else {
-            host.managedTabs[req.tabID]?.resolveWebAuthnRequest(requestId: req.id, resultJSON: #"{"fallback":true}"#)
+            host?.managedTabs[req.tabID]?.resolveWebAuthnRequest(requestId: req.id, resultJSON: #"{"fallback":true}"#)
             return
         }
         presentWebAuthnPrompt(.create(req))
@@ -296,7 +296,7 @@ public final class CredentialVault {
 
     internal func handleWebAuthnGet(_ req: WebAuthnGetRequest) {
         guard settings.isEnabled, settings.enablePasskeyBridge else {
-            host.managedTabs[req.tabID]?.resolveWebAuthnRequest(requestId: req.id, resultJSON: #"{"fallback":true}"#)
+            host?.managedTabs[req.tabID]?.resolveWebAuthnRequest(requestId: req.id, resultJSON: #"{"fallback":true}"#)
             return
         }
         presentWebAuthnPrompt(.get(req))
@@ -332,11 +332,11 @@ public final class CredentialVault {
                 for: req, credential: credential, userVerified: settings.requireTouchIDForPasskeys
             )
             webAuthnPrompt = nil
-            host.managedTabs[req.tabID]?.resolveWebAuthnRequest(
+            host?.managedTabs[req.tabID]?.resolveWebAuthnRequest(
                 requestId: req.id,
                 resultJSON: "{\"payload\":\(result.responsePayloadJSON)}"
             )
-            host.presentToast(L10n.tr("Bitwarden のパスキーでサインインしました"))
+            host?.presentToast(L10n.tr("Bitwarden のパスキーでサインインしました"))
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -379,11 +379,11 @@ public final class CredentialVault {
             }
             guard isStillPending(req.id, tabID: req.tabID) else { return }
             webAuthnPrompt = nil
-            host.managedTabs[req.tabID]?.resolveWebAuthnRequest(
+            host?.managedTabs[req.tabID]?.resolveWebAuthnRequest(
                 requestId: req.id,
                 resultJSON: "{\"payload\":\(reg.responsePayloadJSON)}"
             )
-            host.presentToast(L10n.tr("新しいパスキーを Bitwarden に保存しました"))
+            host?.presentToast(L10n.tr("新しいパスキーを Bitwarden に保存しました"))
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -392,13 +392,13 @@ public final class CredentialVault {
     public func fallbackWebAuthnToSystem() {
         guard let prompt = webAuthnPrompt else { return }
         webAuthnPrompt = nil
-        host.managedTabs[prompt.tabID]?.resolveWebAuthnRequest(requestId: prompt.id, resultJSON: #"{"fallback":true}"#)
+        host?.managedTabs[prompt.tabID]?.resolveWebAuthnRequest(requestId: prompt.id, resultJSON: #"{"fallback":true}"#)
     }
 
     public func cancelWebAuthnPrompt() {
         guard let prompt = webAuthnPrompt else { return }
         webAuthnPrompt = nil
-        host.managedTabs[prompt.tabID]?.resolveWebAuthnRequest(
+        host?.managedTabs[prompt.tabID]?.resolveWebAuthnRequest(
             requestId: prompt.id,
             resultJSON: #"{"error":"The operation was cancelled by the user.","errorName":"NotAllowedError"}"#
         )
@@ -445,10 +445,10 @@ public final class CredentialVault {
             )
             items.insert(item, at: 0)
             savePasswordPrompt = nil
-            host.presentToast(L10n.tr("\(prompt.host) のログインを Bitwarden に保存しました"))
+            host?.presentToast(L10n.tr("\(prompt.host) のログインを Bitwarden に保存しました"))
         } catch {
             errorMessage = error.localizedDescription
-            host.presentToast(L10n.tr("Bitwarden に保存できませんでした"))
+            host?.presentToast(L10n.tr("Bitwarden に保存できませんでした"))
         }
     }
 
