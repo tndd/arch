@@ -40,13 +40,40 @@ Arch は macOS ネイティブ（AppKit / WebKit）アプリであるため、Gi
 
 ## 日常の開発フロー
 
-参考所要時間（Apple M4 / ビルド済み `--skip-build` 時の実測目安）:
+参考所要時間（Apple M4、テストはビルド済み。他のビルドが同時に走る負荷の高い状態での実測）:
 
 | コマンド | 対象 | 実測目安 |
 | :--- | :--- | :--- |
-| `./scripts/verify.sh --unit` | Pure 70件（並列）+ Python | 約 1〜5 秒（テスト本体 0.02 秒） |
-| `./scripts/verify.sh`（`--fast`） | Pure + Integration + Python | 約 19 秒 |
-| `./scripts/verify.sh --full` | Pure + Integration + Heavy + Python | 約 84 秒 |
+| `./scripts/verify.sh --only <名前>` | 名前に当たるテストだけ | 差分ビルド + テスト時間（数十秒以内） |
+| `./scripts/verify.sh --unit` | Pure（並列）+ Python | テスト部分 約 10 秒 |
+| `./scripts/verify.sh`（`--fast`） | Pure + Integration + Python | テスト部分 約 30〜40 秒 |
+| `./scripts/verify.sh --full` | Pure + Integration + Heavy + Python | テスト部分 約 50〜65 秒 |
+
+### 直列グループのプロセス分割
+
+直列グループは CPU より WebKit とタイマーの待ちが大半なので、`run_ci_tests.sh` がローカル（Command Line Tools 環境）では 4 つのプロセスに分けて、Pure と同時に実行します。各プロセスの中は直列のままです。
+
+| 名前 | スイート |
+| :--- | :--- |
+| `color` | `PageColorFrame` / `DarkColor` / `LightColor` / `DarkModeRendering` |
+| `tabs` | `FavoriteWarmup` / `ManagedWebTab` / `YouTubeLayoutAudit` |
+| `adblock` | `AdBlockRuleStore` / `AdBlockBundledRules` |
+| `rest` | 上記と Pure 以外のすべて（新しいスイートは自動的にここへ入る） |
+
+- 出力は要約だけ表示します。失敗したプロセスは全文を表示し、全ログは `.build/test-logs/` に残ります。
+- 1 件も実行されなかったプロセスは失敗扱いです。
+- 不安定な失敗が分割のせいか切り分けるときは `ARCH_TEST_SHARDS=0 ./scripts/verify.sh` で従来の順次実行にします。
+- CI（Xcode 環境）は分割せず、`swift test` で順に実行します。
+
+### 時間がかかりやすいところ
+
+- **新しい worktree の初回ビルド**が最も重く、数分かかります（依存の取得と、swift-testing・swift-syntax のビルドを含む）。2 回目以降の差分ビルドは 10 秒前後です。
+- **複数の worktree で同時にビルド・テストする**と互いに CPU を取り合い、どれも遅くなります。
+- SwiftUI の大きな `body` は型検査が急に遅くなります（1 か所で 20 秒を超えた例あり）。遅くなったら次で場所を調べ、関数に分けてください。
+
+```bash
+swift build -Xswiftc -Xfrontend -Xswiftc -warn-long-function-bodies=500
+```
 
 ### 1. 実装中の高速ループ（Pure ユニットのみ）
 
@@ -56,10 +83,10 @@ Arch は macOS ネイティブ（AppKit / WebKit）アプリであるため、Gi
 ./scripts/verify.sh --unit
 ```
 
-特定スイートだけ回す場合:
+特定のスイートやテストだけ回す場合（名前は正規表現。当たるテストが無ければ失敗します）:
 
 ```bash
-swift test --filter ArchCoreTests.AdBlockEngineTests
+./scripts/verify.sh --only AdBlockEngineTests
 ```
 
 ### 2. コミット前・PR 作成前（デフォルト: `fast`）
@@ -113,7 +140,8 @@ gh workflow run ci.yml --ref <branch-name> -f test_mode=fast -f build_release_bu
 - **共有状態（`NSWindow` / `WKWebView` / クリップボード / デフォルトの `WKContentRuleListStore` 等）を触らない純粋なテスト**
   - 既存の Pure スイートに追加するか、新規スイート名を `scripts/run_ci_tests.sh` の `pure_suites` に 1 行追加してください。
 - **AppKit / WebKit / 共有状態を触るテスト**
-  - `@Suite(..., .serialized)` を付けて追加してください。`scripts/run_ci_tests.sh` の変更は不要で、自動的に直列グループで実行されます。
+  - `@Suite(..., .serialized)` を付けて追加してください。`scripts/run_ci_tests.sh` の変更は不要で、自動的に直列グループ（`rest`）で実行されます。
+  - 直列グループは複数プロセスに分かれます。クリップボードやキーウィンドウのように Mac 全体で共有するものを触るスイートは、`rest` 以外に移さないでください。
 - **同梱 15 万件の AdBlock リストや重い実コンパイルを伴うテスト**
   - `AdBlockBundledRulesTests` や `YouTubeLayoutAuditTests` など、`TestTiers.isHeavyEnabled` でガードされた Heavy スイートに追加してください。
 - **カスタムフィルタやホワイトリスト等のロジック検証**
