@@ -231,6 +231,25 @@ struct FavoriteWarmupTests {
         #expect(ContinuousClock.now - started >= .seconds(1))
     }
 
+    @Test("起動時の暖気が0件になる理由を返す")
+    func startupBlocker() {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore()
+        #expect(store.startupPrewarmBlocker == nil)
+        let id = add("tile", to: store)
+        #expect(store.startupPrewarmBlocker == nil)
+        store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: true, thermalState: .nominal))
+        #expect(store.startupPrewarmBlocker == .lowPowerWithoutAlwaysTile)
+        store.setFavoriteWarmupPolicy(.always, forTabID: id)
+        #expect(store.startupPrewarmBlocker == nil)
+        store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .serious))
+        #expect(store.startupPrewarmBlocker == .thermalPressure)
+        store.setFavoriteWarmupPolicy(.off, forTabID: id)
+        #expect(store.startupPrewarmBlocker == .allTilesOff)
+        store.updatePowerSettings { $0.prewarmFavoriteTabs = false }
+        #expect(store.startupPrewarmBlocker == nil)
+    }
+
     @Test("総スイッチがオフなら凍結は使えない (#184)")
     func freezeUnavailableWithoutSPI() {
         defer { try? FileManager.default.removeItem(at: directory) }

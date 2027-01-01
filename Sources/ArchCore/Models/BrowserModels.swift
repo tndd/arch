@@ -551,6 +551,24 @@ public struct ClosedTabRecord: Identifiable, Equatable, Sendable {
     }
 }
 
+/// 起動時の暖気の対象が 1 件もない理由。設定画面に表示する。
+public enum StartupPrewarmBlocker: Equatable, Sendable {
+    case lowPowerWithoutAlwaysTile
+    case thermalPressure
+    case allTilesOff
+
+    public var explanation: String {
+        switch self {
+        case .lowPowerWithoutAlwaysTile:
+            return "低電力モード中のため、起動時に暖気するタイルは 0 件です。タイルを右クリックして「バックグラウンド暖気」→「常に暖気」にすると対象になります。"
+        case .thermalPressure:
+            return "本体が高温のため、起動時の暖気を止めています。"
+        case .allTilesOff:
+            return "すべてのタイルの暖気がオフのため、起動時に暖気するタイルは 0 件です。"
+        }
+    }
+}
+
 /// タイル（共有お気に入り）単位のバックグラウンド暖気ポリシー (#162)。
 /// - `automatic`: グローバル設定と過去の初回ロード時間（自動学習）に応じて優先暖気
 /// - `always`: バッテリー駆動時も含めて最優先で暖気＆凍結待機（muse.ai 等の重い SPA 向け）

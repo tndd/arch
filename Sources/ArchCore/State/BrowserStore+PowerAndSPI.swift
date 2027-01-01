@@ -191,6 +191,16 @@ extension BrowserStore {
             && !systemPowerProfile.isUnderThermalPressure
     }
 
+    /// 事前読み込みがオンなのに、起動時の暖気の対象が 1 件もない理由。対象がある場合は nil。
+    public var startupPrewarmBlocker: StartupPrewarmBlocker? {
+        guard powerSettings.prewarmFavoriteTabs, !sharedFavorites.isEmpty else { return nil }
+        if sharedFavorites.allSatisfy({ $0.resolvedWarmupPolicy == .off }) { return .allTilesOff }
+        if prewarmsOnlyExplicitTiles {
+            return sharedFavorites.contains { $0.resolvedWarmupPolicy == .always } ? nil : .lowPowerWithoutAlwaysTile
+        }
+        return effectiveMaxAutoPrewarmFavoriteCount == 0 ? .thermalPressure : nil
+    }
+
     public var effectiveMaxAutoPrewarmFavoriteCount: Int {
         guard powerSettings.adaptiveBatteryPowerSaving else {
             return Self.maxAutoPrewarmFavoriteCount
