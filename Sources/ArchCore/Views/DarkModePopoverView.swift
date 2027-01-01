@@ -7,6 +7,8 @@ public struct DarkModePopoverView: View {
     public let embeddedInSettings: Bool
     public let embeddedInControlCenter: Bool
     @State private var showsDetails: Bool
+    /// 専用設定を残したまま全体を編集しているサイト。別のサイトに移ると選び直す。
+    @State private var editingGlobalFor: String?
 
     private enum Scope: String, CaseIterable, Identifiable {
         case all, site
@@ -33,11 +35,11 @@ public struct DarkModePopoverView: View {
     }
 
     private var isEditingSite: Bool {
-        store.darkModeSettings.hasSiteRule(forHost: activeHost)
+        activeHost != editingGlobalFor && store.darkModeSettings.hasSiteRule(forHost: activeHost)
     }
 
     private var currentConfig: DarkModeSiteConfig {
-        store.darkModeSettings.effectiveConfig(forHost: activeHost)
+        store.darkModeSettings.effectiveConfig(forHost: isEditingSite ? activeHost : nil)
     }
 
     private func mutateCurrent(_ transform: (inout DarkModeSiteConfig) -> Void) {
@@ -97,6 +99,7 @@ public struct DarkModePopoverView: View {
             }
         }
         .padding(embeddedInSettings ? 0 : 6)
+        .onChange(of: activeHost) { _, _ in editingGlobalFor = nil }
         .frame(width: isFlexibleWidth ? nil : 330)
         .frame(maxWidth: isFlexibleWidth ? .infinity : nil, alignment: .leading)
     }
@@ -124,7 +127,12 @@ public struct DarkModePopoverView: View {
     private func scopePicker(_ host: String) -> some View {
         let selection = Binding<Scope>(
             get: { isEditingSite ? .site : .all },
-            set: { store.setDarkModeUsesSiteTheme($0.isSite) }
+            set: { scope in
+                editingGlobalFor = scope.isSite ? nil : host
+                if scope.isSite && !store.darkModeSettings.hasSiteRule(forHost: host) {
+                    store.setDarkModeUsesSiteTheme(true)
+                }
+            }
         )
         let title: (Scope) -> String = { $0.isSite ? "\(host) だけ" : "すべてのサイト" }
 
@@ -135,12 +143,15 @@ public struct DarkModePopoverView: View {
             )
             .help(host)
 
-            if isEditingSite {
+            if store.darkModeSettings.hasSiteRule(forHost: host) {
                 HStack(spacing: 8) {
-                    Text("ここでの変更は、このサイトだけに効きます")
+                    Text(isEditingSite ? "ここでの変更は、このサイトだけに効きます" : "このサイトには専用設定があります")
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 6)
-                    Button { store.setDarkModeUsesSiteTheme(false) } label: {
+                    Button {
+                        editingGlobalFor = nil
+                        store.setDarkModeUsesSiteTheme(false)
+                    } label: {
                         Label("共通に戻す", systemImage: "arrow.uturn.backward")
                             .contentShape(Rectangle())
                     }
@@ -248,7 +259,7 @@ public struct DarkModePopoverView: View {
                 }
                 TextEditor(text: Binding(
                     get: { currentConfig.customCSS },
-                    set: { store.updateCustomCSSForCurrentContext($0, sharedOnly: embeddedInSettings) }
+                    set: { store.updateCustomCSSForCurrentContext($0, sharedOnly: !isEditingSite) }
                 ))
                 .accessibilityLabel("カスタム CSS")
                 .font(.system(size: 11, design: .monospaced))

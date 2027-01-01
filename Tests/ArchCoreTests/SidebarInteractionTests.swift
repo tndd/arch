@@ -756,6 +756,12 @@ struct SidebarInteractionTests {
         store.setDarkModeUsesSiteTheme(true)
         store.updateDarkModeForCurrentContext { $0.brightness = 65 }
         #expect(store.darkModeSettings.global.brightness == 100)
+        // 全体を編集しても、専用の色調とオン・オフを残す。
+        store.setSiteOnlyDarkModeEnabled(false)
+        store.updateDarkModeGlobal { $0.brightness = 90 }
+        #expect(store.darkModeSettings.effectiveConfig(forHost: host).brightness == 65)
+        #expect(!store.darkModeSettings.effectiveConfig(forHost: host).isEnabled)
+        store.updateDarkModeGlobal { $0.brightness = 100 }
         store.setDarkModeUsesSiteTheme(false)
         #expect(store.darkModeSettings.effectiveConfig(forHost: host).brightness == 100)
         // 選び直せば、専用の値が戻る。
