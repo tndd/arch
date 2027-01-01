@@ -311,6 +311,8 @@ struct DarkColorTests: PageColorTesting {
         "document.documentElement.dataset.theme = 'b'",
         "document.body.insertAdjacentHTML('beforeend', '<section data-theme=b><p>b</p></section>')",
         "document.querySelector('div').dataset.theme = 'b'",
+        // テーマの切り替えと同時に、別の使われていないテーマが増えても見逃さない。
+        "document.documentElement.dataset.theme = 'b'; document.head.insertAdjacentHTML('beforeend', '<style>[data-theme=c] {' + Array.from({ length: 50 }, (_, i) => '--y' + i + ': #fff;').join('') + '}</style>')",
     ])
     func idleThemeIsConvertedWhenItIsUsed(change: String) async throws {
         let fill = (0..<50).map { "--x\($0): #ffffff;" }.joined()

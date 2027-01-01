@@ -389,8 +389,8 @@ enum PageColorScript {
         };
         const watchIdleThemes = () => {
             idleSelector = Array.from(new Set(idleThemes.values())).join(',');
-            themeObserver.disconnect();
-            if (!idleThemes.size) return;
+            if (!idleThemes.size) { themeObserver.disconnect(); return; }
+            // 監視したまま条件だけを差し替える。外すと、まだ届いていない変化の記録が失われる。
             themeObserver.observe(document, { childList: true, subtree: true, ...(themeTriggers.size ? { attributes: true, attributeFilter: [...themeTriggers] } : {}) });
         };
         const wakeThemes = () => {
