@@ -101,7 +101,7 @@ internal enum SidebarTabContextMenuBuilder {
         if tab.isFavorite {
             let policies = FavoriteWarmupPolicy.allCases.map { policy in
                 ThemedContextMenuEntry.item(policy.localizedTitle, isChecked: tab.resolvedWarmupPolicy == policy) {
-                    store.warmup.setFavoriteWarmupPolicy(policy, forTabID: tab.id)
+                    store.setFavoriteWarmupPolicy(policy, forTabID: tab.id)
                 }
             }
             entries.append(.submenu(L10n.tr("バックグラウンド暖気"), systemImage: "flame", items: policies))

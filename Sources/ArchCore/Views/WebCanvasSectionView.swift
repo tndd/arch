@@ -41,7 +41,7 @@ internal struct WebCanvasSectionView: View {
             }
 
             // Floating Find-in-Page bar (Cmd+F)
-            if store.find.isPresented {
+            if store.isFindBarPresented {
                 HStack {
                     Spacer()
                     FindInPageBarView(store: store)

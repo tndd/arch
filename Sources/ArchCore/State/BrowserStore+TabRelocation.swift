@@ -95,7 +95,8 @@ extension BrowserStore {
         for id in uniqueIDs {
             if let fIdx = sharedFavorites.firstIndex(where: { $0.id == id }) {
                 var tab = sharedFavorites.remove(at: fIdx)
-                warmup.release(id)
+                prewarmingFavoriteTabIDs.remove(id)
+                warmFrozenTabIDs.remove(id)
                 for otherIdx in spaces.indices where otherIdx != sIdx && spaces[otherIdx].activeTabID == id {
                     spaces[otherIdx].activeTabID = nil
                 }
@@ -123,7 +124,7 @@ extension BrowserStore {
             spaces[sIdx].tabs.append(contentsOf: movingTabs)
         }
         for moved in movingTabs {
-            pulses.trigger(moved.id)
+            triggerTabPulse(moved.id)
         }
         scheduleSave()
     }
@@ -172,7 +173,7 @@ extension BrowserStore {
             sharedFavorites.append(contentsOf: movingTabs)
         }
         for moved in movingTabs {
-            pulses.trigger(moved.id)
+            triggerTabPulse(moved.id)
         }
         scheduleSave()
     }
@@ -251,11 +252,11 @@ extension BrowserStore {
             }
         }
         for id in seen {
-            warmup.prewarmingTabIDs.remove(id)
+            prewarmingFavoriteTabIDs.remove(id)
             if case .favorites = target {
                 // グリッド内並べ替えでは凍結状態を維持
             } else {
-                warmup.frozenTabIDs.remove(id)
+                warmFrozenTabIDs.remove(id)
             }
         }
 
@@ -284,7 +285,7 @@ extension BrowserStore {
             }
         }
         for moved in movingTabs {
-            pulses.trigger(moved.id)
+            triggerTabPulse(moved.id)
         }
         scheduleSave()
     }

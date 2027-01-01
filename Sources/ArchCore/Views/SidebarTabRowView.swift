@@ -62,11 +62,11 @@ internal struct SidebarTabRowView: View {
     }
 
     private var tabPulseToken: Int {
-        store.pulses.token(for: tab.id)
+        store.tabPulseToken(for: tab.id)
     }
 
     private var isTabPulseActive: Bool {
-        store.pulses.isActive(tab.id)
+        store.isTabPulseActive(tab.id)
     }
 
     private var runtime: TabRuntimeState? {

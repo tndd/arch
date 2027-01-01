@@ -67,7 +67,7 @@ extension BrowserStore {
             mutedTabIDs.remove(tabID)
         }
         managedTabs[tabID]?.setAudioMuted(muted)
-        pulses.trigger(tabID)
+        triggerTabPulse(tabID)
         logBehavior(muted ? "tabMuted" : "tabUnmuted", tabID: tabID, spaceID: spaceID(ofTab: tabID))
     }
 

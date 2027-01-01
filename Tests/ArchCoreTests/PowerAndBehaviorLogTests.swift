@@ -356,7 +356,7 @@ struct PowerAndBehaviorLogTests {
         #expect(store.isTabLoaded(fav1.id))
 
         // 2. prewarmFavoriteTabs loads remaining unloaded favorites sequentially
-        let prewarmed = await store.warmup.prewarmFavoriteTabs(
+        let prewarmed = await store.prewarmFavoriteTabs(
             perTabTimeout: .milliseconds(120),
             interTabCooldown: .zero,
             requireOpenWindow: false
@@ -482,12 +482,12 @@ struct PowerAndBehaviorLogTests {
 
         let store = BrowserStore(stateFileURL: tempURL, enableWebKitCompilation: false)
         store.applySystemPowerProfile(battery)
-        #expect(store.warmup.effectiveMaxAutoPrewarmFavoriteCount == 2)
+        #expect(store.effectiveMaxAutoPrewarmFavoriteCount == 2)
         #expect(store.effectiveMaxRetainedHiddenWebViews == 4)
         #expect(store.effectiveExperimentalSettings.enableBackgroundAnimationFreeze == true)
 
         store.updatePowerSettings { $0.adaptiveBatteryPowerSaving = false }
-        #expect(store.warmup.effectiveMaxAutoPrewarmFavoriteCount == FavoriteWarmup.maxAutoPrewarmFavoriteCount)
+        #expect(store.effectiveMaxAutoPrewarmFavoriteCount == BrowserStore.maxAutoPrewarmFavoriteCount)
         #expect(store.effectiveMaxRetainedHiddenWebViews == OpaqueWebHostNSView.maxRetainedHiddenWebViews)
         #expect(store.effectiveExperimentalSettings.enableBackgroundAnimationFreeze == false)
     }

@@ -92,8 +92,9 @@ extension BrowserStore {
 
     internal func wakeSplitPartner(_ id: UUID) {
         guard let tab = tab(withID: id) else { return }
-        if video.tabID == id { video.end() }
-        warmup.release(id)
+        if backgroundVideoID == id { endBackgroundVideo() }
+        prewarmingFavoriteTabIDs.remove(id)
+        warmFrozenTabIDs.remove(id)
         let managed = ensureManagedTab(for: tab, in: activeSpace)
         managed.markActivatedByUser()
         tabActivity[id].isSilentlyBackgrounded = false

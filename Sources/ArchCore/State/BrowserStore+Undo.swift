@@ -60,7 +60,7 @@ extension BrowserStore {
             }
             touchLastAccessed(tabID: item.tab.id, at: Date())
             closedTabStack.removeAll { $0.tabID == item.tab.id }
-            pulses.trigger(item.tab.id)
+            triggerTabPulse(item.tab.id)
         }
         if let active = removed.first(where: \.wasActive), tab(withID: active.tab.id) != nil {
             selectTab(active.tab.id, inSpaceID: spaceID(ofTab: active.tab.id))

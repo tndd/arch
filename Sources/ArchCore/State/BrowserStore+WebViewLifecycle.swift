@@ -81,7 +81,7 @@ extension BrowserStore {
             if self?.responseTimingID == tabID {
                 self?.continueResponseTiming(on: tabID, url: url)
             }
-            if self?.video.tabID == tabID { self?.video.end() }
+            if self?.backgroundVideoID == tabID { self?.endBackgroundVideo() }
             self?.handleTabDidCommitNavigation(tabID: tabID)
         }
         managed.onDidFinishLoad = { [weak self] tabID, url in
@@ -100,7 +100,7 @@ extension BrowserStore {
         managed.onInitialLoadMilestone = { [weak self] tabID, milestone, elapsedMs, url, detail in
             guard let self else { return }
             if milestone == "didFinish" {
-                self.warmup.measureTileContentReady(tabID: tabID)
+                self.measureTileContentReady(tabID: tabID)
             }
             self.logBehavior(
                 "tabLoadTiming",
@@ -135,14 +135,14 @@ extension BrowserStore {
             self?.handleTabAudioStateChanged(tabID: tabID, isPlaying: isPlaying)
         }
         managed.onVideoMeasurement = { [weak self, weak managed] in
-            guard let self, let managed, self.video.tabID == managed.tabID,
+            guard let self, let managed, self.backgroundVideoID == managed.tabID,
                   self.managedTabs[managed.tabID] === managed else { return }
-            self.video.refreshPanel()
+            self.refreshVideoPanel()
         }
         managed.onBackgroundVideoRemoved = { [weak self, weak managed] in
-            guard let self, let managed, self.video.tabID == managed.tabID,
+            guard let self, let managed, self.backgroundVideoID == managed.tabID,
                   self.managedTabs[managed.tabID] === managed else { return }
-            self.video.end()
+            self.endBackgroundVideo()
         }
         managed.onWebAuthnCreate = { [weak self] req in
             self?.vault.handleWebAuthnCreate(req)
@@ -192,7 +192,7 @@ extension BrowserStore {
             let tab = tabForLog(tabID)
             logBehavior("tabWebViewDetached", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab?.urlString, title: tab?.title, detail: reason)
         }
-        if video.tabID == tabID { video.end() }
+        if backgroundVideoID == tabID { endBackgroundVideo() }
         if let managed = managedTabs.removeValue(forKey: tabID) {
             if SuspendedPageStates.keepsState(for: reason), let page = managed.capturePageState() {
                 suspendedPages.store(page.state, urlString: page.urlString, for: tabID)
@@ -204,7 +204,13 @@ extension BrowserStore {
         if heldDisplayTabID == tabID {
             heldDisplayTabID = nil
         }
-        warmup.release(tabID)
+        prewarmingFavoriteTabIDs.remove(tabID)
+        warmFrozenTabIDs.remove(tabID)
+        if hoveredFavoriteTabID == tabID {
+            hoverPrewarmTask?.cancel()
+            hoverPrewarmTask = nil
+            hoveredFavoriteTabID = nil
+        }
         tabActivity.discard(tabID)
         loadedTabIDs.remove(tabID)
         mutedTabIDs.remove(tabID)
@@ -217,7 +223,7 @@ extension BrowserStore {
         if let partner = activeSplit?.partner(of: id) { wakeSplitPartner(partner) }
         tabActivity[id].isSilentlyBackgrounded = false
         tabActivity[id].isAnimationFrozen = false
-        warmup.frozenTabIDs.remove(id)
+        warmFrozenTabIDs.remove(id)
         managedTabs[id]?.markActivatedByUser()
         touchLastAccessed(tabID: id, at: Date())
         recordDiagnosticBreadcrumb("resumeTab.powerState")
@@ -229,7 +235,7 @@ extension BrowserStore {
             self.recordDiagnosticBreadcrumb("resumeTab.mediaAndCaret")
             self.managedTabs[id]?.setMediaPlaybackSuspended(false)
             let hasActiveChromeTextInput = self.isCommandBarPresented
-                || self.find.isPresented
+                || self.isFindBarPresented
                 || self.inlineRenamingTabID != nil
                 || self.inlineRenamingFolderID != nil
             self.managedTabs[id]?.restoreCaretAndInputReadinessIfNeeded(allowFirstResponderRestore: !hasActiveChromeTextInput)
@@ -329,9 +335,9 @@ extension BrowserStore {
         }
 
         if didChangeURL, let finalURL = updatedURL, !finalURL.isEmpty {
-            pulses.trigger(tabID, coalesceInterval: .milliseconds(300))
-            if tabID == activeTab?.id && find.isPresented {
-                find.resetMatches()
+            triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
+            if tabID == activeTab?.id && isFindBarPresented {
+                resetFindMatchCountsForContextChange()
             }
             // Label the transition with a store-initiated kind when one is pending
             // (back / forward / reload / typed); anything else arrived through the

@@ -281,7 +281,7 @@ extension SettingsView {
                     get: { store.powerSettings.prewarmFavoriteTabs },
                     set: { enabled in store.updatePowerSettings { $0.prewarmFavoriteTabs = enabled } }
                 ))
-                if let blocker = store.warmup.startupPrewarmBlocker {
+                if let blocker = store.startupPrewarmBlocker {
                     Text(blocker.explanation)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -291,13 +291,13 @@ extension SettingsView {
                     get: { store.powerSettings.freezePrewarmedFavorites },
                     set: { enabled in store.updatePowerSettings { $0.freezePrewarmedFavorites = enabled } }
                 ))
-                .disabled(!store.warmup.isFavoriteFreezeAvailable)
-                if !store.warmup.isFavoriteFreezeAvailable {
+                .disabled(!store.isFavoriteFreezeAvailable)
+                if !store.isFavoriteFreezeAvailable {
                     Text(L10n.tr("凍結は現在使えません。「分離された WebKit Private SPI を有効化」がオフか、セーフモードです。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                LabeledContent(L10n.tr("凍結待機中のタイル"), value: L10n.tr("\(store.warmup.frozenTabIDs.count) 件"))
+                LabeledContent(L10n.tr("凍結待機中のタイル"), value: L10n.tr("\(store.warmFrozenTabIDs.count) 件"))
                 Toggle(L10n.tr("ポインタを重ねたタイルを先読み"), isOn: Binding(
                     get: { store.powerSettings.hoverPrewarmFavorites },
                     set: { enabled in store.updatePowerSettings { $0.hoverPrewarmFavorites = enabled } }

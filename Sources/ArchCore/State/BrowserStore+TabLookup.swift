@@ -115,7 +115,7 @@ extension BrowserStore {
         if contentReadyTabIDs.contains(tab.id) {
             return loadedActiveManagedTab
         }
-        if let heldID = heldDisplayTabID, heldID != tab.id, heldID != video.tabID,
+        if let heldID = heldDisplayTabID, heldID != tab.id, heldID != backgroundVideoID,
            loadedTabIDs.contains(heldID), let held = managedTabs[heldID] {
             return held
         }
@@ -145,10 +145,10 @@ extension BrowserStore {
             seen.insert(active.tabID)
         }
 
-        if !warmup.prewarmingTabIDs.isEmpty {
+        if !prewarmingFavoriteTabIDs.isEmpty {
             for tab in sharedFavorites {
-                guard warmup.prewarmingTabIDs.contains(tab.id),
-                      tab.id != displayedID, tab.id != video.tabID, split?.contains(tab.id) != true,
+                guard prewarmingFavoriteTabIDs.contains(tab.id),
+                      tab.id != displayedID, tab.id != backgroundVideoID, split?.contains(tab.id) != true,
                       !seen.contains(tab.id),
                       loadedTabIDs.contains(tab.id),
                       let managed = managedTabs[tab.id] else {
@@ -204,7 +204,7 @@ extension BrowserStore {
     /// transitions, including background favorite prewarms (#184), and reveals Display Hold after a short grace.
     internal func handleTabDidCommitNavigation(tabID: UUID) {
         vault.dismissWebAuthnPrompt(forTab: tabID)
-        pulses.trigger(tabID, coalesceInterval: .milliseconds(300))
+        triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
         guard !contentReadyTabIDs.contains(tabID) else { return }
         tabActivity[tabID].displayHoldTask?.cancel()
         tabActivity[tabID].displayHoldTask = nil
