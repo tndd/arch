@@ -134,34 +134,20 @@ public enum DarkModeEngine {
         let css = '', custom = '', mode = 'Off', colors = null;
         let inverted = false, judgeTimer = 0, scanTimer = 0, judgedAt = -Infinity;
 
-        const luminance = (value) => {
-            const color = archParseColor(value);
-            if (!color || color[3] < 0.5) return null;
-            return (0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255;
-        };
         const isDarkPage = () => {
-            // 変換中のページでは、表示中の色から元の明暗をたどる。決められなければ変換を戻して調べ直す。
-            const tone = (node, name, role, isDark) => {
+            // 変換中のページでは、表示中の色から元の明暗をたどる。
+            const isDark = (node, name, role, judge) => {
                 const color = archParseColor(getComputedStyle(node).getPropertyValue(name));
                 if (!color || color[3] < 0.5) return undefined;
                 const known = archColors.wasDark(color, role);
-                if (known === null) throw archColors;
-                return known === undefined ? isDark(luminance(`rgb(${color.slice(0, 3).join(', ')})`)) : known;
+                return known === undefined ? judge((0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]) / 255) : known;
             };
-            const look = () => {
-                const background = [document.body, document.documentElement]
-                    .map((node) => tone(node, 'background-color', 'bg', (value) => value < 0.4))
-                    .find((value) => value !== undefined);
-                if (background !== undefined) return background;
-                // 背景の指定がないページは、文字色が明るければ暗色の配色とみなす。
-                const isTextDark = tone(document.body, 'color', 'text', (value) => value <= 0.6);
-                return isTextDark === false;
-            };
-            try { return look(); } catch (error) {
-                if (error !== archColors) throw error;
-                archColors.stop();
-                return look();
-            }
+            const background = [document.body, document.documentElement]
+                .map((node) => isDark(node, 'background-color', 'bg', (value) => value < 0.4))
+                .find((value) => value !== undefined);
+            if (background !== undefined) return background;
+            // 背景の指定がないページは、文字色が明るければ暗色の配色とみなす。
+            return isDark(document.body, 'color', 'text', (value) => value <= 0.6) === false;
         };
 
         // 背景画像はクラスや background の一括指定でも付くため、計算後の値で見つける。

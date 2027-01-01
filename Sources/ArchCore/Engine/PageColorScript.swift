@@ -68,8 +68,18 @@ enum PageColorScript {
             [r, g, b] = [r, g, b].map((v) => (v * brightness - 0.5) * contrast + 0.5);
             const gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             [r, g, b] = [r, g, b].map((v) => v + (gray - v) * grayscale);
-            const tone = [0.393 * r + 0.769 * g + 0.189 * b, 0.349 * r + 0.686 * g + 0.168 * b, 0.272 * r + 0.534 * g + 0.131 * b];
-            return [r, g, b].map((v, i) => Math.round(Math.min(1, Math.max(0, v + (tone[i] - v) * sepia)) * 255));
+            const tinted = [0.393 * r + 0.769 * g + 0.189 * b, 0.349 * r + 0.686 * g + 0.168 * b, 0.272 * r + 0.534 * g + 0.131 * b];
+            const result = [r, g, b].map((v, i) => Math.round(Math.min(1, Math.max(0, v + (tinted[i] - v) * sepia)) * 255));
+            if (isDarkScheme() && role !== 'border') noteTone(result, rgb, role);
+            return result;
+        };
+        /// 変換後の色 → 元が暗かったか。変換中のページでも、本来の配色を判定できるようにする。
+        /// 明るい色と暗い色が同じ結果になることがあるため、青の奇数・偶数（見た目では分からない差）で分ける。
+        let tones = new Map();
+        const noteTone = (result, [r, g, b], role) => {
+            const isDark = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.4;
+            if ((result[2] % 2 === 1) !== (isDark === (role === 'text'))) result[2] += result[2] < 255 ? 1 : -1;
+            tones.set(role + result.join(), isDark);
         };
         const hex = (rgb) => '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('');
 
@@ -84,18 +94,11 @@ enum PageColorScript {
             let result = null;
             if (color) {
                 const rgb = color[3] === 0 ? null : soften(color, role);
-                if (rgb) noteTone(rgb, color, role);
                 result = !rgb ? text : color[3] < 1 ? `rgba(${rgb.join(', ')}, ${+color[3].toFixed(3)})` : hex(rgb);
             }
             if (literals.size > 5000) literals.clear();
             literals.set(key, result);
             return result;
-        };
-        /// 変換後の色 → 元は明るかったか暗かったか。変換中のページでも、本来の配色を判定できるようにする。
-        let tones = new Map();
-        const noteTone = (rgb, [r, g, b], role) => {
-            const key = role + rgb.join(), bit = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.4 ? 1 : 2;
-            tones.set(key, (tones.get(key) || 0) | bit);
         };
         /// `255 255 255` や `0 0% 100%` のように、関数の外に置かれた成分だけの値。
         const softenComponents = (text, kind, role) => {
@@ -104,7 +107,6 @@ enum PageColorScript {
             const color = archParseColor(`${kind}(${parts.join(', ')})`);
             if (!color) return null;
             const rgb = soften(color, role), separator = text.includes(',') ? ', ' : ' ';
-            noteTone(rgb, color, role);
             if (kind === 'rgb') return rgb.join(separator);
             const [h, s, l] = toHSL(rgb);
             return [h.toFixed(1), (s * 100).toFixed(1) + '%', (l * 100).toFixed(1) + '%'].join(separator);
@@ -131,10 +133,7 @@ enum PageColorScript {
             const match = /^\s*([\d.]+(?:%|deg)?)[\s,]+([\d.]+%?)[\s,]+([\d.]+%?)\s*[,/]\s*(.+)$/s.exec(inner);
             if (!match || !/^(rgb|hsl)/i.test(name)) return null;
             const color = archParseColor(`${name.slice(0, 3)}(${match[1]}, ${match[2]}, ${match[3]})`);
-            if (!color) return null;
-            const rgb = soften(color, role);
-            noteTone(rgb, color, role);
-            return `rgb(${rgb.join(' ')} / ${match[4]})`;
+            return color && `rgb(${soften(color, role).join(' ')} / ${match[4]})`;
         };
         const token = /url\(|var\(|["']|#[0-9a-f]{3,8}(?![\w-])|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|[\w-]+/gi;
         const softenValue = (value, isVariable, role) => {
@@ -182,10 +181,12 @@ enum PageColorScript {
         const shorthands = (name) => /^background/.test(name) ? ['background']
             : /^border/.test(name) ? [name.replace(/-color$/, ''), 'border-color', 'border']
             : [name.replace(/-color$/, '')];
+        const hasMask = (style) => /url\(|var\(/.test(style.getPropertyValue('mask-image') || style.getPropertyValue('-webkit-mask-image') || style.getPropertyValue('mask'));
         const roleOf = (name, style) => {
             if (/^(border|outline|column-rule)/.test(name)) return 'border';
             // 背景を文字の形に切り抜く場合、その背景が文字の色になる。
-            if (/^background/.test(name)) return /text/.test(style.getPropertyValue('-webkit-background-clip')) ? 'text' : 'bg';
+            // マスク画像で型抜きしたアイコンも、背景色がアイコンの色になる。
+            if (/^background/.test(name)) return /text/.test(style.getPropertyValue('-webkit-background-clip')) || hasMask(style) ? 'text' : 'bg';
             return /shadow$|^scrollbar-color$/.test(name) ? 'bg' : 'text';
         };
         // ---- ダークの変数 ----
@@ -448,9 +449,10 @@ enum PageColorScript {
 
         // ---- 要素に直接書かれた色 ----
         // style 属性は書き換えない。編集中の文書に変換後の色が保存されるのを避け、属性の一致で上書きする。
-        let base = null, inline = null, inlineKeys = new Set();
+        let base = null, inline = null, inlineSheet = null, inlineKeys = new Set();
         const quoted = (text) => '"' + text.replace(/["\\]/g, '\\$&').replace(/\n/g, '\\a ') + '"';
-        const scratch = document.createElement('i').style;
+        // ページの要素を使うと、書き込むたびにページ側の属性セレクタの照合が走って遅い。
+        const scratch = document.implementation.createHTMLDocument('').createElement('i').style;
         const visitInline = (element) => {
             const text = element.getAttribute('style');
             if (!text || text.length > 4000 || !mayHaveColor.test(text)) return;
@@ -489,18 +491,31 @@ enum PageColorScript {
             const color = notColors.has(value.toLowerCase()) ? null : archParseColor(value);
             return !!color && color[3] > 0 && toHSL(color)[2] < 0.4;
         };
+        /// 白と黒の組み合わせで描かれた図（QR コードなど）は、片方だけ変えると読めなくなるため、そのまま残す。
+        const keepAttribute = 'data-arch-color-keep';
+        const keepsOwnColors = (element) => {
+            const svg = element.ownerSVGElement || element;
+            if (svg.hasAttribute(keepAttribute)) return true;
+            const isMixed = Array.from(svg.querySelectorAll('[fill]')).slice(0, 50).some((shape) => {
+                const value = shape.getAttribute('fill').toLowerCase(), color = notColors.has(value) ? null : archParseColor(value);
+                return !!color && color[3] > 0.5 && toHSL(color)[2] > 0.9;
+            });
+            if (isMixed) svg.setAttribute(keepAttribute, '');
+            return isMixed;
+        };
         const visitAttributes = (element) => {
             for (const [name, tag, property, inner = ''] of attributes) {
                 if (tag && element.localName !== tag) continue;
                 const value = element.getAttribute(name);
                 // 図の色はダークで見えなくなる暗いものだけを明るくする。
-                if (/^(fill|stroke)$/.test(name) && !(isDarkScheme() && value && isDarkColor(value))) continue;
+                if (/^(fill|stroke)$/.test(name) && !(isDarkScheme() && value && isDarkColor(value) && !keepsOwnColors(element))) continue;
                 const key = `${tag}[${name}]${value}`;
                 if (!value || inlineKeys.has(key)) continue;
                 inlineKeys.add(key);
                 const next = softenLiteral(/^[0-9a-f]{6}$/i.test(value) ? '#' + value : value, name === 'bgcolor' ? 'bg' : 'text');
                 // 詳細度 0 で先頭に置き、ページの CSS があればそちらを優先する。
-                if (next) insert(base.sheet.cssRules[0], `:where(${tag}[${name}=${quoted(value)}]${inner}) { ${property}: ${next} }`);
+                const scope = /^(fill|stroke)$/.test(name) ? `:not([${keepAttribute}] *)` : '';
+                if (next) insert(base.sheet.cssRules[0], `:where(${tag}[${name}=${quoted(value)}]${scope}${inner}) { ${property}: ${next} }`);
             }
         };
         const insert = (parent, rule) => {
@@ -516,6 +531,7 @@ enum PageColorScript {
                 }
                 if (element.getRootNode() === document) whiteCandidates.add(element);
                 if (element.hasAttribute('style')) visitInline(element);
+                if (element.localName === 'svg' && isDarkScheme()) keepsOwnColors(element);
                 if (element.hasAttribute('bgcolor') || element.hasAttribute('fill') || element.hasAttribute('stroke')
                     || element.localName === 'font' || element.localName === 'body') visitAttributes(element);
             };
@@ -533,7 +549,9 @@ enum PageColorScript {
         const mount = () => {
             const parent = document.head || document.documentElement;
             if (!parent) return;
-            if (!base || !base.isConnected) {
+            // ページが head を作り直すと、こちらのルールも失われる。
+            if (!base || !base.isConnected || !inline.isConnected || inline.sheet !== inlineSheet) {
+                if (base) base.remove();
                 base = ownStyle('base');
                 const color = (text, role = 'text') => softenLiteral(text, role);
                 // 先頭で宣言したレイヤーは最も弱い。@layer を使うページの指定にも勝たないようにする。
@@ -542,12 +560,14 @@ enum PageColorScript {
                     :where(a:visited) { color: ${color('#551a8b')} }
                     :where(a:active) { color: ${color('#f00')} }
                     :where([${whiteAttribute}=field]) { border: 1px solid ${color('#a0a0a0', 'border')}; border-radius: 4px; padding: 2px }
-                    ${isDarkScheme() ? `html { color-scheme: dark !important } :where(svg:not([fill])) { fill: ${color('#000')} }` : ''} }`;
+                    ${isDarkScheme() ? `html { color-scheme: dark !important } :where(svg:not([fill])) { fill: ${color('#000')} }
+                        :where(svg[${keepAttribute}]:not([fill])) { fill: #000 }` : ''} }`;
                 parent.prepend(base);
                 inlineKeys = new Set();
                 if (inline) inline.remove();
                 inline = ownStyle('inline');
                 parent.append(inline);
+                inlineSheet = inline.sheet;
                 for (const rule of whiteRules()) insert(inline.sheet, rule);
                 if (document.body) visitTree(document.documentElement);
             }
@@ -628,6 +648,12 @@ enum PageColorScript {
         };
         const inspectIcon = (element) => {
             let url = null;
+            const mask = getComputedStyle(element);
+            if (/url\(/.test(mask.maskImage)) {
+                const color = archParseColor(mask.backgroundColor);
+                if (color && color[3] >= 0.5 && toHSL(color)[2] < 0.45) element.setAttribute(iconAttribute, '');
+                return;
+            }
             if (element.localName === 'img') url = element.currentSrc || element.src;
             else if (!element.childElementCount && !element.textContent.trim()) {
                 const style = getComputedStyle(element), color = archParseColor(style.backgroundColor);
@@ -639,18 +665,44 @@ enum PageColorScript {
             if (box.width < 8 || box.height < 8 || box.width > 400 || box.height > 200) return;
             isDarkIcon(url).then((isDark) => { if (isDark && options && isDarkScheme() && !paused) element.setAttribute(iconAttribute, ''); });
         };
+        /// 明るい写真に載せた暗い文字は、明るくすると読めなくなる。元の暗さに戻す。
+        const isTextOnPhoto = (element, photos) => {
+            if (element.isContentEditable || !Array.from(element.childNodes).some((node) => node.nodeType === 3 && node.data.trim())) return false;
+            const color = archParseColor(getComputedStyle(element).color);
+            if (!color || tones.get('text' + color.slice(0, 3).join()) !== true) return false;
+            const box = element.getBoundingClientRect();
+            if (!box.width || !box.height || !element.checkVisibility()) return false;
+            const under = photos.filter(({ image, rect }) => rect.left <= box.left + 4 && rect.right >= box.right - 4
+                && rect.top <= box.top + 4 && rect.bottom >= box.bottom - 4 && !element.contains(image));
+            for (let node = element, depth = 0; node && depth < 8; node = node.parentElement, depth++) {
+                if (under.some(({ image }) => node.contains(image))) return true;
+                const style = getComputedStyle(node), back = archParseColor(style.backgroundColor);
+                if (/url\(/.test(style.backgroundImage) && /cover|contain/.test(style.backgroundSize)) return true;
+                if (back && back[3] >= 0.5) return false;
+            }
+            return false;
+        };
         const scanWhite = () => {
             whiteTimer = 0;
             if (!options || paused) return;
             // 読み込みの途中で決めると、後から届く CSS の色を隠してしまう。
             if (document.readyState !== 'complete' || loadingCopies) { scheduleWhite(); return; }
-            const found = [], lost = [];
+            const found = [], lost = [], moving = [];
             let count = 0;
             for (const element of whiteCandidates) {
                 whiteCandidates.delete(element);
                 if (isDarkScheme() && element.isConnected) {
                     inspectIcon(element);
-                    if (!element.hasAttribute(textAttribute) && element.childNodes.length) lost.push(element);
+                    if (element.hasAttribute(keepAttribute)) {
+                        // 図の中の currentColor も、元の暗い色に合わせる。
+                        const color = archParseColor(getComputedStyle(element).color);
+                        if (color && tones.get('text' + color.slice(0, 3).join()) === true) element.setAttribute(keepAttribute, 'dark');
+                    }
+                    if (!element.hasAttribute(textAttribute) && element.childNodes.length) {
+                        // 色が切り替わる途中なら、終わってから見る。
+                        if (element.getAnimations().some((animation) => animation instanceof CSSTransition)) moving.push(element);
+                        else lost.push(element);
+                    }
                 }
                 if (element.isConnected && !element.hasAttribute(whiteAttribute) && isTooWhite(element)) found.push(element);
                 if (++count >= 400) break;
@@ -658,7 +710,14 @@ enum PageColorScript {
             for (const element of found) element.setAttribute(whiteAttribute, isField(element) ? 'field' : '');
             // 下地の補正が決まってから、文字の漏れを見る。
             for (const element of lost.filter(isLostText)) element.setAttribute(textAttribute, '');
-            if (whiteCandidates.size) whiteTimer = setTimeout(scanWhite, 16);
+            if (lost.length) {
+                const photos = Array.from(document.images, (image) => ({ image, rect: image.getBoundingClientRect() }))
+                    .filter(({ rect }) => rect.width >= 120 && rect.height >= 80);
+                for (const element of lost.filter((element) => isTextOnPhoto(element, photos))) element.setAttribute(textAttribute, 'photo');
+            }
+            const hasRest = whiteCandidates.size > 0;
+            for (const element of moving) whiteCandidates.add(element);
+            if (whiteCandidates.size) whiteTimer = setTimeout(scanWhite, hasRest ? 16 : 300);
         };
         const scheduleWhite = () => {
             if (whiteCandidates.size && !whiteTimer) whiteTimer = setTimeout(scanWhite, 300);
@@ -674,6 +733,8 @@ enum PageColorScript {
                 `iframe:not([allowfullscreen], [webkitallowfullscreen], [allow*="fullscreen"], [allow*="encrypted-media"]) { filter: brightness(${isDark ? 0.8 : level.toFixed(3)}) }`,
                 ...(isDark ? [
                     `[${textAttribute}]:not(#arch-none#arch-none) { color: ${hex(soften([0, 0, 0], 'text'))} !important }`,
+                    `[${textAttribute}=photo]:not(#arch-none#arch-none) { color: #181a1b !important }`,
+                    `[${keepAttribute}=dark]:not(#arch-none#arch-none) { color: #181a1b !important }`,
                     `[${iconAttribute}] { filter: invert(1) hue-rotate(180deg) brightness(0.9) !important }`,
                 ] : []),
             ];
@@ -707,7 +768,12 @@ enum PageColorScript {
             updateCurtain();
             mount();
             visitSheets();
-            for (const node of added) if (node.isConnected) visitTree(node);
+            for (const node of added) {
+                // 親も追加されたものは、親と一緒に調べる。
+                let parent = node.parentElement;
+                while (parent && !added.has(parent)) parent = parent.parentElement;
+                if (node.isConnected && !parent) visitTree(node);
+            }
             added.clear();
             // 下地の確認はページ全体のスタイルを計算し直すため、CSS が変わったときだけ行う。
             if (hasNewRules || !hasCanvas) updateCanvas();
@@ -758,7 +824,7 @@ enum PageColorScript {
             clearTimeout(whiteTimer);
             whiteTimer = 0;
             whiteCandidates.clear();
-            for (const name of [whiteAttribute, textAttribute, iconAttribute]) {
+            for (const name of [whiteAttribute, textAttribute, iconAttribute, keepAttribute]) {
                 for (const element of document.querySelectorAll(`[${name}]`)) element.removeAttribute(name);
             }
             if (curtain) curtain.remove();
@@ -784,6 +850,8 @@ enum PageColorScript {
 
         /// 切り替え中に、ページのアニメーション指定で色がゆっくり変わって見えるのを防ぐ。
         const withoutTransitions = (action) => {
+            // 読み込みの途中なら、まだ見せている色がない。全体の再計算を避ける。
+            if (document.readyState !== 'complete') { action(); return; }
             const freeze = ownStyle('freeze');
             freeze.textContent = '*, ::before, ::after { transition: none !important }';
             (document.head || document.documentElement).append(freeze);
@@ -821,12 +889,8 @@ enum PageColorScript {
             setBaseDisabled(value) {
                 for (const element of [base, curtain]) if (element && element.sheet) element.sheet.disabled = value;
             },
-            /// 変換後の色が、元は暗かったか。分からなければ undefined、どちらもあり得るなら null。
-            wasDark(rgb, role) {
-                if (!options || !isDarkScheme()) return undefined;
-                const bits = tones.get(role + rgb.slice(0, 3).join());
-                return bits === undefined ? undefined : bits === 3 ? null : bits === 1;
-            }
+            /// 変換後の色が、元は暗かったか。こちらが作った色でなければ undefined。
+            wasDark(rgb, role) { return tones.get(role + rgb.slice(0, 3).join()); }
         };
     })();
     """#

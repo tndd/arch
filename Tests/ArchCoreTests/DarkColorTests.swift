@@ -11,6 +11,8 @@ struct DarkColorTests: PageColorTesting {
 
     private let paper = "rgb(24, 26, 27)"
     private let ink = "rgb(232, 230, 227)"
+    /// 元から明るい文字。暗い文字から変えた色と見分けるため、青だけ 1 段階ずれる。
+    private let brightInk = "rgb(232, 230, 228)"
 
     private func lightness(_ webView: WKWebView, _ selector: String, _ property: String) async throws -> Double {
         let script = """
@@ -35,7 +37,7 @@ struct DarkColorTests: PageColorTesting {
         """)
         try await expect(webView, "body", "background-color", paper)
         #expect(try await lightness(webView, "header", "background-color") < 0.12)
-        try await expect(webView, "header", "color", ink)
+        try await expect(webView, "header", "color", brightInk)
         #expect(try await lightness(webView, ".button", "background-color") <= 0.4)
         #expect(try await lightness(webView, ".button", "color") > 0.8)
     }
@@ -62,9 +64,9 @@ struct DarkColorTests: PageColorTesting {
         try await expect(webView, ".a", "background-color", paper)
         try await expect(webView, ".a", "color", ink)
         try await expect(webView, ".b", "background-color", "rgb(0, 0, 0)")
-        try await expect(webView, ".b", "color", ink)
+        try await expect(webView, ".b", "color", brightInk)
         try await expect(webView, ".c", "background-color", paper)
-        try await expect(webView, ".c", "color", ink)
+        try await expect(webView, ".c", "color", brightInk)
         try await expect(webView, ".d", "background-color", paper)
         try await expect(webView, ".e", "background-color", paper)
         try await expect(webView, "#f", "background-color", "rgb(0, 0, 0)")
@@ -96,7 +98,7 @@ struct DarkColorTests: PageColorTesting {
         try await apply(.init(activation: .on), to: webView)
         try await expect(webView, ".a", "background-color", paper)
         try await expect(webView, ".a", "mix-blend-mode", "normal")
-        try await expect(webView, ".b", "color", ink)
+        try await expect(webView, ".b", "color", brightInk)
         try await apply(.init(activation: .on, brightness: 50), to: webView)
         try await expect(webView, ".a", "background-color", "rgb(12, 13, 13)")
         try await apply(.init(activation: .off), to: webView)
@@ -168,5 +170,42 @@ struct DarkColorTests: PageColorTesting {
         try await expect(webView, "html", "background-color", paper)
         // 暗すぎる文字の補正は、利用者が指定した色にも働く場合があるため、ここでは CSS 自体が保たれることを見る。
         try await wait(webView, until: "document.getElementById('\(DarkModeEngine.styleElementID)').sheet.cssRules[0].style.color === 'rgb(1, 2, 3)'")
+    }
+
+    @Test func maskedIconsAndTextOnPhotosStayReadable() async throws {
+        let mask = "url(data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E)"
+        let webView = try await load("""
+        <style>.icon { width: 20px; height: 20px; background-color: #222 } .m { mask-image: \(mask) } .same { mask-image: \(mask); background-color: #222 }
+        .card { position: relative } .card h2 { position: absolute; top: 20px; color: #0f1111 }</style>
+        <body><div class="icon m"></div><div class="same">.</div><div class="card"><img width="300" height="200"><h2>写真の上</h2></div><h2 id="plain">外</h2></body>
+        """)
+        try await wait(webView, until: "document.querySelector('.icon').hasAttribute('data-arch-color-icon')")
+        #expect(try await lightness(webView, ".same", "background-color") > 0.6)
+        try await expect(webView, ".card h2", "color", paper)
+        #expect(try await lightness(webView, "#plain", "color") > 0.8)
+    }
+
+    @Test func rulesAreRebuiltWhenThePageRecreatesItsHead() async throws {
+        let webView = try await load("<head><style>p { color: var(--c) }</style></head><body><p style=\"--c: #000\">a</p></body>")
+        try await expect(webView, "p", "color", ink)
+        _ = try await webView.evaluateJavaScript("""
+        const own = document.querySelector('[data-arch-color=inline]'); own.remove(); document.head.append(own);
+        document.body.append(document.createElement('hr')); 0
+        """)
+        try await expect(webView, "p", "color", ink)
+    }
+
+    @Test func blackDrawingsAreBrightenedButBlackAndWhiteOnesAreKept() async throws {
+        let webView = try await load("""
+        <body><svg><path id="icon" fill="#000000" d="M0 0h9v9z"/></svg>
+        <svg><rect fill="#ffffff" width="9" height="9"/><path id="code" fill="#000000" d="M0 0h9v9z"/></svg></body>
+        """)
+        try await expect(webView, "#icon", "fill", ink)
+        try await expect(webView, "#code", "fill", "rgb(0, 0, 0)")
+        let code = try await load("""
+        <body><svg><rect fill="white" width="9" height="9"/><rect id="plain" width="1" height="1"/><path id="current" fill="currentColor" d="M0 0h9v9z"/></svg></body>
+        """)
+        try await expect(code, "#plain", "fill", "rgb(0, 0, 0)")
+        try await expect(code, "#current", "fill", paper)
     }
 }
