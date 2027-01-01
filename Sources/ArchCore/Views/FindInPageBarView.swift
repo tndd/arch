@@ -7,14 +7,14 @@ internal struct FindInPageBarView: View {
     @FocusState private var isFocused: Bool
 
     private var hasNoMatches: Bool {
-        store.findHasExecuted && !store.findBarQuery.isEmpty && store.findTotalMatches == 0
+        store.find.hasExecuted && !store.find.query.isEmpty && store.find.totalMatches == 0
     }
 
     private var matchBadgeText: String {
-        guard !store.findBarQuery.isEmpty else { return "" }
-        if !store.findHasExecuted { return "" }
-        if store.findTotalMatches == 0 { return "0 / 0" }
-        return "\(store.findMatchIndex) / \(store.findTotalMatches)"
+        guard !store.find.query.isEmpty else { return "" }
+        if !store.find.hasExecuted { return "" }
+        if store.find.totalMatches == 0 { return "0 / 0" }
+        return "\(store.find.matchIndex) / \(store.find.totalMatches)"
     }
 
     var body: some View {
@@ -26,8 +26,8 @@ internal struct FindInPageBarView: View {
             TextField(
                 L10n.tr("ページ内を検索"),
                 text: Binding(
-                    get: { store.findBarQuery },
-                    set: { store.updateFindQuery($0) }
+                    get: { store.find.query },
+                    set: { store.find.updateQuery($0) }
                 )
             )
             .textFieldStyle(.plain)
@@ -36,9 +36,9 @@ internal struct FindInPageBarView: View {
             .focused($isFocused)
             .onSubmit {
                 if NSEvent.modifierFlags.contains(.shift) {
-                    store.findPreviousInPage()
+                    store.find.previous()
                 } else {
-                    store.findNextInPage()
+                    store.find.next()
                 }
             }
 
@@ -53,7 +53,7 @@ internal struct FindInPageBarView: View {
                 .frame(height: 14)
 
             Button {
-                store.findPreviousInPage()
+                store.find.previous()
             } label: {
                 Image(systemName: "chevron.up")
                     .font(.system(size: 11, weight: .semibold))
@@ -61,11 +61,11 @@ internal struct FindInPageBarView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(store.findBarQuery.isEmpty)
+            .disabled(store.find.query.isEmpty)
             .help(L10n.tr("前を検索 (⌘⇧G)"))
 
             Button {
-                store.findNextInPage()
+                store.find.next()
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .semibold))
@@ -73,11 +73,11 @@ internal struct FindInPageBarView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(store.findBarQuery.isEmpty)
+            .disabled(store.find.query.isEmpty)
             .help(L10n.tr("次を検索 (⌘G)"))
 
             Button {
-                store.dismissFindBar()
+                store.find.dismiss()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .semibold))
@@ -108,11 +108,11 @@ internal struct FindInPageBarView: View {
         .onAppear {
             focusAndSelectAll()
         }
-        .onChange(of: store.findBarFocusRequestID) { _, _ in
+        .onChange(of: store.find.focusRequestID) { _, _ in
             focusAndSelectAll()
         }
         .onKeyPress(.escape) {
-            store.dismissFindBar()
+            store.find.dismiss()
             return .handled
         }
     }

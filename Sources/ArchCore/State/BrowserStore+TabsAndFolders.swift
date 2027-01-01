@@ -71,7 +71,7 @@ extension BrowserStore {
             }
             logBehavior("tabShown", tabID: tab.id, spaceID: targetSpaceID, url: tab.urlString, title: tab.title)
         }
-        triggerTabPulse(tab.id)
+        pulses.trigger(tab.id)
         scheduleSave()
         return tab
     }
@@ -154,8 +154,8 @@ extension BrowserStore {
 
         if previousActiveTabID != tabID || activeSpaceID != targetID {
             dismissTransientPopovers()
-            if isFindBarPresented {
-                resetFindMatchCountsForContextChange()
+            if find.isPresented {
+                find.resetMatches()
             }
         }
         if isCommandBarPresented {
@@ -169,7 +169,7 @@ extension BrowserStore {
             suspendBackgroundedTab(previousActiveTabID, at: now)
         }
 
-        if backgroundVideoID == tabID { endBackgroundVideo() }
+        if video.tabID == tabID { video.end() }
         activeSpaceID = targetID
         spaces[sIdx].activeTabID = tabID
         var selectedTab: BrowserTab?
@@ -190,13 +190,7 @@ extension BrowserStore {
 
         // Start loading immediately on tab selection instead of waiting for the next SwiftUI
         // `.onChange` layout pass, and hand off any in-flight favorite prewarm seamlessly.
-        prewarmingFavoriteTabIDs.remove(tabID)
-        warmFrozenTabIDs.remove(tabID)
-        if hoveredFavoriteTabID == tabID {
-            hoverPrewarmTask?.cancel()
-            hoverPrewarmTask = nil
-            hoveredFavoriteTabID = nil
-        }
+        warmup.release(tabID)
         if let selectedTab, managedTabs[tabID] == nil {
             _ = ensureManagedTab(for: selectedTab, in: spaces[sIdx])
         }
@@ -241,7 +235,7 @@ extension BrowserStore {
             return true
         } ?? false
         if updated {
-            triggerTabPulse(id)
+            pulses.trigger(id)
             scheduleSave()
         }
     }
@@ -253,7 +247,7 @@ extension BrowserStore {
             return true
         } ?? false
         if updated {
-            triggerTabPulse(id)
+            pulses.trigger(id)
             scheduleSave()
         }
     }
@@ -400,11 +394,11 @@ extension BrowserStore {
         // full backgrounding writes have been applied.
         let audible = isAudibleTab(tabID, now: date)
         if audible, managedTabs[tabID]?.runtime.isPlayingVideo == true {
-            endBackgroundVideo()
-            backgroundVideoID = tabID
-            videoMinimized = UserDefaults.standard.object(forKey: "autoMiniPlayer") as? Bool == false
-            controlBackgroundVideo(.watch)
-            scheduleVideoPanel(for: tabID)
+            video.end()
+            video.tabID = tabID
+            video.isMinimized = UserDefaults.standard.object(forKey: "autoMiniPlayer") as? Bool == false
+            video.control(.watch)
+            video.schedulePanel(for: tabID)
         }
         if audible {
             tabActivity[tabID].isSilentlyBackgrounded = false
@@ -484,7 +478,7 @@ extension BrowserStore {
         if wasActive {
             presentActiveTab()
         }
-        triggerTabPulse(tabID)
+        pulses.trigger(tabID)
         showToast(L10n.string("toast.returnedToStock"))
         scheduleSave()
     }
@@ -676,7 +670,7 @@ extension BrowserStore {
             ensureActiveTabLoaded()
         }
         let label = profileID.flatMap { id in sessionProfiles.first(where: { $0.id == id })?.name } ?? L10n.tr("スペース既定")
-        triggerTabPulse(tabID)
+        pulses.trigger(tabID)
         showToast(L10n.tr("セッションを変更: \(label)"))
         scheduleSave()
     }
@@ -769,7 +763,7 @@ extension BrowserStore {
                         spaces[sIdx].tabs[tIdx].pinnedTitle = nil
                         spaces[sIdx].tabs[tIdx].pinnedFaviconURLString = nil
                     }
-                    triggerTabPulse(tabID)
+                    pulses.trigger(tabID)
                     scheduleSave()
                     return
                 }
@@ -799,7 +793,7 @@ extension BrowserStore {
         }
         suspendedPages.remove(tabID)
         managedTabs[tabID]?.load(url: homeURL)
-        triggerTabPulse(tabID, coalesceInterval: .milliseconds(300))
+        pulses.trigger(tabID, coalesceInterval: .milliseconds(300))
         scheduleSave()
         showToast(L10n.string(isFavorite ? "toast.returnedToTile" : "toast.returnedToStock"))
     }
@@ -812,7 +806,7 @@ extension BrowserStore {
 
     internal func releaseClosedTab(_ id: UUID, reason: String) {
         unloadWebView(for: id, reason: reason)
-        clearTabPulseState(for: id)
+        pulses.clear(id)
         clearTabTranslation(for: id)
     }
 
@@ -869,7 +863,7 @@ extension BrowserStore {
         guard let managed = activeManagedTab else { return }
         if let id = activeTab?.id {
             tabActivity[id].pendingNavigation = ("reload", Date())
-            triggerTabPulse(id, coalesceInterval: .milliseconds(300))
+            pulses.trigger(id, coalesceInterval: .milliseconds(300))
         }
         managed.reload(ignoringCache: ignoringCache)
     }

@@ -12,10 +12,10 @@ struct FavoriteWarmupTests {
         let store = BrowserStore(stateFileURL: directory.appendingPathComponent("state.json"), enableWebKitCompilation: false)
         store.sharedFavorites.removeAll()
         store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
-        store.favoriteSettleTimeout = .seconds(10)
-        store.favoriteSettlePollInterval = .milliseconds(50)
-        store.favoriteNetworkQuietDuration = .milliseconds(200)
-        store.favoriteScreenStableDuration = .milliseconds(200)
+        store.warmup.settleTimeout = .seconds(10)
+        store.warmup.settlePollInterval = .milliseconds(50)
+        store.warmup.networkQuietDuration = .milliseconds(200)
+        store.warmup.screenStableDuration = .milliseconds(200)
         return store
     }
 
@@ -32,16 +32,16 @@ struct FavoriteWarmupTests {
         let slower = add("slower", to: store)
         let always = add("always", to: store)
         let off = add("off", to: store)
-        store.recordInitialLoadDuration(tabID: slow, elapsedMs: 2000)
-        store.recordInitialLoadDuration(tabID: slower, elapsedMs: 6000)
-        store.recordInitialLoadDuration(tabID: slower, elapsedMs: 3000)
-        store.setFavoriteWarmupPolicy(.always, forTabID: always)
-        store.setFavoriteWarmupPolicy(.off, forTabID: off)
-        let candidates = store.plannedFavoritePrewarmCandidates(maxCount: 6)
+        store.warmup.recordInitialLoadDuration(tabID: slow, elapsedMs: 2000)
+        store.warmup.recordInitialLoadDuration(tabID: slower, elapsedMs: 6000)
+        store.warmup.recordInitialLoadDuration(tabID: slower, elapsedMs: 3000)
+        store.warmup.setFavoriteWarmupPolicy(.always, forTabID: always)
+        store.warmup.setFavoriteWarmupPolicy(.off, forTabID: off)
+        let candidates = store.warmup.plannedFavoritePrewarmCandidates(maxCount: 6)
         #expect(candidates.map(\.id) == [always, slower, slow, normal])
         #expect(candidates.first(where: { $0.id == slower })?.lastInitialLoadDurationMs == 5000)
         store.selectTab(always)
-        #expect(store.plannedFavoritePrewarmCandidates(maxCount: 1).map(\.id) == [slower])
+        #expect(store.warmup.plannedFavoritePrewarmCandidates(maxCount: 1).map(\.id) == [slower])
         let data = try JSONEncoder().encode(store.sharedFavorites)
         #expect(try JSONDecoder().decode([BrowserTab].self, from: data).first { $0.id == off }?.resolvedWarmupPolicy == .off)
     }
@@ -51,22 +51,22 @@ struct FavoriteWarmupTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = makeStore()
         let id = add("hover", to: store)
-        store.handleFavoriteTileHoverChanged(tabID: id, isHovered: true)
-        #expect(store.hoveredFavoriteTabID == id)
-        store.handleFavoriteTileHoverChanged(tabID: id, isHovered: false)
+        store.warmup.handleFavoriteTileHoverChanged(tabID: id, isHovered: true)
+        #expect(store.warmup.hoveredTabID == id)
+        store.warmup.handleFavoriteTileHoverChanged(tabID: id, isHovered: false)
         try await Task.sleep(for: .milliseconds(150))
         #expect(!store.isTabLoaded(id))
         store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .serious))
-        #expect(await store.hoverPrewarmFavoriteTab(id, perTabTimeout: .zero) == false)
+        #expect(await store.warmup.hoverPrewarmFavoriteTab(id, perTabTimeout: .zero) == false)
         store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .nominal))
-        store.hoverPrewarmDelay = .zero
-        store.handleFavoriteTileHoverChanged(tabID: id, isHovered: true)
+        store.warmup.hoverDelay = .zero
+        store.warmup.handleFavoriteTileHoverChanged(tabID: id, isHovered: true)
         for _ in 0..<50 where !store.isTabLoaded(id) { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(store.prewarmingFavoriteTabIDs.contains(id))
-        store.setFavoriteWarmupPolicy(.off, forTabID: id)
+        try #require(store.warmup.prewarmingTabIDs.contains(id))
+        store.warmup.setFavoriteWarmupPolicy(.off, forTabID: id)
         #expect(!store.isTabLoaded(id))
-        #expect(!store.prewarmingFavoriteTabIDs.contains(id))
-        #expect(await store.hoverPrewarmFavoriteTab(id, perTabTimeout: .zero) == false)
+        #expect(!store.warmup.prewarmingTabIDs.contains(id))
+        #expect(await store.warmup.hoverPrewarmFavoriteTab(id, perTabTimeout: .zero) == false)
     }
 
     @Test("低電力モードでは「常に暖気」のタイルとホバー時だけ暖気する (#173)")
@@ -76,20 +76,20 @@ struct FavoriteWarmupTests {
         let automatic = add("auto", to: store)
         let always = add("always", to: store)
         let hovered = add("hovered", to: store)
-        store.setFavoriteWarmupPolicy(.always, forTabID: always)
+        store.warmup.setFavoriteWarmupPolicy(.always, forTabID: always)
         store.applySystemPowerProfile(.init(powerSource: .battery, isLowPowerMode: true, thermalState: .nominal))
-        #expect(store.prewarmsOnlyExplicitTiles)
+        #expect(store.warmup.prewarmsOnlyExplicitTiles)
 
         store.handleMainWindowAppeared()
-        let count = await store.prewarmFavoriteTabs(
+        let count = await store.warmup.prewarmFavoriteTabs(
             perTabTimeout: .zero, interTabCooldown: .zero, requireOpenWindow: true)
         #expect(count == 1)
         #expect(store.isTabLoaded(always))
         #expect(!store.isTabLoaded(automatic))
-        #expect(await store.hoverPrewarmFavoriteTab(hovered, perTabTimeout: .zero))
+        #expect(await store.warmup.hoverPrewarmFavoriteTab(hovered, perTabTimeout: .zero))
 
         store.updatePowerSettings { $0.adaptiveBatteryPowerSaving = false }
-        #expect(!store.prewarmsOnlyExplicitTiles)
+        #expect(!store.warmup.prewarmsOnlyExplicitTiles)
     }
 
     @Test("電源切替では保持し、メモリ警告は古い自動タイルから、重大時は常に暖気も解放する")
@@ -100,19 +100,19 @@ struct FavoriteWarmupTests {
         let recent = add("recent", to: store)
         let always = add("always", to: store)
         let newest = add("newest", to: store)
-        store.setFavoriteWarmupPolicy(.always, forTabID: always)
+        store.warmup.setFavoriteWarmupPolicy(.always, forTabID: always)
         for (index, id) in [always, old, recent, newest].enumerated() {
             guard let i = store.sharedFavorites.firstIndex(where: { $0.id == id }) else { Issue.record("タイルなし"); return }
             store.sharedFavorites[i].lastAccessedAt = Date(timeIntervalSince1970: Double(index))
             store.ensureManagedTab(for: store.sharedFavorites[i], in: store.activeSpace)
-            store.warmFrozenTabIDs.insert(id)
+            store.warmup.frozenTabIDs.insert(id)
         }
         store.applySystemPowerProfile(.init(powerSource: .battery, isLowPowerMode: false, thermalState: .nominal))
-        #expect(store.warmFrozenTabIDs.count == 4)
+        #expect(store.warmup.frozenTabIDs.count == 4)
         #expect(store.handleMemoryPressure(level: .warning) == 2)
-        #expect(store.warmFrozenTabIDs == [always, newest])
+        #expect(store.warmup.frozenTabIDs == [always, newest])
         #expect(store.handleMemoryPressure(level: .critical) == 2)
-        #expect(store.warmFrozenTabIDs.isEmpty)
+        #expect(store.warmup.frozenTabIDs.isEmpty)
     }
 
     @Test("未操作の暖気タイルは凍結から復帰し、操作後は表示中の生成停止ボタンを検出する")
@@ -143,10 +143,10 @@ struct FavoriteWarmupTests {
         try #require(store.effectiveExperimentalSettings.masterSPIEnabled)
         try #require(!WebKitSPI.isSafeModeActive)
         #expect(await managed.isLikelyGeneratingInteractiveResponse() == false)
-        await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
-        try #require(store.isTabWarmFrozen(tab.id))
+        await store.warmup.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
+        try #require(store.warmup.isTabWarmFrozen(tab.id))
         store.selectTab(tab.id)
-        #expect(!store.isTabWarmFrozen(tab.id))
+        #expect(!store.warmup.isTabWarmFrozen(tab.id))
         for _ in 0..<100 where WebKitSPI.isSuspendedOrSuspending(managed.webView) {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -154,8 +154,8 @@ struct FavoriteWarmupTests {
         #expect(managed.hasBeenActivatedByUser)
         #expect(await managed.isLikelyGeneratingInteractiveResponse())
         store.openTab(url: URL(string: "about:blank")!, activate: true)
-        #expect(await store.refreezeIdleFavoriteTabsIfNeeded(now: Date().addingTimeInterval(300)) == 0)
-        #expect(!store.isTabWarmFrozen(tab.id))
+        #expect(await store.warmup.refreezeIdleFavoriteTabsIfNeeded(now: Date().addingTimeInterval(300)) == 0)
+        #expect(!store.warmup.isTabWarmFrozen(tab.id))
     }
 
     @Test("スクリプトの失敗直後は凍結せず、収まれば凍結する (#184)")
@@ -178,18 +178,18 @@ struct FavoriteWarmupTests {
             try await Task.sleep(for: .milliseconds(30))
         }
         try #require(finished)
-        try #require(store.isFavoriteFreezeAvailable)
+        try #require(store.warmup.isFavoriteFreezeAvailable)
         #expect(await managed.hasPendingScriptWork())
-        store.favoriteSettleTimeout = .zero
-        await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
-        #expect(!store.isTabWarmFrozen(tab.id))
-        store.favoriteSettleTimeout = .seconds(10)
+        store.warmup.settleTimeout = .zero
+        await store.warmup.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
+        #expect(!store.warmup.isTabWarmFrozen(tab.id))
+        store.warmup.settleTimeout = .seconds(10)
         for _ in 0..<100 {
             if await managed.hasPendingScriptWork() == false { break }
             try await Task.sleep(for: .milliseconds(100))
         }
-        await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
-        #expect(store.isTabWarmFrozen(tab.id))
+        await store.warmup.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
+        #expect(store.warmup.isTabWarmFrozen(tab.id))
     }
 
     @Test("白紙と画面の変化を見分ける")
@@ -221,13 +221,13 @@ struct FavoriteWarmupTests {
             try await Task.sleep(for: .milliseconds(30))
         }
         try #require(managed.hasSettledInitialLoad)
-        try #require(store.isFavoriteFreezeAvailable)
+        try #require(store.warmup.isFavoriteFreezeAvailable)
         // didFinish の時点では白紙で、データの取得が続いている。
         #expect(await managed.capturePageFingerprint()?.isBlank == true)
         #expect(!managed.isNetworkQuiet(for: .zero))
         let started = ContinuousClock.now
-        await store.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
-        #expect(store.isTabWarmFrozen(tab.id))
+        await store.warmup.parkPrewarmedFavoriteTab(tabID: tab.id, spaceID: store.activeSpaceID)
+        #expect(store.warmup.isTabWarmFrozen(tab.id))
         #expect(ContinuousClock.now - started >= .seconds(1))
     }
 
@@ -256,13 +256,13 @@ struct FavoriteWarmupTests {
         let server = try await SlowPageServer.start()
         defer { server.stop() }
         let store = makeStore()
-        store.favoriteSettleTimeout = .zero
+        store.warmup.settleTimeout = .zero
         let ids = (1...4).map {
             store.openTab(url: server.url("/late/\($0)"), activate: false, isFavorite: true).id
         }
-        #expect(store.favoritePrewarmConcurrency == 3)
+        #expect(store.warmup.favoritePrewarmConcurrency == 3)
         let prewarm = Task {
-            await store.prewarmFavoriteTabs(
+            await store.warmup.prewarmFavoriteTabs(
                 perTabTimeout: .seconds(10), interTabCooldown: .zero, postFinishHydrationDelay: .zero)
         }
         try await Task.sleep(for: .milliseconds(700))
@@ -271,26 +271,26 @@ struct FavoriteWarmupTests {
         #expect(ids.allSatisfy { store.isTabLoaded($0) })
 
         store.applySystemPowerProfile(.init(powerSource: .battery, isLowPowerMode: false, thermalState: .nominal))
-        #expect(store.favoritePrewarmConcurrency == 2)
+        #expect(store.warmup.favoritePrewarmConcurrency == 2)
     }
 
     @Test("起動時の暖気が0件になる理由を返す")
     func startupBlocker() {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = makeStore()
-        #expect(store.startupPrewarmBlocker == nil)
+        #expect(store.warmup.startupPrewarmBlocker == nil)
         let id = add("tile", to: store)
-        #expect(store.startupPrewarmBlocker == nil)
+        #expect(store.warmup.startupPrewarmBlocker == nil)
         store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: true, thermalState: .nominal))
-        #expect(store.startupPrewarmBlocker == .lowPowerWithoutAlwaysTile)
-        store.setFavoriteWarmupPolicy(.always, forTabID: id)
-        #expect(store.startupPrewarmBlocker == nil)
+        #expect(store.warmup.startupPrewarmBlocker == .lowPowerWithoutAlwaysTile)
+        store.warmup.setFavoriteWarmupPolicy(.always, forTabID: id)
+        #expect(store.warmup.startupPrewarmBlocker == nil)
         store.applySystemPowerProfile(.init(powerSource: .ac, isLowPowerMode: false, thermalState: .serious))
-        #expect(store.startupPrewarmBlocker == .thermalPressure)
-        store.setFavoriteWarmupPolicy(.off, forTabID: id)
-        #expect(store.startupPrewarmBlocker == .allTilesOff)
+        #expect(store.warmup.startupPrewarmBlocker == .thermalPressure)
+        store.warmup.setFavoriteWarmupPolicy(.off, forTabID: id)
+        #expect(store.warmup.startupPrewarmBlocker == .allTilesOff)
         store.updatePowerSettings { $0.prewarmFavoriteTabs = false }
-        #expect(store.startupPrewarmBlocker == nil)
+        #expect(store.warmup.startupPrewarmBlocker == nil)
     }
 
     @Test("総スイッチがオフなら凍結は使えない (#184)")
@@ -298,7 +298,7 @@ struct FavoriteWarmupTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = makeStore()
         store.updateExperimentalSettings { $0.masterSPIEnabled = false }
-        #expect(!store.isFavoriteFreezeAvailable)
+        #expect(!store.warmup.isFavoriteFreezeAvailable)
     }
 
     @Test("裏で暖気中のタイルも読み込みが届いたら点滅する (#184)")
@@ -306,9 +306,9 @@ struct FavoriteWarmupTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = makeStore()
         let tab = store.openTab(url: URL(string: "about:blank")!, activate: false, isFavorite: true)
-        store.prewarmingFavoriteTabIDs.insert(tab.id)
-        store.clearTabPulseState(for: tab.id)
+        store.warmup.prewarmingTabIDs.insert(tab.id)
+        store.pulses.clear(tab.id)
         store.handleTabDidCommitNavigation(tabID: tab.id)
-        #expect(store.tabPulseToken(for: tab.id) == 1)
+        #expect(store.pulses.token(for: tab.id) == 1)
     }
 }

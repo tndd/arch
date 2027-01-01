@@ -143,10 +143,10 @@ extension SidebarView {
                         }
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                         .onHover { hovered in
-                            store.handleFavoriteTileHoverChanged(tabID: tab.id, isHovered: hovered)
+                            store.warmup.handleFavoriteTileHoverChanged(tabID: tab.id, isHovered: hovered)
                         }
                         .onDisappear {
-                            store.handleFavoriteTileHoverChanged(tabID: tab.id, isHovered: false)
+                            store.warmup.handleFavoriteTileHoverChanged(tabID: tab.id, isHovered: false)
                         }
                         .help(tab.displayTitle)
                         .themedContextMenu(
@@ -172,8 +172,8 @@ extension SidebarView {
             iconSize: iconSize,
             palette: palette,
             feedback: feedback,
-            pulseToken: store.tabPulseToken(for: tab.id),
-            isPulseActive: store.isTabPulseActive(tab.id)
+            pulseToken: store.pulses.token(for: tab.id),
+            isPulseActive: store.pulses.isActive(tab.id)
         )
     }
 

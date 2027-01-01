@@ -63,7 +63,7 @@ final class VideoPanel: NSPanel {
     func present(crop: CGRect, measurement: VideoMeasurement, dock: NSView?) {
         guard let store, let surface = contentView else { return }
         let ratio = max(0.5, min(3, crop.width / crop.height))
-        if store.videoAspect != ratio { store.videoAspect = ratio }
+        if store.video.aspect != ratio { store.video.aspect = ratio }
         if abs(contentAspectRatio.width / contentAspectRatio.height - ratio) > 0.001 {
             contentAspectRatio = NSSize(width: ratio, height: 1)
             contentMinSize = NSSize(width: 180, height: 180 / ratio)
@@ -84,7 +84,7 @@ final class VideoPanel: NSPanel {
     }
 
     override func close() {
-        if store?.videoPanel === self { store?.stopVideo() }
+        if store?.video.panel === self { store?.video.stop() }
         super.close()
     }
 }
@@ -228,7 +228,7 @@ final class VideoCard: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !docked, let start, let panel = store?.videoPanel else { return }
+        guard !docked, let start, let panel = store?.video.panel else { return }
         let p = NSEvent.mouseLocation
         panel.setFrameOrigin(NSPoint(x: original.x+p.x-start.x, y: original.y+p.y-start.y))
     }
@@ -260,15 +260,15 @@ final class VideoCard: NSView {
     }
     @objc private func togglePin() {
         guard let store else { return }
-        store.videoPinned = !docked
-        if store.videoPinned && !store.isSidebarVisible { store.toggleSidebar() }
-        store.refreshVideoPanel()
+        store.video.isPinned = !docked
+        if store.video.isPinned && !store.isSidebarVisible { store.toggleSidebar() }
+        store.video.refreshPanel()
     }
-    @objc private func goBack() { store?.returnToVideo() }
-    @objc private func fold() { store?.minimizeVideo() }
-    @objc private func stop() { store?.stopVideo() }
-    @objc private func rewind() { store?.controlBackgroundVideo(.back) }
-    @objc private func advance() { store?.controlBackgroundVideo(.forward) }
-    @objc private func togglePlay() { store?.controlBackgroundVideo(paused ? .play : .pause) }
-    @objc private func seek() { store?.seekBackgroundVideo(to: progress.doubleValue) }
+    @objc private func goBack() { store?.video.returnToTab() }
+    @objc private func fold() { store?.video.minimize() }
+    @objc private func stop() { store?.video.stop() }
+    @objc private func rewind() { store?.video.control(.back) }
+    @objc private func advance() { store?.video.control(.forward) }
+    @objc private func togglePlay() { store?.video.control(paused ? .play : .pause) }
+    @objc private func seek() { store?.video.seek(to: progress.doubleValue) }
 }
