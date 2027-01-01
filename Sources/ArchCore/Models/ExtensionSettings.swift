@@ -680,7 +680,7 @@ public struct PowerSettings: Codable, Equatable, Sendable {
     /// lifecycle, audio and power decisions, app milestones) as local append-only JSONL,
     /// so what each tab did can be reconstructed by time afterwards. Local only, never sent.
     public var behaviorLogEnabled: Bool
-    /// Prewarm unloaded Favorite grid tabs sequentially in the background after launch/space switch
+    /// Prewarm unloaded Favorite grid tabs a few at a time in the background after launch/space switch
     /// so clicking a favorite tile opens immediately like Arc. Skipped in macOS Low Power Mode.
     public var prewarmFavoriteTabs: Bool
     /// Warm-and-Freeze (#162): 暖気・ハイドレーション完了直後に未選択タイルを WebKit `_suspendPage:` で

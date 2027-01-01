@@ -250,6 +250,30 @@ struct FavoriteWarmupTests {
         #expect(try #require(duration) >= 1400)
     }
 
+    @Test("暖気の読み込みは同時に数枚までにする")
+    func prewarmsAFewAtATime() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = try await SlowPageServer.start()
+        defer { server.stop() }
+        let store = makeStore()
+        store.favoriteSettleTimeout = .zero
+        let ids = (1...4).map {
+            store.openTab(url: server.url("/late/\($0)"), activate: false, isFavorite: true).id
+        }
+        #expect(store.favoritePrewarmConcurrency == 3)
+        let prewarm = Task {
+            await store.prewarmFavoriteTabs(
+                perTabTimeout: .seconds(10), interTabCooldown: .zero, postFinishHydrationDelay: .zero)
+        }
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(ids.count { store.isTabLoaded($0) } == 3)
+        #expect(await prewarm.value == 4)
+        #expect(ids.allSatisfy { store.isTabLoaded($0) })
+
+        store.applySystemPowerProfile(.init(powerSource: .battery, isLowPowerMode: false, thermalState: .nominal))
+        #expect(store.favoritePrewarmConcurrency == 2)
+    }
+
     @Test("起動時の暖気が0件になる理由を返す")
     func startupBlocker() {
         defer { try? FileManager.default.removeItem(at: directory) }

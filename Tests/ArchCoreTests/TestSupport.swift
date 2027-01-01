@@ -39,6 +39,9 @@ final class SlowPageServer: @unchecked Sendable {
                 let body: String
                 var delay = 0
                 switch path {
+                case let path where path.hasPrefix("/late"):
+                    body = "<!doctype html><body><h1 style=\"font-size:64px\">遅れて届く画面</h1></body>"
+                    delay = 1500
                 case "/settle":
                     body = """
                     <!doctype html><body><script>

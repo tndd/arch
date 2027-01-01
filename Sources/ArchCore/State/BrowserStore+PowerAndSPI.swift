@@ -201,6 +201,12 @@ extension BrowserStore {
         return effectiveMaxAutoPrewarmFavoriteCount == 0 ? .thermalPressure : nil
     }
 
+    /// 同時に読み込む暖気タイルの数。バッテリー駆動・低電力・高温のときは控える。
+    public var favoritePrewarmConcurrency: Int {
+        guard powerSettings.adaptiveBatteryPowerSaving else { return 3 }
+        return systemPowerProfile.powerSource == .battery || systemPowerProfile.isConstrainedPower ? 2 : 3
+    }
+
     public var effectiveMaxAutoPrewarmFavoriteCount: Int {
         guard powerSettings.adaptiveBatteryPowerSaving else {
             return Self.maxAutoPrewarmFavoriteCount
@@ -873,7 +879,7 @@ extension BrowserStore {
         )
     }
 
-    /// Sequentially prewarms unloaded tabs in the cross-Space shared Favorites grid behind
+    /// Prewarms unloaded tabs in the cross-Space shared Favorites grid, a few at a time, behind
     /// the visible canvas so clicking any grid tile from any Space opens instantaneously.
     /// Background media is muted during prewarm so sites like YouTube never play audio until selected.
     @discardableResult
@@ -929,43 +935,55 @@ extension BrowserStore {
         }
 
         var prewarmedCount = 0
-        for tab in candidates {
-            guard !Task.isCancelled,
-                  powerSettings.prewarmFavoriteTabs,
-                  !stoppedTabsForWindowClose else {
-                break
-            }
-            if requireOpenWindow && effectiveMaxAutoPrewarmFavoriteCount == 0
-                && !(prewarmsOnlyExplicitTiles && tab.resolvedWarmupPolicy == .always) {
-                break
-            }
-            if requireOpenWindow, prewarmedCount >= effectiveMaxAutoPrewarmFavoriteCount,
-               tab.resolvedWarmupPolicy != .always { break }
-            guard activeTab?.id != tab.id, !loadedTabIDs.contains(tab.id),
-                  let liveTab = sharedFavorites.first(where: { $0.id == tab.id }),
-                  liveTab.resolvedWarmupPolicy != .off else {
-                continue
-            }
+        // 読み込みは数枚ずつ進め、1 枚が終わるたびに次を始める。取り消しは各タスクにも伝わる。
+        await withTaskGroup(of: Void.self) { group in
+            var running = 0
+            for tab in candidates {
+                if running >= favoritePrewarmConcurrency {
+                    await group.next()
+                    running -= 1
+                }
+                guard !Task.isCancelled,
+                      powerSettings.prewarmFavoriteTabs,
+                      !stoppedTabsForWindowClose else {
+                    break
+                }
+                if requireOpenWindow && effectiveMaxAutoPrewarmFavoriteCount == 0
+                    && !(prewarmsOnlyExplicitTiles && tab.resolvedWarmupPolicy == .always) {
+                    break
+                }
+                if requireOpenWindow, prewarmedCount >= effectiveMaxAutoPrewarmFavoriteCount,
+                   tab.resolvedWarmupPolicy != .always { break }
+                guard activeTab?.id != tab.id, !loadedTabIDs.contains(tab.id),
+                      let liveTab = sharedFavorites.first(where: { $0.id == tab.id }),
+                      liveTab.resolvedWarmupPolicy != .off else {
+                    continue
+                }
 
-            prewarmingFavoriteTabIDs.insert(liveTab.id)
-            let managed = ensureManagedTab(for: liveTab, in: space)
-            // Keep prewarming tabs silent until the user explicitly switches to them.
-            if activeTab?.id != liveTab.id {
-                managed.setMediaPlaybackSuspended(true)
-            }
-            prewarmedCount += 1
-            logBehavior("powerDecision", tabID: liveTab.id, spaceID: resolvedSpaceID, detail: "prewarmStarted")
+                prewarmingFavoriteTabIDs.insert(liveTab.id)
+                let managed = ensureManagedTab(for: liveTab, in: space)
+                // Keep prewarming tabs silent until the user explicitly switches to them.
+                if activeTab?.id != liveTab.id {
+                    managed.setMediaPlaybackSuspended(true)
+                }
+                prewarmedCount += 1
+                logBehavior("powerDecision", tabID: liveTab.id, spaceID: resolvedSpaceID, detail: "prewarmStarted")
 
-            await awaitPrewarmSettlementAndPark(
-                tabID: liveTab.id,
-                managed: managed,
-                spaceID: resolvedSpaceID,
-                perTabTimeout: perTabTimeout,
-                hydrationSettleDelay: effectiveHydrationDelay
-            )
+                let startedID = liveTab.id
+                group.addTask { [weak self] in
+                    await self?.awaitPrewarmSettlementAndPark(
+                        tabID: startedID,
+                        managed: managed,
+                        spaceID: resolvedSpaceID,
+                        perTabTimeout: perTabTimeout,
+                        hydrationSettleDelay: effectiveHydrationDelay
+                    )
+                }
+                running += 1
 
-            if interTabCooldown > .zero {
-                try? await Task.sleep(for: interTabCooldown)
+                if interTabCooldown > .zero {
+                    try? await Task.sleep(for: interTabCooldown)
+                }
             }
         }
         return prewarmedCount
