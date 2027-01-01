@@ -503,7 +503,7 @@ struct BrowserStoreTests {
                 root["experimentalSettings"] = exp
             }
             if var power = root["powerSettings"] as? [String: Any] {
-                power.removeValue(forKey: "quitOnSystemSleep")
+                power.removeValue(forKey: "quitOnSystemSleepOptIn")
                 power.removeValue(forKey: "behaviorLogEnabled")
                 root["powerSettings"] = power
             }
@@ -520,7 +520,7 @@ struct BrowserStoreTests {
 
         let reloaded = BrowserStore(stateFileURL: stateURL, enableWebKitCompilation: false)
         #expect(reloaded.spaces.count == spaceCount)
-        #expect(reloaded.powerSettings.quitOnSystemSleep == true)
+        #expect(reloaded.powerSettings.quitOnSystemSleep == false)
         #expect(reloaded.powerSettings.behaviorLogEnabled == true)
         #expect(reloaded.bitwardenSettings.serverURL == "https://vault.bitwarden.com")
         #expect(reloaded.adBlockSettings.customFilters == AdBlockSettings().customFilters)

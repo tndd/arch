@@ -6,6 +6,7 @@ import ArchCore
 // 対応表:
 //   "AppearanceSettings migrates legacy 120% scale to new 100% baseline and 15pt default" -> appearanceLegacyMigration()
 //   "PowerSettings decodes legacy JSON without quitOnSystemSleep, defaulting it on"       -> powerSettingsLegacyQuitOnSystemSleep()
+//   （現在は既定オフ。旧キーの true も引き継がない）
 //   "PowerSettings decodes legacy JSON without behaviorLogEnabled, defaulting it on"      -> powerSettingsLegacyBehaviorLogEnabled()
 //   "ExperimentalEngineSettings decodes legacy JSON containing the retired autoplay flag" -> experimentalSettingsLegacyAutoplayFlag()
 // Issue #38 で追加:
@@ -41,14 +42,14 @@ struct SettingsDecodingTests {
         #expect(clampedLow.sidebarThemeOpacity == 0.0)
     }
 
-    @Test("PowerSettings decodes legacy JSON without quitOnSystemSleep, defaulting it on")
+    @Test("PowerSettings ignores the legacy quitOnSystemSleep key, defaulting it off")
     func powerSettingsLegacyQuitOnSystemSleep() {
-        let legacy = #"{"autoSleepIdleTabs":false,"idleSleepMinutes":15,"pauseMediaInBackgroundTabs":true,"sleepHiddenSpacesOnSwitch":true}"#
+        let legacy = #"{"autoSleepIdleTabs":false,"idleSleepMinutes":15,"pauseMediaInBackgroundTabs":true,"sleepHiddenSpacesOnSwitch":true,"quitOnSystemSleep":true}"#
         guard let decoded = try? JSONDecoder().decode(PowerSettings.self, from: Data(legacy.utf8)) else {
             Issue.record("Failed to decode legacy PowerSettings JSON")
             return
         }
-        #expect(decoded.quitOnSystemSleep == true
+        #expect(decoded.quitOnSystemSleep == false
             && decoded.autoSleepIdleTabs == false
             && decoded.idleSleepMinutes == 15
             && decoded.pauseMediaInBackgroundTabs == true
@@ -57,13 +58,13 @@ struct SettingsDecodingTests {
 
     @Test("PowerSettings decodes legacy JSON without behaviorLogEnabled, defaulting it on")
     func powerSettingsLegacyBehaviorLogEnabled() {
-        let legacy = #"{"autoSleepIdleTabs":true,"idleSleepMinutes":20,"pauseMediaInBackgroundTabs":false,"sleepHiddenSpacesOnSwitch":false,"quitOnSystemSleep":false}"#
+        let legacy = #"{"autoSleepIdleTabs":true,"idleSleepMinutes":20,"pauseMediaInBackgroundTabs":false,"sleepHiddenSpacesOnSwitch":false,"quitOnSystemSleepOptIn":true}"#
         guard let decoded = try? JSONDecoder().decode(PowerSettings.self, from: Data(legacy.utf8)) else {
             Issue.record("Failed to decode legacy PowerSettings JSON")
             return
         }
         #expect(decoded.behaviorLogEnabled == true
-            && decoded.quitOnSystemSleep == false
+            && decoded.quitOnSystemSleep == true
             && decoded.adaptiveBatteryPowerSaving == true)
     }
 
