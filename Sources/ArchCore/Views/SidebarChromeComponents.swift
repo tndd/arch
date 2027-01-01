@@ -218,30 +218,21 @@ internal struct SidebarURLBarView: View {
                         store.isSiteControlPresented = true
                     }
                 } label: {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .emphasis))
-                            .foregroundStyle(
-                                (store.isSiteControlPresented && store.siteControlActiveTab != .passwords) || isDarkActive
-                                    ? palette.primaryText
-                                    : palette.secondaryText
-                            )
-                            .frame(width: 22, height: 20)
-                            .background(
-                                (store.isSiteControlPresented && store.siteControlActiveTab != .passwords)
-                                    ? palette.activeSurfaceFill
-                                    : .clear,
-                                in: RoundedRectangle(cornerRadius: 5)
-                            )
-                            .contentShape(Rectangle())
-
-                        if isDarkActive {
-                            Circle()
-                                .fill(Color.yellow)
-                                .frame(width: 5, height: 5)
-                                .offset(x: -1, y: 1)
-                        }
-                    }
+                    Image(systemName: "slider.horizontal.3")
+                        .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .emphasis))
+                        .foregroundStyle(
+                            (store.isSiteControlPresented && store.siteControlActiveTab != .passwords) || isDarkActive
+                                ? palette.primaryText
+                                : palette.secondaryText
+                        )
+                        .frame(width: 22, height: 20)
+                        .background(
+                            (store.isSiteControlPresented && store.siteControlActiveTab != .passwords)
+                                ? palette.activeSurfaceFill
+                                : .clear,
+                            in: RoundedRectangle(cornerRadius: 5)
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.string("sidebar.help.siteControl"))
