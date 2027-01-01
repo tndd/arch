@@ -147,4 +147,22 @@ struct DarkModeRenderingTests {
         webView.mediaType = "print"
         try await wait(webView, until: "matchMedia('print').matches && !\(isInverted)")
     }
+
+    private let isSoftened = "/^brightness/.test(getComputedStyle(document.documentElement).filter)"
+
+    @Test func lightColorsSoftenBrightPageAndLeaveDarkPageAlone() async throws {
+        let bright = try await load("<body>text</body>", config: .init(activation: .light))
+        try await wait(bright, until: isSoftened)
+        let dark = try await load("<body style=\"background: #111; color: #eee\">text</body>", config: .init(activation: .light))
+        try await wait(dark, until: "getComputedStyle(document.documentElement).filter === 'none'")
+    }
+
+    @Test func autoSwitchesBetweenLightAndDarkColors() async throws {
+        let webView = try await load("<body>text</body>", config: .init(activation: .auto), appearance: .aqua)
+        try await wait(webView, until: isSoftened)
+        webView.appearance = NSAppearance(named: .darkAqua)
+        try await wait(webView, until: isInverted)
+        webView.appearance = NSAppearance(named: .aqua)
+        try await wait(webView, until: isSoftened)
+    }
 }

@@ -81,13 +81,36 @@ struct DarkModeTests {
         let autoCfg = DarkModeSiteConfig(activation: .auto, strategy: .dynamic)
         let autoCSS = DarkModeEngine.buildCSS(for: autoCfg)
         let hasMediaQuery = autoCSS.contains("@media (prefers-color-scheme: dark)")
-        let activeDark = autoCfg.isActive(systemIsDark: true) == true
-        let inactiveLight = autoCfg.isActive(systemIsDark: false) == false
+        let usesDark = autoCfg.activation.usesDarkColors(systemIsDark: true) == true
+        let usesLight = autoCfg.activation.usesDarkColors(systemIsDark: false) == false
+            && autoCSS.contains("@media (prefers-color-scheme: light)")
 
         let legacyJSON = #"{"isEnabled":true,"strategy":"Dynamic","brightness":95,"contrast":105,"sepia":0,"grayscale":0,"customCSS":""}"#
         let migrated = try? JSONDecoder().decode(DarkModeSiteConfig.self, from: Data(legacyJSON.utf8))
         let migratedOK = migrated?.activation == .on && migrated?.brightness == 95
 
-        #expect(hasMediaQuery && activeDark && inactiveLight && migratedOK)
+        #expect(hasMediaQuery && usesDark && usesLight && migratedOK)
+    }
+
+    @Test("ライト配色は反転せず、明るさの調整が効く")
+    func lightColorsDoNotInvert() {
+        let css = DarkModeEngine.buildCSS(for: .init(activation: .light, brightness: 50, sepia: 20))
+        #expect(!css.contains("invert(") && css.contains("brightness(0.43)") && css.contains("sepia(0.20)"))
+    }
+
+    @Test("すべての設定を保存して読み戻せる", arguments: DarkModeActivation.allCases)
+    func activationSurvivesRoundTrip(activation: DarkModeActivation) throws {
+        let data = try JSONEncoder().encode(DarkModeSiteConfig(activation: activation))
+        #expect(try JSONDecoder().decode(DarkModeSiteConfig.self, from: data).activation == activation)
+        // ライト配色を知らない古い版でも読める値だけを activation に書く。
+        let written = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(["Off", "Auto", "On"].contains(try #require(written["activation"] as? String)))
+    }
+
+    @Test("クイック切替は全種類を一巡する")
+    func quickToggleVisitsEveryMode() {
+        var visited: [DarkModeActivation] = [.off]
+        for _ in 0..<3 { visited.append(visited.last!.next) }
+        #expect(Set(visited) == Set(DarkModeActivation.allCases) && visited.last!.next == .off)
     }
 }

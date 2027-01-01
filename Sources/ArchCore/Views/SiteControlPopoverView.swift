@@ -21,18 +21,16 @@ public struct SiteControlPopoverView: View {
         store.darkModeSettings.effectiveConfig(forHost: activeHost)
     }
 
-    private var isDarkModeActive: Bool {
-        effectiveDarkConfig.isActive(systemIsDark: store.isSystemDarkMode)
-    }
-
     private var darkModeStatusSubtitle: String {
         switch effectiveDarkConfig.activation {
         case .off:
             return "オフ"
         case .auto:
-            return store.isSystemDarkMode ? "自動・有効（システム: ダーク）" : "自動・待機中（システム: ライト）"
+            return store.isSystemDarkMode ? "ダークで表示中" : "ライトで表示中"
+        case .light:
+            return "白を和らげる"
         case .on:
-            return "常にオン"
+            return "常にダーク"
         }
     }
 
@@ -373,14 +371,12 @@ public struct SiteControlPopoverView: View {
 
     private var darkModeControlRow: some View {
         extensionRow(
-            icon: effectiveDarkConfig.activation == .auto
-                ? "circle.lefthalf.filled"
-                : (isDarkModeActive ? "moon.fill" : "moon"),
+            icon: effectiveDarkConfig.activation.symbolName,
             iconColor: .yellow,
-            iconTintActive: isDarkModeActive,
-            title: "強制ダークモード",
+            iconTintActive: effectiveDarkConfig.isEnabled,
+            title: "ページの配色",
             subtitle: darkModeStatusSubtitle,
-            chevronHelp: "ダークモードの詳細調整",
+            chevronHelp: "ページの配色の詳細調整",
             onChevron: {
                 selectTab(.darkMode)
             }
@@ -394,7 +390,7 @@ public struct SiteControlPopoverView: View {
                 title: \.localizedTitle,
                 compact: true
             )
-            .frame(width: 120)
+            .frame(width: 182)
         }
     }
 

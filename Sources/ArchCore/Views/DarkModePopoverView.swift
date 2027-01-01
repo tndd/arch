@@ -47,20 +47,18 @@ public struct DarkModePopoverView: View {
         }
     }
 
-    private var isVisuallyActive: Bool {
-        currentConfig.isActive(systemIsDark: store.isSystemDarkMode)
-    }
-
     private var activationSummary: String {
         switch currentConfig.activation {
         case .off:
-            return "強制ダークモードは無効です"
+            return "ページ本来の配色で表示します"
         case .auto:
             return store.isSystemDarkMode
-                ? "macOS の外観に連動 — 有効（システム：ダーク）"
-                : "macOS の外観に連動 — 停止中（システム：ライト）"
+                ? "macOS の外観に連動 — ダークで表示中"
+                : "macOS の外観に連動 — ライトで表示中"
+        case .light:
+            return "明るいまま、白の強さを和らげます"
         case .on:
-            return "macOS の外観にかかわらず常に有効です"
+            return "macOS の外観にかかわらず常にダークにします"
         }
     }
 
@@ -71,14 +69,10 @@ public struct DarkModePopoverView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Image(
-                        systemName: currentConfig.activation == .auto
-                            ? "circle.lefthalf.filled"
-                            : (isVisuallyActive ? "moon.fill" : "moon")
-                    )
+                    Image(systemName: currentConfig.activation.symbolName)
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(isVisuallyActive ? .yellow : .secondary)
-                    Text("強制ダークモード")
+                    .foregroundStyle(currentConfig.isEnabled ? .yellow : .secondary)
+                    Text("ページの配色")
                         .font(.system(size: 13.5, weight: .semibold))
                     Spacer()
                 }
@@ -123,23 +117,26 @@ public struct DarkModePopoverView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("変換方式")
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    PanelSegmentedControl(
-                        options: DarkModeStrategy.allCases,
-                        selection: Binding(
-                            get: { currentConfig.strategy },
-                            set: { value in mutateCurrent { $0.strategy = value } }
-                        ),
-                        title: \.localizedTitle,
-                        compact: true
-                    )
-                    .frame(width: 184)
-                }
+                // 変換方式の違いはダーク配色にだけある。
+                if currentConfig.activation != .light {
+                    HStack {
+                        Text("変換方式")
+                            .font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        PanelSegmentedControl(
+                            options: DarkModeStrategy.allCases,
+                            selection: Binding(
+                                get: { currentConfig.strategy },
+                                set: { value in mutateCurrent { $0.strategy = value } }
+                            ),
+                            title: \.localizedTitle,
+                            compact: true
+                        )
+                        .frame(width: 184)
+                    }
 
-                Divider().opacity(0.5)
+                    Divider().opacity(0.5)
+                }
 
                 adjustmentRow("明るさ", \.brightness, in: 50...150)
 
@@ -178,7 +175,7 @@ public struct DarkModePopoverView: View {
 
             if showCustomCSS {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("ダークモード有効時に即座に適用されます：")
+                    Text("すぐに適用されます（「自動」ではダーク表示中のみ）：")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                     TextEditor(text: Binding(

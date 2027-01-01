@@ -1,16 +1,48 @@
 import Foundation
 
+/// ページの配色（ダーク / ライト）を CSS フィルターで整える。
 public enum DarkModeEngine {
     public static let styleElementID = "arch-dark-reader-style"
     /// 背景画像を補正する要素に付ける目印の属性名。
     static let backgroundMarker = "data-arch-dark-background"
 
     public static func buildCSS(for config: DarkModeSiteConfig) -> String {
-        guard config.activation != .off else { return "" }
-
-        func ratio(_ percent: Double, in bounds: ClosedRange<Double>, scale: Double = 1) -> String {
-            String(format: "%.2f", max(bounds.lowerBound, min(bounds.upperBound, percent)) / 100 * scale)
+        let rules: String
+        switch config.activation {
+        case .off: return ""
+        case .on: rules = darkRules(for: config)
+        case .light: rules = lightRules(for: config)
+        case .auto:
+            // メディアクエリで両方を持たせ、macOS の外観が変わった瞬間に切り替える。
+            rules = media("(prefers-color-scheme: dark)", darkRules(for: config)) + "\n"
+                + media("(prefers-color-scheme: light)", lightRules(for: config))
         }
+        return [rules, buildCustomCSS(for: config)]
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+
+    private static func media(_ query: String, _ css: String) -> String {
+        "@media \(query) {\n\(css)\n}"
+    }
+
+    private static func ratio(_ percent: Double, in bounds: ClosedRange<Double>, scale: Double = 1) -> String {
+        String(format: "%.2f", max(bounds.lowerBound, min(bounds.upperBound, percent)) / 100 * scale)
+    }
+
+    /// 反転せずに白だけを和らげる。既定では白が #e4e1dd 前後の、わずかに温かい灰色になる。
+    private static func lightRules(for config: DarkModeSiteConfig) -> String {
+        let filter = [
+            "brightness(\(ratio(config.brightness, in: 50...150, scale: 0.86)))",
+            "sepia(0.08)",
+            "contrast(\(ratio(config.contrast, in: 50...150, scale: 0.96)))",
+            "sepia(\(ratio(config.sepia, in: 0...100)))",
+            "grayscale(\(ratio(config.grayscale, in: 0...100)))",
+        ].joined(separator: " ")
+        return media("screen", "html { filter: \(filter) !important; }")
+    }
+
+    private static func darkRules(for config: DarkModeSiteConfig) -> String {
         // ダイナミックは真っ黒を避けた柔らかい反転、フィルターは完全な反転。
         let isDynamic = config.strategy == .dynamic
         let rootFilter = [
@@ -24,12 +56,11 @@ public enum DarkModeEngine {
         let rootBackground = isDynamic ? "#f2f2f4" : "#ffffff"
         let mediaFilter = "invert(1) hue-rotate(180deg)" + (isDynamic ? " brightness(0.95)" : "")
         // picture は自身では何も描かない。含めると中の img と二重に補正され、色が反転したままになる。
-        let media = ":is(img, video, canvas, embed, object, iframe, svg image, [\(backgroundMarker)])"
+        let mediaElements = ":is(img, video, canvas, embed, object, iframe, svg image, [\(backgroundMarker)])"
 
         // color-scheme は指定しない。反転前の文字色やフォームが暗色用になると、反転後に黒文字・白い欄になる (#175)。
         // 印刷は紙に合わせてページ本来の配色のまま出す。
-        let rawRules = """
-        @media screen {
+        return media("screen", """
         html {
             background-color: \(rootBackground) !important;
             filter: \(rootFilter) !important;
@@ -38,41 +69,21 @@ public enum DarkModeEngine {
         body {
             background-color: transparent !important;
         }
-        \(media) {
+        \(mediaElements) {
             filter: \(mediaFilter) !important;
         }
-        \(media) \(media) {
+        \(mediaElements) \(mediaElements) {
             filter: none !important;
         }
-        }
-        """
-
-        return [wrap(rawRules, for: config.activation), buildCustomCSS(for: config)]
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n")
+        """)
     }
 
-    /// 利用者の追加 CSS。元から暗いページで反転を外しても、こちらは適用し続ける。
+    /// 利用者の追加 CSS。元から暗いページで補正を外しても、こちらは適用し続ける。
+    /// 「自動」では、従来どおりダーク表示のときだけ適用する。
     static func buildCustomCSS(for config: DarkModeSiteConfig) -> String {
         let css = config.customCSS.trimmingCharacters(in: .whitespacesAndNewlines)
-        return css.isEmpty ? "" : wrap(css, for: config.activation)
-    }
-
-    private static func wrap(_ css: String, for activation: DarkModeActivation) -> String {
-        switch activation {
-        case .off:
-            return ""
-        case .on:
-            return css
-        case .auto:
-            // Native WebKit CSS media query: zero flicker, and reacts instantaneously
-            // whenever macOS switches Light <-> Dark Mode.
-            return """
-            @media (prefers-color-scheme: dark) {
-            \(css)
-            }
-            """
-        }
+        guard !css.isEmpty, config.activation != .off else { return "" }
+        return config.activation == .auto ? media("(prefers-color-scheme: dark)", css) : css
     }
 
     /// ページごとに 1 つだけ常駐し、反転の有無と背景画像の補正を管理する JS。
@@ -83,7 +94,7 @@ public enum DarkModeEngine {
         const themeAttributes = ['class', 'style', 'data-theme', 'data-color-mode', 'data-mode', 'data-bs-theme', 'data-color-scheme', 'theme'];
         const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
         const pending = new Set();
-        let css = '', custom = '', auto = false;
+        let css = '', custom = '', mode = 'Off';
         let inverted = false, judgeTimer = 0, scanTimer = 0, judgedAt = -Infinity;
         let pixel = null;
 
@@ -201,9 +212,9 @@ public enum DarkModeEngine {
             }
             observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: themeAttributes });
 
-            const active = !auto || systemDark.matches;
+            const wantsDark = mode === 'On' || (mode === 'Auto' && systemDark.matches);
             let dark = false;
-            if (active && document.body) {
+            if (document.body) {
                 // 配色の切り替えアニメーションの途中の色を読まないよう、判定の間だけ止める。
                 const freeze = document.createElement('style');
                 freeze.textContent = 'html, body { transition: none !important; }';
@@ -218,7 +229,7 @@ public enum DarkModeEngine {
                 write(element, css);
             }
             const wasInverted = inverted;
-            inverted = active && !dark;
+            inverted = wantsDark && !dark;
             if (inverted && !wasInverted && document.body) {
                 enqueueTree(document.body);
                 scheduleScan();
@@ -227,10 +238,10 @@ public enum DarkModeEngine {
         systemDark.addEventListener('change', judge);
 
         return {
-            apply(nextCSS, nextCustom, nextAuto) {
+            apply(nextCSS, nextCustom, nextMode) {
                 css = nextCSS;
                 custom = nextCustom;
-                auto = nextAuto;
+                mode = nextMode;
                 judge();
             },
             // スタイルシートが揃ってから、配色と背景画像を確かめ直す。
@@ -249,12 +260,12 @@ public enum DarkModeEngine {
     private struct Payload: Encodable {
         let css: String
         let custom: String
-        let auto: Bool
+        let mode: String
 
         init(_ config: DarkModeSiteConfig) {
             css = DarkModeEngine.buildCSS(for: config)
             custom = DarkModeEngine.buildCustomCSS(for: config)
-            auto = config.activation == .auto
+            mode = config.activation.rawValue
         }
     }
 
@@ -264,7 +275,7 @@ public enum DarkModeEngine {
         (function() {
             \(controllerScript)
             const selected = \(encodeJSON(Payload(config)));
-            archDark.apply(selected.css, selected.custom, selected.auto);
+            archDark.apply(selected.css, selected.custom, selected.mode);
         })();
         """
     }
@@ -285,7 +296,7 @@ public enum DarkModeEngine {
             const host = (window.location.hostname || '').toLowerCase().replace(/^www\\./, '');
             const selected = Object.prototype.hasOwnProperty.call(overrides, host) ? overrides[host] : globalConfig;
 
-            archDark.apply(selected.css, selected.custom, selected.auto);
+            archDark.apply(selected.css, selected.custom, selected.mode);
             // ページの配色は本文とスタイルシートの読み込み後に確定するため、そこで判定し直す。
             document.addEventListener('DOMContentLoaded', archDark.refresh, { once: true });
             window.addEventListener('load', archDark.refresh, { once: true });

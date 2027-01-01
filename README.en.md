@@ -32,7 +32,8 @@ Arch is a native macOS browser that pairs an Arc-inspired workflow with WebKit's
   - Native WebKit `WKContentRuleList` engine combined with cosmetic CSS element hiding
   - Bundled build-time converted lists: EasyList, EasyPrivacy, Fanboy Annoyances, and Japanese supplements (`japan-ads` / `japan-trackers`) — totaling 111,396 network block rules, 40,933 global cosmetic selectors, and 27,673 domain-scoped selectors
   - Includes YouTube ad rules, per-site pause/resume (`⌘⇧B`), and custom uBlock/ABP-style filters (`||domain.com^`, `##.selector`, `domain.com##.selector`)
-- **Built-in Forced Dark Mode**
+- **Page Colors (Dark / Light)**
+  - Dark inverts bright pages; Light keeps them bright but softens harsh whites. Auto follows the macOS appearance
   - Real-time live updates (no reload required) for Brightness, Contrast, Sepia, Grayscale, Dynamic/Filter strategy, and Custom CSS
   - Global + per-site overrides and quick toggle (`⌘⇧D`)
 - **On-Device Page Translation (`⌘⇧T`)**
@@ -45,7 +46,7 @@ Arch is a native macOS browser that pairs an Arc-inspired workflow with WebKit's
 - **Everyday Polish & Diagnostics**
   - Find in Page (`⌘F` / `⌘G` / `⌘⇧G`), Back/Forward snapshots, and overlay scrollbars
   - Open current page in Safari for DRM handoff (`⌘⇧O`)
-  - Settings window (`⌘,`) with 7 categories: Appearance, Translation, Power, Passwords, Ad Block, Dark Mode, and Experimental
+  - Settings window (`⌘,`) with 7 categories: Appearance, Translation, Power, Passwords, Ad Block, Page Colors, and Experimental
 
 ## Requirements
 
@@ -127,7 +128,7 @@ uv run pytest
 | `⌘⇧K` | Clear Today Tabs |
 | `⌘⇧C` | Copy Current URL |
 | `⌘⇧O` | Open Current Page in Safari (DRM Handoff) |
-| `⌘⇧D` | Quick Toggle Forced Dark Mode |
+| `⌘⇧D` | Cycle Page Colors (Off → Auto → Light → Dark) |
 | `⌘⇧B` | Toggle Ad Blocker on Current Site |
 | `⌘⇧T` | Translate Page On-Device / Show Original |
 | `⌘1`–`⌘9` | Switch Tab in Current Space |

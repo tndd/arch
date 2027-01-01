@@ -58,8 +58,8 @@ extension BrowserStore {
 
     // MARK: - Dark Mode Controls (Live update without reload; deferred safely for suspended tabs)
 
-    public var isDarkModeActiveForCurrentSite: Bool {
-        darkModeSettings.effectiveConfig(forHost: activeHost).isActive(systemIsDark: isSystemDarkMode)
+    public var isPageColorAdjustedForCurrentSite: Bool {
+        darkModeSettings.effectiveConfig(forHost: activeHost).isEnabled
     }
 
     public func updateDarkModeGlobal(_ mutate: (inout DarkModeSiteConfig) -> Void) {
@@ -93,26 +93,18 @@ extension BrowserStore {
         darkModeSettings.siteOverrides.removeValue(forKey: host)
         applyDarkModeEverywhere()
         scheduleSave()
-        showToast("Using global Dark Mode for \(host)")
+        showToast("ページの配色: 全体設定に戻しました（\(host)）")
     }
 
     public func toggleDarkModeQuick() {
-        let nextActivation: (DarkModeActivation) -> DarkModeActivation = { current in
-            switch current {
-            case .off: return .auto
-            case .auto: return .on
-            case .on: return .off
-            }
-        }
         if let host = activeHost, darkModeSettings.hasOverride(forHost: host) {
-            updateDarkModeForCurrentSite { $0.activation = nextActivation($0.activation) }
+            updateDarkModeForCurrentSite { $0.activation = $0.activation.next }
             let mode = darkModeSettings.effectiveConfig(forHost: host).activation
-            showToast("Dark Mode: \(mode.rawValue) (\(host))")
+            showToast("ページの配色: \(mode.localizedTitle)（\(host)）")
         } else {
-            updateDarkModeGlobal { $0.activation = nextActivation($0.activation) }
+            updateDarkModeGlobal { $0.activation = $0.activation.next }
             let mode = darkModeSettings.global.activation
-            let suffix = mode == .auto ? " (Follow System)" : ""
-            showToast("Dark Mode: \(mode.rawValue)\(suffix)")
+            showToast("ページの配色: \(mode.localizedTitle)")
         }
     }
 

@@ -372,7 +372,7 @@ public struct CommandBarView: View {
             .action(id: "translate-page", title: "Translate Page On-Device (⌘⌥T)", icon: "translate") {
                 store.toggleOrTranslateActiveTab()
             },
-            .action(id: "toggle-dark", title: "Toggle Forced Dark Mode (⌘⇧D)", icon: "moon.fill") {
+            .action(id: "toggle-dark", title: "Switch Page Colors (⌘⇧D)", icon: "circle.lefthalf.filled") {
                 store.toggleDarkModeQuick()
             },
             .action(id: "toggle-adblock", title: "Toggle Ad Blocker for Site (⌘⇧B)", icon: "shield.lefthalf.filled") {

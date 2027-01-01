@@ -121,7 +121,11 @@ public enum DarkModeStrategy: String, Codable, CaseIterable, Identifiable, Senda
 
 public enum DarkModeActivation: String, Codable, CaseIterable, Identifiable, Sendable {
     case off = "Off"
+    /// macOS の外観に合わせて、ライト配色とダーク配色を切り替える。
     case auto = "Auto"
+    /// 白の強さを和らげるライト配色。
+    case light = "Light"
+    /// 常にダーク配色。
     case on = "On"
 
     public var id: String { rawValue }
@@ -130,7 +134,36 @@ public enum DarkModeActivation: String, Codable, CaseIterable, Identifiable, Sen
         switch self {
         case .off: return "オフ"
         case .auto: return "自動"
-        case .on: return "オン"
+        case .light: return "ライト"
+        case .on: return "ダーク"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .off, .auto: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .on: return "moon.fill"
+        }
+    }
+
+    /// クイック切替（⌘⇧D）で次に選ぶもの。
+    public var next: DarkModeActivation {
+        switch self {
+        case .off: return .auto
+        case .auto: return .light
+        case .light: return .on
+        case .on: return .off
+        }
+    }
+
+    /// いまの macOS の外観で、ページをダーク配色にするか。ライト配色なら false、オフなら nil。
+    public func usesDarkColors(systemIsDark: Bool) -> Bool? {
+        switch self {
+        case .off: return nil
+        case .auto: return systemIsDark
+        case .light: return false
+        case .on: return true
         }
     }
 }
@@ -148,19 +181,10 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
     public var grayscale: Double
     public var customCSS: String
 
-    /// Backward-compatible convenience: true whenever activation is `.on` or `.auto`.
+    /// Backward-compatible convenience: true whenever activation is not `.off`.
     public var isEnabled: Bool {
         get { activation != .off }
         set { activation = newValue ? .on : .off }
-    }
-
-    /// Returns whether Dark Mode CSS should visually apply given the current macOS system appearance.
-    public func isActive(systemIsDark: Bool) -> Bool {
-        switch activation {
-        case .off: return false
-        case .auto: return systemIsDark
-        case .on: return true
-        }
     }
 
     public init(
@@ -202,13 +226,14 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case activation, isEnabled, strategy, brightness, contrast, sepia, grayscale, customCSS
+        case activation, isLight, isEnabled, strategy, brightness, contrast, sepia, grayscale, customCSS
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         if let decodedActivation = try c.decodeIfPresent(DarkModeActivation.self, forKey: .activation) {
-            self.activation = decodedActivation
+            let isLight = try c.decodeIfPresent(Bool.self, forKey: .isLight) ?? false
+            self.activation = isLight ? .light : decodedActivation
         } else {
             let legacyEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
             self.activation = legacyEnabled ? .on : .off
@@ -223,7 +248,10 @@ public struct DarkModeSiteConfig: Codable, Equatable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(activation, forKey: .activation)
+        // ライト配色を知らない古い版は、未知の値があると保存データ全体を読めなくなる。
+        // 既知の値で書き、ライト配色かどうかは別の項目に分ける。
+        try c.encode(activation == .light ? .on : activation, forKey: .activation)
+        try c.encode(activation == .light, forKey: .isLight)
         try c.encode(activation != .off, forKey: .isEnabled)
         try c.encode(strategy, forKey: .strategy)
         try c.encode(brightness, forKey: .brightness)

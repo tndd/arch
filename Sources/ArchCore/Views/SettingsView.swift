@@ -48,7 +48,7 @@ public enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
         case .power: return "省電力"
         case .passwords: return "パスワード"
         case .adBlock: return "広告ブロック"
-        case .darkMode: return "ダークモード"
+        case .darkMode: return "ページの配色"
         case .experimental: return "実験的機能"
         }
     }
@@ -60,7 +60,7 @@ public enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
         case .power: return "バックグラウンドタブの休止・バッテリー管理"
         case .passwords: return "Bitwarden 連携・パスキー・Touch ID"
         case .adBlock: return "広告・トラッカー遮断とカスタムフィルタ"
-        case .darkMode: return "強制ダークモードと色調・カスタム CSS"
+        case .darkMode: return "ダーク / ライト配色と色調・カスタム CSS"
         case .experimental: return "WebKit SPI・開発者ツール・プロセス診断"
         }
     }
@@ -72,7 +72,7 @@ public enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
         case .power: return "leaf.fill"
         case .passwords: return "key.fill"
         case .adBlock: return "shield.lefthalf.filled"
-        case .darkMode: return "moon.fill"
+        case .darkMode: return "circle.lefthalf.filled"
         case .experimental: return "cpu"
         }
     }
