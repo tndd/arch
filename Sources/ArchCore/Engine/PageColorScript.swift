@@ -184,9 +184,9 @@ enum PageColorScript {
         const mayHaveColor = /--|color|background|border|shadow|fill|stroke|outline|column-rule|text-decoration/;
         /// 色を変える余地のない宣言しか持たないルールを、中を読まずに除く。`cssText` で使う。
         /// 何万件ものルールを持つページでは、1 件ずつプロパティを読むだけで表示が遅れる。
-        const hasColorDeclaration = new RegExp(String.raw`(?:^|[;\s])(?:--[\w-]+|[\w-]*color|background(?:-image)?|fill|stroke|(?:box|text)-shadow`
+        const hasColorDeclaration = new RegExp(String.raw`(?:^|[;\s])(?:--|(?:[\w-]*color|background(?:-image)?|fill|stroke|(?:box|text)-shadow`
             + String.raw`|border(?:-(?:top|right|bottom|left|block|inline|image)(?:-(?:start|end|source))?)?|outline|column-rule|text-decoration|-webkit-text-stroke)\s*:`
-            + String.raw`\s*(?!(?:0(?:px)?|none|inherit|initial|unset|transparent|currentcolor)(?: !important)?;)`, 'i');
+            + String.raw`\s*(?!(?:0(?:px)?|none|inherit|initial|unset|transparent|currentcolor)(?: !important)?;))`, 'i');
         const shorthands = (name) => /^background/.test(name) ? ['background']
             : /^border/.test(name) ? [name.replace(/-color$/, ''), name.replace(/-(start|end)-color$/, '-color'), name.replace(/-(start|end)-color$/, ''), 'border-color', 'border']
             : [name.replace(/-color$/, '')];
@@ -328,7 +328,7 @@ enum PageColorScript {
             records.set(style, { rule: style.parentRule, changes: [], added: new Set(), text, applied: style.cssText });
         };
         const isComponents = (value) => /^\s*[\d.]+(deg)?[\s,]+[\d.]+%?[\s,]+[\d.]+%?\s*$/.test(value);
-        const aliasOf = (value) => (/^\s*var\(\s*(--[\w-]+)\s*\)\s*$/.exec(value) || [])[1];
+        const aliasOf = (value) => (/^\s*var\(\s*(--[^\s,)]+)\s*\)\s*$/.exec(value) || [])[1];
         const noteAlias = (name, other) => {
             push(aliases, name, other);
             if (componentKinds.has(name)) markComponent(other, componentKinds.get(name));
@@ -350,7 +350,7 @@ enum PageColorScript {
             const text = style.cssText;
             if (isDarkScheme()) { visitDarkStyle(style, text); return; }
             if (!hasColorDeclaration.test(text)) return;
-            for (const [, kind, name] of text.matchAll(/\b(rgb|hsl)a?\(\s*var\(\s*(--[\w-]+)/gi)) markComponent(name, kind.toLowerCase());
+            for (const [, kind, name] of text.matchAll(/\b(rgb|hsl)a?\(\s*var\(\s*(--[^\s,)]+)/gi)) markComponent(name, kind.toLowerCase());
             if (style.length > 40 && Array.from(style).filter((name) => name.startsWith('--')).length > 40) { changeTogether(style, text); return; }
             for (const [name, value] of colorDeclarations(style)) {
                 const priority = style.getPropertyPriority(name);
@@ -376,7 +376,8 @@ enum PageColorScript {
             if (style.length <= 40 || !isDarkScheme() || records.has(style)) return false;
             const selectorText = rule.selectorText;
             if (!selectorText) return false;
-            if (/&|:(?!root\b|is\(|where\(|not\()/.test(selectorText)) return false;
+            // 兄弟の追加・削除で、変更された部分木の外にある要素も一致し得る。
+            if (/[+~&]|:(?!root\b|is\(|where\(|not\()/.test(selectorText)) return false;
             for (let parent = rule.parentRule; parent; parent = parent.parentRule) if (parent instanceof CSSStyleRule) return false;
             let sheet = rule.parentStyleSheet;
             while (sheet && sheet.ownerRule) sheet = sheet.ownerRule.parentStyleSheet;

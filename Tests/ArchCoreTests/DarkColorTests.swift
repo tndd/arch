@@ -306,6 +306,22 @@ struct DarkColorTests: PageColorTesting {
         #expect(try await lightness(webView, "div", "border-top-color") < 0.4)
     }
 
+    @Test func unicodeCustomPropertyIsConverted() async throws {
+        let webView = try await load("<style>:root { --背景: #fff } p { background: var(--背景) }</style><body><p>a</p>")
+        try await expect(webView, "p", "background-color", paper)
+    }
+
+    @Test(arguments: ["+", "~"])
+    func siblingThemeIsReadyBeforeInsertion(combinator: String) async throws {
+        let fill = (0..<50).map { "--x\($0): #fff;" }.joined()
+        let webView = try await load("""
+        <style>body { background: white } .flag \(combinator) p { background: white; \(fill) }</style><body><p>a</p>
+        """)
+        try await expect(webView, "body", "background-color", paper)
+        _ = try await webView.evaluateJavaScript("document.querySelector('p').insertAdjacentHTML('beforebegin','<i class=flag></i>');0")
+        try await expect(webView, "p", "background-color", paper)
+    }
+
     /// 使っていないテーマは変換を後回しにし、使われ始めたら描画の前に変換する。
     @Test(arguments: [
         "document.documentElement.dataset.theme = 'b'",
