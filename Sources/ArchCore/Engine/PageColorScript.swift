@@ -372,9 +372,10 @@ enum PageColorScript {
         const idleThemes = new Map(), themeTriggers = new Set();
         let idleSelector = '', themeTimer = 0;
         /// 当てはまるかどうかが、要素の追加と属性の変化だけで決まるルールに限って飛ばす。
-        const skipsIdleTheme = (rule) => {
-            const { style, selectorText } = rule;
-            if (!isDarkScheme() || style.length <= 40 || !selectorText || records.has(style)) return false;
+        const skipsIdleTheme = (rule, style) => {
+            if (style.length <= 40 || !isDarkScheme() || records.has(style)) return false;
+            const selectorText = rule.selectorText;
+            if (!selectorText) return false;
             if (/&|:(?!root\b|is\(|where\(|not\()/.test(selectorText)) return false;
             for (let parent = rule.parentRule; parent; parent = parent.parentRule) if (parent instanceof CSSStyleRule) return false;
             let sheet = rule.parentStyleSheet;
@@ -427,7 +428,8 @@ enum PageColorScript {
         const visitRules = (rules, owner) => {
             for (const rule of rules) {
                 if (isPrint(rule.media)) continue;
-                if (rule.style && !skipsIdleTheme(rule)) visitStyle(rule.style);
+                const style = rule.style;
+                if (style && !skipsIdleTheme(rule, style)) visitStyle(style);
                 if (rule.styleSheet) visitSheet(rule.styleSheet, owner);
                 if (rule.cssRules && rule.cssRules.length) visitRules(rule.cssRules, owner);
             }
@@ -1023,10 +1025,21 @@ enum PageColorScript {
             }
             schedule();
         });
+        const hasImport = (sheet) => {
+            try {
+                // @import は、@charset と @layer の宣言を除いて先頭にしか置けない。
+                for (const rule of sheet.cssRules) {
+                    if (rule instanceof CSSImportRule) return true;
+                    if (rule.style || rule.cssRules) return false;
+                }
+                return false;
+            } catch (error) { return true; }
+        };
         const onLoad = (event) => {
             const sheet = event.target && event.target.sheet;
             if (!options || !sheet) return;
-            sheets.delete(sheet);
+            // 中で @import した CSS が後から届いても、件数は変わらない。それ以外は、変わっていなければ読み直さない。
+            if (hasImport(sheet)) sheets.delete(sheet);
             if (base && !paused) visitSheets();
             schedule();
         };
