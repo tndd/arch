@@ -21,10 +21,18 @@ public struct SiteControlPopoverView: View {
         store.darkModeSettings.effectiveConfig(forHost: activeHost)
     }
 
+    /// 一覧の行は全サイト共通の設定を操作する。このサイトが別の設定で表示中なら、それを伝える。
     private var darkModeStatusSubtitle: String {
+        let isGlobalEnabled = store.darkModeSettings.global.isEnabled
+        if isGlobalEnabled && !effectiveDarkConfig.isEnabled {
+            return L10n.tr("このサイトではオフ")
+        }
+        if store.darkModeSettings.hasSiteRule(forHost: activeHost) {
+            return L10n.tr("このサイトには専用設定があります")
+        }
         switch effectiveDarkConfig.activation {
         case .off:
-            return store.darkModeSettings.global.isEnabled ? L10n.tr("このサイトではオフ") : L10n.tr("オフ")
+            return L10n.tr("オフ")
         case .auto:
             return store.isSystemDarkMode ? L10n.tr("ダークで表示中") : L10n.tr("ライトで表示中")
         case .light:
@@ -32,6 +40,21 @@ public struct SiteControlPopoverView: View {
         case .on:
             return L10n.tr("常にダーク")
         }
+    }
+
+    /// 一覧の行のスイッチと 3 択。開いているサイトではなく、全サイト共通の設定につなぐ（#212）。
+    var pageColorSwitch: Binding<Bool> {
+        Binding(
+            get: { store.darkModeSettings.global.isEnabled },
+            set: { isOn in store.updateDarkModeGlobal { $0.isEnabled = isOn } }
+        )
+    }
+
+    var pageColorMode: Binding<DarkModeActivation> {
+        Binding(
+            get: { store.darkModeSettings.global.lastMode },
+            set: { mode in store.updateDarkModeGlobal { $0.selectMode(mode) } }
+        )
     }
 
     private var blockedOnPage: Int {
@@ -372,25 +395,19 @@ public struct SiteControlPopoverView: View {
             HStack(spacing: 8) {
                 PanelSegmentedControl(
                     options: DarkModeActivation.modes,
-                    selection: Binding(
-                        get: { effectiveDarkConfig.lastMode },
-                        set: { mode in store.updateDarkModeForCurrentContext { $0.selectMode(mode) } }
-                    ),
+                    selection: pageColorMode,
                     title: \.localizedTitle,
                     symbol: \.symbolName,
                     iconOnly: true,
                     compact: true
                 )
                 .frame(width: 102)
-                .disabled(!effectiveDarkConfig.isEnabled)
+                .disabled(!pageColorSwitch.wrappedValue)
 
                 PanelToggleSwitch(
-                    isOn: Binding(
-                        get: { effectiveDarkConfig.isEnabled },
-                        set: { isOn in store.setDarkModeEnabledForCurrentSite(isOn) }
-                    ),
+                    isOn: pageColorSwitch,
                     tint: .green,
-                    accessibilityLabel: L10n.tr("このサイトのページの配色")
+                    accessibilityLabel: L10n.tr("\(L10n.tr("すべてのサイト"))のページの配色")
                 )
             }
         }

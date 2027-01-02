@@ -48,3 +48,24 @@ struct LibraryDrawerThemeTests {
         if isDark { #expect(dark > light * 4) } else { #expect(light > dark * 4) }
     }
 }
+
+@Suite("SiteControlPageColors", .serialized)
+@MainActor
+struct SiteControlPageColorsTests {
+    @Test("サイトの一覧の配色スイッチは、全サイト共通の設定を変える（#212）")
+    func overviewSwitchIsGlobal() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BrowserStore(stateFileURL: directory.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        store.openTab(url: URL(string: "http://127.0.0.1/")!)
+        #expect(store.activeHost == "127.0.0.1")
+        let view = SiteControlPopoverView(store: store)
+
+        view.pageColorSwitch.wrappedValue = true
+        view.pageColorMode.wrappedValue = .light
+
+        #expect(store.darkModeSettings.global.activation == .light)
+        #expect(store.darkModeSettings.siteStates.isEmpty)
+        #expect(store.darkModeSettings.siteOverrides.isEmpty)
+    }
+}
