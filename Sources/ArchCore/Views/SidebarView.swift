@@ -137,6 +137,7 @@ public struct SidebarView: View {
                                     .frame(width: pageWidth, alignment: .topLeading)
                                     .offset(x: (adjacent.side + spaceSwipeProgress) * pageWidth)
                                     .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
                                 }
                             }
                             .frame(width: pageWidth, alignment: .topLeading)

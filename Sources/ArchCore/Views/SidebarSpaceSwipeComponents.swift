@@ -97,6 +97,43 @@ extension SidebarView {
     }
 }
 
+/// ピン留めと Flow の区切り線。Flow にタブがある時は「掃除」ボタンを出す。
+internal struct SidebarTodayDividerView: View {
+    let store: BrowserStore
+    let showsClear: Bool
+    let fontSize: CGFloat
+    let palette: SidebarThemePalette
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Rectangle()
+                .fill(palette.secondaryText.opacity(0.22))
+                .frame(height: 1)
+
+            if showsClear {
+                let clearFontSize = max(10, fontSize - 2.5)
+                Button {
+                    store.clearTodayTabs()
+                } label: {
+                    HStack(spacing: 4) {
+                        BroomIconShape()
+                            .fill()
+                            .frame(width: clearFontSize, height: clearFontSize)
+                            .accessibilityHidden(true)
+                        Text(L10n.string("sidebar.clearFlow"))
+                    }
+                }
+                .font(store.appearanceSettings.uiFont(size: clearFontSize, role: .emphasis))
+                .foregroundStyle(palette.secondaryText)
+                .buttonStyle(.plain)
+                .help("\(L10n.string("menu.clearFlowTabs")) (⌘⇧K)")
+            }
+        }
+        .padding(.vertical, 2)
+        .padding(.horizontal, 2)
+    }
+}
+
 /// スワイプ・スライド遷移中に隣接／退場スペースを軽量プレビュー描画するビュー (#159)。
 internal struct SidebarSpacePreviewColumnView: View {
     let store: BrowserStore
@@ -121,23 +158,25 @@ internal struct SidebarSpacePreviewColumnView: View {
                 let rootFolders = space.childFolders(of: nil)
                 if !topPinned.isEmpty || !rootFolders.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(topPinned) { tab in
-                            previewTabRow(tab: tab, indent: 0)
+                        // 本物と同じく、タブがなくても入れ物を置いて余白を揃える。
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(topPinned) { tab in
+                                previewTabRow(tab: tab)
+                            }
                         }
                         ForEach(rootFolders) { folder in
-                            previewFolderTree(folder: folder, depth: 0)
+                            previewFolderTree(folder: folder)
                         }
                     }
                 }
             }
 
-            HStack(spacing: 6) {
-                Rectangle()
-                    .fill(palette.secondaryText.opacity(0.22))
-                    .frame(height: 1)
-            }
-            .padding(.vertical, 2)
-            .padding(.horizontal, 2)
+            SidebarTodayDividerView(
+                store: store,
+                showsClear: !space.todayTabs.isEmpty,
+                fontSize: fontSize,
+                palette: palette
+            )
 
             HStack(spacing: 8) {
                 Image(systemName: "plus")
@@ -153,14 +192,15 @@ internal struct SidebarSpacePreviewColumnView: View {
 
             VStack(spacing: 4) {
                 ForEach(space.todayTabs) { tab in
-                    previewTabRow(tab: tab, indent: 0)
+                    previewTabRow(tab: tab)
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
         }
         .foregroundStyle(palette.primaryText)
     }
 
-    private func previewTabRow(tab: BrowserTab, indent: Int) -> some View {
+    private func previewTabRow(tab: BrowserTab) -> some View {
         let isSelected = space.activeTabID == tab.id
         let host = URLResolver.host(for: tab.isPinned ? (tab.homeURL ?? tab.url) : tab.url)
         let iconURL = tab.isPinned ? (tab.pinnedFaviconURL ?? tab.faviconURL) : tab.faviconURL
@@ -179,8 +219,15 @@ internal struct SidebarSpacePreviewColumnView: View {
                 appearance: store.appearanceSettings, fontSize: fontSize
             )
             Spacer(minLength: 4)
+            if isSelected && !tab.isPinned {
+                Image(systemName: "xmark")
+                    .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize * 0.72), role: .heavy))
+                    .foregroundStyle(palette.secondaryText)
+                    .frame(width: 18, height: 18)
+                    .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+            }
         }
-        .padding(.leading, CGFloat(8 + indent * 14))
+        .padding(.leading, 8)
         .padding(.trailing, 7)
         .padding(.vertical, 6 * uiScale)
         .background(
@@ -189,35 +236,67 @@ internal struct SidebarSpacePreviewColumnView: View {
         )
     }
 
-    private func previewFolderTree(folder: TabFolder, depth: Int) -> AnyView {
-        AnyView(
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Image(systemName: folder.isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: max(8.5, fontSize - 4.5), weight: .semibold))
-                        .foregroundStyle(folder.resolvedColor.accentColor(isDarkTheme: palette.isDarkTheme))
-                        .frame(width: 10)
-                    ArcFolderIconView(
-                        isOpen: folder.isExpanded,
-                        size: rowIconSize + 1
-                    )
-                    .foregroundStyle(folder.resolvedColor.accentColor(isDarkTheme: palette.isDarkTheme))
-                    Text(folder.name)
-                        .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
-                        .foregroundStyle(folder.resolvedColor.labelColor(isDarkTheme: palette.isDarkTheme))
-                        .lineLimit(1)
+    /// 差し替え時に行がずれないよう、寸法と色は `FolderTreeView` の静止状態に合わせる。
+    private func previewFolderTree(folder: TabFolder) -> AnyView {
+        let isDark = palette.isDarkTheme
+        let accent = folder.resolvedColor.accentColor(isDarkTheme: isDark)
+        let pill = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+        return AnyView(
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 7) {
+                        FolderDisclosureTriangle(isExpanded: folder.isExpanded)
+                            .fill(folder.resolvedColor.labelColor(isDarkTheme: isDark).opacity(0.9))
+                            .frame(width: 8, height: 8)
+                        Text(folder.name)
+                            .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .foregroundStyle(palette.primaryText)
+                    }
+                    .padding(.leading, 10)
+                    .padding(.trailing, 13)
+                    .padding(.vertical, 5 * uiScale)
+                    .background(pill.fill(accent.opacity(isDark ? 0.16 : 0.19)))
+                    .overlay(pill.strokeBorder(accent.opacity(isDark ? 0.45 : 0.60), lineWidth: 1))
+
                     Spacer(minLength: 4)
                 }
-                .padding(.leading, CGFloat(8 + depth * 14))
-                .padding(.vertical, 5 * uiScale)
+                .padding(.leading, 6)
+                .padding(.trailing, 7)
+                .padding(.vertical, 2)
 
                 if folder.isExpanded {
-                    ForEach(space.tabs(inFolder: folder.id)) { tab in
-                        previewTabRow(tab: tab, indent: depth + 1)
+                    let childTabs = space.tabs(inFolder: folder.id)
+                    let childFolders = space.childFolders(of: folder.id)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if childTabs.isEmpty && childFolders.isEmpty {
+                            Text(L10n.string("sidebar.emptyFolderHint"))
+                                .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .body))
+                                .foregroundStyle(palette.secondaryText.opacity(0.55))
+                                .padding(.leading, 6)
+                                .padding(.vertical, 3)
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(childTabs) { tab in
+                                    previewTabRow(tab: tab)
+                                }
+                            }
+                            ForEach(childFolders) { sub in
+                                previewFolderTree(folder: sub)
+                            }
+                        }
                     }
-                    ForEach(space.childFolders(of: folder.id)) { sub in
-                        previewFolderTree(folder: sub, depth: depth + 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 8.5)
+                    .overlay(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(accent.opacity(isDark ? 0.80 : 0.88))
+                            .frame(width: 2.5)
+                            .padding(.vertical, 3)
                     }
+                    .padding(.leading, 10)
                 }
             }
         )

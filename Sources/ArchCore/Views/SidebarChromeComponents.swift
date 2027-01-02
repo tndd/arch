@@ -481,6 +481,14 @@ internal struct SidebarSpaceHeaderRowView: View {
         isCollapsed || isHovered
     }
 
+    private var menuIcon: some View {
+        Image(systemName: "ellipsis")
+            .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
+            .foregroundStyle(palette.secondaryText)
+            .frame(width: 22, height: 18)
+            .contentShape(Rectangle())
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             Button {
@@ -516,15 +524,13 @@ internal struct SidebarSpaceHeaderRowView: View {
 
             if spaceOverride == nil {
                 ArchMenu(store: store, entries: { SpaceMenu.entries(store: store, header: true) }) { open in
-                    Image(systemName: "ellipsis")
-                        .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
-                        .foregroundStyle(palette.secondaryText)
-                        .frame(width: 22, height: 18)
-                        .contentShape(Rectangle())
-                        .opacity(open || isHovered ? 1 : 0.45)
+                    menuIcon.opacity(open || isHovered ? 1 : 0.45)
                 }
                 .accessibilityLabel(L10n.tr("スペースの操作"))
                 .help(L10n.tr("スペースの操作"))
+            } else {
+                // プレビューも同じ高さと見た目にして、差し替え時に行がずれないようにする。
+                menuIcon.opacity(0.45)
             }
         }
         .padding(.horizontal, 6)

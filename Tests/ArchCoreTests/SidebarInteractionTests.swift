@@ -33,6 +33,52 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
+    @Test("スワイプ中のプレビューと確定後で、フォルダとタブの積み上げ高さが一致する (#200)")
+    func spaceSwipePreviewLayout() {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let parent = TabFolder(name: "親")
+        let child = TabFolder(name: "子", parentFolderID: parent.id)
+        var space = Space(name: "確認")
+        let flow = BrowserTab(title: "フロー", urlString: "about:blank")
+        space.tabs = [flow]
+        space.activeTabID = flow.id
+
+        func check(_ state: String) {
+            var source = Space(name: "移動元")
+            if space.todayTabs.isEmpty {
+                source.tabs = [BrowserTab(title: "移動元", urlString: "about:blank")]
+            }
+            store.spaces = [source, space]
+            store.activeSpaceID = space.id
+            let sidebar = SidebarView(store: store)
+            let actual = sidebar.activeSpaceContent(palette: sidebar.palette)
+            let preview = SidebarSpacePreviewColumnView(
+                store: store, space: space, fontSize: sidebar.fontSize, rowIconSize: sidebar.rowIconSize,
+                uiScale: sidebar.uiScale, palette: sidebar.palette
+            )
+            let expected = NSHostingView(rootView: actual.frame(width: 240)).fittingSize.height
+            // プレビュー表示中は移動元が選択されている。仕切りの高さは移動先で決める。
+            store.activeSpaceID = source.id
+            let shown = NSHostingView(rootView: preview.frame(width: 240)).fittingSize.height
+            #expect(abs(shown - expected) <= 0.5, "\(state) でプレビュー \(shown) pt、通常 \(expected) pt")
+        }
+        check("フローのみ")
+        space.folders = [parent]
+        check("空フォルダ")
+        space.folders.append(child)
+        space.tabs.append(BrowserTab(title: "タブ", urlString: "about:blank", folderID: child.id))
+        check("入れ子のタブ")
+        space.tabs.append(BrowserTab(title: "ストック", urlString: "about:blank", isPinned: true))
+        check("ストックとフロー")
+        space.folders[0].isExpanded = false
+        check("折りたたみ")
+        space.tabs.removeFirst()
+        space.activeTabID = nil
+        check("フローなし")
+    }
+
+    @MainActor
     @Test("スペースのスワイプ中と取り消し後で、タブ行を作り直さない (#200)")
     func spaceSwipeKeepsRows() async throws {
         let (store, directory) = makeTestStore()
