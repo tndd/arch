@@ -435,7 +435,7 @@ struct HistoryTimelineEntryRowView: View {
                     .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
-            .help(L10n.tr("URL をコピー"))
+            .help(L10n.string("context.copyURL"))
 
             Button {
                 onToggleArchive()

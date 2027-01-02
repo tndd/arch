@@ -260,7 +260,7 @@ internal struct HistoryTimelinePanelView: View {
             .item(L10n.tr("バックグラウンドで開く"), systemImage: "rectangle.stack") {
                 openEntry(item.entry, activate: false)
             },
-            .item(L10n.tr("URL をコピー"), systemImage: "link") {
+            .item(L10n.string("context.copyURL"), systemImage: "link") {
                 copyURL(item.entry.urlString)
             },
             .divider

@@ -116,7 +116,6 @@
 "UI フォントファミリー" = "UI Font Family";
 "UIフリーズ" = "UI frozen";
 "UI一時停止" = "UI paused";
-"URL をコピー" = "Copy URL";
 "URL をコピー (⌘⇧C)" = "Copy URL (⌘⇧C)";
 "URL をコピーしました" = "URL copied";
 "Vault を今すぐ同期" = "Sync Vault Now";
@@ -349,7 +348,6 @@
 "コマンドを検索…" = "Search commands…";
 "コントラスト" = "Contrast";
 "コンポジット境界線と再描画カウンター" = "Compositing Borders and Repaint Counter";
-"サイト" = "Site";
 "サイトと拡張機能" = "Sites and Extensions";
 "サイトの既定フォント" = "Site Default";
 "サイト別の設定" = "Per-Site Settings";
@@ -379,7 +377,6 @@
 "ストックを閉じる" = "Collapse Stock";
 "ストックを開く" = "Expand Stock";
 "スペイン語" = "Spanish";
-"スペース" = "Spaces";
 "スペース「%@」をアーカイブしました" = "Archived space “%@”";
 "スペース「%@」を削除しました" = "Deleted space “%@”";
 "スペース「%@」を復元しました" = "Restored space “%@”";
@@ -669,7 +666,6 @@
 "広告・トラッカー遮断とカスタムフィルタ" = "Ad and tracker blocking, custom filters";
 "待機中" = "Idle";
 "復元する" = "Restore";
-"戻る" = "Back";
 "抑止解除" = "Released";
 "拡大 (⌘+)" = "Zoom in (⌘+)";
 "接続がタイムアウトしました" = "The connection timed out";

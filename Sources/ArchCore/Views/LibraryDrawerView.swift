@@ -199,7 +199,7 @@ public struct LibraryDrawerView: View {
             railButton(
                 section: .spaces,
                 icon: "rectangle.on.rectangle",
-                label: L10n.tr("スペース"),
+                label: L10n.string("menu.spaces"),
                 accentColor: surface.accentColor
             )
 
