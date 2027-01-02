@@ -20,7 +20,7 @@ internal struct WebPaneView: View {
 
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
-        let tabID = splitTabID ?? store.activeTab?.id
+        let tabID = splitTabID ?? store.activeTabID
 
         ZStack(alignment: .top) {
             WebViewContainer(
@@ -37,7 +37,7 @@ internal struct WebPaneView: View {
                 ZStack {
                     SpaceThemeGradientView(store: store)
                         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    if store.activeTab == nil {
+                    if store.activeTabID == nil {
                         EmptyCanvasView(store: store)
                     }
                 }
@@ -50,11 +50,11 @@ internal struct WebPaneView: View {
         }
         .overlay {
             if let splitTabID {
-                let isFocused = store.activeTab?.id == splitTabID
+                let isFocused = store.activeTabID == splitTabID
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
                         isFocused
-                            ? store.activeSpace.themeColor.accentColor(isDarkTheme: store.activeSpace.effectiveIsDark(isSystemDarkMode: isSystemDark))
+                            ? store.activeSpaceOutline.themeColor.accentColor(isDarkTheme: store.activeSpaceOutline.effectiveIsDark(isSystemDarkMode: isSystemDark))
                             : .black.opacity(0.24),
                         lineWidth: isFocused ? 1.5 : 0.75
                     )
@@ -64,7 +64,7 @@ internal struct WebPaneView: View {
         .background {
             if let splitTabID {
                 PaneFocusMonitorView {
-                    if store.activeTab?.id != splitTabID { store.selectTab(splitTabID) }
+                    if store.activeTabID != splitTabID { store.selectTab(splitTabID) }
                 }
             }
         }
@@ -76,36 +76,40 @@ internal struct SplitDividerView: View {
     static let width: CGFloat = 8
     let store: BrowserStore
     let totalWidth: CGFloat
-    @State private var startRatio: Double?
     @State private var isHovered = false
 
     var body: some View {
         Capsule()
-            .fill(.white.opacity(isHovered || startRatio != nil ? 0.55 : 0.18))
+            .fill(.white.opacity(isHovered ? 0.55 : 0.18))
             .frame(width: 3, height: 36)
             .frame(width: Self.width)
             .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                isHovered = hovering
-                if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
-                        let start = startRatio ?? store.activeSplit?.ratio ?? 0.5
-                        startRatio = start
-                        store.setSplitRatio(start + value.translation.width / max(1, totalWidth))
-                    }
-                    .onEnded { _ in startRatio = nil }
-            )
-            .onTapGesture(count: 2) { store.setSplitRatio(0.5) }
+            .overlay(SplitResizeHandleView(store: store, totalWidth: totalWidth))
+            .onHover { isHovered = $0 }
+            .accessibilityElement()
             .accessibilityLabel(L10n.tr("分割の幅"))
             .accessibilityValue("\(Int(((store.activeSplit?.ratio ?? 0.5) * 100).rounded()))%")
             .accessibilityAdjustableAction { direction in
                 let step = direction == .increment ? 0.05 : -0.05
                 store.setSplitRatio((store.activeSplit?.ratio ?? 0.5) + step)
             }
+    }
+}
+
+private struct SplitResizeHandleView: NSViewRepresentable {
+    let store: BrowserStore
+    let totalWidth: CGFloat
+
+    func makeNSView(context: Context) -> ResizeDividerNSView { ResizeDividerNSView() }
+
+    func updateNSView(_ view: ResizeDividerNSView, context: Context) {
+        let total = max(1, totalWidth)
+        view.allowedOffsets = { [store] in
+            let ratio = store.activeSplit?.ratio ?? 0.5, range = TabSplit.ratioRange
+            return ((range.lowerBound - ratio) * total)...((range.upperBound - ratio) * total)
+        }
+        view.onCommit = { [store] in store.setSplitRatio((store.activeSplit?.ratio ?? 0.5) + $0 / total) }
+        view.onDoubleClick = { [store] in store.setSplitRatio(0.5) }
     }
 }
 

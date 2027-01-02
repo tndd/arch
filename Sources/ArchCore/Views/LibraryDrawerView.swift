@@ -90,11 +90,11 @@ public struct LibraryDrawerView: View {
 
     /// サイドバーと同じく、今のスペースの背景が暗いかで明暗を決める（#211）。
     internal var isDarkTheme: Bool {
-        store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
+        store.activeSpaceOutline.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
     }
 
     private var surfacePalette: LibraryDrawerSurfacePalette {
-        LibraryDrawerSurfacePalette.forSpace(store.activeSpace, isDark: isDarkTheme)
+        LibraryDrawerSurfacePalette.forSpace(store.activeSpaceOutline, isDark: isDarkTheme)
     }
 
     public var body: some View {

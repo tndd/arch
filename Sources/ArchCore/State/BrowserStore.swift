@@ -8,10 +8,26 @@ import SwiftUI
 @MainActor
 @Observable
 public final class BrowserStore {
-    public var spaces: [Space]
-    public var activeSpaceID: UUID
+    public var spaces: [Space] {
+        didSet { syncChromeState() }
+    }
+    public var activeSpaceID: UUID {
+        didSet { syncChromeState() }
+    }
     /// Favorite grid tabs shared across all Spaces (Arc-style persistent Favorites).
-    public var sharedFavorites: [BrowserTab]
+    public var sharedFavorites: [BrowserTab] {
+        didSet { syncChromeState() }
+    }
+    /// 窓の枠まわりが見る、タブの中身を含まない状態。
+    @ObservationIgnored internal let chrome = ChromeState()
+    /// サイドバーの並びを変える時の動き。表示中のサイドバーが受け持つ。
+    @ObservationIgnored internal var sidebarMotion: ((() -> Void) -> Void)?
+    /// サイドバーを開閉する時の動き。表示中の窓が受け持つ。
+    @ObservationIgnored internal var sidebarToggleMotion: ((() -> Void) -> Void)?
+    /// 畳んでいる間に端から出すサイドバーの動き。表示中の窓が受け持つ。
+    @ObservationIgnored internal var sidebarPeekMotion: ((_ showing: Bool, _ change: @escaping () -> Void) -> Void)?
+    /// タブごとの読み込み・消音・選択の状態。
+    @ObservationIgnored internal let tabStatuses = TabStatusTable()
     /// Persistent WKWebsiteDataStore identifier shared by all tabs in `sharedFavorites`
     /// so logins remain consistent regardless of which Space is currently active.
     public var favoritesProfileID: UUID
@@ -43,7 +59,9 @@ public final class BrowserStore {
     public var inlineRenamingTabID: UUID?
 
     /// Multi-selected sidebar tab IDs for Shift-range / Cmd-toggle bulk drag & folder moves (#73).
-    public var selectedTabIDs: Set<UUID> = []
+    public var selectedTabIDs: Set<UUID> = [] {
+        didSet { tabStatuses.selectionChanged(from: oldValue, to: selectedTabIDs) }
+    }
     /// Anchor tab ID used as the starting point for Shift-click range selection (#73).
     public var selectionAnchorTabID: UUID?
 
@@ -94,6 +112,12 @@ public final class BrowserStore {
     public let find = FindInPage()
     /// 変化のあったタブを光らせる合図。
     public let pulses = TabPulses()
+    /// 閉じる・一括クリアなどに合わせた演出と音。
+    @ObservationIgnored
+    public private(set) lazy var delight = DelightCenter { [weak self] in
+        guard let appearance = self?.appearanceSettings else { return (.off, false) }
+        return (appearance.delightLevel, appearance.isDelightSoundEnabled)
+    }
     public var experimentalSettings: ExperimentalEngineSettings
     public var spiSafeModeRevision: Int = 0
     public var systemPowerProfile: SystemPowerProfile = SystemPowerProfile()
@@ -105,7 +129,9 @@ public final class BrowserStore {
     public var toastActionTitle: String?
     @ObservationIgnored
     internal var toastActionHandler: (@MainActor () -> Void)?
-    public var downloads: [DownloadItem] = []
+    public var downloads: [DownloadItem] = [] {
+        didSet { chrome.update(downloads: downloads) }
+    }
     @ObservationIgnored
     public let downloadManager: BrowserDownloadManager = BrowserDownloadManager()
     public var updateCheckResult: UpdateCheckResult?
@@ -113,9 +139,13 @@ public final class BrowserStore {
     public var dismissedDRMDomains: Set<String> = []
 
     /// Tracks which tab IDs currently have live WKWebViews in memory (for Arc-style pinned tab sleep indicator).
-    public var loadedTabIDs: Set<UUID> = []
+    public var loadedTabIDs: Set<UUID> = [] {
+        didSet { tabStatuses.loadedChanged(from: oldValue, to: loadedTabIDs) }
+    }
     /// Tabs currently muted by the user via the speaker indicator or context menu (#82). Runtime-only.
-    public var mutedTabIDs: Set<UUID> = []
+    public var mutedTabIDs: Set<UUID> = [] {
+        didSet { tabStatuses.mutedChanged(from: oldValue, to: mutedTabIDs) }
+    }
 
     /// Tabs whose WebView has settled content to show (its first load finished or failed,
     /// so the unpainted pre-load background is gone). Runtime only, never persisted.
@@ -381,6 +411,7 @@ public final class BrowserStore {
             }
             self.spaces[sIdx].activeTabID = nil
         }
+        syncChromeState()
         self.commandBarMode = .newTab
         self.isCommandBarPresented = true
 

@@ -70,7 +70,11 @@ internal final class SidebarDragSession {
     var folderDropTargetParentNil: Bool = false
 
     /// Current pointer position in `SidebarDragSpace` (top-left origin).
-    var dragLocation: CGPoint = .zero
+    /// SwiftUI には見せない。1 移動ごとに一覧を更新せず、カードの位置だけを直接動かす。
+    @ObservationIgnored var dragLocation: CGPoint = .zero {
+        didSet { dragCard?.follow(dragLocation) }
+    }
+    @ObservationIgnored weak var dragCard: SidebarDragCardNSView?
     /// Offset from cursor to the grabbed item's center when drag started.
     var dragGrabOffset: CGPoint = .zero
     /// Visual descriptor for the floating dragged tab(s).
@@ -290,9 +294,7 @@ internal final class SidebarDragSession {
                 hoverTargetFolderID = resolution.hoverFolderID
             }
             if let nextTarget = resolution.target, nextTarget != previewTarget {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                    previewTarget = nextTarget
-                }
+                glide { previewTarget = nextTarget }
             }
         } else if let draggedFolderID = draggingFolderID {
             let targetFolder = resolveFolderDropTarget(at: cursorInSidebar, excluding: draggedFolderID, store: store)
@@ -316,12 +318,12 @@ internal final class SidebarDragSession {
             let moveToTopLevel = folderDropTargetParentNil
             endDrag(animated: false)
             if let targetFolder, targetFolder != draggedFolderID {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                glide {
                     store.reorderFolder(draggedFolderID, onto: targetFolder)
                 }
                 return true
             } else if moveToTopLevel {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                glide {
                     store.moveFolder(draggedFolderID, intoParent: nil)
                 }
                 return true
@@ -330,6 +332,21 @@ internal final class SidebarDragSession {
         }
         endDrag(animated: true)
         return false
+    }
+
+    /// 並びを変え、グリッドと一覧が元の位置から滑る動きを付ける。一覧の中の行は `SidebarRowSlide` が一覧ごとに動かす。
+    func glide(_ change: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        guard let host = dragHostView, let content = host.window?.contentView, !host.isHiddenOrHasHiddenAncestor,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            return withTransaction(transaction, change)
+        }
+        let slide = SidebarRowSlide(.grid, in: content)
+        withTransaction(transaction, change)
+        content.needsLayout = true
+        content.layoutSubtreeIfNeeded()
+        slide.run()
     }
 
     func cancelDrag() {
@@ -353,7 +370,7 @@ internal final class SidebarDragSession {
             self.dragGrabOffset = .zero
         }
         if animated {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.86), reset)
+            glide(reset)
         } else {
             var tx = Transaction(animation: nil)
             tx.disablesAnimations = true
@@ -773,10 +790,4 @@ internal final class SidebarDragSession {
         }
         activeStore = nil
     }
-}
-
-internal enum DropSectionKind {
-    case favorites
-    case pinned(folderID: UUID?)
-    case today
 }

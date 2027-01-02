@@ -26,12 +26,15 @@ internal struct SidebarSpacePager: NSViewRepresentable {
 internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
     /// 押した時の波紋が行の外へ広がる分。
     static let halo: CGFloat = 7
+    /// 閉じた行の演出が、縮んだ一覧の下で切れないように広げる分。
+    private static let effectRoom: CGFloat = 2000
     /// 一度作った一覧を残しておく上限。
     private static let maxPages = 5
 
     private let store: BrowserStore
     private let dragSession: SidebarDragSession
     private let clip = SidebarPagerClipView()
+    private let stage: DelightStageView
     private var pages: [UUID: SidebarPageHostingView] = [:]
     private var spaceIDs: [UUID] = []
     private(set) var activeID: UUID
@@ -43,12 +46,14 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
     init(store: BrowserStore, dragSession: SidebarDragSession, swipe: SidebarSwipeState) {
         self.store = store
         self.dragSession = dragSession
+        stage = DelightStageView(store: store)
         activeID = store.activeSpaceID
         spaceIDs = store.activeSpaces.map(\.id)
         super.init(frame: .zero)
         wantsLayer = true
         clip.clipsToBounds = true
         addSubview(clip)
+        clip.addSubview(stage)
         swipe.add(self)
         showOnlyActive()
         observeSpaces()
@@ -94,8 +99,9 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
             height = max(height, size.height)
         }
         // 背の高い隣の一覧も切れないよう、縦は全ページ分を見せる。
-        let frame = NSRect(x: -halo, y: -halo, width: pageWidth + halo * 2, height: height)
+        let frame = NSRect(x: -halo, y: -halo, width: pageWidth + halo * 2, height: height + Self.effectRoom)
         if clip.frame != frame { clip.frame = frame }
+        if stage.frame != clip.bounds { stage.frame = clip.bounds }
     }
 
     // MARK: - 一覧の用意
@@ -111,7 +117,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
         }
         page.isHidden = true
         pages[spaceID] = page
-        clip.addSubview(page)
+        clip.addSubview(page, positioned: .below, relativeTo: stage)
         return page
     }
 
@@ -194,6 +200,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
     }
 
     func followSwipe(progress: CGFloat, toward spaceID: UUID?) {
+        if !isMoving { stage.clear() }
         isMoving = true
         prepareWork?.cancel()
         outgoing = nil
@@ -209,6 +216,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
         prepareWork?.cancel()
         let previous = activeID
         activeID = spaceID
+        if previous != spaceID { stage.clear() }
         outgoing = previous == spaceID ? outgoing : (previous, motion.start > 0 ? -1 : 1)
         makePage(for: spaceID)
         for (id, page) in pages where id == spaceID || !page.isHidden {
@@ -228,6 +236,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
         isMoving = false
         outgoing = nil
         let active = makePage(for: activeID)
+        stage.page = active
         for page in pages.values {
             page.stopMoving()
             setHidden(page, page !== active)
@@ -266,9 +275,15 @@ internal final class SidebarPageHostingView: NSHostingView<SidebarSpacePageView>
     private static let slideKey = "sidebarSlide"
     let model: SidebarPageModel
     var onSizeChange: (() -> Void)?
+    private let store: BrowserStore
+    private let dragSession: SidebarDragSession
+    private var rowState: SidebarRowState
 
     init(store: BrowserStore, dragSession: SidebarDragSession, model: SidebarPageModel) {
         self.model = model
+        self.store = store
+        self.dragSession = dragSession
+        rowState = model.rowState(in: store, dragSession: dragSession)
         super.init(rootView: SidebarSpacePageView(store: store, dragSession: dragSession, model: model))
         sizingOptions = [.intrinsicContentSize]
         safeAreaRegions = []
@@ -284,6 +299,20 @@ internal final class SidebarPageHostingView: NSHostingView<SidebarSpacePageView>
     override func invalidateIntrinsicContentSize() {
         super.invalidateIntrinsicContentSize()
         onSizeChange?()
+    }
+
+    override func layout() {
+        let old = rowState
+        rowState = model.rowState(in: store, dragSession: dragSession)
+        guard rowState != old, window != nil, !isHiddenOrHasHiddenAncestor,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return super.layout() }
+        let slide = SidebarRowSlide(.page, in: self)
+        super.layout()
+        if rowState.hasSameLayout(as: old) {
+            slide.runSelection(from: old.selectedID, to: rowState.selectedID)
+        } else {
+            slide.run()
+        }
     }
 
     func hold(at x: CGFloat) {

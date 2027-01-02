@@ -24,12 +24,34 @@ internal enum CommandSuggestion: Identifiable {
     }
 }
 
+/// 候補の何番目を選んでいるか。
+@MainActor
+@Observable
+internal final class CommandBarSelection {
+    var index = 0
+}
+
+private struct CommandBarSelectableRow<Content: View>: View {
+    let selection: CommandBarSelection
+    let index: Int
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(selection.index == index)
+    }
+}
+
 public struct CommandBarView: View {
     @Bindable public var store: BrowserStore
     @State internal var query: String = ""
     @State internal var modeState: CommandBarModeState = .search
     @State internal var keyboardPointer = NSEvent.mouseLocation
-    @State internal var selectedIndex: Int = 0
+    @State private var selection = CommandBarSelection()
+    /// 本体の `body` では読まない。読むと、選択が動くたびに候補の検索からやり直しになる。
+    internal var selectedIndex: Int {
+        get { selection.index }
+        nonmutating set { if selection.index != newValue { selection.index = newValue } }
+    }
     @State internal var remoteSuggestions: [String] = []
     @State internal var suggestTask: Task<Void, Never>?
     @FocusState internal var isInputFocused: Bool
@@ -73,7 +95,6 @@ public struct CommandBarView: View {
             HStack(spacing: 12) {
                 if let activeMode {
                     modePillBadge(activeMode)
-                        .transition(.scale(scale: 0.9).combined(with: .opacity))
                 } else {
                     Image(systemName: "magnifyingglass")
                         .font(store.appearanceSettings.uiSymbolFont(size: 18, role: .emphasis))
@@ -91,7 +112,7 @@ public struct CommandBarView: View {
                         // フォルダ内への新規タブでは特殊モードを使わないため、入力をそのまま扱う。
                         if targetFolderID == nil,
                            let next = modeState.consumingSpaces(oldQuery: oldValue, newQuery: newValue) {
-                            withAnimation(.easeOut(duration: 0.14)) { modeState = next.state }
+                            modeState = next.state
                             selectedIndex = 0
                             query = next.query
                             return
@@ -126,7 +147,9 @@ public struct CommandBarView: View {
 
                 VStack(spacing: 4) {
                     ForEach(Array(currentSuggestions.enumerated()), id: \.element.id) { index, suggestion in
-                        suggestionRow(suggestion, isSelected: index == selectedIndex)
+                        CommandBarSelectableRow(selection: selection, index: index) { isSelected in
+                            suggestionRow(suggestion, isSelected: isSelected)
+                        }
                             .contentShape(RoundedRectangle(cornerRadius: 11))
                             .onTapGesture {
                                 selectedIndex = index
@@ -226,11 +249,9 @@ public struct CommandBarView: View {
     }
 
     internal func returnToMode(_ state: CommandBarModeState) {
-        withAnimation(.easeOut(duration: 0.14)) {
-            modeState = state
-            query = ""
-            selectedIndex = 0
-        }
+        modeState = state
+        query = ""
+        selectedIndex = 0
     }
 
     internal func executeSelected(items: [CommandSuggestion]) {
@@ -261,12 +282,10 @@ public struct CommandBarView: View {
         let chosen = items[safeIdx]
         switch chosen {
         case .selectMode(let mode):
-            withAnimation(.easeOut(duration: 0.14)) {
-                modeState = .mode(mode)
-                query = ""
-                selectedIndex = 0
-                remoteSuggestions = []
-            }
+            modeState = .mode(mode)
+            query = ""
+            selectedIndex = 0
+            remoteSuggestions = []
             DispatchQueue.main.async {
                 isInputFocused = true
             }

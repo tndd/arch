@@ -45,7 +45,7 @@ public struct SidebarView: View {
 
     internal var palette: SidebarThemePalette {
         SidebarThemePalette(
-            isDarkTheme: store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
+            isDarkTheme: store.activeSpaceOutline.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
         )
     }
 
@@ -114,16 +114,13 @@ public struct SidebarView: View {
                                 store: store,
                                 dragSession: dragSession,
                                 swipe: swipe,
-                                spaceIDs: store.activeSpaces.map(\.id)
+                                spaceIDs: store.activeSpaceOutlines.map(\.id)
                             )
                             // 高さはスペースごとに違う。タブの切り替え用の動きを重ねない。
                             .transaction(value: store.activeSpaceID) { $0.animation = nil }
 
                             Spacer(minLength: 24)
                         }
-                        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
-                        .animation(reduceMotion || dragSession.isDragging ? nil : .easeInOut(duration: 0.18),
-                                   value: store.activeTab?.id)
                         .frame(minHeight: scrollGeo.size.height, alignment: .top)
                         .contentShape(Rectangle())
                         .themedContextMenu(
@@ -194,10 +191,13 @@ public struct SidebarView: View {
             syncDragMetrics()
         }
         .onAppear {
+            store.sidebarMotion = { [weak dragSession] change in
+                if let dragSession { dragSession.glide(change) } else { change() }
+            }
             syncDragMetrics()
             swipe.rest(on: store.activeSpaceID)
             lastObservedSpaceID = store.activeSpaceID
-            lastObservedSpaceIndex = store.activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
+            lastObservedSpaceIndex = store.activeSpaceOutlines.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
         }
         .onChange(of: store.activeSpaceID) { _, newID in
             handleActiveSpaceChanged(to: newID)
@@ -209,14 +209,14 @@ public struct SidebarView: View {
     }
 
     internal var canSwipeToPreviousSpace: Bool {
-        let activeSpaces = store.activeSpaces
+        let activeSpaces = store.activeSpaceOutlines
         guard activeSpaces.count > 1,
               let idx = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) else { return false }
         return idx > 0
     }
 
     internal var canSwipeToNextSpace: Bool {
-        let activeSpaces = store.activeSpaces
+        let activeSpaces = store.activeSpaceOutlines
         guard activeSpaces.count > 1,
               let idx = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) else { return false }
         return idx < activeSpaces.count - 1
@@ -272,7 +272,7 @@ public struct SidebarView: View {
                 return
             }
             lastObservedSpaceID = destination
-            lastObservedSpaceIndex = store.activeSpaces.firstIndex(where: { $0.id == destination }) ?? 0
+            lastObservedSpaceIndex = store.activeSpaceOutlines.firstIndex(where: { $0.id == destination }) ?? 0
             // 先に着地を始める。切り替えの処理を待つと、指を離した瞬間に画面が止まる (#200)。
             if reduceMotion {
                 swipe.rest(on: destination)
@@ -301,7 +301,7 @@ public struct SidebarView: View {
     }
 
     private func neighborSpaceID(for progress: CGFloat) -> UUID? {
-        let activeSpaces = store.activeSpaces
+        let activeSpaces = store.activeSpaceOutlines
         guard progress != 0,
               let index = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) else { return nil }
         let neighbor = progress < 0 ? index + 1 : index - 1
@@ -310,7 +310,7 @@ public struct SidebarView: View {
 
     internal func handleActiveSpaceChanged(to newID: UUID) {
         guard newID != lastObservedSpaceID else { return }
-        let newIndex = store.activeSpaces.firstIndex(where: { $0.id == newID }) ?? 0
+        let newIndex = store.activeSpaceOutlines.firstIndex(where: { $0.id == newID }) ?? 0
         let oldID = lastObservedSpaceID
         let oldIndex = lastObservedSpaceIndex
         lastObservedSpaceID = newID

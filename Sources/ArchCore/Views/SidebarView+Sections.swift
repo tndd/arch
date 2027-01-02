@@ -28,7 +28,7 @@ extension SidebarView {
             } else {
                 LazyVGrid(columns: columns, spacing: gm.spacing) {
                     ForEach(projectedFavs) { tab in
-                        let isSelected = store.activeTab?.id == tab.id
+                        let isSelected = store.activeTabID == tab.id
                         let isMultiSelected = store.isTabMultiSelected(tab.id)
                         let isLifted = dragSession.isDraggingTab(tab.id)
 
@@ -75,7 +75,7 @@ extension SidebarView {
                                     .background(palette.activeSurfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 } else if !isLifted {
                                     SidebarItemInteractionOverlay(
-                                        dragSession: dragSession, feedback: feedback,
+                                        dragSession: dragSession, feedback: feedback, tabID: tab.id,
                                         onClick: { modifiers in
                                             store.handleTabClick(tab.id, modifiers: modifiers)
                                         },
@@ -155,7 +155,6 @@ extension SidebarView {
                         )
                     }
                 }
-                .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
             }
         }
         // 並べ替え中の表示範囲を制限しつつ、外周の波紋に余白を残す。
@@ -173,7 +172,8 @@ extension SidebarView {
             palette: palette,
             feedback: feedback,
             pulseToken: store.pulses.token(for: tab.id),
-            isPulseActive: store.pulses.isActive(tab.id)
+            isPulseActive: store.pulses.isActive(tab.id),
+            delight: store.delight
         )
     }
 }

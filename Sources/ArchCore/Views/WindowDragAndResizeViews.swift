@@ -59,9 +59,7 @@ public final class WindowDragNSView: NSView {
     }
 }
 
-/// Native AppKit sidebar resize handle.
-/// Crucially overrides `mouseDownCanMoveWindow = false` so dragging the divider
-/// resizes the sidebar smoothly without ever dragging the host NSWindow.
+/// サイドバーの右端のつまみ。
 public struct SidebarResizeHandleView: NSViewRepresentable {
     @Binding public var width: CGFloat
     public let minWidth: CGFloat
@@ -73,80 +71,105 @@ public struct SidebarResizeHandleView: NSViewRepresentable {
         self.maxWidth = maxWidth
     }
 
-    public func makeCoordinator() -> Coordinator {
-        Coordinator(width: $width, minWidth: minWidth, maxWidth: maxWidth)
-    }
-
     public func makeNSView(context: Context) -> ResizeDividerNSView {
         let view = ResizeDividerNSView()
-        let coordinator = context.coordinator
-        view.onDragStart = { coordinator.currentWidth }
-        view.onDragChanged = { newWidth in
-            coordinator.applyWidth(newWidth)
-        }
+        view.lineAnchor = 1
         return view
     }
 
     public func updateNSView(_ nsView: ResizeDividerNSView, context: Context) {
-        context.coordinator.width = $width
-        context.coordinator.minWidth = minWidth
-        context.coordinator.maxWidth = maxWidth
-    }
-
-    @MainActor
-    public final class Coordinator {
-        var width: Binding<CGFloat>
-        var minWidth: CGFloat
-        var maxWidth: CGFloat
-
-        init(width: Binding<CGFloat>, minWidth: CGFloat, maxWidth: CGFloat) {
-            self.width = width
-            self.minWidth = minWidth
-            self.maxWidth = maxWidth
-        }
-
-        var currentWidth: CGFloat {
-            width.wrappedValue
-        }
-
-        func applyWidth(_ newWidth: CGFloat) {
-            let clamped = min(maxWidth, max(minWidth, newWidth))
-            width.wrappedValue = clamped
-        }
+        let width = $width, limits = (minWidth, maxWidth)
+        nsView.allowedOffsets = { (limits.0 - width.wrappedValue)...(limits.1 - width.wrappedValue) }
+        nsView.onCommit = { width.wrappedValue = min(limits.1, max(limits.0, width.wrappedValue + $0)) }
     }
 }
 
+/// 境界を動かすつまみ。
+///
+/// 動かしている間は境界の線だけを手に付けて動かし、配置は離した時に一度だけ行う。
+/// 1 段ごとに幅を変えると、窓全体の配置とページの組み直しが毎回走る。
 public final class ResizeDividerNSView: NSView {
-    public var onDragStart: (() -> CGFloat)?
-    public var onDragChanged: ((CGFloat) -> Void)?
+    private static let lineWidth: CGFloat = 3
 
-    private var initialMouseX: CGFloat = 0
-    private var initialWidth: CGFloat = 224
-    private var isDragging: Bool = false
+    /// 今の位置から動かせる範囲。
+    var allowedOffsets: () -> ClosedRange<CGFloat> = { 0...0 }
+    /// 離した時に、動かした量を受け取る。
+    var onCommit: ((CGFloat) -> Void)?
+    var onDoubleClick: (() -> Void)?
+    /// 線を出す位置。0 が左端、1 が右端。
+    var lineAnchor: CGFloat = 0.5
 
-    public override var mouseDownCanMoveWindow: Bool {
-        false
-    }
+    private(set) var line: CALayer?
+    private var drag: (startX: CGFloat, range: ClosedRange<CGFloat>)?
+    private var offset: CGFloat = 0
+
+    /// 窓ごと動かさない。
+    public override var mouseDownCanMoveWindow: Bool { false }
+
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     public override func resetCursorRects() {
         super.resetCursorRects()
         addCursorRect(bounds, cursor: .resizeLeftRight)
     }
 
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow !== window { endDrag() }
+    }
+
     public override func mouseDown(with event: NSEvent) {
-        isDragging = true
-        initialMouseX = NSEvent.mouseLocation.x
-        initialWidth = onDragStart?() ?? 224
+        endDrag()
+        if event.clickCount == 2, let onDoubleClick { return onDoubleClick() }
+        drag = (event.locationInWindow.x, allowedOffsets())
         NSCursor.resizeLeftRight.set()
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        guard isDragging else { return }
-        let delta = NSEvent.mouseLocation.x - initialMouseX
-        onDragChanged?(initialWidth + delta)
+        guard let drag else { return }
+        let moved = event.locationInWindow.x - drag.startX
+        offset = min(drag.range.upperBound, max(drag.range.lowerBound, moved))
+        moveLine()
     }
 
     public override func mouseUp(with event: NSEvent) {
-        isDragging = false
+        let moved = drag == nil ? 0 : offset
+        endDrag()
+        if abs(moved) > 0.1 { onCommit?(moved) }
+    }
+
+    private func endDrag() {
+        drag = nil
+        offset = 0
+        line?.removeFromSuperlayer()
+        line = nil
+    }
+
+    /// 隣の面に隠れないよう、窓の中身のいちばん上に重ねる。
+    private func moveLine() {
+        guard let content = window?.contentView, let root = content.layer else { return }
+        let edge = NSRect(
+            x: (bounds.width * lineAnchor - Self.lineWidth / 2).rounded(), y: 8,
+            width: Self.lineWidth, height: max(0, bounds.height - 16)
+        )
+        var frame = content.convertToLayer(convert(edge, to: content))
+        frame.origin.x += offset
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let line = line ?? makeLine(in: root)
+        line.frame = frame
+        CATransaction.commit()
+    }
+
+    private func makeLine(in root: CALayer) -> CALayer {
+        let made = CALayer()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            made.backgroundColor = NSColor.controlAccentColor.cgColor
+        }
+        made.cornerRadius = Self.lineWidth / 2
+        made.zPosition = 10_000
+        root.addSublayer(made)
+        line = made
+        return made
     }
 }

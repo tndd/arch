@@ -60,7 +60,7 @@ extension BrowserStore {
     }
 
     public func isTabMultiSelected(_ tabID: UUID) -> Bool {
-        selectedTabIDs.count > 1 && selectedTabIDs.contains(tabID)
+        tabStatuses[tabID].isMultiSelected
     }
 
     /// Handles a sidebar tab or tile click with macOS selection modifiers:

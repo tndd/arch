@@ -19,7 +19,7 @@ public struct ThemedContextMenuTheme: Equatable, Sendable {
     @MainActor
     public static func from(store: BrowserStore) -> ThemedContextMenuTheme {
         let isSystemDark = store.isSystemDarkMode
-        let space = store.activeSpace
+        let space = store.activeSpaceOutline
         var theme = ThemedContextMenuTheme(
             isDark: space.effectiveIsDark(isSystemDarkMode: isSystemDark),
             primaryColor: space.effectivePrimaryColor(isSystemDarkMode: isSystemDark),

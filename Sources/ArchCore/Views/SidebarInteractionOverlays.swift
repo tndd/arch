@@ -495,6 +495,8 @@ internal final class LibraryDrawerSwipeHostNSView: NSView {
 internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
     let dragSession: SidebarDragSession
     var feedback: TabFeedback? = nil
+    /// タブの行とタイルで入れる。演出と並べ替えの動きが、位置を調べるのに使う。
+    var tabID: UUID? = nil
     let onClick: @MainActor (NSEvent.ModifierFlags) -> Void
     var onDoubleClick: (@MainActor () -> Void)? = nil
     let onStartDrag: @MainActor (_ itemFrameInSidebar: CGRect, _ cursorInSidebar: CGPoint) -> Bool
@@ -503,6 +505,7 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
         let view = SidebarItemInteractionNSView()
         view.dragSession = dragSession
         view.feedback = feedback
+        view.tabID = tabID
         view.onClick = onClick
         view.onDoubleClick = onDoubleClick
         view.onStartDrag = onStartDrag
@@ -512,6 +515,7 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
     func updateNSView(_ nsView: SidebarItemInteractionNSView, context: Context) {
         nsView.dragSession = dragSession
         nsView.feedback = feedback
+        nsView.tabID = tabID
         nsView.onClick = onClick
         nsView.onDoubleClick = onDoubleClick
         nsView.onStartDrag = onStartDrag
@@ -521,6 +525,7 @@ internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
 internal final class SidebarItemInteractionNSView: NSView {
     weak var dragSession: SidebarDragSession?
     weak var feedback: TabFeedback?
+    var tabID: UUID?
     var onClick: (@MainActor (NSEvent.ModifierFlags) -> Void)?
     var onDoubleClick: (@MainActor () -> Void)?
     var onStartDrag: (@MainActor (_ itemFrameInSidebar: CGRect, _ cursorInSidebar: CGPoint) -> Bool)?
@@ -544,7 +549,7 @@ internal final class SidebarItemInteractionNSView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         mouseDownPoint = point
         let y = point.y / max(bounds.height, 1)
-        feedback?.contact = UnitPoint(x: point.x / max(bounds.width, 1), y: isFlipped ? y : 1 - y)
+        feedback?.begin(at: UnitPoint(x: point.x / max(bounds.width, 1), y: isFlipped ? y : 1 - y), on: self)
         mouseDownModifiers = event.modifierFlags
         didStartDrag = false
     }

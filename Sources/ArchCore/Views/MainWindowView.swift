@@ -34,19 +34,29 @@ public struct MainWindowView: View {
                                 .frame(width: 6)
                             }
                     }
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .background(WindowSlideMark(part: .sidebar))
                 }
 
                 // Isolated Web canvas: zero SwiftUI .clipShape / .shadow offscreen passes
                 WebCanvasSectionView(store: store)
+                    .background(WindowSlideMark(part: .page) { [weak store] window in
+                        guard let store, let window else { return }
+                        let peek = SidebarPeekSlide()
+                        store.sidebarToggleMotion = { [weak window] in SidebarToggleSlide.perform(in: window, $0) }
+                        store.sidebarPeekMotion = { [weak window, weak store] showing, change in
+                            peek.perform(showing: showing, width: (store?.sidebarWidth ?? 224) + 30, in: window, change)
+                        }
+                    })
+                    .overlay(WindowSlideMark(part: .end))
             }
             .ignoresSafeArea(.container, edges: .top)
 
             // Left-edge hover floating sidebar shown in compact (collapsed) mode and fullscreen.
             if store.isCompactSidebarMode && store.isSidebarPeekVisible {
                 FloatingSidebarOverlayView(store: store)
+                    .background(WindowSlideMark(part: .peek))
+                    .overlay(WindowSlideMark(part: .peekEnd))
                     .ignoresSafeArea(.container, edges: .top)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
                     .zIndex(12)
             }
 
@@ -55,7 +65,7 @@ public struct MainWindowView: View {
                 .zIndex(15)
 
             // Visual dimming for Command Bar — purely passive, never blocks clicks anywhere.
-            if store.isCommandBarPresented && store.activeTab != nil {
+            if store.isCommandBarPresented && store.activeTabID != nil {
                 Color.black.opacity(0.28)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
@@ -90,7 +100,7 @@ public struct MainWindowView: View {
         .environment(swipe)
         .background(
             WindowChromeConfigurator(
-                isWindowTranslucent: !store.isFullScreen && store.activeSpace.isSidebarBlurEnabled,
+                isWindowTranslucent: !store.isFullScreen && store.activeSpaceOutline.isSidebarBlurEnabled,
                 sidebarWidth: store.sidebarWidth,
                 isCompactSidebarMode: store.isCompactSidebarMode,
                 isSidebarPeekVisible: store.isSidebarPeekVisible,
@@ -121,9 +131,7 @@ public struct MainWindowView: View {
                     }
                 },
                 onSidebarPeekChanged: { isPeekVisible in
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        store.isSidebarPeekVisible = isPeekVisible
-                    }
+                    store.showSidebarPeek(isPeekVisible)
                 },
                 onDiagnostic: { kind, detail in
                     store.logDiagnostic(kind, detail: detail)
