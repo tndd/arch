@@ -14,7 +14,7 @@ public enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
 
     public var localizedTitle: String {
         switch self {
-        case .spaces: return L10n.tr("スペース")
+        case .spaces: return L10n.string("menu.spaces")
         case .history: return L10n.tr("履歴")
         case .downloads: return L10n.tr("ダウンロード")
         case .activity: return L10n.tr("アクティビティ")

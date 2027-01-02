@@ -19,7 +19,7 @@ public struct MainWindowView: View {
                 if store.isSidebarVisible {
                     SidebarDrawerSwapWrapper(store: store, gestureState: drawerGestureState) {
                         SidebarView(store: store, drawerGestureState: drawerGestureState)
-                            .onDisappear { store.refreshVideoPanel() }
+                            .onDisappear { store.video.refreshPanel() }
                             // 右の余白に重ね、リサイズ領域の6ptを片側だけに加算しない。
                             .overlay(alignment: .trailing) {
                                 SidebarResizeHandleView(

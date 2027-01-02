@@ -94,6 +94,9 @@ open dist/Arch.app
 # 日常検証（Pure 並列 + Integration 直列 + Python テスト）
 ./scripts/verify.sh
 
+# 作業中: 名前に当たるテストだけ
+./scripts/verify.sh --only URLResolver
+
 # Pure ユニットテストのみを高速実行
 ./scripts/verify.sh --unit
 

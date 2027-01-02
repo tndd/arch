@@ -41,7 +41,7 @@ internal struct WebCanvasSectionView: View {
             }
 
             // Floating Find-in-Page bar (Cmd+F)
-            if store.isFindBarPresented {
+            if store.find.isPresented {
                 HStack {
                     Spacer()
                     FindInPageBarView(store: store)
@@ -117,7 +117,7 @@ internal struct PageLoadErrorOverlayView: View {
 
                     HStack(spacing: 10) {
                         if runtime.canGoBack {
-                            Button(L10n.tr("戻る")) {
+                            Button(L10n.string("menu.back")) {
                                 store.selectTab(tabID)
                                 store.goBack()
                             }

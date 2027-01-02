@@ -40,42 +40,18 @@ extension BrowserStore {
         return systemPowerProfile.effectiveExperimentalSettings(from: experimentalSettings)
     }
 
-    /// 低電力モードでは自動の暖気を止め、「常に暖気」のタイルとホバー時だけを暖気する (#173)。
-    /// 本体が高温のときはそれらも止め、適応型省電力がオフなら制限しない。
-    public var prewarmsOnlyExplicitTiles: Bool {
-        powerSettings.adaptiveBatteryPowerSaving
-            && systemPowerProfile.isLowPowerMode
-            && !systemPowerProfile.isUnderThermalPressure
-    }
-
-    /// 事前読み込みがオンなのに、起動時の暖気の対象が 1 件もない理由。対象がある場合は nil。
-    public var startupPrewarmBlocker: StartupPrewarmBlocker? {
-        guard powerSettings.prewarmFavoriteTabs, !sharedFavorites.isEmpty else { return nil }
-        if sharedFavorites.allSatisfy({ $0.resolvedWarmupPolicy == .off }) { return .allTilesOff }
-        if prewarmsOnlyExplicitTiles {
-            return sharedFavorites.contains { $0.resolvedWarmupPolicy == .always } ? nil : .lowPowerWithoutAlwaysTile
-        }
-        return effectiveMaxAutoPrewarmFavoriteCount == 0 ? .thermalPressure : nil
-    }
-
-    /// 同時に読み込む暖気タイルの数。バッテリー駆動・低電力・高温のときは控える。
-    public var favoritePrewarmConcurrency: Int {
-        guard powerSettings.adaptiveBatteryPowerSaving else { return 3 }
-        return systemPowerProfile.powerSource == .battery || systemPowerProfile.isConstrainedPower ? 2 : 3
-    }
-
-    public var effectiveMaxAutoPrewarmFavoriteCount: Int {
-        guard powerSettings.adaptiveBatteryPowerSaving else {
-            return Self.maxAutoPrewarmFavoriteCount
-        }
-        return systemPowerProfile.effectiveMaxAutoPrewarmFavoriteCount(base: Self.maxAutoPrewarmFavoriteCount)
-    }
-
     public var effectiveMaxRetainedHiddenWebViews: Int {
         guard powerSettings.adaptiveBatteryPowerSaving else {
             return OpaqueWebHostNSView.maxRetainedHiddenWebViews
         }
         return systemPowerProfile.effectiveMaxRetainedHiddenWebViews(base: OpaqueWebHostNSView.maxRetainedHiddenWebViews)
+    }
+
+    /// メモリが足りないときに、作り直せる解析結果と凍結中のタイルを手放す。
+    @discardableResult
+    public func handleMemoryPressure(level: SystemMemoryPressureLevel) -> Int {
+        history.releaseCaches()
+        return warmup.releaseFrozenTabs(for: level)
     }
 
     internal func startSystemPowerMonitor() {
@@ -99,10 +75,10 @@ extension BrowserStore {
         if profile.isConstrainedPower { history.cancelPreparation() }
         logBehavior("powerProfileChanged", detail: profile.localizedSummary)
         applyEffectiveExperimentalSettingsToAllTabs()
-        if effectiveMaxAutoPrewarmFavoriteCount == 0 {
-            cancelFavoritePrewarm()
-            if profile.isUnderThermalPressure { cancelHoverPrewarm() }
-            if prewarmsOnlyExplicitTiles { scheduleFavoritePrewarmIfNeeded() }
+        if warmup.effectiveMaxAutoPrewarmFavoriteCount == 0 {
+            warmup.cancelFavoritePrewarm()
+            if profile.isUnderThermalPressure { warmup.cancelHoverPrewarm() }
+            if warmup.prewarmsOnlyExplicitTiles { warmup.scheduleFavoritePrewarmIfNeeded() }
         }
     }
 
@@ -111,11 +87,11 @@ extension BrowserStore {
         let visibleIDs = visibleTabIDs
         for (tabID, managed) in managedTabs {
             // すでに Warm-and-Freeze で完全凍結済みのタイルは不要に起こさずそのまま維持する (#162)。
-            if warmFrozenTabIDs.contains(tabID), !visibleIDs.contains(tabID) {
+            if warmup.frozenTabIDs.contains(tabID), !visibleIDs.contains(tabID) {
                 continue
             }
             managed.applyExperimentalSettings(effective)
-            if tabID != backgroundVideoID && (!visibleIDs.contains(tabID) || !isBrowserForegroundVisible) {
+            if tabID != video.tabID && (!visibleIDs.contains(tabID) || !isBrowserForegroundVisible) {
                 managed.setBackgroundPowerState(true, settings: visibleIDs.contains(tabID) ? inactiveWindowSettings : effective, isAudible: isAudibleTab(tabID))
             }
         }
@@ -134,8 +110,8 @@ extension BrowserStore {
 
         var frozenCount = 0
         for (tabID, managed) in managedTabs where !visibleIDs.contains(tabID) {
-            guard tabID != backgroundVideoID, !tabActivity[tabID].isAnimationFrozen,
-                  !warmFrozenTabIDs.contains(tabID), !prewarmingFavoriteTabIDs.contains(tabID),
+            guard tabID != video.tabID, !tabActivity[tabID].isAnimationFrozen,
+                  !warmup.frozenTabIDs.contains(tabID), !warmup.prewarmingTabIDs.contains(tabID),
                   managed.hasSettledInitialLoad,
                   !isAudibleTab(tabID, now: now),
                   let tab = tab(withID: tabID),
@@ -188,39 +164,39 @@ extension BrowserStore {
 
         if previousAdaptive != powerSettings.adaptiveBatteryPowerSaving {
             applyEffectiveExperimentalSettingsToAllTabs()
-            if effectiveMaxAutoPrewarmFavoriteCount == 0 {
-                cancelFavoritePrewarm()
-                cancelHoverPrewarm()
+            if warmup.effectiveMaxAutoPrewarmFavoriteCount == 0 {
+                warmup.cancelFavoritePrewarm()
+                warmup.cancelHoverPrewarm()
             }
         }
 
         if previousPrewarmFavorites != powerSettings.prewarmFavoriteTabs {
             if powerSettings.prewarmFavoriteTabs {
-                scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(250))
+                warmup.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(250))
             } else {
-                cancelFavoritePrewarm()
+                warmup.cancelFavoritePrewarm()
             }
         }
 
         if previousHoverPrewarm != powerSettings.hoverPrewarmFavorites, !powerSettings.hoverPrewarmFavorites {
-            cancelHoverPrewarm()
+            warmup.cancelHoverPrewarm()
         }
 
         if previousFreezePrewarmed != powerSettings.freezePrewarmedFavorites {
             if powerSettings.freezePrewarmedFavorites {
                 Task { @MainActor [weak self] in
-                    _ = await self?.refreezeIdleFavoriteTabsIfNeeded()
+                    _ = await self?.warmup.refreezeIdleFavoriteTabsIfNeeded()
                 }
             } else {
-                let frozen = Array(warmFrozenTabIDs)
-                warmFrozenTabIDs.removeAll()
+                let frozen = Array(warmup.frozenTabIDs)
+                warmup.frozenTabIDs.removeAll()
                 let effective = effectiveExperimentalSettings
                 for tabID in frozen {
                     guard let managed = managedTabs[tabID] else { continue }
                     if WebKitSPI.isSuspendedOrSuspending(managed.webView) {
                         WebKitSPI.ensureResumed(managed.webView) { [weak self, weak managed] in
                             guard let self, let managed, self.managedTabs[tabID] === managed,
-                                  !self.isTabVisible(tabID), self.backgroundVideoID != tabID else { return }
+                                  !self.isTabVisible(tabID), self.video.tabID != tabID else { return }
                             managed.setBackgroundPowerState(true, settings: effective, isAudible: false, allowDeepPageSuspend: false)
                         }
                     }
@@ -233,7 +209,7 @@ extension BrowserStore {
             sampleAudibleTabs()
             let visibleIDs = visibleTabIDs
             for (tabID, managed) in managedTabs {
-                if visibleIDs.contains(tabID) || tabID == backgroundVideoID {
+                if visibleIDs.contains(tabID) || tabID == video.tabID {
                     managed.setMediaPlaybackSuspended(false)
                 } else if powerSettings.pauseMediaInBackgroundTabs && isAudibleTab(tabID) {
                     // Never cut off an audible tab (background YouTube/music), including one
@@ -252,7 +228,7 @@ extension BrowserStore {
         sampleAudibleTabs()
         let visibleIDs = visibleTabIDs
         let targets = loadedTabIDs.filter { tabID in
-            !visibleIDs.contains(tabID) && tabID != backgroundVideoID && !isAudibleTab(tabID)
+            !visibleIDs.contains(tabID) && tabID != video.tabID && !isAudibleTab(tabID)
         }
         for tabID in targets {
             unloadWebView(for: tabID, reason: "manualSleepAll")
@@ -296,7 +272,7 @@ extension BrowserStore {
         }
 
         var sleptCount = 0
-        for tabID in candidates where tabID != backgroundVideoID {
+        for tabID in candidates where tabID != video.tabID {
             if respectPlayingMedia,
                let managed = managedTabs[tabID] {
                 // A page already frozen by Deep Page Suspend is in the deepest power state and its
@@ -305,7 +281,7 @@ extension BrowserStore {
                 // playback that the suspend step itself had frozen by mistake.
                 // ただし Warm-and-Freeze で明示的に無音確認後に凍結したタイルは、`excludeFavoritesFromIdleSleep == false`
                 // の場合にユーザーの休止設定を尊重して解放対象とする (#162)。
-                if !warmFrozenTabIDs.contains(tabID), WebKitSPI.isSuspendedOrSuspending(managed.webView) {
+                if !warmup.frozenTabIDs.contains(tabID), WebKitSPI.isSuspendedOrSuspending(managed.webView) {
                     // Log a kept-awake decision once per tab (the monitor re-evaluates
                     // every minute; `hasLoggedPowerKeep` suppresses the repeats).
                     if !tabActivity[tabID].hasLoggedPowerKeep {
@@ -314,7 +290,7 @@ extension BrowserStore {
                     }
                     continue
                 }
-                if !warmFrozenTabIDs.contains(tabID), await isAudibleTabAsync(tabID, now: now) {
+                if !warmup.frozenTabIDs.contains(tabID), await isAudibleTabAsync(tabID, now: now) {
                     if !tabActivity[tabID].hasLoggedPowerKeep {
                         tabActivity[tabID].hasLoggedPowerKeep = true
                         logBehavior("powerDecision", tabID: tabID, spaceID: spaceID(ofTab: tabID), detail: "idleKeptAudible")
@@ -324,7 +300,7 @@ extension BrowserStore {
             }
             // Re-check active tab after async suspension point
             guard !Task.isCancelled, !stoppedTabsForWindowClose,
-                  !isTabVisible(tabID), backgroundVideoID != tabID, loadedTabIDs.contains(tabID),
+                  !isTabVisible(tabID), video.tabID != tabID, loadedTabIDs.contains(tabID),
                   let latest = tabForLog(tabID),
                   !(latest.isFavorite && powerSettings.excludeFavoritesFromIdleSleep),
                   now.timeIntervalSince(latest.lastAccessedAt) >= Double(max(1, powerSettings.idleSleepMinutes)) * 60
@@ -343,7 +319,7 @@ extension BrowserStore {
         for tab in space.tabs where tab.id != preservingTabID && loadedTabIDs.contains(tab.id) {
             // Audible tabs (e.g. YouTube in a hidden Space), including tabs inside the grace
             // period after their last observed sound, are kept loaded and audible.
-            if tab.id == backgroundVideoID || isAudibleTab(tab.id) {
+            if tab.id == video.tabID || isAudibleTab(tab.id) {
                 logBehavior("powerDecision", tabID: tab.id, spaceID: spaceID, detail: "spaceSwitchKeptAudible")
                 continue
             }
@@ -399,7 +375,7 @@ extension BrowserStore {
                 self.sampleAudibleTabs()
                 self.rebackgroundInactiveVisibleTabIfNeeded()
                 _ = self.freezeStaleBackgroundTabAnimationsIfNeeded()
-                _ = await self.refreezeIdleFavoriteTabsIfNeeded()
+                _ = await self.warmup.refreezeIdleFavoriteTabsIfNeeded()
                 self.archiveStaleFlowTabs()
                 if self.powerSettings.autoSleepIdleTabs {
                     _ = await self.sleepIdleBackgroundTabs()

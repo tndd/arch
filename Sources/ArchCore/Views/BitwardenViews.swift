@@ -188,7 +188,7 @@ public struct PasskeyApprovalOverlayView: View {
     private func createPasskeyBody(_ req: WebAuthnCreateRequest) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                LabeledContent(L10n.tr("サイト"), value: req.rpName.isEmpty ? req.rpId : req.rpName)
+                LabeledContent(L10n.string("siteControl.overview"), value: req.rpName.isEmpty ? req.rpId : req.rpName)
                 LabeledContent(L10n.tr("アカウント"), value: req.userName.isEmpty ? req.userDisplayName : req.userName)
                 LabeledContent(L10n.tr("保存先"), value: L10n.tr("Bitwarden Vault (自動同期)"))
             }
