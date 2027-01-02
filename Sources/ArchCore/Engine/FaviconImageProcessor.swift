@@ -18,6 +18,12 @@ public enum FaviconImageProcessor {
         public let edgeLuminance: Double
     }
 
+    /// 目に見える画素が 1 つもない画像かどうか。
+    static func isBlank(_ image: NSImage) -> Bool {
+        guard let rgba = renderToRGBA(image: image, width: 64, height: 64) else { return true }
+        return !stride(from: 3, to: rgba.count, by: 4).contains { rgba[$0] >= 25 }
+    }
+
     public static func analyze(_ image: NSImage) -> ImageProfile? {
         let dim = 64
         guard let rgba = renderToRGBA(image: image, width: dim, height: dim) else { return nil }

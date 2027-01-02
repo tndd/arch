@@ -1,7 +1,8 @@
 import AppKit
+import CryptoKit
 import Foundation
 import Testing
-import ArchCore
+@testable import ArchCore
 
 // 旧 ArchCheck §7 / §19(前半) / §23(前半) からの移行。
 // 対応表:
@@ -225,5 +226,67 @@ struct FaviconTests {
         let decoded = try JSONDecoder().decode(Space.self, from: Data(legacyJSON.utf8))
         #expect(decoded.name == "Legacy Forest")
         #expect(decoded.themeColor == .green)
+    }
+
+    @MainActor
+    @Test("ルート要素を :root で塗る SVG（chatgpt.com の favicon.svg と同じ形）が白紙にならない（#207）", arguments: [false, true])
+    func rendersRootStyledSVG(isDark: Bool) async throws {
+        // 塗りは `<style>` の `:root` だけが与え、属性は `fill="none"`。HTML に直接埋め込むと `:root` が
+        // `<html>` を指すため、何も描かれなくなる。
+        let svg = """
+        <!-- favicon -->
+        <svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" fill="none">
+          <style>:root { fill: #000; } @media (prefers-color-scheme: dark) { :root { fill: #fff; } }</style>
+          <rect x="45" y="45" width="90" height="90"/>
+        </svg>
+        """
+        let image = try #require(await OffscreenSVGRenderer.shared.render(svgData: Data(svg.utf8), isDarkBackground: isDark))
+        let center = try #require(Self.centerColor(of: image))
+        #expect(center.alphaComponent > 0.9)
+        #expect(isDark ? center.redComponent > 0.9 : center.redComponent < 0.1)
+    }
+
+    @MainActor
+    @Test("名前空間と viewBox を省いた SVG も枠いっぱいに描く")
+    func rendersSVGWithoutNamespaceOrViewBox() async throws {
+        let svg = #"<svg width="16" height="16"><rect width="16" height="16" fill="#f00"/></svg>"#
+        let image = try #require(await OffscreenSVGRenderer.shared.render(svgData: Data(svg.utf8), isDarkBackground: true))
+        var rect = CGRect(origin: .zero, size: image.size)
+        let rep = NSBitmapImageRep(cgImage: try #require(image.cgImage(forProposedRect: &rect, context: nil, hints: nil)))
+        // 64pt の枠の中央 56pt を塗り、外周の 4pt は空く。
+        let edge = rep.pixelsWide / 8
+        #expect((rep.colorAt(x: edge, y: edge)?.alphaComponent ?? 0) > 0.9)
+        #expect((rep.colorAt(x: 1, y: 1)?.alphaComponent ?? 1) < 0.1)
+    }
+
+    @MainActor
+    @Test("何も描かれていない画像はキャッシュから読まない（#207）")
+    func ignoresBlankDiskImage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let images = directory.appendingPathComponent("images", isDirectory: true)
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        let blank = try #require(rep.representation(using: .png, properties: [:]))
+        // 127.0.0.1 はネットワークへ取りに行かないので、読み込みの結果がディスクの扱いだけで決まる。
+        let identifier = "host:127.0.0.1|dark:1|v2"
+        let name = SHA256.hash(data: Data(identifier.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        try blank.write(to: images.appendingPathComponent("\(name).png"))
+
+        let cache = FaviconCache(cacheDirectory: directory)
+        #expect(cache.cachedImage(forHost: "127.0.0.1", isDarkBackground: true) == nil)
+        #expect(await cache.loadImage(forHost: "127.0.0.1", isDarkBackground: true) == nil)
+        await cache.warmMemoryCacheFromDisk(forHosts: ["127.0.0.1"], isDarkBackground: true)
+        #expect(cache.memoryCachedImage(forHost: "127.0.0.1", isDarkBackground: true) == nil)
+    }
+
+    private static func centerColor(of image: NSImage) -> NSColor? {
+        var rect = CGRect(origin: .zero, size: image.size)
+        guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        return rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB)
     }
 }
