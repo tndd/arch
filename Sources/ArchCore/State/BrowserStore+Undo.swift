@@ -40,6 +40,7 @@ extension BrowserStore {
     }
 
     internal func restoreRemovedTabs(_ removed: [RemovedTab]) {
+        delight.cancel()
         func index(_ item: RemovedTab) -> Int {
             switch item.place {
             case .favorites(let index), .space(_, let index): return index

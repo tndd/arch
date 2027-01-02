@@ -116,6 +116,10 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
     public var webFontRendering: WebFontRenderingMode
     /// Optional web page font family override (`""` = Site Default, `"__web_system__"` = System SF Pro, or any installed font family).
     public var webFontFamily: String
+    /// タブを閉じたときなどの演出の強さ。
+    public var delightLevel: DelightLevel
+    /// 演出に合わせて効果音を鳴らす。
+    public var isDelightSoundEnabled: Bool
     /// Tracks UI scale calibration migrations so old saved states automatically adopt the new 100% baseline.
     public var calibrationVersion: Int
     /// Decoded only from legacy `state.json` files that predated `TranslationSettings`.
@@ -136,6 +140,8 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         uiFontWeight: UIFontWeightPreference = .medium,
         webFontRendering: WebFontRenderingMode = .system,
         webFontFamily: String = "",
+        delightLevel: DelightLevel = .full,
+        isDelightSoundEnabled: Bool = true,
         calibrationVersion: Int = AppearanceSettings.currentCalibrationVersion
     ) {
         self.sidebarFontSize = sidebarFontSize
@@ -148,6 +154,8 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         self.uiFontWeight = uiFontWeight
         self.webFontRendering = webFontRendering
         self.webFontFamily = webFontFamily
+        self.delightLevel = delightLevel
+        self.isDelightSoundEnabled = isDelightSoundEnabled
         self.calibrationVersion = calibrationVersion
         self.legacyTranslationTargetLanguage = nil
     }
@@ -155,6 +163,7 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case sidebarFontSize, uiScale, favoriteColumns, bezelThickness, defaultPageZoom, useOverlayScrollbars
         case uiFontFamily, uiFontWeight, webFontRendering, webFontFamily
+        case delightLevel, isDelightSoundEnabled
         case translationTargetLanguage, calibrationVersion
     }
 
@@ -183,6 +192,9 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         self.uiFontWeight = try c.decodeIfPresent(UIFontWeightPreference.self, forKey: .uiFontWeight) ?? .medium
         self.webFontRendering = .system
         self.webFontFamily = try c.decodeIfPresent(String.self, forKey: .webFontFamily) ?? ""
+        // 知らない値でも、設定全体の読み込みは失敗させない。
+        self.delightLevel = (try? c.decodeIfPresent(DelightLevel.self, forKey: .delightLevel)) ?? .full
+        self.isDelightSoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .isDelightSoundEnabled) ?? true
         self.legacyTranslationTargetLanguage = try c.decodeIfPresent(String.self, forKey: .translationTargetLanguage)
         self.calibrationVersion = Self.currentCalibrationVersion
     }
@@ -199,6 +211,8 @@ public struct AppearanceSettings: Codable, Equatable, Sendable {
         try c.encode(uiFontWeight, forKey: .uiFontWeight)
         try c.encode(webFontRendering, forKey: .webFontRendering)
         try c.encode(webFontFamily, forKey: .webFontFamily)
+        try c.encode(delightLevel, forKey: .delightLevel)
+        try c.encode(isDelightSoundEnabled, forKey: .isDelightSoundEnabled)
         try c.encode(calibrationVersion, forKey: .calibrationVersion)
     }
 }

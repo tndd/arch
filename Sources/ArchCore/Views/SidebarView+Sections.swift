@@ -173,7 +173,8 @@ extension SidebarView {
             palette: palette,
             feedback: feedback,
             pulseToken: store.pulses.token(for: tab.id),
-            isPulseActive: store.pulses.isActive(tab.id)
+            isPulseActive: store.pulses.isActive(tab.id),
+            delight: store.delight
         )
     }
 }

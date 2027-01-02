@@ -33,6 +33,7 @@ extension BrowserStore {
         if wasActive {
             dismissTransientPopovers()
         }
+        celebrateClosing([tabID])
         logBehavior("tabSlept", tabID: tabID, spaceID: spaceID(ofTab: tabID), url: tab.urlString, title: tab.title, detail: "pinnedOrFavorite")
         clearTabTranslation(for: tabID)
         mutateTab(tabID) { tab, _ in tab.resetToPinnedHome() }
@@ -53,12 +54,13 @@ extension BrowserStore {
     }
 
     /// Permanently removes a tab (including pinned/favorite tabs) from the sidebar.
-    public func deleteTab(_ tabID: UUID, recordForReopen: Bool = true) {
+    public func deleteTab(_ tabID: UUID, recordForReopen: Bool = true, celebrates: Bool = true) {
         guard let location = locateTab(tabID), let closing = tab(withID: tabID) else { return }
         let wasActive = (activeTab?.id == tabID)
         if wasActive {
             dismissTransientPopovers()
         }
+        if celebrates { celebrateClosing([tabID]) }
         let removed = removalSnapshot(of: [tabID])
         let owningSpaceID = spaceID(ofTab: tabID) ?? activeSpaceID
         if recordForReopen {
@@ -174,8 +176,10 @@ extension BrowserStore {
     public func deleteTabs(_ tabIDs: [UUID]) {
         let unique = orderedTabIDs(from: Set(tabIDs))
         let removed = removalSnapshot(of: unique)
+        // まとめて閉じたときは、音も段も 1 回分にする。
+        celebrateClosing(unique)
         for id in unique {
-            deleteTab(id)
+            deleteTab(id, celebrates: false)
         }
         clearTabSelection()
         if removed.count > 1 {
@@ -193,6 +197,14 @@ extension BrowserStore {
         }
     }
 
+    /// 閉じる前に呼び、行があった場所へ演出を重ねる。折りたたまれて見えない行には出さない。
+    private func celebrateClosing(_ tabIDs: [UUID]) {
+        let existing = tabIDs.filter { tab(withID: $0) != nil }
+        guard !existing.isEmpty else { return }
+        let visible = Set(activeSpace.orderedVisibleTabs.map(\.id))
+        delight.tabsClosed(existing.filter(visible.contains), in: activeSpaceID)
+    }
+
     internal func clearTabTranslation(for id: UUID) {
         translator.statuses.removeValue(forKey: id)
         translator.detectedLanguages.removeValue(forKey: id)
@@ -202,6 +214,7 @@ extension BrowserStore {
     internal func releaseClosedTab(_ id: UUID, reason: String) {
         unloadWebView(for: id, reason: reason)
         pulses.clear(id)
+        delight.forgetRow(id)
         clearTabTranslation(for: id)
     }
 
@@ -212,6 +225,7 @@ extension BrowserStore {
         let toRemove = todaySnapshot.map(\.id)
         guard !toRemove.isEmpty else { return }
         let removed = removalSnapshot(of: toRemove)
+        delight.cleared(todaySnapshot, in: owningSpaceID)
         let removesActive = spaces[sIdx].activeTabID.map(toRemove.contains) ?? false
         if removesActive {
             dismissTransientPopovers()

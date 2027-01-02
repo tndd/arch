@@ -163,6 +163,24 @@ extension SettingsView {
                 ))
             }
 
+            Section(L10n.tr("操作の演出")) {
+                Picker(L10n.tr("強さ"), selection: Binding(
+                    get: { store.appearanceSettings.delightLevel },
+                    set: { level in store.updateAppearance { $0.delightLevel = level } }
+                )) {
+                    ForEach(DelightLevel.allCases) { level in
+                        Text(level.displayName).tag(level)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Toggle(L10n.tr("効果音を鳴らす"), isOn: Binding(
+                    get: { store.appearanceSettings.isDelightSoundEnabled },
+                    set: { enabled in store.updateAppearance { $0.isDelightSoundEnabled = enabled } }
+                ))
+                .disabled(store.appearanceSettings.delightLevel == .off)
+            }
+
             Section {
                 HStack {
                     Spacer()

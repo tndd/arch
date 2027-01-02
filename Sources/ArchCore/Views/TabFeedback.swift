@@ -26,13 +26,16 @@ struct TabFeedbackModifier: ViewModifier {
     let pulseToken: Int
     let isPulseActive: Bool
     var tileTint: Color?
+    var delight: DelightCenter?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var waveStart: Date?
     @State private var lastToken = 0
+    @State private var rarity: DelightRarity?
 
     private var tile: Bool { tileTint != nil }
     private var tint: Color { tileTint ?? .accentColor }
+    private var waveDuration: Double { rarity == nil ? 0.50 : 0.90 }
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: tile ? 10 : 8, style: .continuous)
     }
@@ -61,7 +64,7 @@ struct TabFeedbackModifier: ViewModifier {
             .overlay {
                 if let waveStart, !pressed {
                     TimelineView(.animation) { context in
-                        let t = min(1, max(0, context.date.timeIntervalSince(waveStart) / 0.50))
+                        let t = min(1, max(0, context.date.timeIntervalSince(waveStart) / waveDuration))
                         ripple(t)
                     }
                     .allowsHitTesting(false)
@@ -69,13 +72,20 @@ struct TabFeedbackModifier: ViewModifier {
             }
             .task(id: waveStart) {
                 guard waveStart != nil else { return }
-                try? await Task.sleep(for: .milliseconds(510))
-                if !Task.isCancelled { waveStart = nil }
+                try? await Task.sleep(for: .seconds(waveDuration + 0.01))
+                if !Task.isCancelled {
+                    waveStart = nil
+                    rarity = nil
+                }
             }
             .onChange(of: pressed) { _, down in
-                if down { waveStart = nil }
+                if down {
+                    waveStart = nil
+                    rarity = nil
+                }
             }
             .onChange(of: feedback.releaseCount) { _, _ in
+                rarity = delight?.clicked()
                 waveStart = Date()
             }
             .onChange(of: pulseToken, initial: true) { old, token in
@@ -96,10 +106,10 @@ struct TabFeedbackModifier: ViewModifier {
         let fade = min(t / 0.12, (1 - t) / 0.88)
         let spread = reduceMotion ? 0 : (1 - pow(1 - t, 3)) * 8
         shape.inset(by: -spread)
-            .stroke(tint, lineWidth: 1)
+            .stroke(rarity.ringStyle(tint), lineWidth: rarity == nil ? 1 : 2)
             .shadow(color: tint.opacity(0.45), radius: 2)
             .blur(radius: reduceMotion ? 0 : t * 1.2)
-            .opacity(fade * 0.73)
+            .opacity(fade * (rarity == nil ? 0.73 : 1))
         if !reduceMotion && t < 0.42 {
             let p = t / 0.42
             GeometryReader { proxy in

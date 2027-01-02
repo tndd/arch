@@ -362,6 +362,7 @@ internal struct FavoriteTileCardView: View {
     let feedback: TabFeedback
     var pulseToken: Int = 0
     var isPulseActive: Bool = false
+    var delight: DelightCenter?
 
     @State private var accentColor: Color?
     @State private var isHovered: Bool = false
@@ -421,7 +422,8 @@ internal struct FavoriteTileCardView: View {
             }
         }
         .modifier(TabFeedbackModifier(
-            feedback: feedback, pulseToken: pulseToken, isPulseActive: isPulseActive, tileTint: resolvedAccent
+            feedback: feedback, pulseToken: pulseToken, isPulseActive: isPulseActive, tileTint: resolvedAccent,
+            delight: delight
         ))
         .contentShape(shape)
         .onHover { hovering in

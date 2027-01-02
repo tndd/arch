@@ -257,6 +257,7 @@ struct ArchApp: App {
                     handleExternalURLs([url])
                 }
                 .onAppear {
+                    store.delight.connectSystemOutput()
                     appDelegate.onWillTerminate = { [store] in
                         store.logAppTerminating()
                         store.saveImmediately()

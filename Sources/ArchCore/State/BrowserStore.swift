@@ -94,6 +94,12 @@ public final class BrowserStore {
     public let find = FindInPage()
     /// 変化のあったタブを光らせる合図。
     public let pulses = TabPulses()
+    /// 閉じる・一括クリアなどに合わせた演出と音。
+    @ObservationIgnored
+    public private(set) lazy var delight = DelightCenter { [weak self] in
+        guard let appearance = self?.appearanceSettings else { return (.off, false) }
+        return (appearance.delightLevel, appearance.isDelightSoundEnabled)
+    }
     public var experimentalSettings: ExperimentalEngineSettings
     public var spiSafeModeRevision: Int = 0
     public var systemPowerProfile: SystemPowerProfile = SystemPowerProfile()

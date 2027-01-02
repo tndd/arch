@@ -102,6 +102,11 @@ internal struct SidebarTabRowView: View {
                     dragSession.rowHeight = height
                 }
             }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(SidebarDragSpace.name))
+            } action: { frame in
+                store.delight.recordRowFrame(frame, for: tab.id)
+            }
             .themedContextMenu(
                 theme: { ThemedContextMenuTheme.from(store: store) },
                 entries: { SidebarTabContextMenuBuilder.entries(store: store, tab: tab, palette: palette) }
@@ -164,7 +169,8 @@ internal struct SidebarTabRowView: View {
                     .allowsHitTesting(false)
             )
             .modifier(TabFeedbackModifier(
-                feedback: feedback, pulseToken: tabPulseToken, isPulseActive: isTabPulseActive
+                feedback: feedback, pulseToken: tabPulseToken, isPulseActive: isTabPulseActive,
+                delight: store.delight
             ))
             .overlay {
                 interactionOverlay(title: rowTitle, iconHost: iconHost, iconURL: iconURL)

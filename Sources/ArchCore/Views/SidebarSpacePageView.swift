@@ -68,14 +68,17 @@ internal struct SidebarSpacePageView: View {
         let space = model.space(in: store)
         let palette = SidebarThemePalette(isDarkTheme: space.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode))
 
-        content(space: space, palette: palette)
-            .foregroundStyle(palette.primaryText)
-            .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
-            .animation(reduceMotion || isDragging ? nil : .easeInOut(duration: 0.18), value: space.activeTabID)
-            .frame(width: max(120, store.sidebarWidth - 16), alignment: .topLeading)
-            .fixedSize(horizontal: false, vertical: true)
-            .coordinateSpace(name: SidebarDragSpace.name)
-            .padding(SidebarSpacePagerNSView.halo)
+        ZStack(alignment: .topLeading) {
+            content(space: space, palette: palette)
+            DelightBurstLayer(store: store, spaceID: model.id, palette: palette)
+        }
+        .foregroundStyle(palette.primaryText)
+        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
+        .animation(reduceMotion || isDragging ? nil : .easeInOut(duration: 0.18), value: space.activeTabID)
+        .frame(width: max(120, store.sidebarWidth - 16), alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+        .coordinateSpace(name: SidebarDragSpace.name)
+        .padding(SidebarSpacePagerNSView.halo)
     }
 
     private func content(space: Space, palette: SidebarThemePalette) -> some View {
