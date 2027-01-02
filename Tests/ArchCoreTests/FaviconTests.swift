@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import Foundation
 import Testing
 @testable import ArchCore
@@ -259,28 +258,44 @@ struct FaviconTests {
         #expect((rep.colorAt(x: 1, y: 1)?.alphaComponent ?? 1) < 0.1)
     }
 
-    @MainActor
-    @Test("何も描かれていない画像はキャッシュから読まない（#207）")
-    func ignoresBlankDiskImage() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let images = directory.appendingPathComponent("images", isDirectory: true)
-        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
-        let rep = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+    @Test("透過付きインデックスカラーの ICO を、PNG に保存しても崩れない形にする")
+    func keepsIndexedIconIntact() throws {
+        // 2×2 のパレット画像（左の列が赤、右の列が青）。透過情報を持つと 1 画素が「番号＋透過」の 16bit になる。
+        let table: [UInt8] = [255, 0, 0, 0, 0, 255]
+        let space = try #require(CGColorSpace(indexedBaseSpace: CGColorSpaceCreateDeviceRGB(), last: 1, colorTable: table))
+        let pixels: [UInt8] = [0, 255, 1, 255, 0, 255, 1, 255]
+        let provider = try #require(CGDataProvider(data: Data(pixels) as CFData))
+        let indexed = try #require(CGImage(
+            width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: 4, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
         ))
-        let blank = try #require(rep.representation(using: .png, properties: [:]))
-        // 127.0.0.1 はネットワークへ取りに行かないので、読み込みの結果がディスクの扱いだけで決まる。
-        let identifier = "host:127.0.0.1|dark:1|v2"
-        let name = SHA256.hash(data: Data(identifier.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
-        try blank.write(to: images.appendingPathComponent("\(name).png"))
+        let adapted = FaviconImageProcessor.adapt(NSImage(cgImage: indexed, size: NSSize(width: 2, height: 2)), isDarkBackground: true)
+        let tiff = try #require(adapted.tiffRepresentation)
+        let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        let saved = try #require(NSBitmapImageRep(data: png))
+        let left = try #require(saved.colorAt(x: 0, y: 1)?.usingColorSpace(.sRGB))
+        let right = try #require(saved.colorAt(x: saved.pixelsWide - 1, y: 1)?.usingColorSpace(.sRGB))
+        #expect(left.redComponent > 0.9 && left.blueComponent < 0.1)
+        #expect(right.blueComponent > 0.9 && right.redComponent < 0.1)
+    }
 
-        let cache = FaviconCache(cacheDirectory: directory)
-        #expect(cache.cachedImage(forHost: "127.0.0.1", isDarkBackground: true) == nil)
-        #expect(await cache.loadImage(forHost: "127.0.0.1", isDarkBackground: true) == nil)
-        await cache.warmMemoryCacheFromDisk(forHosts: ["127.0.0.1"], isDarkBackground: true)
-        #expect(cache.memoryCachedImage(forHost: "127.0.0.1", isDarkBackground: true) == nil)
+    @Test("角の透明な白いタイルに黒い絵柄があるアイコンは、塗りつぶさない", arguments: [false, true])
+    func keepsRoundedTileDetail(isDark: Bool) throws {
+        let context = try #require(CGContext(
+            data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(NSColor.white.cgColor)
+        context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 64, height: 64), cornerWidth: 12, cornerHeight: 12, transform: nil))
+        context.fillPath()
+        context.setFillColor(NSColor.black.cgColor)
+        context.fill(CGRect(x: 20, y: 20, width: 24, height: 24))
+        let tile = NSImage(cgImage: try #require(context.makeImage()), size: NSSize(width: 64, height: 64))
+
+        let adapted = FaviconImageProcessor.adapt(tile, isDarkBackground: isDark)
+
+        #expect(try #require(Self.centerColor(of: adapted)).redComponent < 0.1)
     }
 
     private static func centerColor(of image: NSImage) -> NSColor? {

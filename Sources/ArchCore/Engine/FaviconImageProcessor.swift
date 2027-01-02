@@ -184,19 +184,21 @@ public enum FaviconImageProcessor {
 
     /// Cleanly adapts low-contrast monochrome favicons (e.g. ChatGPT, GitHub, Vercel, X) so dark logos
     /// remain legible on dark surfaces and white logos remain legible on light surfaces.
-    public static func adapt(_ image: NSImage, isDarkBackground: Bool) -> NSImage {
+    public static func adapt(_ original: NSImage, isDarkBackground: Bool) -> NSImage {
+        let image = normalized(original) ?? original
         guard let profile = analyze(image) else { return image }
         guard profile.isMonochrome else { return image }
 
         let hasTransparentBackdrop = profile.hasTransparentEdges || profile.transparentPixelRatio >= 0.12
 
         if hasTransparentBackdrop {
+            // 塗り替えるのは単色のロゴだけ。角丸のタイルも角が透明なので、中に反対の明るさの絵柄があるものは残す。
             // Transparent dark glyph on dark background -> crisp off-white preserving alpha
-            if isDarkBackground && profile.averageLuminance < 100 && profile.brightPixelRatio < 0.25 {
+            if isDarkBackground && profile.averageLuminance < 100 && profile.brightPixelRatio < 0.08 {
                 return tintPreservingAlpha(image, color: NSColor(srgbRed: 0.96, green: 0.96, blue: 0.98, alpha: 1.0)) ?? image
             }
             // Transparent light/white glyph on light background -> crisp dark ink preserving alpha
-            if !isDarkBackground && profile.averageLuminance > 180 && profile.darkPixelRatio < 0.25 {
+            if !isDarkBackground && profile.averageLuminance > 180 && profile.darkPixelRatio < 0.08 {
                 return tintPreservingAlpha(image, color: NSColor(srgbRed: 0.12, green: 0.12, blue: 0.15, alpha: 1.0)) ?? image
             }
             return image
@@ -241,6 +243,25 @@ public enum FaviconImageProcessor {
             return nil
         }
         return NSImage(cgImage: outCG, size: NSSize(width: dim, height: dim))
+    }
+
+    /// 一番大きい解像度を、普通の RGBA の画像にする。ICO にある透過付きのインデックスカラーは、
+    /// そのままだと PNG への変換が縦縞になり、切り抜きの型にも使えない。
+    private static func normalized(_ image: NSImage) -> NSImage? {
+        let width = image.representations.map(\.pixelsWide).max() ?? 0
+        let height = image.representations.map(\.pixelsHigh).max() ?? 0
+        var rect = CGRect(x: 0, y: 0, width: width, height: height)
+        guard width > 0, height > 0,
+              let source = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let context = CGContext(
+                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+        context.interpolationQuality = .high
+        context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage().map { NSImage(cgImage: $0, size: image.size) }
     }
 
     /// Extracts `<link rel="...icon...">` candidates from HTML `<head>`, prioritizing

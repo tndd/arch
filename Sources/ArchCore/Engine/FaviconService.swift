@@ -82,18 +82,16 @@ public final class FaviconCache {
 
     private func diskIdentifier(for key: CacheKey) -> String {
         if let iconURLString = key.iconURLString, !iconURLString.isEmpty {
-            return "url:\(iconURLString)|dark:\(key.isDark ? 1 : 0)|v2"
+            return "url:\(iconURLString)|dark:\(key.isDark ? 1 : 0)|v3"
         }
-        return "host:\(key.host)|dark:\(key.isDark ? 1 : 0)|v2"
+        return "host:\(key.host)|dark:\(key.isDark ? 1 : 0)|v3"
     }
 
-    /// ディスクから読めた画像を返す。以前の版が保存した白紙の画像は無いものとして扱い、取り直させる（#207）。
     nonisolated private static func readDiskImage(in imagesDirectory: URL, identifier: String) -> NSImage? {
         let fileURL = diskFileURL(in: imagesDirectory, forCacheIdentifier: identifier)
         guard let data = try? Data(contentsOf: fileURL),
               let image = NSImage(data: data),
-              image.size.width > 1, image.size.height > 1,
-              !FaviconImageProcessor.isBlank(image) else {
+              image.size.width > 1, image.size.height > 1 else {
             return nil
         }
         return image
@@ -144,8 +142,8 @@ public final class FaviconCache {
     }
 
     private func removeHostFallbackDiskImages(forHost host: String) {
-        let darkURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:1|v2")
-        let lightURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:0|v2")
+        let darkURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:1|v3")
+        let lightURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:0|v3")
         Self.persistenceQueue.async {
             try? FileManager.default.removeItem(at: darkURL)
             try? FileManager.default.removeItem(at: lightURL)
