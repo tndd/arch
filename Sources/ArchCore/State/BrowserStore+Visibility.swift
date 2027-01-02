@@ -110,7 +110,7 @@ extension BrowserStore {
 
     public func handleFullScreenTransitionChanged(inProgress: Bool) {
         isFullScreenTransitionInProgress = inProgress
-        if !inProgress { refreshVideoPanel() }
+        if !inProgress { video.refreshPanel() }
         syncHangWatchdogState()
     }
 
@@ -162,8 +162,8 @@ extension BrowserStore {
         logBehavior("systemWillSleep", detail: powerSettings.quitOnSystemSleep ? "willQuit" : "settingOff")
         activationVisibilityRecoveryTask?.cancel()
         activationVisibilityRecoveryTask = nil
-        cancelFavoritePrewarm()
-        cancelHoverPrewarm()
+        warmup.cancelFavoritePrewarm()
+        warmup.cancelHoverPrewarm()
         guard powerSettings.quitOnSystemSleep else {
             // 終了しない設定の場合も、スリープ前に状態を書き出し保留タスクを整理して復帰時の不整合を抑える (#122)。
             saveImmediately()
@@ -288,7 +288,7 @@ extension BrowserStore {
         syncIdleSleepMonitorState()
         syncHangWatchdogState()
         if openMainWindowCount == 1 {
-            scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(500))
+            warmup.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(500))
         }
     }
 
@@ -311,9 +311,9 @@ extension BrowserStore {
     internal func stopAllTabsForWindowClose() {
         activationVisibilityRecoveryTask?.cancel()
         activationVisibilityRecoveryTask = nil
-        cancelFavoritePrewarm()
-        cancelHoverPrewarm()
-        endBackgroundVideo()
+        warmup.cancelFavoritePrewarm()
+        warmup.cancelHoverPrewarm()
+        video.end()
         stoppedTabsForWindowClose = true
         lastForegroundVisible = false
         stopIdleSleepMonitor()

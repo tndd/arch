@@ -83,7 +83,7 @@ extension BrowserStore {
                 sleepTabs(inSpaceID: previousSpaceID, preservingTabID: newActiveTabID)
             }
             settleVisibleTabs(since: visible)
-            scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(450))
+            warmup.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(450))
         }
         scheduleSave()
     }
@@ -258,7 +258,7 @@ extension BrowserStore {
         let wasActive = activeSpaceID == spaceID
         for tab in spaces[idx].tabs {
             unloadWebView(for: tab.id, reason: "spaceDeleted")
-            clearTabPulseState(for: tab.id)
+            pulses.clear(tab.id)
             translator.statuses.removeValue(forKey: tab.id)
             translator.detectedLanguages.removeValue(forKey: tab.id)
         }

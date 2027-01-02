@@ -102,17 +102,17 @@ struct ArchCommands: Commands {
             Divider()
 
             Button(L10n.string("menu.findInPage")) {
-                store.presentFindBar()
+                store.find.present()
             }
             .keyboardShortcut("f", modifiers: .command)
 
             Button(L10n.string("menu.findNext")) {
-                store.findNextInPage()
+                store.find.next()
             }
             .keyboardShortcut("g", modifiers: .command)
 
             Button(L10n.string("menu.findPrevious")) {
-                store.findPreviousInPage()
+                store.find.previous()
             }
             .keyboardShortcut("g", modifiers: [.command, .shift])
         }
