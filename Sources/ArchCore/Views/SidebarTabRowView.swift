@@ -28,24 +28,29 @@ internal struct SidebarTabTitleLabel: View {
 
 // MARK: - Isolated Tab Row View (Local Hover State — Hovering 1 Row Never Diffs Siblings)
 
-internal struct SidebarTabRowView: View {
+internal struct SidebarTabRowView: View, Equatable {
     let store: BrowserStore
-    @Bindable var dragSession: SidebarDragSession
+    let dragSession: SidebarDragSession
     let tab: BrowserTab
     let isSelected: Bool
     let isInSplit: Bool
-    let section: DropSectionKind
     let indentLevel: Int
     let fontSize: CGFloat
     let rowIconSize: CGFloat
     let uiScale: CGFloat
-    let sidebarWidth: CGFloat
     let palette: SidebarThemePalette
-    let tabFlightNamespace: Namespace.ID
 
     @State private var feedback = TabFeedback()
     @State private var isHovered: Bool = false
-    @State private var draftFolderName: String = ""
+
+    /// ほかの行の変化で一覧が計算し直されても、自分の見た目が同じなら何もしない。
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.store === rhs.store && lhs.dragSession === rhs.dragSession
+            && lhs.tab == rhs.tab && lhs.isSelected == rhs.isSelected && lhs.isInSplit == rhs.isInSplit
+            && lhs.indentLevel == rhs.indentLevel && lhs.fontSize == rhs.fontSize
+            && lhs.rowIconSize == rhs.rowIconSize && lhs.uiScale == rhs.uiScale
+            && lhs.palette.isDarkTheme == rhs.palette.isDarkTheme
+    }
 
     private var isMultiSelected: Bool {
         store.isTabMultiSelected(tab.id)
@@ -148,7 +153,6 @@ internal struct SidebarTabRowView: View {
                 if selected {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(palette.activeSurfaceFill.opacity(multiSelected ? 0.85 : 1))
-                        .matchedGeometryEffect(id: "selectedRow", in: tabFlightNamespace)
                 } else {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(multiSelected ? palette.activeSurfaceFill.opacity(0.85)

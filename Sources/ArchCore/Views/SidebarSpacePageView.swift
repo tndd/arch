@@ -31,12 +31,18 @@ internal final class SidebarPageModel {
     }
 
     func space(in store: BrowserStore) -> Space {
-        if store.activeSpaceID == id, let live = store.spaces.first(where: { $0.id == id }) {
+        if store.activeSpaceID == id, let live = store.chrome.activeSpace, live.id == id {
             latest = live
         } else {
             _ = revision
         }
         return latest
+    }
+
+    /// 動きを付ける対象。表示中の一覧だけが変わる。
+    func rowState(in store: BrowserStore) -> SidebarRowState {
+        let space = space(in: store)
+        return SidebarRowState(flowIDs: space.todayTabs.map(\.id), selectedID: space.activeTabID)
     }
 
     /// 控えを今の内容に合わせる。変わった時だけ `true`。
@@ -55,8 +61,6 @@ internal struct SidebarSpacePageView: View {
     let store: BrowserStore
     let dragSession: SidebarDragSession
     let model: SidebarPageModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var tabFlightNamespace
 
     private var fontSize: CGFloat { store.appearanceSettings.sidebarRowFontSize }
     private var uiScale: CGFloat { store.appearanceSettings.sidebarUIScale }
@@ -70,8 +74,14 @@ internal struct SidebarSpacePageView: View {
 
         content(space: space, palette: palette)
             .foregroundStyle(palette.primaryText)
+            // 行が増減した時と選択が移る時の動きは `SidebarRowSlide` が受け持つ。
+            .transaction(value: space.todayTabs.map(\.id)) { [isDragging] in
+                if !isDragging { $0.animation = nil }
+            }
+            .transaction(value: space.activeTabID) { [isDragging] in
+                if !isDragging { $0.animation = nil }
+            }
             .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
-            .animation(reduceMotion || isDragging ? nil : .easeInOut(duration: 0.18), value: space.activeTabID)
             .frame(width: max(120, store.sidebarWidth - 16), alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
             .coordinateSpace(name: SidebarDragSpace.name)
@@ -81,7 +91,7 @@ internal struct SidebarSpacePageView: View {
     private func content(space: Space, palette: SidebarThemePalette) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             // Isolated space header (local hover state, click to collapse/expand pinned section)
-            SidebarSpaceHeaderRowView(store: store, space: space, fontSize: fontSize, uiScale: uiScale, palette: palette)
+            SidebarSpaceHeaderRowView(store: store, space: space.outline, fontSize: fontSize, uiScale: uiScale, palette: palette)
                 .onSidebarFrameChange { model.sections.pinnedHeader = $0 }
 
             let hasPinnedContent = !space.topLevelPinnedTabs.isEmpty || !space.childFolders(of: nil).isEmpty
@@ -106,22 +116,20 @@ internal struct SidebarSpacePageView: View {
         }
     }
 
-    private func row(_ tab: BrowserTab, in space: Space, section: DropSectionKind, palette: SidebarThemePalette) -> some View {
+    private func row(_ tab: BrowserTab, in space: Space, palette: SidebarThemePalette) -> some View {
         SidebarTabRowView(
             store: store,
             dragSession: dragSession,
             tab: tab,
             isSelected: space.activeTabID == tab.id,
             isInSplit: space.split?.contains(tab.id) == true,
-            section: section,
             indentLevel: 0,
             fontSize: fontSize,
             rowIconSize: rowIconSize,
             uiScale: uiScale,
-            sidebarWidth: store.sidebarWidth,
-            palette: palette,
-            tabFlightNamespace: tabFlightNamespace
+            palette: palette
         )
+        .equatable()
     }
 
     // MARK: - Pinned Section & Folders (Zero AnyView Type Erasure)
@@ -133,7 +141,7 @@ internal struct SidebarSpacePageView: View {
         return VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(topPinned) { tab in
-                    row(tab, in: space, section: .pinned(folderID: nil), palette: palette)
+                    row(tab, in: space, palette: palette)
                 }
             }
             .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
@@ -149,10 +157,9 @@ internal struct SidebarSpacePageView: View {
                     fontSize: fontSize,
                     iconSize: rowIconSize,
                     uiScale: uiScale,
-                    sidebarWidth: store.sidebarWidth,
-                    palette: palette,
-                    tabFlightNamespace: tabFlightNamespace
+                    palette: palette
                 )
+                .equatable()
             }
         }
         .frame(maxWidth: .infinity, minHeight: isDragging ? 24 : 0, alignment: .topLeading)
@@ -187,20 +194,10 @@ internal struct SidebarSpacePageView: View {
 
         return VStack(spacing: 4) {
             ForEach(todayTabs) { tab in
-                row(tab, in: space, section: .today, palette: palette)
-                    .transition(
-                        .asymmetric(
-                            insertion: .move(edge: .top)
-                                .combined(with: .opacity)
-                                .combined(with: .scale(scale: 0.96, anchor: .top)),
-                            removal: .opacity
-                        )
-                    )
+                row(tab, in: space, palette: palette)
             }
         }
         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
-        .animation(reduceMotion || isDragging ? nil : .spring(response: 0.27, dampingFraction: 0.88),
-                   value: todayTabs.map(\.id))
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
     }
 }

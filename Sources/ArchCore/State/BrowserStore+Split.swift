@@ -4,7 +4,9 @@ extension BrowserStore {
     // MARK: - 分割表示
 
     /// いま画面に出ている分割。組の外のタブを見ている間は nil で、組のタブへ戻るとまた並ぶ。
-    public var activeSplit: TabSplit? {
+    public var activeSplit: TabSplit? { chrome.split }
+
+    internal var resolvedActiveSplit: TabSplit? {
         let space = activeSpace
         guard let split = space.split, let activeID = space.activeTabID, split.contains(activeID),
               [split.leadingID, split.trailingID].allSatisfy({ id in

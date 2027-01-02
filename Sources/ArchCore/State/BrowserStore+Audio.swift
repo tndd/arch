@@ -49,11 +49,11 @@ extension BrowserStore {
     // MARK: - Per-Tab Audio Indicator & One-Click Mute (#82)
 
     public func isTabMuted(_ tabID: UUID) -> Bool {
-        mutedTabIDs.contains(tabID)
+        tabStatuses[tabID].isMuted
     }
 
     public func isTabPlayingAudio(_ tabID: UUID) -> Bool {
-        guard loadedTabIDs.contains(tabID) else { return false }
+        guard isTabLoaded(tabID) else { return false }
         return managedTabs[tabID]?.runtime.isPlayingAudio ?? false
     }
 

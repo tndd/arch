@@ -275,9 +275,15 @@ internal final class SidebarPageHostingView: NSHostingView<SidebarSpacePageView>
     private static let slideKey = "sidebarSlide"
     let model: SidebarPageModel
     var onSizeChange: (() -> Void)?
+    private let store: BrowserStore
+    private let dragSession: SidebarDragSession
+    private var rowState: SidebarRowState
 
     init(store: BrowserStore, dragSession: SidebarDragSession, model: SidebarPageModel) {
         self.model = model
+        self.store = store
+        self.dragSession = dragSession
+        rowState = model.rowState(in: store)
         super.init(rootView: SidebarSpacePageView(store: store, dragSession: dragSession, model: model))
         sizingOptions = [.intrinsicContentSize]
         safeAreaRegions = []
@@ -293,6 +299,17 @@ internal final class SidebarPageHostingView: NSHostingView<SidebarSpacePageView>
     override func invalidateIntrinsicContentSize() {
         super.invalidateIntrinsicContentSize()
         onSizeChange?()
+    }
+
+    override func layout() {
+        let old = rowState
+        rowState = model.rowState(in: store)
+        guard rowState != old else { return super.layout() }
+        let animates = window != nil && !isHiddenOrHasHiddenAncestor && !dragSession.isDragging
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let slide = animates ? SidebarRowSlide(page: self) : nil
+        super.layout()
+        slide?.run(in: self, from: old, to: rowState)
     }
 
     func hold(at x: CGFloat) {

@@ -28,7 +28,7 @@ extension SidebarView {
             } else {
                 LazyVGrid(columns: columns, spacing: gm.spacing) {
                     ForEach(projectedFavs) { tab in
-                        let isSelected = store.activeTab?.id == tab.id
+                        let isSelected = store.activeTabID == tab.id
                         let isMultiSelected = store.isTabMultiSelected(tab.id)
                         let isLifted = dragSession.isDraggingTab(tab.id)
 

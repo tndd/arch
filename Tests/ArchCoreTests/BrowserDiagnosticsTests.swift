@@ -206,12 +206,10 @@ struct BrowserDiagnosticsTests {
     private struct FolderFixture: View {
         let store: BrowserStore
         let folder: TabFolder
-        @Namespace var ns
         @State var session = SidebarDragSession()
         var body: some View {
             FolderTreeView(store:store,dragSession:session,space:store.activeSpace,folder:folder,depth:0,fontSize:13,
-                           iconSize:14,uiScale:1,sidebarWidth:220,palette:SidebarThemePalette(isDarkTheme:true),
-                           tabFlightNamespace:ns)
+                           iconSize:14,uiScale:1,palette:SidebarThemePalette(isDarkTheme:true))
             .frame(width:220)
         }
     }

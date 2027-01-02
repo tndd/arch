@@ -12,7 +12,7 @@ internal struct SpaceThemeGradientView: View {
         let isDark = store.isSystemDarkMode
         SpaceThemeGradientLayer(
             activeID: store.activeSpaceID,
-            themes: Dictionary(store.spaces.map { space in
+            themes: Dictionary(store.spaceOutlines.map { space in
                 (space.id, SpaceThemeStops(
                     primary: space.effectivePrimaryColor(isSystemDarkMode: isDark),
                     secondary: space.effectiveSecondaryColor(isSystemDarkMode: isDark),
@@ -160,7 +160,7 @@ internal struct SpaceThemeBackdropView: View {
     let store: BrowserStore
 
     var body: some View {
-        let activeSpace = store.activeSpace
+        let activeSpace = store.activeSpaceOutline
         let isFullScreen = store.isFullScreen
         let isBlurActive = !isFullScreen && activeSpace.isSidebarBlurEnabled
 
@@ -236,7 +236,7 @@ internal struct FloatingSidebarOverlayView: View {
 
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
-        let activeSpace = store.activeSpace
+        let activeSpace = store.activeSpaceOutline
         let isDark = activeSpace.effectiveIsDark(isSystemDarkMode: isSystemDark)
 
         HStack(spacing: 0) {

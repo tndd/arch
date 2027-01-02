@@ -4,8 +4,8 @@ import SwiftUI
 extension SidebarView {
     internal func bottomArcBar(palette: SidebarThemePalette) -> some View {
         ZStack {
-            if Self.shouldShowSpaceIndicator(activeSpaceCount: store.activeSpaces.count) {
-                let activeSpaces = store.activeSpaces
+            if Self.shouldShowSpaceIndicator(activeSpaceCount: store.activeSpaceOutlines.count) {
+                let activeSpaces = store.activeSpaceOutlines
                 let count = activeSpaces.count
                 let activeIndex = activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
                 let totalWidth = SpaceIndicatorLayout.totalWidth(count: count)
@@ -40,7 +40,7 @@ extension SidebarView {
                                             store.isSpaceEditorPresented = true
                                         }
                                     ]
-                                    if store.activeSpaces.count > 1 {
+                                    if store.activeSpaceOutlines.count > 1 {
                                         items.append(.divider)
                                         items.append(
                                             .item(L10n.string("context.archiveSpace"), systemImage: "archivebox") {
@@ -66,7 +66,7 @@ extension SidebarView {
             HStack(spacing: 4) {
                 SidebarLibraryDrawerButtonView(store: store, uiScale: uiScale, palette: palette)
 
-                if !store.downloads.isEmpty {
+                if store.chrome.hasDownloads {
                     Button {
                         store.openDownloadsLibrary()
                     } label: {

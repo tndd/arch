@@ -10,8 +10,8 @@ internal struct SidebarHeaderBarView: View {
     let secondaryText: Color
 
     private var activeRuntime: TabRuntimeState? {
-        guard let tab = store.activeTab else { return nil }
-        return store.runtimeState(for: tab.id)
+        guard let id = store.activeTabID else { return nil }
+        return store.runtimeState(for: id)
     }
 
     var body: some View {
@@ -172,8 +172,8 @@ internal struct SidebarURLBarView: View {
     @State private var translateFlashTask: Task<Void, Never>?
 
     private var activeRuntime: TabRuntimeState? {
-        guard let tab = store.activeTab else { return nil }
-        return store.runtimeState(for: tab.id)
+        guard let id = store.activeTabID else { return nil }
+        return store.runtimeState(for: id)
     }
 
     private var shouldShowKeyIcon: Bool {

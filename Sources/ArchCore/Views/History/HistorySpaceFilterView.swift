@@ -11,7 +11,7 @@ struct HistorySpaceFilterView: View {
         case .all: return (L10n.tr("すべてのスペース"), nil)
         case .deletedSpaces: return (L10n.tr("削除済み"), HistorySpaceBadge.deletedGray.color)
         case .space(let id):
-            guard let space = store.spaces.first(where: { $0.id == id }) else { return (L10n.tr("すべてのスペース"), nil) }
+            guard let space = store.spaceOutlines.first(where: { $0.id == id }) else { return (L10n.tr("すべてのスペース"), nil) }
             return (space.name, HistorySpaceBadge.vividAccent(for: space).color)
         }
     }
@@ -25,7 +25,7 @@ struct HistorySpaceFilterView: View {
         }
         var items = [option(.all, L10n.tr("すべてのスペース"))]
         for archived in [false, true] {
-            let spaces = store.spaces.filter { $0.isArchived == archived }
+            let spaces = store.spaceOutlines.filter { $0.isArchived == archived }
             guard !spaces.isEmpty else { continue }
             items.append(.divider)
             for space in spaces {

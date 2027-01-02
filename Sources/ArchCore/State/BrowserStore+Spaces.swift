@@ -331,7 +331,7 @@ extension BrowserStore {
     // MARK: - Downloads (#77)
 
     public var activeDownloadCount: Int {
-        downloads.filter { $0.status == .downloading }.count
+        chrome.activeDownloadCount
     }
 
     public func handleDownloadCreated(_ download: WKDownload, suggestedURL: URL?) {

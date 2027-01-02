@@ -20,7 +20,7 @@ internal struct WebPaneView: View {
 
     var body: some View {
         let isSystemDark = store.isSystemDarkMode
-        let tabID = splitTabID ?? store.activeTab?.id
+        let tabID = splitTabID ?? store.activeTabID
 
         ZStack(alignment: .top) {
             WebViewContainer(
@@ -37,7 +37,7 @@ internal struct WebPaneView: View {
                 ZStack {
                     SpaceThemeGradientView(store: store)
                         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    if store.activeTab == nil {
+                    if store.activeTabID == nil {
                         EmptyCanvasView(store: store)
                     }
                 }
@@ -50,11 +50,11 @@ internal struct WebPaneView: View {
         }
         .overlay {
             if let splitTabID {
-                let isFocused = store.activeTab?.id == splitTabID
+                let isFocused = store.activeTabID == splitTabID
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
                         isFocused
-                            ? store.activeSpace.themeColor.accentColor(isDarkTheme: store.activeSpace.effectiveIsDark(isSystemDarkMode: isSystemDark))
+                            ? store.activeSpaceOutline.themeColor.accentColor(isDarkTheme: store.activeSpaceOutline.effectiveIsDark(isSystemDarkMode: isSystemDark))
                             : .black.opacity(0.24),
                         lineWidth: isFocused ? 1.5 : 0.75
                     )
@@ -64,7 +64,7 @@ internal struct WebPaneView: View {
         .background {
             if let splitTabID {
                 PaneFocusMonitorView {
-                    if store.activeTab?.id != splitTabID { store.selectTab(splitTabID) }
+                    if store.activeTabID != splitTabID { store.selectTab(splitTabID) }
                 }
             }
         }

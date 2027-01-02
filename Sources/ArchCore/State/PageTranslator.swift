@@ -6,6 +6,7 @@ import Observation
 @MainActor
 internal protocol PageTranslatorHost: ToastPresenting {
     var activeTab: BrowserTab? { get }
+    var activeTabID: UUID? { get }
     var activeHost: String? { get }
     var activeManagedTab: ManagedWebTab? { get }
     var managedTabs: [UUID: ManagedWebTab] { get }
@@ -59,18 +60,18 @@ public final class PageTranslator {
     // MARK: - On-Device Page Translation (Apple Translation.framework)
 
     public var activeStatus: PageTranslationStatus {
-        guard let tabID = host?.activeTab?.id else { return .idle }
+        guard let tabID = host?.activeTabID else { return .idle }
         return statuses[tabID] ?? .idle
     }
 
     public var activeDetectedLanguage: String? {
-        guard let tabID = host?.activeTab?.id else { return nil }
+        guard let tabID = host?.activeTabID else { return nil }
         return detectedLanguages[tabID]
     }
 
     /// Shows the translate button in the URL bar when a foreign language is detected or translation is active/done.
     public var showsURLBarIcon: Bool {
-        guard host?.activeTab != nil else { return false }
+        guard host?.activeTabID != nil else { return false }
         if activeStatus != .idle {
             return true
         }
@@ -96,7 +97,7 @@ public final class PageTranslator {
             }
         case .neverTranslate:
             isPopoverPresented = false
-            if let tabID = host?.activeTab?.id {
+            if let tabID = host?.activeTabID {
                 detectedLanguages.removeValue(forKey: tabID)
             }
             host?.presentToast(L10n.tr("\(site) は翻訳しません"))
@@ -127,7 +128,7 @@ public final class PageTranslator {
             try? await Task.sleep(for: .milliseconds(450))
             guard let self, let liveManaged = self.host?.managedTabs[tabID] else { return }
             // Never wake or evaluate JS on a tab that was deep-suspended in the background during the 450ms delay
-            let isCurrentlyActive = (self.host?.activeTab?.id == tabID)
+            let isCurrentlyActive = (self.host?.activeTabID == tabID)
             guard let sample = try? await liveManaged.evaluateJSInClientWorld(
                 PageTranslationEngine.sampleTextForDetectionJS,
                 wakeIfSuspended: isCurrentlyActive
@@ -158,7 +159,7 @@ public final class PageTranslator {
                 }
             case .prompt:
                 if NSApp?.isActive == true,
-                   self.host?.activeTab?.id == tabID,
+                   self.host?.activeTabID == tabID,
                    let currentHost,
                    !self.dismissedHosts.contains(currentHost),
                    self.host?.isCommandBarPresented != true,
@@ -167,7 +168,7 @@ public final class PageTranslator {
                     self.isPopoverPresented = true
                 }
             case .iconOnly:
-                if self.host?.activeTab?.id == tabID {
+                if self.host?.activeTabID == tabID {
                     self.flashIcon()
                 }
             case .off:
@@ -201,7 +202,7 @@ public final class PageTranslator {
         sourceLanguageCode: String? = nil,
         targetLanguageCode: String? = nil
     ) {
-        guard let tabID = explicitTabID ?? host?.activeTab?.id,
+        guard let tabID = explicitTabID ?? host?.activeTabID,
               let managed = host?.managedTabs[tabID] ?? host?.activeManagedTab else { return }
 
         let targetCode = targetLanguageCode ?? settings.targetLanguage

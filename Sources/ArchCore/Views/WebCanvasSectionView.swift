@@ -64,7 +64,7 @@ internal struct WebCanvasSectionView: View {
         .onAppear {
             store.ensureActiveTabLoaded()
         }
-        .onChange(of: store.activeTab?.id) { _, _ in
+        .onChange(of: store.activeTabID) { _, _ in
             store.ensureActiveTabLoaded()
         }
         .onChange(of: store.activeSpaceID) { _, _ in
@@ -163,15 +163,61 @@ internal struct TopProgressBarOverlayView: View {
 
     var body: some View {
         if let runtime = activeRuntime, runtime.isLoading {
-            GeometryReader { geo in
-                Rectangle()
-                    .fill(Color.accentColor)
-                    .frame(width: geo.size.width * max(0.08, runtime.estimatedProgress), height: 2)
-                    .animation(.easeOut(duration: 0.15), value: runtime.estimatedProgress)
-            }
-            .frame(height: 2)
-            .allowsHitTesting(false)
+            ProgressLineView(progress: runtime.estimatedProgress)
+                .frame(height: 2)
+                .allowsHitTesting(false)
         }
+    }
+}
+
+/// 読み込みの進みを示す線。SwiftUI に伸ばさせると窓全体を毎コマ更新するので、描画サーバーに任せる。
+private struct ProgressLineView: NSViewRepresentable {
+    let progress: Double
+
+    func makeNSView(context: Context) -> ProgressLineNSView { ProgressLineNSView() }
+
+    func updateNSView(_ nsView: ProgressLineNSView, context: Context) {
+        nsView.progress = CGFloat(min(1, max(0.08, progress)))
+    }
+}
+
+private final class ProgressLineNSView: NSView {
+    private let line = CALayer()
+    var progress: CGFloat = 0.08 {
+        didSet { if progress != oldValue { place(animated: true) } }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        line.anchorPoint = .zero
+        line.backgroundColor = NSColor.controlAccentColor.cgColor
+        layer?.addSublayer(line)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        place(animated: false)
+    }
+
+    private func place(animated: Bool) {
+        let size = CGRect(x: 0, y: 0, width: bounds.width * progress, height: bounds.height)
+        guard line.bounds != size else { return }
+        let from = (line.presentation() ?? line).bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        line.bounds = size
+        if animated {
+            let grow = CABasicAnimation(keyPath: "bounds")
+            grow.fromValue = NSValue(rect: from)
+            grow.duration = 0.15
+            grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            line.add(grow, forKey: "grow")
+        }
+        CATransaction.commit()
     }
 }
 
@@ -228,7 +274,7 @@ internal struct EmptyCanvasView: View {
     let store: BrowserStore
 
     var body: some View {
-        let isDark = store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
+        let isDark = store.activeSpaceOutline.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
         RoundedRectangle(cornerRadius: 8, style: .continuous)
             .fill(isDark ? Color.white.opacity(0.05) : Color.white.opacity(0.24))
             .overlay(

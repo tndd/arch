@@ -24,6 +24,25 @@ extension BrowserStore {
         set { spaces[activeSpaceIndex] = newValue }
     }
 
+    /// 選択中のタブの ID。題名や URL の変化では知らせない。
+    public var activeTabID: UUID? { chrome.activeTabID }
+
+    /// タブを除いたスペースの一覧。名前や色だけを見る画面は、こちらを読む。
+    internal var spaceOutlines: [Space] { chrome.spaces }
+
+    internal var activeSpaceOutlines: [Space] { chrome.spaces.filter { !$0.isArchived } }
+
+    internal var activeSpaceOutline: Space {
+        let outlines = chrome.spaces
+        return outlines.first { $0.id == activeSpaceID && !$0.isArchived }
+            ?? outlines.first { !$0.isArchived } ?? outlines[0]
+    }
+
+    internal func syncChromeState() {
+        guard !spaces.isEmpty else { return }
+        chrome.update(spaces: spaces, activeSpace: activeSpace, activeTab: activeTab, split: resolvedActiveSplit)
+    }
+
     public var activeTab: BrowserTab? {
         guard let activeTabID = activeSpace.activeTabID else {
             return nil
@@ -97,9 +116,8 @@ extension BrowserStore {
     /// Pure side-effect-free lookup for SwiftUI `View.body` rendering (never mutates `@Observable` state
     /// or creates a `WKWebView` while `SwiftUI.Update` holds its graph lock).
     public var loadedActiveManagedTab: ManagedWebTab? {
-        guard let tab = activeTab else { return nil }
-        guard loadedTabIDs.contains(tab.id) else { return nil }
-        return managedTabs[tab.id]
+        guard let id = activeTabID, isTabLoaded(id) else { return nil }
+        return managedTabs[id]
     }
 
     /// The tab whose WebView should actually be on screen. When the active tab's WebView
@@ -111,12 +129,12 @@ extension BrowserStore {
     /// `heldDisplayTabID` is harmless because the held tab is validated against
     /// `loadedTabIDs` on every read.
     public var displayedManagedTab: ManagedWebTab? {
-        guard let tab = activeTab else { return nil }
-        if contentReadyTabIDs.contains(tab.id) {
+        guard let activeID = activeTabID else { return nil }
+        if contentReadyTabIDs.contains(activeID) {
             return loadedActiveManagedTab
         }
-        if let heldID = heldDisplayTabID, heldID != tab.id, heldID != video.tabID,
-           loadedTabIDs.contains(heldID), let held = managedTabs[heldID] {
+        if let heldID = heldDisplayTabID, heldID != activeID, heldID != video.tabID,
+           isTabLoaded(heldID), let held = managedTabs[heldID] {
             return held
         }
         // The active tab's WebView has not painted its first frame and
@@ -235,10 +253,10 @@ extension BrowserStore {
     }
 
     public var activeURL: URL? {
-        if let tab = activeTab, loadedTabIDs.contains(tab.id), let url = managedTabs[tab.id]?.runtime.url {
+        if let id = activeTabID, isTabLoaded(id), let url = managedTabs[id]?.runtime.url {
             return url
         }
-        return activeTab?.url
+        return chrome.activeTabURLString.flatMap(URL.init(string:))
     }
 
     public var activeHost: String? {
@@ -246,7 +264,7 @@ extension BrowserStore {
     }
 
     public var activeURLString: String {
-        activeURL?.absoluteString ?? activeTab?.urlString ?? ""
+        activeURL?.absoluteString ?? chrome.activeTabURLString ?? ""
     }
 
     public var activeDRMService: DRMServiceMatch? {
@@ -258,11 +276,11 @@ extension BrowserStore {
     }
 
     public func runtimeState(for tabID: UUID) -> TabRuntimeState? {
-        guard loadedTabIDs.contains(tabID) else { return nil }
+        guard isTabLoaded(tabID) else { return nil }
         return managedTabs[tabID]?.runtime
     }
 
     public func isTabLoaded(_ tabID: UUID) -> Bool {
-        loadedTabIDs.contains(tabID)
+        tabStatuses[tabID].isLoaded
     }
 }

@@ -55,7 +55,7 @@ public struct MainWindowView: View {
                 .zIndex(15)
 
             // Visual dimming for Command Bar — purely passive, never blocks clicks anywhere.
-            if store.isCommandBarPresented && store.activeTab != nil {
+            if store.isCommandBarPresented && store.activeTabID != nil {
                 Color.black.opacity(0.28)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
@@ -90,7 +90,7 @@ public struct MainWindowView: View {
         .environment(swipe)
         .background(
             WindowChromeConfigurator(
-                isWindowTranslucent: !store.isFullScreen && store.activeSpace.isSidebarBlurEnabled,
+                isWindowTranslucent: !store.isFullScreen && store.activeSpaceOutline.isSidebarBlurEnabled,
                 sidebarWidth: store.sidebarWidth,
                 isCompactSidebarMode: store.isCompactSidebarMode,
                 isSidebarPeekVisible: store.isSidebarPeekVisible,

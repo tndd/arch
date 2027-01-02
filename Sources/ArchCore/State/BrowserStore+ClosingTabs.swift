@@ -213,6 +213,7 @@ extension BrowserStore {
     internal func releaseClosedTab(_ id: UUID, reason: String) {
         unloadWebView(for: id, reason: reason)
         pulses.clear(id)
+        tabStatuses.remove(id)
         clearTabTranslation(for: id)
     }
 

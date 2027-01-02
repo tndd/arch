@@ -29,7 +29,7 @@ struct BackgroundVideoControls: View {
     @AppStorage("autoMiniPlayer") private var enabled = true
 
     var body: some View {
-        if let id = store.video.tabID, id != store.activeTab?.id,
+        if let id = store.video.tabID, id != store.activeTabID,
            let runtime = store.runtimeState(for: id) {
             VStack(spacing: 4) {
                 if store.video.isPinned && !store.video.isMinimized && store.isSidebarVisible {

@@ -774,9 +774,3 @@ internal final class SidebarDragSession {
         activeStore = nil
     }
 }
-
-internal enum DropSectionKind {
-    case favorites
-    case pinned(folderID: UUID?)
-    case today
-}

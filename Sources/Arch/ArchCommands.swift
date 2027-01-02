@@ -92,7 +92,7 @@ struct ArchCommands: Commands {
                 store.printActiveTab()
             }
             .keyboardShortcut("p", modifiers: .command)
-            .disabled(store.activeTab == nil)
+            .disabled(store.activeTabID == nil)
         }
     }
 
@@ -196,7 +196,7 @@ struct ArchCommands: Commands {
                 store.toggleSplit()
             }
             .keyboardShortcut("e", modifiers: .command)
-            .disabled(store.activeTab == nil)
+            .disabled(store.activeTabID == nil)
 
             Button(L10n.tr("分割のもう一方へ移動")) {
                 store.focusOtherSplitPane()

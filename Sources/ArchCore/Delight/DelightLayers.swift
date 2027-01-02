@@ -161,7 +161,7 @@ internal final class DelightStageView: NSView, DelightStage {
         // 画面の外の行には層を作らない。
         let visible = visibleRect.insetBy(dx: 0, dy: -20)
         var rows: [UUID: NSView] = [:]
-        Self.collectRows(in: page, into: &rows)
+        SidebarItemInteractionNSView.forEachRow(in: page) { rows[$0] = $1 }
         let shown = bursts.compactMap { burst -> (burst: DelightBurst, rect: CGRect)? in
             guard let row = rows[burst.tabID] else { return nil }
             let rect = convert(row.bounds, from: row)
@@ -205,14 +205,6 @@ internal final class DelightStageView: NSView, DelightStage {
             root.addSublayer(container)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + end + 0.05) { container.removeFromSuperlayer() }
-    }
-
-    private static func collectRows(in view: NSView, into rows: inout [UUID: NSView]) {
-        if let row = view as? SidebarItemInteractionNSView {
-            if let id = row.tabID { rows[id] = row }
-            return
-        }
-        for child in view.subviews { collectRows(in: child, into: &rows) }
     }
 
     /// 弾けるまでの間、元の行の代わりに見せる絵。

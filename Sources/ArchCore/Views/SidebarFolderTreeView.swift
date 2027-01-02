@@ -1,21 +1,29 @@
 import AppKit
 import SwiftUI
 
-internal struct FolderTreeView: View {
-    @Bindable var store: BrowserStore
-    @Bindable var dragSession: SidebarDragSession
+internal struct FolderTreeView: View, Equatable {
+    let store: BrowserStore
+    let dragSession: SidebarDragSession
     let space: Space
     let folder: TabFolder
     let depth: Int
     let fontSize: CGFloat
     let iconSize: CGFloat
     let uiScale: CGFloat
-    let sidebarWidth: CGFloat
     let palette: SidebarThemePalette
-    let tabFlightNamespace: Namespace.ID
 
     @State private var isHovered: Bool = false
     @State private var draftFolderName: String = ""
+
+    /// フォルダの中に関わらない変化（フローのタブの題名など）では計算し直さない。
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.store === rhs.store && lhs.dragSession === rhs.dragSession && lhs.folder == rhs.folder
+            && lhs.depth == rhs.depth && lhs.fontSize == rhs.fontSize && lhs.iconSize == rhs.iconSize
+            && lhs.uiScale == rhs.uiScale && lhs.palette.isDarkTheme == rhs.palette.isDarkTheme
+            && lhs.space.id == rhs.space.id && lhs.space.activeTabID == rhs.space.activeTabID
+            && lhs.space.split == rhs.space.split && lhs.space.folders == rhs.space.folders
+            && lhs.space.pinnedTabs == rhs.space.pinnedTabs
+    }
 
     private var isDropTargeted: Bool {
         dragSession.hoverTargetFolderID == folder.id && dragSession.isDragging
@@ -123,15 +131,13 @@ internal struct FolderTreeView: View {
                                     tab: tab,
                                     isSelected: space.activeTabID == tab.id,
                                     isInSplit: space.split?.contains(tab.id) == true,
-                                    section: .pinned(folderID: folder.id),
                                     indentLevel: 0,
                                     fontSize: fontSize,
                                     rowIconSize: iconSize,
                                     uiScale: uiScale,
-                                    sidebarWidth: sidebarWidth,
-                                    palette: palette,
-                                    tabFlightNamespace: tabFlightNamespace
+                                    palette: palette
                                 )
+                                .equatable()
                             }
                         }
                         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
@@ -150,10 +156,9 @@ internal struct FolderTreeView: View {
                                 fontSize: fontSize,
                                 iconSize: iconSize,
                                 uiScale: uiScale,
-                                sidebarWidth: sidebarWidth,
-                                palette: palette,
-                                tabFlightNamespace: tabFlightNamespace
+                                palette: palette
                             )
+                            .equatable()
                         }
                     }
                 }
