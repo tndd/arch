@@ -9,15 +9,15 @@ extension LibraryDrawerView {
             HStack {
                 Text(L10n.tr("ダウンロード"))
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
+                    .foregroundStyle(Color.drawerInk.opacity(0.94))
 
                 if store.activeDownloadCount > 0 {
                     Text(L10n.tr("\(store.activeDownloadCount) 件進行中"))
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(red: 0.56, green: 0.72, blue: 1.0))
+                        .foregroundStyle(Color.drawerAccent(RGBAColor(red: 0.56, green: 0.72, blue: 1.0)))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .background(Color.drawerInk.opacity(0.08), in: Capsule())
                 }
 
                 Spacer()
@@ -28,7 +28,7 @@ extension LibraryDrawerView {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(Color.drawerInk.opacity(0.68))
                 }
             }
             .padding(.horizontal, 18)
@@ -43,13 +43,13 @@ extension LibraryDrawerView {
                     Spacer()
                     Image(systemName: "arrow.down.circle")
                         .font(.system(size: 32, weight: .light))
-                        .foregroundStyle(.white.opacity(0.32))
+                        .foregroundStyle(Color.drawerInk.opacity(0.32))
                     Text(L10n.tr("ダウンロード履歴はまだありません"))
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(Color.drawerInk.opacity(0.62))
                     Text(L10n.tr("Web ページ上の PDF・ZIP・画像などのリンクをクリックすると ~/Downloads へ保存されます。"))
                         .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .foregroundStyle(Color.drawerInk.opacity(0.42))
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 320)
                     Spacer()
@@ -77,13 +77,13 @@ extension LibraryDrawerView {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.filename)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.94))
+                        .foregroundStyle(Color.drawerInk.opacity(0.94))
                         .lineLimit(1)
                         .truncationMode(.middle)
 
                     Text(downloadSubtitle(for: item))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.56))
+                        .foregroundStyle(Color.drawerInk.opacity(0.56))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -107,10 +107,10 @@ extension LibraryDrawerView {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.drawerInk.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
+                .strokeBorder(Color.drawerInk.opacity(0.08), lineWidth: 0.75)
         )
     }
 
@@ -120,7 +120,7 @@ extension LibraryDrawerView {
         case .downloading:
             Image(systemName: "arrow.down.circle.fill")
                 .font(.system(size: 18))
-                .foregroundStyle(Color(red: 0.52, green: 0.72, blue: 1.0))
+                .foregroundStyle(Color.drawerAccent(RGBAColor(red: 0.52, green: 0.72, blue: 1.0)))
         case .completed:
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 18))
@@ -132,7 +132,7 @@ extension LibraryDrawerView {
         case .cancelled:
             Image(systemName: "xmark.circle.fill")
                 .font(.system(size: 18))
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(Color.drawerInk.opacity(0.45))
         }
     }
 
@@ -146,9 +146,9 @@ extension LibraryDrawerView {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(Color.drawerInk.opacity(0.75))
                         .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.08), in: Circle())
+                        .background(Color.drawerInk.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help(L10n.tr("ダウンロードを中止"))
@@ -159,9 +159,9 @@ extension LibraryDrawerView {
                 } label: {
                     Image(systemName: "doc")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .foregroundStyle(Color.drawerInk.opacity(0.84))
                         .frame(width: 26, height: 24)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        .background(Color.drawerInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
                 .help(L10n.tr("ファイルを開く"))
@@ -171,9 +171,9 @@ extension LibraryDrawerView {
                 } label: {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .foregroundStyle(Color.drawerInk.opacity(0.84))
                         .frame(width: 26, height: 24)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        .background(Color.drawerInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
                 .help(L10n.tr("Finderで表示"))
@@ -185,9 +185,9 @@ extension LibraryDrawerView {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(Color.drawerInk.opacity(0.88))
                             .frame(width: 26, height: 24)
-                            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                            .background(Color.drawerInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
                     .help(L10n.tr("再試行"))
@@ -198,7 +198,7 @@ extension LibraryDrawerView {
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.58))
+                        .foregroundStyle(Color.drawerInk.opacity(0.58))
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)

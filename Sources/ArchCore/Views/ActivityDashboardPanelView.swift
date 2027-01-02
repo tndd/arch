@@ -144,7 +144,7 @@ internal struct ActivityDashboardPanelView: View {
         HStack(spacing: 10) {
             Text(L10n.tr("アクティビティ"))
                 .font(.system(size: 16.5, weight: .bold))
-                .foregroundStyle(.white.opacity(0.95))
+                .foregroundStyle(Color.drawerInk.opacity(0.95))
 
             ArchMenu(store: store, entries: {
                 dayStamps.map { day in
@@ -160,13 +160,13 @@ internal struct ActivityDashboardPanelView: View {
                         .font(.system(size: 9, weight: .semibold))
                         .opacity(0.65)
                 }
-                .foregroundStyle(.white.opacity(0.86))
+                .foregroundStyle(Color.drawerInk.opacity(0.86))
                 .padding(.horizontal, 10)
                 .frame(height: 30)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.drawerInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
+                        .strokeBorder(Color.drawerInk.opacity(0.09), lineWidth: 0.75)
                 )
             }
             .fixedSize()
@@ -211,7 +211,7 @@ internal struct ActivityDashboardPanelView: View {
                             .font(.system(size: 9, weight: .semibold))
                             .opacity(0.75)
                     }
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(Color.drawerInk.opacity(0.92))
                     .padding(.horizontal, 10)
                     .frame(height: 30)
                     .background(surface.accentColor.opacity(0.22), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -229,9 +229,9 @@ internal struct ActivityDashboardPanelView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(Color.drawerInk.opacity(0.78))
                     .frame(width: 30, height: 30)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Color.drawerInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
             .help(L10n.tr("再読み込み"))
@@ -245,9 +245,9 @@ internal struct ActivityDashboardPanelView: View {
 
     private var kpiSummaryGrid: some View {
         let s = snapshot.summary
-        let redAccent = Color(red: 0.97, green: 0.44, blue: 0.44)
-        let amberAccent = Color(red: 0.98, green: 0.75, blue: 0.24)
-        let greenAccent = Color(red: 0.28, green: 0.84, blue: 0.62)
+        let redAccent = Color.drawerAccent(RGBAColor(red: 0.97, green: 0.44, blue: 0.44))
+        let amberAccent = Color.drawerAccent(RGBAColor(red: 0.98, green: 0.75, blue: 0.24))
+        let greenAccent = Color.drawerAccent(RGBAColor(red: 0.28, green: 0.84, blue: 0.62))
 
         return HStack(spacing: 8) {
             kpiCard(
@@ -264,7 +264,7 @@ internal struct ActivityDashboardPanelView: View {
                 title: L10n.tr("異常・遅延"),
                 value: L10n.tr("\(s.issueCount) 件"),
                 subtitle: s.topIssueHint,
-                accent: s.issueCount > 0 ? redAccent : Color.white.opacity(0.65),
+                accent: s.issueCount > 0 ? redAccent : Color.drawerInk.opacity(0.65),
                 isActive: issuesOnly
             ) {
                 issuesOnly.toggle()
@@ -307,7 +307,7 @@ internal struct ActivityDashboardPanelView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(Color.drawerInk.opacity(0.62))
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
@@ -319,7 +319,7 @@ internal struct ActivityDashboardPanelView: View {
 
                 Text(subtitle)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.48))
+                    .foregroundStyle(Color.drawerInk.opacity(0.48))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -333,7 +333,7 @@ internal struct ActivityDashboardPanelView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
-                        isActive ? accent.opacity(0.60) : Color.white.opacity(0.08),
+                        isActive ? accent.opacity(0.60) : Color.drawerInk.opacity(0.08),
                         lineWidth: isActive ? 1.1 : 0.75
                     )
             )
@@ -351,7 +351,7 @@ internal struct ActivityDashboardPanelView: View {
             HStack(spacing: 8) {
                 Text(L10n.tr("時間帯アクティビティ"))
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.76))
+                    .foregroundStyle(Color.drawerInk.opacity(0.76))
 
                 if let hour = selectedHour {
                     Text(L10n.tr("\(hour):00台"))
@@ -366,7 +366,7 @@ internal struct ActivityDashboardPanelView: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(Color.drawerInk.opacity(0.62))
                 }
 
                 Spacer(minLength: 8)
@@ -398,7 +398,7 @@ internal struct ActivityDashboardPanelView: View {
 
                             Text(bucket.hour % 3 == 0 || isSelected ? "\(bucket.hour)" : "")
                                 .font(.system(size: 9).monospacedDigit())
-                                .foregroundStyle(isSelected ? .white : .white.opacity(0.42))
+                                .foregroundStyle(isSelected ? Color.drawerInk : Color.drawerInk.opacity(0.42))
                                 .frame(height: 10)
                         }
                         .frame(maxWidth: .infinity)
@@ -422,10 +422,10 @@ internal struct ActivityDashboardPanelView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Color.drawerWell.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
+                .strokeBorder(Color.drawerInk.opacity(0.08), lineWidth: 0.75)
         )
     }
 
@@ -436,7 +436,7 @@ internal struct ActivityDashboardPanelView: View {
                 .frame(width: 6, height: 6)
             Text(label)
                 .font(.system(size: 10.5))
-                .foregroundStyle(.white.opacity(0.50))
+                .foregroundStyle(Color.drawerInk.opacity(0.50))
         }
     }
 
@@ -447,7 +447,7 @@ internal struct ActivityDashboardPanelView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(Color.drawerInk.opacity(0.45))
 
                 TextField(L10n.tr("ログを検索…"), text: $searchQuery)
                     .textFieldStyle(.plain)
@@ -459,7 +459,7 @@ internal struct ActivityDashboardPanelView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.45))
+                            .foregroundStyle(Color.drawerInk.opacity(0.45))
                     }
                     .buttonStyle(.plain)
                 }
@@ -469,7 +469,7 @@ internal struct ActivityDashboardPanelView: View {
             .background(surface.searchBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
+                    .strokeBorder(Color.drawerInk.opacity(0.09), lineWidth: 0.75)
             )
 
             ArchMenu(store: store, entries: {
@@ -518,16 +518,16 @@ internal struct ActivityDashboardPanelView: View {
             } label: {
                 Text(L10n.tr("異常のみ"))
                     .font(.system(size: 11.5, weight: issuesOnly ? .semibold : .regular))
-                    .foregroundStyle(issuesOnly ? .white : .white.opacity(0.76))
+                    .foregroundStyle(issuesOnly ? Color.drawerInk : Color.drawerInk.opacity(0.76))
                     .padding(.horizontal, 10)
                     .frame(height: 30)
                     .background(
-                        issuesOnly ? Color.red.opacity(0.32) : Color.white.opacity(0.06),
+                        issuesOnly ? Color.red.opacity(0.32) : Color.drawerInk.opacity(0.06),
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(issuesOnly ? Color.red.opacity(0.68) : Color.white.opacity(0.10), lineWidth: 0.75)
+                            .strokeBorder(issuesOnly ? Color.red.opacity(0.68) : Color.drawerInk.opacity(0.10), lineWidth: 0.75)
                     )
             }
             .buttonStyle(.plain)
@@ -543,7 +543,7 @@ internal struct ActivityDashboardPanelView: View {
             } else {
                 Text(L10n.tr("\(snapshot.rows.count)件"))
                     .font(.system(size: 11.5).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(Color.drawerInk.opacity(0.45))
                     .padding(.leading, 2)
             }
         }
@@ -559,16 +559,16 @@ internal struct ActivityDashboardPanelView: View {
                 .font(.system(size: 9, weight: .semibold))
                 .opacity(0.65)
         }
-        .foregroundStyle(isActive ? .white : .white.opacity(0.80))
+        .foregroundStyle(isActive ? Color.drawerInk : Color.drawerInk.opacity(0.80))
         .padding(.horizontal, 9)
         .frame(height: 30)
         .background(
-            isActive ? accent.opacity(0.24) : Color.white.opacity(0.06),
+            isActive ? accent.opacity(0.24) : Color.drawerInk.opacity(0.06),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(isActive ? accent.opacity(0.62) : Color.white.opacity(0.10), lineWidth: 0.75)
+                .strokeBorder(isActive ? accent.opacity(0.62) : Color.drawerInk.opacity(0.10), lineWidth: 0.75)
         )
     }
 
@@ -593,13 +593,13 @@ internal struct ActivityDashboardPanelView: View {
             Spacer()
             Image(systemName: "waveform.path.ecg")
                 .font(.system(size: 28, weight: .light))
-                .foregroundStyle(.white.opacity(0.30))
+                .foregroundStyle(Color.drawerInk.opacity(0.30))
             Text(L10n.tr("アクティビティはまだありません"))
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(Color.drawerInk.opacity(0.55))
             Text(L10n.tr("設定の Power タブで行動ログが有効な間、タブやアプリの行動がここに記録されます。"))
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.40))
+                .foregroundStyle(Color.drawerInk.opacity(0.40))
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -609,10 +609,10 @@ internal struct ActivityDashboardPanelView: View {
         VStack(spacing: 8) {
             Image(systemName: "line.3.horizontal.decrease.circle")
                 .font(.system(size: 24, weight: .light))
-                .foregroundStyle(.white.opacity(0.32))
+                .foregroundStyle(Color.drawerInk.opacity(0.32))
             Text(L10n.tr("条件に一致する記録はありません"))
                 .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(Color.drawerInk.opacity(0.55))
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 44)

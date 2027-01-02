@@ -71,14 +71,14 @@ internal struct ActivityTimelineBundleRowView: View {
             HStack(spacing: 9) {
                 Text(bundle.latestTimeLabel)
                     .font(.system(size: 11, design: .monospaced).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.50))
+                    .foregroundStyle(Color.drawerInk.opacity(0.50))
                     .frame(width: ActivityColumnMetrics.timeWidth, alignment: .leading)
 
                 // Strictly fixed-width label column so URL/summary column aligns identically with single rows
                 HStack(spacing: 0) {
                     Text(bundle.localizedLabel)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(badgeColor)
+                        .foregroundStyle(Color.drawerAccent(bundle.nodeColor))
                         .lineLimit(1)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -89,7 +89,7 @@ internal struct ActivityTimelineBundleRowView: View {
 
                 Text(bundle.summaryText)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
+                    .foregroundStyle(Color.drawerInk.opacity(0.94))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,7 +104,7 @@ internal struct ActivityTimelineBundleRowView: View {
                         Image(systemName: bundle.isExpanded ? "chevron.up" : "chevron.down")
                             .font(.system(size: 8, weight: .bold))
                     }
-                    .foregroundStyle(bundle.isExpanded ? .white : badgeColor)
+                    .foregroundStyle(bundle.isExpanded ? Color.drawerInk : Color.drawerAccent(bundle.nodeColor))
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2)
                     .background(
@@ -150,7 +150,7 @@ internal struct ActivityTimelineBundleRowView: View {
         .overlay(alignment: .top) {
             if bundle.cardPosition == .middle || bundle.cardPosition == .last {
                 Rectangle()
-                    .fill(Color.white.opacity(0.055))
+                    .fill(Color.drawerInk.opacity(0.055))
                     .frame(height: 0.75)
                     .padding(.leading, 11)
             }
@@ -205,7 +205,7 @@ internal struct ActivityTimelineRowView: View {
         if isHovered {
             return surface.cardHoverFill
         }
-        return isBundledChild ? Color.black.opacity(0.16) : surface.cardFill
+        return isBundledChild ? Color.drawerWell.opacity(0.16) : surface.cardFill
     }
 
     var body: some View {
@@ -238,14 +238,14 @@ internal struct ActivityTimelineRowView: View {
             HStack(spacing: 9) {
                 Text(row.timeLabel)
                     .font(.system(size: 11, design: .monospaced).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.48))
+                    .foregroundStyle(Color.drawerInk.opacity(0.48))
                     .frame(width: ActivityColumnMetrics.timeWidth, alignment: .leading)
 
                 // Fixed-width label column so URL/summary always starts at the exact same X offset
                 HStack(spacing: 0) {
                     Text(row.localizedLabel)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(badgeColor.opacity(isBundledChild ? 0.85 : 1.0))
+                        .foregroundStyle(Color.drawerAccent(row.nodeColor).opacity(isBundledChild ? 0.85 : 1.0))
                         .lineLimit(1)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -256,7 +256,7 @@ internal struct ActivityTimelineRowView: View {
 
                 Text(row.summaryText)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(Color.drawerInk.opacity(0.90))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -278,7 +278,7 @@ internal struct ActivityTimelineRowView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("kind: \(row.event.kind)")
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.56))
+                            .foregroundStyle(Color.drawerInk.opacity(0.56))
 
                         if let url = row.event.url, !url.isEmpty {
                             Text(url)
@@ -290,7 +290,7 @@ internal struct ActivityTimelineRowView: View {
                         if let detail = row.detailText, !detail.isEmpty {
                             Text(detail)
                                 .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.72))
+                                .foregroundStyle(Color.drawerInk.opacity(0.72))
                                 .textSelection(.enabled)
                         }
                     }
@@ -304,16 +304,16 @@ internal struct ActivityTimelineRowView: View {
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.70))
+                            .foregroundStyle(Color.drawerInk.opacity(0.70))
                             .frame(width: 24, height: 24)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                            .background(Color.drawerInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
                     .help(L10n.tr("このログ行をコピー"))
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)
-                .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.drawerWell.opacity(0.28), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
         .padding(.horizontal, 11)
@@ -329,7 +329,7 @@ internal struct ActivityTimelineRowView: View {
         .overlay(alignment: .top) {
             if row.cardPosition == .middle || row.cardPosition == .last {
                 Rectangle()
-                    .fill(Color.white.opacity(0.05))
+                    .fill(Color.drawerInk.opacity(0.05))
                     .frame(height: 0.75)
                     .padding(.leading, 11)
             }
@@ -359,8 +359,8 @@ internal struct ActivitySpacePillView: View {
             }
             .foregroundStyle(
                 spaceBadge.isDeletedSpace
-                    ? Color.white.opacity(0.52)
-                    : spaceBadge.accentColor.color.opacity(0.94)
+                    ? Color.drawerInk.opacity(0.52)
+                    : Color.drawerAccent(spaceBadge.accentColor).opacity(0.94)
             )
             .padding(.horizontal, 6.5)
             .padding(.vertical, 2)

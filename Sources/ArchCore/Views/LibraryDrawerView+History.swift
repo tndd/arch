@@ -9,7 +9,7 @@ internal enum HistoryPanelSubTab: Hashable {
 /// Shared visual constants for the History & Archive timeline (#145).
 enum HistoryTimelineStyle {
     /// Dedicated warm orange accent for archive icons, marks, badges, and actions.
-    static let archiveOrange = Color(.sRGB, red: 1.0, green: 0.62, blue: 0.16)
+    @MainActor static let archiveOrange = Color.drawerAccent(RGBAColor(red: 1.0, green: 0.62, blue: 0.16))
     /// Fixed width slot for the trailing Space badge so stack badges and marks align vertically
     /// even when Space names have different lengths.
     static let spaceBadgeSlotWidth: CGFloat = 80
