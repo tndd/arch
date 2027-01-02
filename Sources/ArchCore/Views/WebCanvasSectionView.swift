@@ -117,7 +117,7 @@ internal struct PageLoadErrorOverlayView: View {
 
                     HStack(spacing: 10) {
                         if runtime.canGoBack {
-                            Button(L10n.tr("戻る")) {
+                            Button(L10n.string("menu.back")) {
                                 store.selectTab(tabID)
                                 store.goBack()
                             }

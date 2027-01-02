@@ -1973,23 +1973,6 @@
         }
       }
     },
-    "URL をコピー": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy URL"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "URL をコピー"
-          }
-        }
-      }
-    },
     "URL をコピー (⌘⇧C)": {
       "extractionState": "manual",
       "localizations": {
@@ -5822,23 +5805,6 @@
         }
       }
     },
-    "サイト": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Site"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "サイト"
-          }
-        }
-      }
-    },
     "サイトと拡張機能": {
       "extractionState": "manual",
       "localizations": {
@@ -6328,23 +6294,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "スペイン語"
-          }
-        }
-      }
-    },
-    "スペース": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spaces"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スペース"
           }
         }
       }
@@ -11258,23 +11207,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "復元する"
-          }
-        }
-      }
-    },
-    "戻る": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Back"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "戻る"
           }
         }
       }
