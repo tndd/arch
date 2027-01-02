@@ -171,15 +171,49 @@ struct SecurityBoundaryTests {
         #expect(matches("^https://[a-z]+\\.a\\.example/", 4, "sub.a.example"))
     }
 
-    @Test("別のサイトへ移った後に、選んだ認証情報を入力しない", arguments: [("a.example", "secret"), ("b.example", "")])
-    func autofillChecksHost(host: String, expected: String) async throws {
+    @Test("誰でも取得できる階層は、下のサイトと同じ持ち主とみなさない", arguments: [
+        ("alice.github.io", "github.io", false),
+        ("github.io", "alice.github.io", false),
+        ("alice.github.io", "alice.github.io", true),
+        ("alice.github.io", "docs.alice.github.io", true),
+        ("shop.co.jp", "co.jp", false),
+        ("login.example.com", "example.com", true),
+        ("example.com", "login.example.com", true)
+    ])
+    func sharedDomainsDoNotMatch(saved: String, page: String, expected: Bool) {
+        let item = BitwardenVaultItem(id: "1", name: "n", login: BitwardenLogin(uris: [BitwardenURI(uri: "https://\(saved)")]))
+        #expect(item.matchesHost(page) == expected)
+    }
+
+    @Test("認証情報は https と、この Mac 内の http にだけ入力する", arguments: [
+        ("https://a.example/", true),
+        ("http://a.example/", false),
+        ("http://192.168.1.1/", false),
+        ("http://localhost:3000/", true),
+        ("http://app.localhost/", true),
+        ("http://127.0.0.1/", true),
+        ("http://[::1]:8080/", true),
+        ("http://localhost.a.example/", false),
+        ("file:///tmp/a.html", false),
+        ("about:blank", false)
+    ])
+    func autofillRequiresSecurePage(url: String, allowed: Bool) {
+        #expect(CredentialFillPolicy.allows(URL(string: url)) == allowed)
+    }
+
+    @Test("別のサイトや暗号化されていないページには、選んだ認証情報を入力しない", arguments: [
+        ("https://a.example/", "a.example", "secret"),
+        ("https://a.example/", "b.example", ""),
+        ("http://a.example/", "a.example", "")
+    ])
+    func autofillChecksHost(page: String, host: String, expected: String) async throws {
         let store = makeStore()
         let tab = store.openTab(url: URL(string: "about:blank")!)
         let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
         defer { store.unloadWebView(for: tab.id) }
         managed.webView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
         await wait { managed.hasSettledInitialLoad }
-        managed.webView.loadHTMLString("<form><input type=email><input type=password id=p></form>", baseURL: URL(string: "https://a.example/"))
+        managed.webView.loadHTMLString("<form><input type=email><input type=password id=p></form>", baseURL: URL(string: page))
         await wait { managed.webView.url?.host == "a.example" && !managed.webView.isLoading }
         managed.fillCredentials(username: "u", password: "secret", onHost: host)
         try await Task.sleep(for: .milliseconds(200))

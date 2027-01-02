@@ -41,7 +41,7 @@ internal enum WebAuthnOriginPolicy {
     }
 
     /// `co.jp` のように誰でも取得できる階層。OS の一覧を引けないときは、2 階層のドメインを認めない側に倒す。
-    private static func isPublicSuffix(_ domain: String) -> Bool {
+    static func isPublicSuffix(_ domain: String) -> Bool {
         typealias Lookup = @convention(c) (CFString) -> Bool
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_CFHostIsDomainTopLevel") else {
             return domain.split(separator: ".").count <= 2

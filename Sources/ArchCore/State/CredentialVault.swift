@@ -277,6 +277,10 @@ public final class CredentialVault {
 
     public func autofill(_ item: BitwardenVaultItem) {
         guard let managed = host?.activeManagedTab, let login = item.login else { return }
+        guard CredentialFillPolicy.allows(managed.webView.url) else {
+            host?.presentToast(L10n.tr("暗号化されていないページには入力しません"))
+            return
+        }
         managed.fillCredentials(
             username: login.username ?? "",
             password: login.password ?? "",

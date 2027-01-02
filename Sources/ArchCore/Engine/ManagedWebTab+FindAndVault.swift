@@ -125,6 +125,7 @@ extension ManagedWebTab {
     }
 
     /// `host` のページが表示されているときだけ入力する。入力までの間に別サイトへ移った場合に渡さないため。
+    /// 暗号化されていないページには入力しない (`CredentialFillPolicy`)。
     public func fillCredentials(username: String, password: String, onHost host: String? = nil) {
         guard let uData = try? JSONEncoder().encode(username),
               let pData = try? JSONEncoder().encode(password),
@@ -136,6 +137,7 @@ extension ManagedWebTab {
         (() => {
             const host = \(hLit);
             if (host !== null && location.hostname !== host) return;
+        \(CredentialFillPolicy.pageCheckJS)
             window.__archFillCredentials?.(\(uLit), \(pLit));
         })();
         """

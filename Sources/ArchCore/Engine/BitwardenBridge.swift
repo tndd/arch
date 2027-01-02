@@ -169,6 +169,11 @@ public struct BitwardenVaultItem: Codable, Equatable, Identifiable, Sendable {
         login?.fido2Credentials ?? []
     }
 
+    /// `github.io` のように誰でも取得できる階層は、下のサイトと同じ持ち主とみなさない。
+    private static func isSubdomain(_ host: String, of parent: String) -> Bool {
+        host.hasSuffix("." + parent) && !WebAuthnOriginPolicy.isPublicSuffix(parent)
+    }
+
     public func matchesHost(_ rawHost: String?) -> Bool {
         guard let cleanHost = URLResolver.normalizeHost(rawHost) else {
             return false
@@ -192,7 +197,9 @@ public struct BitwardenVaultItem: Codable, Equatable, Identifiable, Sendable {
                     if cleanHost == itemHost { return true }
                     continue
                 }
-                if cleanHost == itemHost || cleanHost.hasSuffix("." + itemHost) || itemHost.hasSuffix("." + cleanHost) {
+                if cleanHost == itemHost
+                    || Self.isSubdomain(cleanHost, of: itemHost)
+                    || Self.isSubdomain(itemHost, of: cleanHost) {
                     return true
                 }
             }
