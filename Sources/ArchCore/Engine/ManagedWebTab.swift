@@ -62,6 +62,7 @@ public final class ManagedWebTab: NSObject {
     public let webView: WKWebView
     public let runtime: TabRuntimeState
     public let snapshotCache = BackForwardSnapshotCache(maxEntries: 8)
+    let backPagePreloader = BackPagePreloader()
     internal var snapshotCaptureTask: Task<Void, Never>?
     internal var lastSnapshotCapture: (itemID: ObjectIdentifier?, urlString: String, at: ContinuousClock.Instant)?
     /// Minimum interval before re-capturing the exact same history item & URL, preventing
@@ -241,9 +242,19 @@ public final class ManagedWebTab: NSObject {
         archWebView.swipeSnapshotProvider = { [weak self] direction in
             self?.cachedSwipeSnapshot(for: direction)
         }
+        archWebView.cachedSnapshot = { [weak self] item in
+            self?.snapshotCache.image(forItemID: ObjectIdentifier(item), urlString: item.url.absoluteString)
+        }
+        archWebView.storeSnapshot = { [weak self] image, item in
+            self?.snapshotCache.store(image: image, forItemID: ObjectIdentifier(item), urlString: item.url.absoluteString)
+        }
+        archWebView.snapSwipe.navigate = { [weak self] direction in
+            direction == .back ? self?.goBack() : self?.goForward()
+        }
         archWebView.onBecameVisibleInWindow = { [weak self] in
             self?.resumeMutedAutoplayVideosIfNeeded()
             self?.restoreCaretAndInputReadinessIfNeeded()
+            self?.scheduleSettledSnapshotCapture()
         }
         archWebView.onDidMoveToWindow = { [weak self] window in
             guard window != nil else { return }
@@ -437,9 +448,13 @@ public final class ManagedWebTab: NSObject {
         for capture in captures {
             capture.finish()
         }
+        backPagePreloader.cancel()
         snapshotCache.clear()
         if let archWV = webView as? ArchWebView {
             archWV.swipeSnapshotProvider = nil
+            archWV.cachedSnapshot = nil
+            archWV.storeSnapshot = nil
+            archWV.snapSwipe.finish()
             archWV.onBecameVisibleInWindow = nil
             archWV.onDidMoveToWindow = nil
         }

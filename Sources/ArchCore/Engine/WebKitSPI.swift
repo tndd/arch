@@ -134,6 +134,29 @@ public enum WebKitSPI {
     /// Without this, macOS `WKWebView` rewrites `--` to `—` (U+2014) and `"` to `”` (U+201D) even
     /// during programmatic `document.execCommand("insertText", ...)`, breaking GitHub's React
     /// Markdown uploader (`<!-- Uploading "image.png"... -->` -> `<!-- Uploading "image.png"... —>`).
+    /// 左右の端の弾みを切り替える。弾みがあると、ページが使わなかった横スクロールが知らされない。
+    /// 上下は変えない。非公開の仕組みが使えないときは `false`。
+    internal static func setHorizontalRubberBanding(_ enabled: Bool, on webView: WKWebView) -> Bool {
+        guard !isSafeModeActive else { return false }
+        let getter = NSSelectorFromString("_rubberBandingEnabled")
+        let setter = NSSelectorFromString("_setRubberBandingEnabled:")
+        guard webView.responds(to: getter), webView.responds(to: setter),
+              let method = class_getInstanceMethod(type(of: webView), setter),
+              let getMethod = class_getInstanceMethod(type(of: webView), getter),
+              let encoding = method_getTypeEncoding(method),
+              String(cString: encoding).hasPrefix("v") else { return false }
+        typealias Get = @convention(c) (AnyObject, Selector) -> UInt
+        typealias Set = @convention(c) (AnyObject, Selector, UInt) -> Void
+        return performSafely("rubberBanding") {
+            let current = unsafeBitCast(method_getImplementation(getMethod), to: Get.self)(webView, getter)
+            // `_WKRectEdge`: 左 1、上 2、右 4、下 8。
+            let next = enabled ? current | 5 : current & ~5
+            if next != current {
+                unsafeBitCast(method_getImplementation(method), to: Set.self)(webView, setter, next)
+            }
+        }
+    }
+
     public static func registerDefaultTextSubstitutionPreferences() {
         let defaults = UserDefaults.standard
         defaults.set(false, forKey: "WebAutomaticDashSubstitutionEnabled")

@@ -5,6 +5,12 @@ import Foundation
 // MARK: - WKNavigationDelegate
 
 extension ManagedWebTab: WKNavigationDelegate {
+    // ページが使わなかった横スクロール。戻る / 進むに引き取る (`SnapSwipe.swift`)。
+    @objc(_webView:didNotHandleWheelEvent:)
+    func wheelEventNotHandled(_ view: WKWebView, event: NSEvent) {
+        (view as? ArchWebView)?.snapSwipe.pageDidNotUse(event)
+    }
+
     // WebKitが実際にロードを止めた通知のみ。Cookie遮断やCSS適用と区別する。
     @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
     func contentRuleAction(_ view: WKWebView, identifier: String, action: NSObject, url: URL) {

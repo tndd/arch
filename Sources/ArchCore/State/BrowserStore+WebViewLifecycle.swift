@@ -59,6 +59,13 @@ extension BrowserStore {
             self?.updateTabMetadata(tabID: tabID, title: title, urlString: urlString)
         }
         // タイルは全スペース共通で、タブも移動できる。作成時のスペースではなく、いまの所属先で開く。
+        (managed.webView as? ArchWebView)?.snapSwipe.isWanted = { [weak self, weak managed] in
+            self?.appearanceSettings.delightLevel != .off
+                && managed?.latestExperimentalSettings.masterSPIEnabled == true
+        }
+        (managed.webView as? ArchWebView)?.snapSwipe.sparkCount = { [weak self] in
+            self?.appearanceSettings.delightLevel == .full ? 36 : 14
+        }
         managed.onOpenNewTab = { [weak self, id = managed.tabID] url, _ in
             guard let self else { return }
             let spaceID = self.spaceID(ofTab: id) ?? self.activeSpaceID

@@ -120,14 +120,30 @@ extension ManagedWebTab {
         }
     }
 
+    /// 「重く引いて滑る」戻るは戻り先を下に敷く。画像がなければ先に読み込んでおく。
+    internal func preloadBackPageIfNeeded() {
+        guard (webView as? ArchWebView)?.snapSwipe.isWanted() == true,
+              webView.window != nil, !webView.isHidden, !webView.isLoading,
+              !WebKitSPI.isSuspendedOrSuspending(webView),
+              let item = webView.backForwardList.backItem,
+              cachedSwipeSnapshot(for: .back) == nil else { return }
+        backPagePreloader.preload(item, behind: webView) { [weak self, weak item] image in
+            guard let item else { return }
+            self?.snapshotCache.store(image: image, forItemID: ObjectIdentifier(item), urlString: item.url.absoluteString)
+        }
+    }
+
     internal func scheduleSettledSnapshotCapture() {
-        // Under Low Power Mode skip speculative post-load GPU snapshots; navigation-time capture still runs.
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        // 低電力モードでは先回りの撮影を省く。ただし「重く引いて滑る」戻る / 進むは移動先の画像を下に敷くため、
+        // 使う間は撮る。読み込みを伴わない移動では、ここが唯一の撮影の機会になる。
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled
+            || (webView as? ArchWebView)?.snapSwipe.isWanted() == true else { return }
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(380))
             guard !Task.isCancelled, let self else { return }
             self.captureCurrentPageSnapshotIfReady(requireVisibleInFront: true)
+            self.preloadBackPageIfNeeded()
         }
     }
 
