@@ -118,6 +118,13 @@ struct FaviconTests {
     }
 
     @MainActor
+    @Test("テスト実行中の共有キャッシュは一時ディレクトリを使う")
+    func sharedCacheStaysOutOfUserData() {
+        let temporary = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        #expect(FaviconCache.shared.cacheDirectory.standardizedFileURL.path.hasPrefix(temporary))
+    }
+
+    @MainActor
     @Test("BrowserTab persists faviconURLString in state.json across app restarts")
     func tabPersistsFaviconURLString() {
         let tempDir = FileManager.default.temporaryDirectory
