@@ -150,7 +150,8 @@ internal struct SidebarTabRowView: View {
                 if selected {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(palette.activeSurfaceFill.opacity(multiSelected ? 0.85 : 1))
-                        .matchedGeometryEffect(id: "selectedRow", in: tabFlightNamespace)
+                        // スペースをまたいで、前の選択行の位置から背景が飛んでこないようにする (#200)。
+                        .matchedGeometryEffect(id: store.activeSpaceID, in: tabFlightNamespace)
                 } else {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(multiSelected ? palette.activeSurfaceFill.opacity(0.85)

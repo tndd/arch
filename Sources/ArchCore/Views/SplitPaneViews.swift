@@ -35,17 +35,8 @@ internal struct WebPaneView: View {
             if showsBackdrop {
                 // 読み込み前の白い面や、後ろで待機中のページを見せない。
                 ZStack {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    store.activeSpace.effectivePrimaryColor(isSystemDarkMode: isSystemDark).color,
-                                    store.activeSpace.effectiveSecondaryColor(isSystemDarkMode: isSystemDark).color
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                    SpaceThemeGradientView(store: store)
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     if store.activeTab == nil {
                         EmptyCanvasView(store: store)
                     }

@@ -158,6 +158,76 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
+    @Test("確定後は見えていた位置から続けて着地し、背景色も途切れない (#200)")
+    func spaceSwipeLandsFromVisiblePosition() async throws {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.sharedFavorites = []
+        store.spaces = ["前", "次"].map { name in
+            var space = Space(name: name, themeColor: name == "前" ? .blue : .red)
+            space.tabs = [BrowserTab(title: name, urlString: "https://example.com/")]
+            space.activeTabID = space.tabs.first?.id
+            return space
+        }
+        let (first, second) = (store.spaces[0].id, store.spaces[1].id)
+        store.activeSpaceID = first
+        let swipe = SidebarSwipeState()
+        let window = UnconstrainedTestWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 260, height: 500),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        let host = NSHostingView(rootView: SidebarView(store: store).environment(swipe))
+        window.contentView = host
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        window.orderFront(nil)
+        try await Task.sleep(for: .milliseconds(200))
+        let sidebar = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
+        func rowX() throws -> CGFloat {
+            host.layoutSubtreeIfNeeded()
+            let row = try #require(findViews(of: SidebarItemInteractionNSView.self, in: host).first)
+            return row.convert(NSPoint.zero, to: host).x
+        }
+        let restX = try rowX()
+        #expect(swipe.settledID == first)
+
+        sidebar.onInteractiveSwipe?(.changed(progress: -0.6))
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(swipe.previewID == second)
+        #expect(abs(swipe.previewWeight - 0.6) < 0.001)
+        sidebar.onInteractiveSwipe?(.ended(targetOffset: 1))
+        // 選択が入れ替わっても、移動元 4 割・移動先 6 割の色のまま。
+        #expect(swipe.settledID == second)
+        #expect(swipe.previewID == first)
+        #expect(abs(swipe.previewWeight - 0.4) < 0.001)
+
+        // 移動先の行は右から左へだけ動き、途中で反対側へ飛んだり滑り直したりしない。
+        var previous = CGFloat.infinity
+        for _ in 0..<25 {
+            try await Task.sleep(for: .milliseconds(12))
+            let x = try rowX()
+            #expect(x > restX - 4)
+            #expect(x <= previous + 1)
+            previous = x
+        }
+        for _ in 0..<100 where swipe.isMoving { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!swipe.isMoving)
+        #expect(swipe.previewID == nil)
+        #expect(abs(try rowX() - restX) < 1)
+
+        // クリックやショートカットでの切り替えでも、着地が終わるまで移動元を並べて見せる。
+        store.selectSpace(first)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(swipe.settledID == first)
+        #expect(swipe.previewID == second)
+        for _ in 0..<100 where swipe.isMoving { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!swipe.isMoving)
+        #expect(abs(try rowX() - restX) < 1)
+    }
+
+    @MainActor
     @Test("履歴開閉中はタブごとに最後のタイトルだけ反映し、遷移先には持ち越さない")
     func historyDrawerDefersTitles() async {
         let (store, directory) = makeTestStore()

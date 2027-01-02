@@ -5,6 +5,7 @@ public struct MainWindowView: View {
     @Bindable public var store: BrowserStore
     @Environment(\.colorScheme) private var colorScheme
     @State private var drawerGestureState = LibraryDrawerGestureState()
+    @State private var swipe = SidebarSwipeState()
 
     public init(store: BrowserStore) {
         self.store = store
@@ -86,6 +87,7 @@ public struct MainWindowView: View {
             PasskeyApprovalOverlayView(store: store)
                 .zIndex(40)
         }
+        .environment(swipe)
         .background(
             WindowChromeConfigurator(
                 isWindowTranslucent: !store.isFullScreen && store.activeSpace.isSidebarBlurEnabled,
