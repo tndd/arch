@@ -270,7 +270,6 @@
 "このサイトには専用設定があります" = "This site has its own settings";
 "このサイトに一致するログインはありません" = "No logins match this site";
 "このサイトのセキュリティ証明書を検証できませんでした。" = "This site’s security certificate could not be verified.";
-"このサイトのページの配色" = "Page colors for this site";
 "このサイトの広告ブロックを切り替え (⌘⇧B)" = "Toggle Ad Blocking on This Site (⌘⇧B)";
 "このサイトの設定を消して、全体に合わせる" = "Remove this site’s settings and follow the shared ones";
 "このサイトは翻訳しない" = "Never Translate This Site";

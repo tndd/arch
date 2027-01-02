@@ -28,14 +28,13 @@ extension HistoryTimelinePanelView {
                     Label(isOrganizeMode ? L10n.tr("完了") : L10n.tr("整理"), systemImage: isOrganizeMode ? "checkmark" : "checklist")
                 }
                 .buttonStyle(PanelButtonStyle(prominent: isOrganizeMode))
-                .environment(\.colorScheme, .dark)
             }
 
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(Color.drawerInk.opacity(0.48))
 
                     TextField(
                         activeTab == .history ? L10n.tr("履歴を検索") : L10n.tr("アーカイブを検索"),
@@ -52,7 +51,7 @@ extension HistoryTimelinePanelView {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 12))
-                                .foregroundStyle(.white.opacity(0.48))
+                                .foregroundStyle(Color.drawerInk.opacity(0.48))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(L10n.tr("検索をクリア"))
@@ -63,7 +62,7 @@ extension HistoryTimelinePanelView {
                 .background(surface.searchBackground, in: RoundedRectangle(cornerRadius: ArchMetrics.controlRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: ArchMetrics.controlRadius, style: .continuous)
-                        .strokeBorder(isSearchFocused ? surface.accentColor.opacity(0.7) : Color.white.opacity(0.09), lineWidth: 1)
+                        .strokeBorder(isSearchFocused ? surface.accentColor.opacity(0.7) : Color.drawerInk.opacity(0.09), lineWidth: 1)
                 )
 
                 HistorySpaceFilterView(store: store, filter: $spaceFilter, counts: timeline.result.counts,
@@ -100,12 +99,12 @@ extension HistoryTimelinePanelView {
 
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(isSelected ? .white : .white.opacity(0.50))
+                    .foregroundStyle(isSelected ? Color.drawerInk : Color.drawerInk.opacity(0.50))
 
                 if showArchiveIcon && badgeCount > 0 {
                     Text("\(badgeCount)")
                         .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(isSelected ? .white : HistoryTimelineStyle.archiveOrange)
+                        .foregroundStyle(isSelected ? Color.drawerInk : HistoryTimelineStyle.archiveOrange)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(

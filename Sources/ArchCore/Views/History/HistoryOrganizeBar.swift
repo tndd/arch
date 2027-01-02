@@ -16,15 +16,15 @@ extension HistoryTimelinePanelView {
                 .foregroundStyle(
                     activeTab == .archive
                         ? HistoryTimelineStyle.archiveOrange.opacity(0.45)
-                        : Color.white.opacity(0.30)
+                        : Color.drawerInk.opacity(0.30)
                 )
             Text(emptyMessage)
                 .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.58))
+                .foregroundStyle(Color.drawerInk.opacity(0.58))
             if activeTab == .archive && searchQuery.isEmpty && spaceFilter == .all {
                 Text(L10n.tr("履歴の各行にあるアーカイブボタンを押すとマークが付き、ここに一覧表示されます。"))
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.40))
+                    .foregroundStyle(Color.drawerInk.opacity(0.40))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 280)
             }
@@ -44,7 +44,7 @@ extension HistoryTimelinePanelView {
         HStack(spacing: 8) {
             Text(L10n.tr("\(selectedIDs.count)件を選択中"))
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.80))
+                .foregroundStyle(Color.drawerInk.opacity(0.80))
 
             Spacer(minLength: 6)
 
@@ -58,10 +58,10 @@ extension HistoryTimelinePanelView {
                 .disabled(!searchQuery.isEmpty || spaceFilter != .all)
                 .help(L10n.tr("絞り込みを解除すると使用できます"))
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(Color.drawerInk.opacity(0.72))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(Color.drawerInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 Button(L10n.tr("アーカイブ")) {
                     let targets = actionTargets
@@ -73,7 +73,7 @@ extension HistoryTimelinePanelView {
                 .buttonStyle(.plain)
                 .disabled(selectedIDs.isEmpty)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.96))
+                .foregroundStyle(Color.drawerInk.opacity(selectedIDs.isEmpty ? 0.35 : 0.96))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
@@ -89,7 +89,7 @@ extension HistoryTimelinePanelView {
                 .buttonStyle(.plain)
                 .disabled(selectedIDs.isEmpty)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.95))
+                .foregroundStyle(Color.drawerInk.opacity(selectedIDs.isEmpty ? 0.35 : 0.95))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
@@ -106,10 +106,10 @@ extension HistoryTimelinePanelView {
                 .disabled(!searchQuery.isEmpty || spaceFilter != .all)
                 .help(L10n.tr("絞り込みを解除すると使用できます"))
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(Color.drawerInk.opacity(0.72))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(Color.drawerInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 Button(L10n.tr("マーク解除")) {
                     store.history.unarchive(actionTargets)
@@ -119,7 +119,7 @@ extension HistoryTimelinePanelView {
                 .buttonStyle(.plain)
                 .disabled(selectedIDs.isEmpty)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.96))
+                .foregroundStyle(Color.drawerInk.opacity(selectedIDs.isEmpty ? 0.35 : 0.96))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
@@ -135,7 +135,7 @@ extension HistoryTimelinePanelView {
                 .buttonStyle(.plain)
                 .disabled(selectedIDs.isEmpty)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(selectedIDs.isEmpty ? 0.35 : 0.95))
+                .foregroundStyle(Color.drawerInk.opacity(selectedIDs.isEmpty ? 0.35 : 0.95))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
@@ -146,10 +146,10 @@ extension HistoryTimelinePanelView {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(Color.black.opacity(0.42))
+        .background(Color.drawerWell.opacity(0.42))
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(Color.white.opacity(0.10))
+                .fill(Color.drawerInk.opacity(0.10))
                 .frame(height: 0.75)
         }
     }

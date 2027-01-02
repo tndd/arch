@@ -1,7 +1,31 @@
 import AppKit
 import SwiftUI
 
-/// Space-tinted dark surface palette shared by the Library drawer so the slide-out panel
+extension Color {
+    /// パネルの文字と薄い塗りの地色。暗いパネルでは白、明るいパネルでは墨色。
+    static let drawerInk = dynamicDrawerColor(
+        dark: .white, light: NSColor(srgbRed: 0.08, green: 0.08, blue: 0.10, alpha: 1)
+    )
+
+    /// 一段沈める面の影。明るいパネルでは同じ濃さ指定でもずっと薄くする。
+    static let drawerWell = dynamicDrawerColor(dark: .black, light: NSColor(white: 0, alpha: 0.22))
+
+    /// 暗いパネル向けの鮮やかな色を、明るいパネルでも読める濃さにする。
+    static func drawerAccent(_ color: RGBAColor) -> Color {
+        dynamicDrawerColor(
+            dark: NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha),
+            light: NSColor(srgbRed: color.red * 0.55, green: color.green * 0.55, blue: color.blue * 0.55, alpha: color.alpha)
+        )
+    }
+
+    private static func dynamicDrawerColor(dark: NSColor, light: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
+}
+
+/// Space-tinted surface palette shared by the Library drawer so the slide-out panel
 /// blends naturally with the active Space's theme color (#145).
 internal struct LibraryDrawerSurfacePalette {
     let backgroundTop: Color
@@ -13,11 +37,11 @@ internal struct LibraryDrawerSurfacePalette {
     let searchBackground: Color
     let accentColor: Color
 
-    static func forSpace(_ space: Space) -> LibraryDrawerSurfacePalette {
+    static func forSpace(_ space: Space, isDark: Bool) -> LibraryDrawerSurfacePalette {
         // サイドバーと同じスペース色をそのまま土台にする。別の色を混ぜると、どのスペースでも同じ色味に寄る。
-        let primary = space.themeColor.darkPrimary
-        let secondary = space.themeColor.darkSecondary
-        let accent = HistorySpaceBadge.vividAccent(for: space).color
+        let primary = space.effectivePrimaryColor(isSystemDarkMode: isDark)
+        let secondary = space.effectiveSecondaryColor(isSystemDarkMode: isDark)
+        let accent = Color.drawerAccent(HistorySpaceBadge.vividAccent(for: space))
 
         func surface(_ c: RGBAColor, brightness: Double = 1) -> Color {
             Color(.sRGB, red: c.red * brightness, green: c.green * brightness, blue: c.blue * brightness, opacity: 0.985)
@@ -26,11 +50,11 @@ internal struct LibraryDrawerSurfacePalette {
         return LibraryDrawerSurfacePalette(
             backgroundTop: surface(secondary),
             backgroundBottom: surface(primary),
-            railBackground: surface(primary, brightness: 0.8),
-            cardFill: Color.white.opacity(0.082),
-            cardHoverFill: Color.white.opacity(0.125),
+            railBackground: surface(primary, brightness: isDark ? 0.8 : 0.95),
+            cardFill: Color.drawerInk.opacity(0.082),
+            cardHoverFill: Color.drawerInk.opacity(0.125),
             cardSelectedFill: accent.opacity(0.20),
-            searchBackground: Color.black.opacity(0.30),
+            searchBackground: Color.drawerWell.opacity(0.30),
             accentColor: accent
         )
     }
@@ -64,8 +88,13 @@ public struct LibraryDrawerView: View {
         LibraryDrawerAnimation.width(of: displayedSection)
     }
 
+    /// サイドバーと同じく、今のスペースの背景が暗いかで明暗を決める（#211）。
+    internal var isDarkTheme: Bool {
+        store.activeSpace.effectiveIsDark(isSystemDarkMode: store.isSystemDarkMode)
+    }
+
     private var surfacePalette: LibraryDrawerSurfacePalette {
-        LibraryDrawerSurfacePalette.forSpace(store.activeSpace)
+        LibraryDrawerSurfacePalette.forSpace(store.activeSpace, isDark: isDarkTheme)
     }
 
     public var body: some View {
@@ -125,7 +154,7 @@ public struct LibraryDrawerView: View {
         )
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(.white.opacity(0.11))
+                .fill(Color.drawerInk.opacity(0.11))
                 .frame(width: 1)
                 // オフスクリーン `.shadow(radius: 22)` を使わずにガウス減衰を再現する多段ストップ影 (#157)
                 .overlay(alignment: .trailing) {
@@ -145,7 +174,7 @@ public struct LibraryDrawerView: View {
                     .allowsHitTesting(false)
                 }
         }
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, isDarkTheme ? .dark : .light)
         .onChange(of: store.isHistoryDrawerPresented, initial: true) { _, presented in
             if presented {
                 escapeMonitor.start { handleEscapeKey() }
@@ -229,7 +258,7 @@ public struct LibraryDrawerView: View {
                 } label: {
                     Image(systemName: "arrow.left")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(Color.drawerInk.opacity(0.65))
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
@@ -260,7 +289,7 @@ public struct LibraryDrawerView: View {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: icon)
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(isSelected ? accentColor : Color.white.opacity(0.62))
+                        .foregroundStyle(isSelected ? accentColor : Color.drawerInk.opacity(0.62))
                     if badgeCount > 0 {
                         Text("\(badgeCount)")
                             .font(.system(size: 9, weight: .bold).monospacedDigit())
@@ -275,11 +304,11 @@ public struct LibraryDrawerView: View {
                     .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
-                    .foregroundStyle(isSelected ? .white : .white.opacity(0.72))
+                    .foregroundStyle(isSelected ? Color.drawerInk : Color.drawerInk.opacity(0.72))
             }
             .frame(width: 68, height: 64)
             .background(
-                isSelected ? Color.white.opacity(0.11) : .clear,
+                isSelected ? Color.drawerInk.opacity(0.11) : .clear,
                 in: RoundedRectangle(cornerRadius: 11, style: .continuous)
             )
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -361,6 +390,7 @@ internal struct SpaceCardFolderTreeView: View {
     let space: Space
     let depth: Int
     let onSelectTab: (BrowserTab) -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -368,7 +398,7 @@ internal struct SpaceCardFolderTreeView: View {
                 ArcFolderIconView(isOpen: true, size: 17)
                 Text(folder.name)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(Color.drawerInk.opacity(0.92))
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
@@ -382,11 +412,11 @@ internal struct SpaceCardFolderTreeView: View {
                         iconURL: tab.faviconURL,
                         fallbackText: tab.displayTitle,
                         size: 15,
-                        isDarkBackground: true
+                        isDarkBackground: colorScheme == .dark
                     )
                     Text(tab.displayTitle)
                         .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(Color.drawerInk.opacity(0.9))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 0)

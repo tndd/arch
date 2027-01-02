@@ -28,7 +28,7 @@ extension LibraryDrawerView {
                     }
                 }
                 .padding(3)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                .background(Color.drawerInk.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
 
                 Spacer()
             }
@@ -41,14 +41,14 @@ extension LibraryDrawerView {
                     Spacer()
                     Image(systemName: showArchivedSpaces ? "archivebox" : "rectangle.on.rectangle")
                         .font(.system(size: 32, weight: .light))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .foregroundStyle(Color.drawerInk.opacity(0.3))
                     Text(showArchivedSpaces ? L10n.tr("アーカイブ済みのスペースはありません") : L10n.tr("スペースがありません"))
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(Color.drawerInk.opacity(0.65))
                     if showArchivedSpaces {
                         Text(L10n.tr("スペースカードの「•••」メニューからスペースをアーカイブして保管できます。"))
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.45))
+                            .foregroundStyle(Color.drawerInk.opacity(0.45))
                     }
                     Spacer()
                 }
@@ -88,10 +88,10 @@ extension LibraryDrawerView {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+                .foregroundStyle(isSelected ? Color.drawerInk : Color.drawerInk.opacity(0.62))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(isSelected ? Color.white.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .background(isSelected ? Color.drawerInk.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
     }
@@ -105,21 +105,21 @@ extension LibraryDrawerView {
             // Card Header
             HStack(spacing: 8) {
                 Circle()
-                    .fill(space.themeColor.accentDarkRGBA.color)
+                    .fill(space.themeColor.accentColor(isDarkTheme: isDarkTheme))
                     .frame(width: 9, height: 9)
 
                 Text(space.name)
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
+                    .foregroundStyle(Color.drawerInk.opacity(0.94))
                     .lineLimit(1)
 
                 if space.isArchived {
                     Text("Archived")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(Color.drawerInk.opacity(0.8))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.14), in: Capsule())
+                        .background(Color.drawerInk.opacity(0.14), in: Capsule())
                 }
 
                 Spacer()
@@ -130,7 +130,7 @@ extension LibraryDrawerView {
                 } label: {
                     Image(systemName: "pencil")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(Color.drawerInk.opacity(0.62))
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
@@ -178,7 +178,7 @@ extension LibraryDrawerView {
 
                     if !space.todayTabs.isEmpty {
                         Rectangle()
-                            .fill(Color.white.opacity(0.12))
+                            .fill(Color.drawerInk.opacity(0.12))
                             .frame(height: 1)
                             .padding(.vertical, 6)
 
@@ -190,7 +190,7 @@ extension LibraryDrawerView {
                     if space.tabs.isEmpty && space.folders.isEmpty {
                         Text(L10n.tr("タブがありません"))
                             .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Color.drawerInk.opacity(0.4))
                             .padding(.top, 12)
                     }
                 }
@@ -225,7 +225,7 @@ extension LibraryDrawerView {
                     } label: {
                         Image(systemName: "trash")
                             .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(Color.drawerInk.opacity(0.65))
                             .frame(width: 24, height: 24)
                     }
                     .buttonStyle(.plain)
@@ -239,7 +239,7 @@ extension LibraryDrawerView {
                         } label: {
                             Image(systemName: "chevron.left")
                                 .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity((activePos ?? 0) > 0 ? 0.65 : 0.22))
+                                .foregroundStyle(Color.drawerInk.opacity((activePos ?? 0) > 0 ? 0.65 : 0.22))
                                 .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
@@ -253,7 +253,7 @@ extension LibraryDrawerView {
                         } label: {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity((activePos ?? 0) < activeIDs.count - 1 ? 0.65 : 0.22))
+                                .foregroundStyle(Color.drawerInk.opacity((activePos ?? 0) < activeIDs.count - 1 ? 0.65 : 0.22))
                                 .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
@@ -275,7 +275,7 @@ extension LibraryDrawerView {
                     }) { _ in
                         Image(systemName: "ellipsis")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.68))
+                            .foregroundStyle(Color.drawerInk.opacity(0.68))
                             .frame(width: 26, height: 22)
                             .contentShape(Rectangle())
                     }
@@ -284,15 +284,16 @@ extension LibraryDrawerView {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(Color.black.opacity(0.14))
+            .background(Color.drawerWell.opacity(0.14))
         }
         .frame(width: 248)
         .frame(maxHeight: .infinity)
         .background(
             LinearGradient(
                 colors: space.isArchived
-                    ? [Color(.sRGB, red: 0.20, green: 0.20, blue: 0.22, opacity: 0.92), Color(.sRGB, red: 0.16, green: 0.16, blue: 0.18, opacity: 0.92)]
-                    : [space.primaryColor.color.opacity(0.88), space.secondaryColor.color.opacity(0.82)],
+                    ? [Color.drawerWell.opacity(0.5), Color.drawerWell.opacity(0.6)]
+                    : [space.effectivePrimaryColor(isSystemDarkMode: isDarkTheme).color.opacity(0.88),
+                       space.effectiveSecondaryColor(isSystemDarkMode: isDarkTheme).color.opacity(0.82)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             ),
@@ -300,7 +301,7 @@ extension LibraryDrawerView {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(isActiveSpace ? Color.white.opacity(0.28) : Color.white.opacity(0.08), lineWidth: isActiveSpace ? 1.5 : 1)
+                .stroke(isActiveSpace ? Color.drawerInk.opacity(0.28) : Color.drawerInk.opacity(0.08), lineWidth: isActiveSpace ? 1.5 : 1)
         )
     }
 
@@ -311,11 +312,11 @@ extension LibraryDrawerView {
                 iconURL: tab.faviconURL,
                 fallbackText: tab.displayTitle,
                 size: 15,
-                isDarkBackground: true
+                isDarkBackground: isDarkTheme
             )
             Text(tab.displayTitle)
                 .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(Color.drawerInk.opacity(0.9))
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)

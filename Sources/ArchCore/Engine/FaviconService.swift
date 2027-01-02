@@ -82,13 +82,13 @@ public final class FaviconCache {
 
     private func diskIdentifier(for key: CacheKey) -> String {
         if let iconURLString = key.iconURLString, !iconURLString.isEmpty {
-            return "url:\(iconURLString)|dark:\(key.isDark ? 1 : 0)|v2"
+            return "url:\(iconURLString)|dark:\(key.isDark ? 1 : 0)|v3"
         }
-        return "host:\(key.host)|dark:\(key.isDark ? 1 : 0)|v2"
+        return "host:\(key.host)|dark:\(key.isDark ? 1 : 0)|v3"
     }
 
-    private func loadDiskImage(for key: CacheKey) -> NSImage? {
-        let fileURL = diskFileURL(forCacheIdentifier: diskIdentifier(for: key))
+    nonisolated private static func readDiskImage(in imagesDirectory: URL, identifier: String) -> NSImage? {
+        let fileURL = diskFileURL(in: imagesDirectory, forCacheIdentifier: identifier)
         guard let data = try? Data(contentsOf: fileURL),
               let image = NSImage(data: data),
               image.size.width > 1, image.size.height > 1 else {
@@ -97,18 +97,16 @@ public final class FaviconCache {
         return image
     }
 
+    private func loadDiskImage(for key: CacheKey) -> NSImage? {
+        Self.readDiskImage(in: imagesDirectory, identifier: diskIdentifier(for: key))
+    }
+
     /// Loads a cached favicon PNG off `@MainActor` so scrolling or opening history never blocks UI rendering (#145).
     private func loadDiskImageAsync(for key: CacheKey) async -> NSImage? {
         let dir = imagesDirectory
         let identifier = diskIdentifier(for: key)
         let loaded = await Task.detached(priority: .utility) { () -> InFlightIconResult in
-            let fileURL = Self.diskFileURL(in: dir, forCacheIdentifier: identifier)
-            guard let data = try? Data(contentsOf: fileURL),
-                  let image = NSImage(data: data),
-                  image.size.width > 1, image.size.height > 1 else {
-                return InFlightIconResult(image: nil)
-            }
-            return InFlightIconResult(image: image)
+            InFlightIconResult(image: Self.readDiskImage(in: dir, identifier: identifier))
         }.value
         return loaded.image
     }
@@ -144,8 +142,8 @@ public final class FaviconCache {
     }
 
     private func removeHostFallbackDiskImages(forHost host: String) {
-        let darkURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:1|v2")
-        let lightURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:0|v2")
+        let darkURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:1|v3")
+        let lightURL = diskFileURL(forCacheIdentifier: "host:\(host)|dark:0|v3")
         Self.persistenceQueue.async {
             try? FileManager.default.removeItem(at: darkURL)
             try? FileManager.default.removeItem(at: lightURL)
@@ -229,12 +227,7 @@ public final class FaviconCache {
                 let entry = missing[nextIdx]
                 nextIdx += 1
                 group.addTask(priority: .utility) {
-                    let fileURL = Self.diskFileURL(in: dir, forCacheIdentifier: entry.identifier)
-                    guard let data = try? Data(contentsOf: fileURL),
-                          let image = NSImage(data: data),
-                          image.size.width > 1, image.size.height > 1 else {
-                        return nil
-                    }
+                    guard let image = Self.readDiskImage(in: dir, identifier: entry.identifier) else { return nil }
                     return (entry.key, InFlightIconResult(image: image))
                 }
             }
@@ -248,12 +241,7 @@ public final class FaviconCache {
                     let entry = missing[nextIdx]
                     nextIdx += 1
                     group.addTask(priority: .utility) {
-                        let fileURL = Self.diskFileURL(in: dir, forCacheIdentifier: entry.identifier)
-                        guard let data = try? Data(contentsOf: fileURL),
-                              let image = NSImage(data: data),
-                              image.size.width > 1, image.size.height > 1 else {
-                            return nil
-                        }
+                        guard let image = Self.readDiskImage(in: dir, identifier: entry.identifier) else { return nil }
                         return (entry.key, InFlightIconResult(image: image))
                     }
                 }

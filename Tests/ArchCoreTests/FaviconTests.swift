@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import Testing
-import ArchCore
+@testable import ArchCore
 
 // 旧 ArchCheck §7 / §19(前半) / §23(前半) からの移行。
 // 対応表:
@@ -225,5 +225,83 @@ struct FaviconTests {
         let decoded = try JSONDecoder().decode(Space.self, from: Data(legacyJSON.utf8))
         #expect(decoded.name == "Legacy Forest")
         #expect(decoded.themeColor == .green)
+    }
+
+    @MainActor
+    @Test("ルート要素を :root で塗る SVG（chatgpt.com の favicon.svg と同じ形）が白紙にならない（#207）", arguments: [false, true])
+    func rendersRootStyledSVG(isDark: Bool) async throws {
+        // 塗りは `<style>` の `:root` だけが与え、属性は `fill="none"`。HTML に直接埋め込むと `:root` が
+        // `<html>` を指すため、何も描かれなくなる。
+        let svg = """
+        <!-- favicon -->
+        <svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" fill="none">
+          <style>:root { fill: #000; } @media (prefers-color-scheme: dark) { :root { fill: #fff; } }</style>
+          <rect x="45" y="45" width="90" height="90"/>
+        </svg>
+        """
+        let image = try #require(await OffscreenSVGRenderer.shared.render(svgData: Data(svg.utf8), isDarkBackground: isDark))
+        let center = try #require(Self.centerColor(of: image))
+        #expect(center.alphaComponent > 0.9)
+        #expect(isDark ? center.redComponent > 0.9 : center.redComponent < 0.1)
+    }
+
+    @MainActor
+    @Test("名前空間と viewBox を省いた SVG も枠いっぱいに描く")
+    func rendersSVGWithoutNamespaceOrViewBox() async throws {
+        let svg = ##"<svg width="16" height="16"><rect width="16" height="16" fill="#f00"/></svg>"##
+        let image = try #require(await OffscreenSVGRenderer.shared.render(svgData: Data(svg.utf8), isDarkBackground: true))
+        var rect = CGRect(origin: .zero, size: image.size)
+        let rep = NSBitmapImageRep(cgImage: try #require(image.cgImage(forProposedRect: &rect, context: nil, hints: nil)))
+        // 64pt の枠の中央 56pt を塗り、外周の 4pt は空く。
+        let edge = rep.pixelsWide / 8
+        #expect((rep.colorAt(x: edge, y: edge)?.alphaComponent ?? 0) > 0.9)
+        #expect((rep.colorAt(x: 1, y: 1)?.alphaComponent ?? 1) < 0.1)
+    }
+
+    @Test("透過付きインデックスカラーの ICO を、PNG に保存しても崩れない形にする")
+    func keepsIndexedIconIntact() throws {
+        // 2×2 のパレット画像（左の列が赤、右の列が青）。透過情報を持つと 1 画素が「番号＋透過」の 16bit になる。
+        let table: [UInt8] = [255, 0, 0, 0, 0, 255]
+        let space = try #require(CGColorSpace(indexedBaseSpace: CGColorSpaceCreateDeviceRGB(), last: 1, colorTable: table))
+        let pixels: [UInt8] = [0, 255, 1, 255, 0, 255, 1, 255]
+        let provider = try #require(CGDataProvider(data: Data(pixels) as CFData))
+        let indexed = try #require(CGImage(
+            width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 16, bytesPerRow: 4, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        ))
+        let adapted = FaviconImageProcessor.adapt(NSImage(cgImage: indexed, size: NSSize(width: 2, height: 2)), isDarkBackground: true)
+        let tiff = try #require(adapted.tiffRepresentation)
+        let png = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        let saved = try #require(NSBitmapImageRep(data: png))
+        let left = try #require(saved.colorAt(x: 0, y: 1)?.usingColorSpace(.sRGB))
+        let right = try #require(saved.colorAt(x: saved.pixelsWide - 1, y: 1)?.usingColorSpace(.sRGB))
+        #expect(left.redComponent > 0.9 && left.blueComponent < 0.1)
+        #expect(right.blueComponent > 0.9 && right.redComponent < 0.1)
+    }
+
+    @Test("角の透明な白いタイルに黒い絵柄があるアイコンは、塗りつぶさない", arguments: [false, true])
+    func keepsRoundedTileDetail(isDark: Bool) throws {
+        let context = try #require(CGContext(
+            data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(NSColor.white.cgColor)
+        context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 64, height: 64), cornerWidth: 12, cornerHeight: 12, transform: nil))
+        context.fillPath()
+        context.setFillColor(NSColor.black.cgColor)
+        context.fill(CGRect(x: 20, y: 20, width: 24, height: 24))
+        let tile = NSImage(cgImage: try #require(context.makeImage()), size: NSSize(width: 64, height: 64))
+
+        let adapted = FaviconImageProcessor.adapt(tile, isDarkBackground: isDark)
+
+        #expect(try #require(Self.centerColor(of: adapted)).redComponent < 0.1)
+    }
+
+    private static func centerColor(of image: NSImage) -> NSColor? {
+        var rect = CGRect(origin: .zero, size: image.size)
+        guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        return rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB)
     }
 }

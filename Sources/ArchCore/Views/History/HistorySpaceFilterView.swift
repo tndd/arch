@@ -71,8 +71,8 @@ struct HistorySpaceFilterView: View {
             }
         }
         .frame(width: 168)
-        .foregroundStyle(.white.opacity(0.9))
-        .background((accent ?? .white).opacity(accent == nil ? 0.07 : 0.16), in: shape)
-        .overlay(shape.strokeBorder((accent ?? .white).opacity(accent == nil ? 0.12 : 0.52), lineWidth: 0.75))
+        .foregroundStyle(Color.drawerInk.opacity(0.9))
+        .background((accent ?? Color.drawerInk).opacity(accent == nil ? 0.07 : 0.16), in: shape)
+        .overlay(shape.strokeBorder((accent ?? Color.drawerInk).opacity(accent == nil ? 0.12 : 0.52), lineWidth: 0.75))
     }
 }

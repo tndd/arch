@@ -15,6 +15,21 @@ internal final class OffscreenSVGRenderer: NSObject, WKNavigationDelegate {
     private var waitQueue: [CheckedContinuation<Void, Never>] = []
     private var idleTeardownTask: Task<Void, Never>?
 
+    private static let fitToCanvasJS = """
+    (() => {
+        const svg = document.documentElement;
+        if (svg.localName !== 'svg') return;
+        let box = svg.viewBox.baseVal;
+        const x = box ? box.x : 0, y = box ? box.y : 0;
+        const w = box && box.width || svg.width.baseVal.value, h = box && box.height || svg.height.baseVal.value;
+        svg.setAttribute('viewBox', [x - w / 14, y - h / 14, w * 8 / 7, h * 8 / 7].join(' '));
+        svg.setAttribute('width', '64');
+        svg.setAttribute('height', '64');
+        svg.style.width = '64px';
+        svg.style.height = '64px';
+    })()
+    """
+
     private override init() {
         super.init()
     }
@@ -75,9 +90,13 @@ internal final class OffscreenSVGRenderer: NSObject, WKNavigationDelegate {
     }
 
     func render(svgData: Data, isDarkBackground: Bool) async -> NSImage? {
-        guard let svgString = String(data: svgData, encoding: .utf8),
-              svgString.lowercased().contains("<svg") else {
+        guard var svgString = String(data: svgData, encoding: .utf8),
+              let rootTag = svgString.range(of: "<svg", options: .caseInsensitive) else {
             return nil
+        }
+        // XML の文書として読むので。名前空間の宣言を省いた SVG には補う。
+        if !svgString.contains("xmlns=") {
+            svgString.insert(contentsOf: #" xmlns="http://www.w3.org/2000/svg""#, at: rootTag.upperBound)
         }
 
         await acquireLock()
@@ -85,36 +104,6 @@ internal final class OffscreenSVGRenderer: NSObject, WKNavigationDelegate {
 
         let wv = obtainWebView()
         wv.appearance = NSAppearance(named: isDarkBackground ? .darkAqua : .aqua)
-
-        let html = """
-        <!doctype html>
-        <html>
-        <head>
-        <meta charset="utf-8">
-        <style>
-            html, body {
-                margin: 0;
-                padding: 0;
-                width: 64px;
-                height: 64px;
-                background: transparent !important;
-                overflow: hidden;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-            }
-            svg {
-                width: 56px;
-                height: 56px;
-                max-width: 56px;
-                max-height: 56px;
-                display: block;
-            }
-        </style>
-        </head>
-        <body>\(svgString)</body>
-        </html>
-        """
 
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             self.continuation = cont
@@ -124,16 +113,32 @@ internal final class OffscreenSVGRenderer: NSObject, WKNavigationDelegate {
                 guard !Task.isCancelled else { return }
                 self?.finishCurrentLoad()
             }
-            _ = WebKitSPI.performSafely("OffscreenSVG.loadHTML") {
-                wv.loadHTMLString(html, baseURL: nil)
+            // SVG をそのまま文書として読む。HTML に埋め込むと `<style>` の `:root` が `<html>` を指して
+            // 白紙になり（#207）、`<img>` にすると外観の指定（`prefers-color-scheme`）が届かない。
+            _ = WebKitSPI.performSafely("OffscreenSVG.load") {
+                wv.load(
+                    Data(svgString.utf8),
+                    mimeType: "image/svg+xml",
+                    characterEncodingName: "utf-8",
+                    baseURL: URL(string: "about:blank")!
+                )
             }
         }
+
+        // 文書の SVG は自分の寸法で描かれるので、64pt の枠に 56pt で収める。
+        // ページの JavaScript は止めたままで、ここからの指示だけが動く。
+        _ = try? await wv.evaluateJavaScript(Self.fitToCanvasJS)
 
         let snapConfig = WKSnapshotConfiguration()
         snapConfig.rect = CGRect(x: 0, y: 0, width: 64, height: 64)
         snapConfig.snapshotWidth = 128
 
-        return try? await wv.takeSnapshot(configuration: snapConfig)
+        // 白紙は描画の失敗。返すと取得できたものとして保存され、次の取得先へも進まなくなる。
+        guard let snapshot = try? await wv.takeSnapshot(configuration: snapConfig),
+              !FaviconImageProcessor.isBlank(snapshot) else {
+            return nil
+        }
+        return snapshot
     }
 
     private func finishCurrentLoad() {

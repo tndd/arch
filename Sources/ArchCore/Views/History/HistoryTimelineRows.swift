@@ -34,12 +34,12 @@ struct HistoryDayHeaderRowView: View {
                     .background(header.pill.background.color, in: Capsule())
 
                 Rectangle()
-                    .fill(Color.white.opacity(0.11))
+                    .fill(Color.drawerInk.opacity(0.11))
                     .frame(height: 1)
 
                 Text(L10n.tr("\(header.count)件"))
                     .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.50))
+                    .foregroundStyle(Color.drawerInk.opacity(0.50))
             }
             .padding(.top, header.passThroughConnector == .none ? 4 : 13)
             .padding(.bottom, 8)
@@ -109,13 +109,13 @@ struct HistoryTimelineBundleRowView: View {
             HStack(spacing: 9) {
                 Text(bundle.latestTimeLabel)
                     .font(.system(size: 12, weight: .regular).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.54))
+                    .foregroundStyle(Color.drawerInk.opacity(0.54))
                     .frame(width: 38, alignment: .leading)
 
                 // Stacked double-plate favicon icon (Google Inbox bundle feel)
                 ZStack {
                     RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                        .fill(Color.white.opacity(0.32))
+                        .fill(Color.drawerInk.opacity(0.32))
                         .frame(width: 26, height: 26)
                         .offset(x: 2.5, y: 2.5)
 
@@ -133,19 +133,21 @@ struct HistoryTimelineBundleRowView: View {
                         size: 16,
                         isDarkBackground: false
                     )
+                    // 台座は常に白。頭文字の代わり表示も明るい背景の色にする。
+                    .environment(\.colorScheme, .light)
                 }
                 .frame(width: 30, height: 30)
 
                 VStack(alignment: .leading, spacing: 2.5) {
                     Text(bundle.leadTitle)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.96))
+                        .foregroundStyle(Color.drawerInk.opacity(0.96))
                         .lineLimit(1)
                         .truncationMode(.tail)
 
                     Text(L10n.tr("\(bundle.displayDomain) ・ ほか\(bundle.entries.count - 1)ページ（\(bundle.timeRangeLabel)）"))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.54))
+                        .foregroundStyle(Color.drawerInk.opacity(0.54))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -167,7 +169,7 @@ struct HistoryTimelineBundleRowView: View {
                         Image(systemName: bundle.isExpanded ? "chevron.up" : "chevron.down")
                             .font(.system(size: 8.5, weight: .bold))
                     }
-                    .foregroundStyle(bundle.isExpanded ? .white : accent)
+                    .foregroundStyle(bundle.isExpanded ? Color.drawerInk : Color.drawerAccent(badge.accentColor))
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2.5)
                     .background(
@@ -229,7 +231,7 @@ struct HistoryTimelineBundleRowView: View {
         .overlay(alignment: .top) {
             if bundle.cardPosition == .middle || bundle.cardPosition == .last {
                 Rectangle()
-                    .fill(Color.white.opacity(0.06))
+                    .fill(Color.drawerInk.opacity(0.06))
                     .frame(height: 0.75)
                     .padding(.leading, 12)
             }
@@ -292,7 +294,7 @@ struct HistoryTimelineEntryRowView: View {
             return surface.cardHoverFill
         }
         if isBundledChild {
-            return Color.black.opacity(0.16)
+            return Color.drawerWell.opacity(0.16)
         }
         return surface.cardFill
     }
@@ -325,12 +327,12 @@ struct HistoryTimelineEntryRowView: View {
             if isOrganizeMode {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16))
-                    .foregroundStyle(isSelected ? surface.accentColor : .white.opacity(0.38))
+                    .foregroundStyle(isSelected ? surface.accentColor : Color.drawerInk.opacity(0.38))
             }
 
             Text(item.timeLabel)
                 .font(.system(size: isBundledChild ? 11.5 : 12, weight: .regular).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.50))
+                .foregroundStyle(Color.drawerInk.opacity(0.50))
                 .frame(width: 38, alignment: .leading)
 
             ZStack {
@@ -348,18 +350,20 @@ struct HistoryTimelineEntryRowView: View {
                     size: isBundledChild ? 14 : 17,
                     isDarkBackground: false
                 )
+                // 台座は常に白。頭文字の代わり表示も明るい背景の色にする。
+                .environment(\.colorScheme, .light)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.displayTitle)
                     .font(.system(size: isBundledChild ? 12.5 : 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.93))
+                    .foregroundStyle(Color.drawerInk.opacity(0.93))
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 Text(isHovered || isBundledChild ? item.displayPath : item.displayDomain)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(isHovered ? Color.white.opacity(0.68) : Color.white.opacity(0.46))
+                    .foregroundStyle(isHovered ? Color.drawerInk.opacity(0.68) : Color.drawerInk.opacity(0.46))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -397,7 +401,7 @@ struct HistoryTimelineEntryRowView: View {
         .overlay(alignment: .top) {
             if item.cardPosition == .middle || item.cardPosition == .last {
                 Rectangle()
-                    .fill(Color.white.opacity(0.05))
+                    .fill(Color.drawerInk.opacity(0.05))
                     .frame(height: 0.75)
                     .padding(.leading, isBundledChild ? 18 : 12)
             }
@@ -430,9 +434,9 @@ struct HistoryTimelineEntryRowView: View {
             } label: {
                 Image(systemName: "link")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(Color.drawerInk.opacity(0.75))
                     .frame(width: 26, height: 26)
-                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(Color.drawerInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
             .help(L10n.string("context.copyURL"))
@@ -458,7 +462,7 @@ struct HistoryTimelineEntryRowView: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(red: 1.0, green: 0.54, blue: 0.54))
+                        .foregroundStyle(Color.drawerAccent(RGBAColor(red: 1.0, green: 0.54, blue: 0.54)))
                         .frame(width: 26, height: 26)
                         .background(Color.red.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
@@ -485,8 +489,8 @@ struct HistoryTrailingSpaceBadgeView: View {
             }
             .foregroundStyle(
                 badge.isDeletedSpace
-                    ? Color.white.opacity(0.55)
-                    : badge.accentColor.color.opacity(0.96)
+                    ? Color.drawerInk.opacity(0.55)
+                    : Color.drawerAccent(badge.accentColor).opacity(0.96)
             )
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
