@@ -249,7 +249,7 @@ struct FaviconTests {
     @MainActor
     @Test("名前空間と viewBox を省いた SVG も枠いっぱいに描く")
     func rendersSVGWithoutNamespaceOrViewBox() async throws {
-        let svg = #"<svg width="16" height="16"><rect width="16" height="16" fill="#f00"/></svg>"#
+        let svg = ##"<svg width="16" height="16"><rect width="16" height="16" fill="#f00"/></svg>"##
         let image = try #require(await OffscreenSVGRenderer.shared.render(svgData: Data(svg.utf8), isDarkBackground: true))
         var rect = CGRect(origin: .zero, size: image.size)
         let rep = NSBitmapImageRep(cgImage: try #require(image.cgImage(forProposedRect: &rect, context: nil, hints: nil)))
