@@ -45,13 +45,13 @@ internal enum SidebarTabContextMenuBuilder {
             return [
                 .item(
                     allPinned ? L10n.tr("\(bulkCount) 個のタブをストックから外す") : L10n.tr("\(bulkCount) 個のタブをストックに追加"),
-                    systemImage: allPinned ? "pin.slash" : "pin"
+                    systemImage: (allPinned ? ArchSymbol.stockRemove : .stock).rawValue
                 ) {
                     store.togglePinTabs(actionIDs, pin: !allPinned)
                 },
                 .item(
                     allFavorite ? L10n.tr("\(bulkCount) 個のタブをグリッドから外す") : L10n.tr("\(bulkCount) 個のタブをグリッドに追加"),
-                    systemImage: allFavorite ? "heart.slash" : "heart"
+                    systemImage: (allFavorite ? ArchSymbol.gridRemove : .grid).rawValue
                 ) {
                     store.toggleFavoriteTabs(actionIDs, favorite: !allFavorite)
                 },
@@ -83,7 +83,7 @@ internal enum SidebarTabContextMenuBuilder {
         entries.append(
             .item(
                 tab.isPinned ? L10n.string("context.removeFromStock") : L10n.string("context.addToStock"),
-                systemImage: tab.isPinned ? "pin.slash" : "pin",
+                systemImage: (tab.isPinned ? ArchSymbol.stockRemove : .stock).rawValue,
                 shortcutHint: "⌘D"
             ) {
                 store.togglePin(tabID: tab.id)
@@ -92,7 +92,7 @@ internal enum SidebarTabContextMenuBuilder {
         entries.append(
             .item(
                 tab.isFavorite ? L10n.string("context.removeFromGrid") : L10n.string("context.addToGrid"),
-                systemImage: tab.isFavorite ? "heart.slash" : "heart"
+                systemImage: (tab.isFavorite ? ArchSymbol.gridRemove : .grid).rawValue
             ) {
                 store.toggleFavorite(tabID: tab.id)
             }
@@ -140,8 +140,19 @@ internal enum SidebarTabContextMenuBuilder {
 
         if tab.canResetToPinnedURL {
             entries.append(
-                .item(L10n.string("context.resetToStockURL"), systemImage: "arrow.uturn.left") {
+                .item(
+                    L10n.string(tab.isFavorite ? "context.resetToTileURL" : "context.resetToStockURL"),
+                    systemImage: "arrow.uturn.left.circle"
+                ) {
                     store.resetTabToPinnedURL(tabID: tab.id)
+                }
+            )
+            entries.append(
+                .item(
+                    L10n.string(tab.isFavorite ? "context.setCurrentAsTileURL" : "context.setCurrentAsStockURL"),
+                    systemImage: "pin"
+                ) {
+                    store.setCurrentPageAsPinnedURL(tabID: tab.id)
                 }
             )
         }

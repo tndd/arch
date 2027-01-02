@@ -52,7 +52,7 @@ public enum CommandBarSpecialMode: String, CaseIterable, Identifiable, Equatable
     public var iconName: String {
         switch self {
         case .history: return "clock.arrow.circlepath"
-        case .stock:   return "pin.fill"
+        case .stock:   return ArchSymbol.stock.rawValue
         case .tabs:    return "rectangle.on.rectangle"
         case .archive: return "archivebox.fill"
         case .actions: return "command"

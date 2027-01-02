@@ -346,6 +346,14 @@ public struct BrowserTab: Identifiable, Codable, Hashable, Sendable {
         return components.string ?? trimmed
     }
 
+    /// 今のページを、ストック / タイルが戻る先にする (#214)。自分で付けたタブ名は変えない。
+    public mutating func adoptCurrentPageAsPinnedHome() {
+        guard isPinned || isFavorite, !urlString.isEmpty else { return }
+        pinnedURLString = urlString
+        pinnedTitle = title
+        pinnedFaviconURLString = faviconURLString
+    }
+
     /// Resets a pinned or favorite tab back to its fixed home URL, title, and favicon.
     public mutating func resetToPinnedHome() {
         guard isPinned || isFavorite else { return }

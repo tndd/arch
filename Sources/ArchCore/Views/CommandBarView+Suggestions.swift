@@ -288,7 +288,7 @@ extension CommandBarView {
 
     internal func builtInActions() -> [CommandSuggestion] {
         [
-            .action(id: "pin-tab", title: L10n.tr("タブをストックに追加 / 解除 (⌘D)"), keywords: "Add / Remove Active Tab from Stock (⌘D)", icon: "pin.fill") {
+            .action(id: "pin-tab", title: L10n.tr("タブをストックに追加 / 解除 (⌘D)"), keywords: "Add / Remove Active Tab from Stock (⌘D)", icon: ArchSymbol.stock.rawValue) {
                 store.togglePinActiveTab()
             },
             .action(id: "new-folder", title: L10n.tr("新規フォルダ (⌘⇧F)"), keywords: "New Folder (⌘⇧F)", icon: "folder.badge.plus") {

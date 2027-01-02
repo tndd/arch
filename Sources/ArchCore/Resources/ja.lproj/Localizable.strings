@@ -28,6 +28,11 @@
 "context.renameTab" = "タブ名を変更";
 "context.resetTabName" = "タブ名を元に戻す";
 "context.resetToStockURL" = "ストックの元の URL へ戻す";
+"context.resetToTileURL" = "タイルの元の URL へ戻す";
+"context.setCurrentAsStockURL" = "このページをストックの URL にする";
+"context.setCurrentAsTileURL" = "このページをタイルの URL にする";
+"toast.updatedStockURL" = "ストックの URL を変更しました";
+"toast.updatedTileURL" = "タイルの URL を変更しました";
 "context.topLevelStock" = "最上位（ストック）";
 "context.unloadTab" = "タブをスリープ（メモリ解放）";
 "drm.bannerMessage" = "%@ は DRM 保護動画を使用しています。再生できない場合は Safari や Chrome で開いてください:";

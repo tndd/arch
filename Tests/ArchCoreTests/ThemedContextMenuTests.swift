@@ -4,6 +4,13 @@ import Testing
 
 @Suite("ThemedContextMenu")
 struct ThemedContextMenuTests {
+    @Test("ストックとグリッドのアイコンは、解除の斜線を含めて同じ大きさ (#214)")
+    func stockAndGridSymbolsShareOneSize() {
+        let sizes = ArchSymbol.allCases.map { $0.image(pointSize: 13).size }
+        #expect(sizes.allSatisfy { $0 == sizes[0] && $0.width == $0.height && $0.width <= 16 })
+        #expect(ArchSymbol.allCases.allSatisfy { $0.image(pointSize: 13).isTemplate })
+    }
+
     @Test("Clamped menu origin stays inside visible frame")
     func clampedMenuOriginStaysInsideVisibleFrame() {
         let visibleFrame = CGRect(x: 0, y: 0, width: 1200, height: 800)

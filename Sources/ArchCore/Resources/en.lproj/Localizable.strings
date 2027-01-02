@@ -160,6 +160,11 @@
 "context.renameTab" = "Rename Tab";
 "context.resetTabName" = "Reset Tab Name";
 "context.resetToStockURL" = "Reset to Stock URL";
+"context.resetToTileURL" = "Reset to Tile URL";
+"context.setCurrentAsStockURL" = "Use This Page as Stock URL";
+"context.setCurrentAsTileURL" = "Use This Page as Tile URL";
+"toast.updatedStockURL" = "Stock URL updated";
+"toast.updatedTileURL" = "Tile URL updated";
 "context.topLevelStock" = "Top Level (Stock)";
 "context.unloadTab" = "Unload Tab (Sleep)";
 "drm.bannerMessage" = "%@ uses DRM video protection. If playback fails in WKWebView, open it in Safari or Chrome:";

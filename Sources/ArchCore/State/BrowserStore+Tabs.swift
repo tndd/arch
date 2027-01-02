@@ -317,6 +317,29 @@ extension BrowserStore {
         }
     }
 
+    /// ストック / タイルの URL を今のページに差し替える。元の値を上書きするので、トーストから戻せる (#214)。
+    public func setCurrentPageAsPinnedURL(tabID: UUID) {
+        guard let before = tab(withID: tabID), before.canResetToPinnedURL else { return }
+        mutateTab(tabID) { tab, _ in tab.adoptCurrentPageAsPinnedHome() }
+        let adoptedURL = before.urlString
+        pulses.trigger(tabID)
+        scheduleSave()
+        showToast(
+            L10n.string(before.isFavorite ? "toast.updatedTileURL" : "toast.updatedStockURL"),
+            actionTitle: L10n.tr("元に戻す")
+        ) { [weak self] in
+            guard let self else { return }
+            self.mutateTab(tabID) { tab, _ in
+                // 解除や再登録を挟んだ後は、古い値を書き戻さない。
+                guard tab.pinnedURLString == adoptedURL else { return }
+                tab.pinnedURLString = before.pinnedURLString
+                tab.pinnedTitle = before.pinnedTitle
+                tab.pinnedFaviconURLString = before.pinnedFaviconURLString
+            }
+            self.scheduleSave()
+        }
+    }
+
     public func resetTabToPinnedURL(tabID: UUID) {
         var isFavorite = false
         let homeURL: URL? = mutateTab(tabID) { tab, _ in
