@@ -293,11 +293,6 @@ extension SidebarView {
         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
         .animation(reduceMotion || dragSession.isDragging ? nil : .spring(response: 0.27, dampingFraction: 0.88),
                    value: todayTabs.map(\.id))
-        // スペースの切り替えで全行に追加・削除の演出がかかると、着地時にちらつく (#200)。
-        .transaction(value: store.activeSpaceID) { transaction in
-            transaction.animation = nil
-            transaction.disablesAnimations = true
-        }
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
     }
 }

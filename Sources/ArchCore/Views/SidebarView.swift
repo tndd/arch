@@ -141,6 +141,11 @@ public struct SidebarView: View {
                                 }
                             }
                             .frame(width: pageWidth, alignment: .topLeading)
+                            // スペースの切り替えで行に追加・削除の演出がかかると、旧行が残って着地時にちらつく (#200)。
+                            .transaction(value: store.activeSpaceID) { transaction in
+                                transaction.animation = nil
+                                transaction.disablesAnimations = true
+                            }
                             // 条件分岐で行を作り直さず、静止中はタブの波紋まで表示する (#200)。
                             .clipShape(Rectangle().inset(by: isInteractiveSwiping || swipe.direction != 0 ? 0 : -halo.leading))
 

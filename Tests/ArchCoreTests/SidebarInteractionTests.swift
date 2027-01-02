@@ -79,13 +79,15 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
-    @Test("スワイプ中と取消時は行を維持し、確定時はフローを即座に入れ替える (#200)")
+    @Test("スワイプ中と取消時は行を維持し、確定時はストックとフローを即座に入れ替える (#200)")
     func spaceSwipeKeepsRows() async throws {
         let (store, directory) = makeTestStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         store.sharedFavorites = []
         store.spaces[0].folders = []
-        store.spaces[0].tabs = (0..<5).map { BrowserTab(title: "\($0)", urlString: "https://\($0).example/") }
+        store.spaces[0].tabs = (0..<5).map {
+            BrowserTab(title: "\($0)", urlString: "https://\($0).example/", isPinned: $0 < 2)
+        }
         var second = Space(name: "次")
         second.tabs = [BrowserTab(title: "次", urlString: "https://next.example/")]
         store.spaces[0].activeTabID = store.spaces[0].tabs.first?.id
@@ -131,7 +133,7 @@ struct SidebarInteractionTests {
             }
             previousX = x
         }
-        // 確定後は、横移動中の一覧に旧フロー行が残ってフェードしないこと。
+        // 確定後は、横移動中の一覧に旧ストック行や旧フロー行が残ってフェードしないこと。
         sidebar.onInteractiveSwipe?(.changed(progress: -0.7))
         try await Task.sleep(for: .milliseconds(100))
         sidebar.onInteractiveSwipe?(.ended(targetOffset: 1))
