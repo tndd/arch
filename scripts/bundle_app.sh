@@ -168,12 +168,14 @@ if [[ -z "$SIGN_IDENTITY" ]] && security find-identity -v -p codesigning 2>/dev/
     SIGN_IDENTITY="Arch Local Signing"
 fi
 if [[ -n "$SIGN_IDENTITY" ]]; then
-    echo "==> Signing ${APP_BUNDLE} with '${SIGN_IDENTITY}'..."
-    codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE" >/dev/null 2>&1 || true
+    echo "==> Signing ${APP_BUNDLE} with '${SIGN_IDENTITY}' + Hardened Runtime..."
 else
-    echo "==> Ad-hoc signing ${APP_BUNDLE}..."
-    codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+    echo "==> Ad-hoc signing ${APP_BUNDLE} + Hardened Runtime..."
 fi
+# Hardened Runtime は、ほかのプロセスがアプリへコードを差し込むのを防ぐ。署名に失敗したら止める。
+codesign --force --deep --options runtime --entitlements "$ROOT_DIR/Resources/Arch.entitlements" \
+    --sign "${SIGN_IDENTITY:--}" "$APP_BUNDLE"
+codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "==> Refreshing LaunchServices icon cache..."
 touch "$APP_BUNDLE" "$CONTENTS_DIR/Info.plist" "$RESOURCES_DIR/AppIcon.icns" 2>/dev/null || true
