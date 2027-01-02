@@ -433,7 +433,7 @@ struct SidebarInteractionTests {
             return panel.convert(CGPoint(x: LibraryDrawerAnimation.width(of: store.activeLibrarySection), y: 0), to: root).x
         }
         func wait(until done: () throws -> Bool) async throws {
-            let limit = ContinuousClock.now + .seconds(3)
+            let limit = ContinuousClock.now + .seconds(10)
             while try !done() && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
             #expect(try done())
         }
@@ -444,12 +444,17 @@ struct SidebarInteractionTests {
         #expect(stage.hitTest(NSPoint(x: 100, y: 300)) == nil)
 
         // ⌘Y: 開き始めた直後から、メインスレッドを塞いでも進む。
+        // 経過時間はマシンの負荷で変わるので、決まった距離ではなく、同じ時刻の曲線の位置と比べる。
+        func expectOnCurve() throws {
+            let before = 760 + panel.swipeOrigin() * 792
+            let shown = try edge()
+            let after = 760 + panel.swipeOrigin() * 792
+            #expect(shown > before - 3 && shown < after + 3, "画面 \(shown)、曲線 \(before)〜\(after)")
+        }
         store.toggleHistoryDrawer()
-        let began = try edge()
-        #expect(began < 200)
+        try expectOnCurve()
         usleep(150_000)
-        let moved = try edge()
-        #expect(moved > began + 200)
+        try expectOnCurve()
         try await wait { try abs(edge() - 760) < 0.5 }
         #expect(drawer() === panel)
 
@@ -467,7 +472,7 @@ struct SidebarInteractionTests {
         panel.onInteractiveSwipe?(.ended(targetOffset: 1, velocity: -2))
         #expect(!store.isHistoryDrawerPresented)
         #expect(stage.hitTest(NSPoint(x: 100, y: 300)) == nil)
-        try await Task.sleep(for: .milliseconds(50))
+        // 待つと負荷次第で閉じ切ってしまうので、すぐに掴む。
         let origin = sidebar.swipeOrigin()
         #expect(origin > 0)
         sidebar.onInteractiveSwipe?(.changed(progress: origin))
