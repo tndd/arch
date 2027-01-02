@@ -24,7 +24,7 @@ public final class FaviconCache {
         let image: NSImage?
     }
 
-    private let cacheDirectory: URL
+    let cacheDirectory: URL
     private let imagesDirectory: URL
     private let liveIconsManifestURL: URL
 
@@ -47,7 +47,14 @@ public final class FaviconCache {
         self.liveIconURLsByHost = Self.loadLiveIconManifest(from: liveIconsManifestURL)
     }
 
+    /// テストは画面の描画を通して `shared` を使うので、テスト実行中は利用者のキャッシュに触らせない。
+    /// SwiftPM と Xcode がテストを動かすプロセス名で見分ける。
     private static func defaultCacheDirectory() -> URL {
+        let processName = ProcessInfo.processInfo.processName
+        if processName == "swiftpm-testing-helper" || processName == "xctest" {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("ArchTests-favicons-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return appSupport
