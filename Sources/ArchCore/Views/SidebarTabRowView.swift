@@ -32,6 +32,8 @@ internal struct SidebarTabRowView: View {
     let store: BrowserStore
     @Bindable var dragSession: SidebarDragSession
     let tab: BrowserTab
+    let isSelected: Bool
+    let isInSplit: Bool
     let section: DropSectionKind
     let indentLevel: Int
     let fontSize: CGFloat
@@ -44,10 +46,6 @@ internal struct SidebarTabRowView: View {
     @State private var feedback = TabFeedback()
     @State private var isHovered: Bool = false
     @State private var draftFolderName: String = ""
-
-    private var isSelected: Bool {
-        store.activeTab?.id == tab.id
-    }
 
     private var isMultiSelected: Bool {
         store.isTabMultiSelected(tab.id)
@@ -150,8 +148,7 @@ internal struct SidebarTabRowView: View {
                 if selected {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(palette.activeSurfaceFill.opacity(multiSelected ? 0.85 : 1))
-                        // スペースをまたいで、前の選択行の位置から背景が飛んでこないようにする (#200)。
-                        .matchedGeometryEffect(id: store.activeSpaceID, in: tabFlightNamespace)
+                        .matchedGeometryEffect(id: "selectedRow", in: tabFlightNamespace)
                 } else {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(multiSelected ? palette.activeSurfaceFill.opacity(0.85)
@@ -234,7 +231,7 @@ internal struct SidebarTabRowView: View {
                 )
             }
 
-            if store.activeSpace.split?.contains(tab.id) == true {
+            if isInSplit {
                 Image(systemName: "rectangle.split.2x1")
                     .font(.system(size: max(9, fontSize * 0.7)))
                     .foregroundStyle(palette.secondaryText)

@@ -209,7 +209,7 @@ struct BrowserDiagnosticsTests {
         @Namespace var ns
         @State var session = SidebarDragSession()
         var body: some View {
-            FolderTreeView(store:store,dragSession:session,folder:folder,depth:0,fontSize:13,
+            FolderTreeView(store:store,dragSession:session,space:store.activeSpace,folder:folder,depth:0,fontSize:13,
                            iconSize:14,uiScale:1,sidebarWidth:220,palette:SidebarThemePalette(isDarkTheme:true),
                            tabFlightNamespace:ns)
             .frame(width:220)

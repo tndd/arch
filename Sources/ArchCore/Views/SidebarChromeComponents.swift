@@ -462,16 +462,12 @@ internal struct FavoriteTileCardView: View {
 
 internal struct SidebarSpaceHeaderRowView: View {
     let store: BrowserStore
-    var spaceOverride: Space? = nil
+    let space: Space
     let fontSize: CGFloat
     let uiScale: CGFloat
     let palette: SidebarThemePalette
 
     @State private var isHovered: Bool = false
-
-    private var space: Space {
-        spaceOverride ?? store.activeSpace
-    }
 
     private var isCollapsed: Bool {
         space.isPinnedSectionCollapsed
@@ -492,7 +488,6 @@ internal struct SidebarSpaceHeaderRowView: View {
     var body: some View {
         HStack(spacing: 4) {
             Button {
-                guard spaceOverride == nil else { return }
                 withAnimation(.easeInOut(duration: 0.16)) {
                     store.toggleActiveSpacePinnedCollapsed()
                 }
@@ -522,16 +517,11 @@ internal struct SidebarSpaceHeaderRowView: View {
             .buttonStyle(.plain)
             .help(isCollapsed ? L10n.tr("ストックを開く") : L10n.tr("ストックを閉じる"))
 
-            if spaceOverride == nil {
-                ArchMenu(store: store, entries: { SpaceMenu.entries(store: store, header: true) }) { open in
-                    menuIcon.opacity(open || isHovered ? 1 : 0.45)
-                }
-                .accessibilityLabel(L10n.tr("スペースの操作"))
-                .help(L10n.tr("スペースの操作"))
-            } else {
-                // プレビューも同じ高さと見た目にして、差し替え時に行がずれないようにする。
-                menuIcon.opacity(0.45)
+            ArchMenu(store: store, entries: { SpaceMenu.entries(store: store, header: true) }) { open in
+                menuIcon.opacity(open || isHovered ? 1 : 0.45)
             }
+            .accessibilityLabel(L10n.tr("スペースの操作"))
+            .help(L10n.tr("スペースの操作"))
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4.5)

@@ -13,9 +13,10 @@ extension SidebarView {
                     SidebarSpaceIndicatorMarksView(
                         swipe: swipe,
                         spaceIDs: activeSpaces.map(\.id),
-                        activeIndex: activeIndex,
+                        activeID: store.activeSpaceID,
                         palette: palette
                     )
+                    .frame(width: totalWidth, height: SpaceIndicatorLayout.barHeight)
 
                     // クリック・右クリック用ヒット領域
                     HStack(spacing: SpaceIndicatorLayout.slotSpacing) {

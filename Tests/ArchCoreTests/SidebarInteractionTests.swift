@@ -33,80 +33,44 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
-    @Test("スワイプ中のプレビューと確定後で、フォルダとタブの積み上げ高さが一致する (#200)")
-    func spaceSwipePreviewLayout() {
-        let (store, directory) = makeTestStore()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let parent = TabFolder(name: "親")
-        let child = TabFolder(name: "子", parentFolderID: parent.id)
-        var space = Space(name: "確認")
-        let flow = BrowserTab(title: "フロー", urlString: "about:blank")
-        space.tabs = [flow]
-        space.activeTabID = flow.id
-
-        func check(_ state: String) {
-            var source = Space(name: "移動元")
-            if space.todayTabs.isEmpty {
-                source.tabs = [BrowserTab(title: "移動元", urlString: "about:blank")]
-            }
-            store.spaces = [source, space]
-            store.activeSpaceID = space.id
-            let sidebar = SidebarView(store: store)
-            let actual = sidebar.activeSpaceContent(palette: sidebar.palette)
-            let preview = SidebarSpacePreviewColumnView(
-                store: store, space: space, fontSize: sidebar.fontSize, rowIconSize: sidebar.rowIconSize,
-                uiScale: sidebar.uiScale, palette: sidebar.palette
-            )
-            let expected = NSHostingView(rootView: actual.frame(width: 240)).fittingSize.height
-            // プレビュー表示中は移動元が選択されている。仕切りの高さは移動先で決める。
-            store.activeSpaceID = source.id
-            let shown = NSHostingView(rootView: preview.frame(width: 240)).fittingSize.height
-            #expect(abs(shown - expected) <= 0.5, "\(state) でプレビュー \(shown) pt、通常 \(expected) pt")
-        }
-        check("フローのみ")
-        space.folders = [parent]
-        check("空フォルダ")
-        space.folders.append(child)
-        space.tabs.append(BrowserTab(title: "タブ", urlString: "about:blank", folderID: child.id))
-        check("入れ子のタブ")
-        space.tabs.append(BrowserTab(title: "ストック", urlString: "about:blank", isPinned: true))
-        check("ストックとフロー")
-        space.folders[0].isExpanded = false
-        check("折りたたみ")
-        space.tabs.removeFirst()
-        space.activeTabID = nil
-        check("フローなし")
-    }
-
-    @MainActor
-    @Test("スワイプ中と取消時は行を維持し、確定時はストックとフローを即座に入れ替える (#200)")
-    func spaceSwipeKeepsRows() async throws {
-        let (store, directory) = makeTestStore()
-        defer { try? FileManager.default.removeItem(at: directory) }
+    private func makeSwipeWindow(store: BrowserStore, tabs: [Int], swipe: SidebarSwipeState = SidebarSwipeState()) -> (NSWindow, NSView) {
         store.sharedFavorites = []
-        store.spaces[0].folders = []
-        store.spaces[0].tabs = (0..<5).map {
-            BrowserTab(title: "\($0)", urlString: "https://\($0).example/", isPinned: $0 < 2)
+        store.spaces = tabs.enumerated().map { index, count in
+            var space = Space(name: "\(index)", themeColor: index == 1 ? .red : .blue)
+            space.tabs = (0..<count).map {
+                BrowserTab(title: "\(index)-\($0)", urlString: "https://example.com/\(index)/\($0)", isPinned: $0 == 1)
+            }
+            space.activeTabID = space.tabs.first?.id
+            return space
         }
-        var second = Space(name: "次")
-        second.tabs = [BrowserTab(title: "次", urlString: "https://next.example/")]
-        store.spaces[0].activeTabID = store.spaces[0].tabs.first?.id
-        second.activeTabID = second.tabs.first?.id
-        store.spaces = [store.spaces[0], second]
         store.activeSpaceID = store.spaces[0].id
         let window = UnconstrainedTestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 260, height: 700),
             styleMask: [.titled], backing: .buffered, defer: false
         )
-        let host = NSHostingView(rootView: SidebarView(store: store))
+        let host = NSHostingView(rootView: SidebarView(store: store).environment(swipe))
         window.contentView = host
-        defer {
-            window.orderOut(nil)
-            window.contentView = nil
-        }
         window.orderFront(nil)
         host.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(200))
+        return (window, host)
+    }
+
+    /// 条件が整うまで待つ。利用者が操作中だと、左右の一覧の用意は少し先送りされる。
+    @MainActor
+    private func wait(_ seconds: Double = 10, until condition: () -> Bool) async throws {
+        let limit = ContinuousClock.now + .seconds(seconds)
+        while !condition(), ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @MainActor
+    @Test("左右の一覧は静止中に用意し、切り替えても行を作り直さない (#200)")
+    func spaceSwipeKeepsRows() async throws {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (window, host) = makeSwipeWindow(store: store, tabs: [5, 3, 1])
+        defer { window.orderOut(nil); window.contentView = nil }
+        let ids = store.spaces.map(\.id)
+        let pager = try #require(findViews(of: SidebarSpacePagerNSView.self, in: host).first)
         let sidebar = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
         let suspended = try #require(sidebar.isSwipeSuspendedProvider)
         store.presentCommandBar(mode: .newTab)
@@ -114,38 +78,42 @@ struct SidebarInteractionTests {
         store.isSpaceEditorPresented = true
         #expect(suspended())
         store.isSpaceEditorPresented = false
-        let rows = findViews(of: SidebarItemInteractionNSView.self, in: host)
-        #expect(rows.count == 5)
-        let firstRow = try #require(rows.first)
-        let startX = firstRow.convert(NSPoint.zero, to: host).x
-        var previousX = startX
-        for event in [SidebarSpaceSwipeEvent.changed(progress: -0.3), .changed(progress: -0.6), .cancelled] {
-            sidebar.onInteractiveSwipe?(event)
-            try await Task.sleep(for: .milliseconds(500))
-            host.layoutSubtreeIfNeeded()
-            let current = findViews(of: SidebarItemInteractionNSView.self, in: host)
-            #expect(rows.allSatisfy { row in current.contains { $0 === row } })
-            let x = firstRow.convert(NSPoint.zero, to: host).x
-            if case .changed = event {
-                #expect(x < previousX - 20)
-            } else {
-                #expect(abs(x - startX) < 1)
-            }
-            previousX = x
-        }
-        // 確定後は、横移動中の一覧に旧ストック行や旧フロー行が残ってフェードしないこと。
-        sidebar.onInteractiveSwipe?(.changed(progress: -0.7))
-        try await Task.sleep(for: .milliseconds(100))
-        sidebar.onInteractiveSwipe?(.ended(targetOffset: 1))
-        try await Task.sleep(for: .milliseconds(40))
-        host.layoutSubtreeIfNeeded()
-        #expect(store.activeSpaceID == second.id)
-        #expect(store.isCommandBarPresented)
-        let landing = findViews(of: SidebarItemInteractionNSView.self, in: host)
-        #expect(landing.count == 1)
-        #expect(!landing.contains { view in rows.contains { $0 === view } })
 
-        try await Task.sleep(for: .milliseconds(450))
+        func rows(_ id: UUID) -> [SidebarItemInteractionNSView] {
+            pager.page(for: id).map { findViews(of: SidebarItemInteractionNSView.self, in: $0) } ?? []
+        }
+        try await wait { rows(ids[1]).count == 3 }
+        #expect(rows(ids[0]).count == 5)
+        #expect(rows(ids[1]).count == 3)
+        #expect(pager.page(for: ids[1])?.isHidden == true)
+        #expect(pager.page(for: ids[2]) == nil)
+        let firstHeight = pager.frame.height
+        let (before, next) = (rows(ids[0]), rows(ids[1]))
+
+        sidebar.onInteractiveSwipe?(.changed(progress: -0.6))
+        #expect(pager.page(for: ids[1])?.isHidden == false)
+        sidebar.onInteractiveSwipe?(.cancelled)
+        try await wait { pager.page(for: ids[1])?.isHidden == true }
+        #expect(store.activeSpaceID == ids[0])
+        #expect(pager.page(for: ids[1])?.isHidden == true)
+
+        sidebar.onInteractiveSwipe?(.changed(progress: -0.7))
+        sidebar.onInteractiveSwipe?(.ended(targetOffset: 1))
+        #expect(store.activeSpaceID == ids[1])
+        #expect(store.isCommandBarPresented)
+        try await wait { pager.page(for: ids[0])?.isHidden == true }
+        host.layoutSubtreeIfNeeded()
+        #expect(pager.page(for: ids[0])?.isHidden == true)
+        #expect(rows(ids[0]).elementsEqual(before, by: ===))
+        #expect(rows(ids[1]).elementsEqual(next, by: ===))
+        try await wait { pager.frame.height < firstHeight }
+        #expect(pager.frame.height < firstHeight)
+
+        // 裏に回った一覧にも、次に見せる前に変更が届く。
+        store.spaces[0].tabs.append(BrowserTab(title: "追加", urlString: "https://example.com/added"))
+        try await wait { rows(ids[0]).count == 6 }
+        #expect(rows(ids[0]).count == 6)
+
         store.presentCommandBar(mode: .editCurrentURL)
         #expect(!suspended())
         sidebar.onInteractiveSwipe?(.changed(progress: 0.3))
@@ -153,78 +121,162 @@ struct SidebarInteractionTests {
         #expect(store.isCommandBarPresented)
         sidebar.onInteractiveSwipe?(.changed(progress: 0.7))
         sidebar.onInteractiveSwipe?(.ended(targetOffset: -1))
-        #expect(store.activeSpaceID == store.spaces[0].id)
+        #expect(store.activeSpaceID == ids[0])
         #expect(!store.isCommandBarPresented)
     }
 
     @MainActor
-    @Test("確定後は見えていた位置から続けて着地し、背景色も途切れない (#200)")
+    @Test("離した後は見えていた位置から動き続け、アプリが忙しくても止まらない (#200)")
     func spaceSwipeLandsFromVisiblePosition() async throws {
         let (store, directory) = makeTestStore()
         defer { try? FileManager.default.removeItem(at: directory) }
-        store.sharedFavorites = []
-        store.spaces = ["前", "次"].map { name in
-            var space = Space(name: name, themeColor: name == "前" ? .blue : .red)
-            space.tabs = [BrowserTab(title: name, urlString: "https://example.com/")]
-            space.activeTabID = space.tabs.first?.id
-            return space
-        }
-        let (first, second) = (store.spaces[0].id, store.spaces[1].id)
-        store.activeSpaceID = first
         let swipe = SidebarSwipeState()
-        let window = UnconstrainedTestWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 260, height: 500),
-            styleMask: [.titled], backing: .buffered, defer: false
-        )
-        let host = NSHostingView(rootView: SidebarView(store: store).environment(swipe))
-        window.contentView = host
-        defer {
-            window.orderOut(nil)
-            window.contentView = nil
-        }
-        window.orderFront(nil)
-        try await Task.sleep(for: .milliseconds(200))
+        let (window, host) = makeSwipeWindow(store: store, tabs: [3, 3, 3], swipe: swipe)
+        defer { window.orderOut(nil); window.contentView = nil }
+        let ids = store.spaces.map(\.id)
+        let pager = try #require(findViews(of: SidebarSpacePagerNSView.self, in: host).first)
         let sidebar = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
-        func rowX() throws -> CGFloat {
-            host.layoutSubtreeIfNeeded()
-            let row = try #require(findViews(of: SidebarItemInteractionNSView.self, in: host).first)
-            return row.convert(NSPoint.zero, to: host).x
+        let width = sidebar.bounds.width
+        try await wait { pager.page(for: ids[1]) != nil }
+        func x(_ id: UUID) -> CGFloat {
+            pager.page(for: id)?.layer?.presentation()?.value(forKeyPath: "transform.translation.x") as? CGFloat ?? .nan
         }
-        let restX = try rowX()
-        #expect(swipe.settledID == first)
 
-        sidebar.onInteractiveSwipe?(.changed(progress: -0.6))
-        try await Task.sleep(for: .milliseconds(60))
-        #expect(swipe.previewID == second)
-        #expect(abs(swipe.previewWeight - 0.6) < 0.001)
-        sidebar.onInteractiveSwipe?(.ended(targetOffset: 1))
-        // 選択が入れ替わっても、移動元 4 割・移動先 6 割の色のまま。
-        #expect(swipe.settledID == second)
-        #expect(swipe.previewID == first)
-        #expect(abs(swipe.previewWeight - 0.4) < 0.001)
-
-        // 移動先の行は右から左へだけ動き、途中で反対側へ飛んだり滑り直したりしない。
-        var previous = CGFloat.infinity
-        for _ in 0..<25 {
-            try await Task.sleep(for: .milliseconds(12))
-            let x = try rowX()
-            #expect(x > restX - 4)
-            #expect(x <= previous + 1)
-            previous = x
-        }
-        for _ in 0..<100 where swipe.isMoving { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(!swipe.isMoving)
-        #expect(swipe.previewID == nil)
-        #expect(abs(try rowX() - restX) < 1)
-
-        // クリックやショートカットでの切り替えでも、着地が終わるまで移動元を並べて見せる。
-        store.selectSpace(first)
+        sidebar.onInteractiveSwipe?(.changed(progress: -0.5))
+        CATransaction.flush()
         try await Task.sleep(for: .milliseconds(30))
-        #expect(swipe.settledID == first)
-        #expect(swipe.previewID == second)
-        for _ in 0..<100 where swipe.isMoving { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(abs(x(ids[0]) + width * 0.5) < 1)
+        #expect(abs(x(ids[1]) - width * 0.5) < 1)
+
+        sidebar.onInteractiveSwipe?(.ended(targetOffset: 1, velocity: -2))
+        #expect(x(ids[1]) <= width * 0.5 + 1)
+        #expect(x(ids[1]) > width * 0.2)
+        // メインスレッドが塞がっていても、描画側で進む。
+        let blocked = x(ids[1])
+        usleep(50_000)
+        CATransaction.flush()
+        #expect(x(ids[1]) < blocked - 5)
+        var previous = CGFloat.infinity
+        while swipe.isMoving {
+            #expect(x(ids[1]) <= previous + 0.5)
+            #expect(x(ids[1]) > -0.5)
+            #expect(abs(x(ids[1]) - x(ids[0]) - width) < 1.5)
+            previous = x(ids[1])
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        #expect(previous < 2)
+        #expect(pager.page(for: ids[0])?.isHidden == true)
+
+        // 着地の途中で触れ直しても、見えている位置から続けて次へ送れる。
+        store.selectSpace(ids[0])
+        try await wait { swipe.isMoving }
+        try await wait { abs(swipe.currentOffset) < 0.6 }
+        let grabbed = swipe.currentOffset
+        #expect(grabbed < 0)
+        sidebar.onInteractiveSwipe?(.changed(progress: grabbed))
+        #expect(pager.page(for: ids[1])?.isHidden == false)
+        sidebar.onInteractiveSwipe?(.ended(targetOffset: 1))
+        #expect(store.activeSpaceID == ids[1])
+        #expect(abs(swipe.currentOffset - (grabbed + 1)) < 0.1)
+        try await wait { !swipe.isMoving }
         #expect(!swipe.isMoving)
-        #expect(abs(try rowX() - restX) < 1)
+    }
+
+    @MainActor
+    @Test("スクロールやスペースの切り替えの後も、ドラッグ先は見えている行と一致する (#200)")
+    func dropTargetMatchesVisibleRow() async throws {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let swipe = SidebarSwipeState()
+        let (window, host) = makeSwipeWindow(store: store, tabs: [40, 30], swipe: swipe)
+        defer { window.orderOut(nil); window.contentView = nil }
+        let ids = store.spaces.map(\.id)
+        let pager = try #require(findViews(of: SidebarSpacePagerNSView.self, in: host).first)
+        let sidebar = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
+        let session = try #require(sidebar.dragSession)
+        try await wait { pager.page(for: ids[1]) != nil }
+
+        func check(_ id: UUID) throws {
+            host.layoutSubtreeIfNeeded()
+            let page = try #require(pager.page(for: id))
+            // 先頭はストックの行。
+            let rows = findViews(of: SidebarItemInteractionNSView.self, in: page)
+                .sorted { $0.convert(NSPoint.zero, to: page).y < $1.convert(NSPoint.zero, to: page).y }
+            for index in [0, 7, 12] {
+                let row = rows[index + 1]
+                let center = sidebar.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), from: row)
+                #expect(session.resolveTabDropTarget(at: center, store: store).target == .today(index: index))
+            }
+        }
+        try check(ids[0])
+        let scrollView = try #require(sidebar.findSidebarScrollView())
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: 120))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        try check(ids[0])
+        store.selectSpace(ids[1])
+        try await wait { store.activeSpaceID == swipe.activeID && !swipe.isMoving }
+        try check(ids[1])
+    }
+
+    @MainActor
+    @Test("背景色は指の位置に応じて混ざり、離しても選択が変わっても途切れない (#200)")
+    func spaceThemeFollowsSwipe() throws {
+        let (first, second) = (UUID(), UUID())
+        func stops(_ red: Double) -> SpaceThemeStops {
+            let color = RGBAColor(red: red, green: 0, blue: 0)
+            return SpaceThemeStops(primary: color, secondary: color, opacity: 1)
+        }
+        let themes = [first: stops(0), second: stops(1)]
+        let view = SpaceThemeGradientNSView(activeID: first, themes: themes)
+        view.followSwipe(progress: -0.4, toward: second)
+        #expect(abs(view.shown.primary.red - 0.4) < 0.001)
+        let motion = SidebarSwipeMotion(start: 0.6, velocity: 0, response: 0.22)
+        view.landSwipe(on: second, motion: motion)
+        let landing = try #require(view.layer?.animation(forKey: "colors") as? CASpringAnimation)
+        let from = try #require((landing.fromValue as? [CGColor])?.first?.components)
+        #expect(abs(from[0] - 0.4) < 0.001)
+        view.update(activeID: second, themes: themes, animated: true)
+        #expect(view.layer?.animation(forKey: "colors") is CASpringAnimation)
+        view.restSwipe(on: second)
+        #expect(view.shown == stops(1))
+    }
+
+    @Test("着地は離した時の速さから始まり、行き過ぎない。弾いた向きと触れ直した位置も反映する (#200)")
+    func swipeMotionCarriesVelocity() {
+        let motion = SidebarSwipeMotion(start: 0.5, velocity: -4, response: 0.22, began: 100)
+        #expect(motion.offset(at: 100) == 0.5)
+        #expect(abs((motion.offset(at: 100.001) - 0.5) / 0.001 + 4) < 0.3)
+        for velocity in [CGFloat(0), -4, -100] {
+            let motion = SidebarSwipeMotion(start: 0.5, velocity: velocity, response: 0.22, began: 0)
+            let offsets = (0...120).map { motion.offset(at: Double($0) / 120) }
+            #expect(offsets.allSatisfy { $0 >= 0 && $0 <= 0.5 })
+            #expect(offsets.last == 0)
+        }
+
+        func release(_ deltas: [CGFloat], from progress: CGFloat = 0, pause: TimeInterval = 0.008) -> SidebarSpaceSwipeEvent? {
+            var tracker = SidebarSpaceSwipeTracker()
+            var time = 10.0
+            func send(_ deltaX: CGFloat, _ phase: NSEvent.Phase) -> SidebarSpaceSwipeEvent? {
+                tracker.consumeInteractive(
+                    deltaX: deltaX, deltaY: 0, phase: phase, momentumPhase: [], hasPreciseDeltas: true,
+                    canSwipePrev: true, canSwipeNext: true, pageWidth: 200, timestamp: time, currentProgress: { progress }
+                ).event
+            }
+            for (index, delta) in deltas.enumerated() {
+                _ = send(delta, index == 0 ? .began : .changed)
+                time += 0.008
+            }
+            time += pause
+            return send(0, .ended)
+        }
+        func target(_ event: SidebarSpaceSwipeEvent?) -> Int? {
+            if case .ended(let offset, _) = event { return offset }
+            return nil
+        }
+        #expect(target(release([-8, -8, -8])) == 1)
+        #expect(target(release([-8, -8, -8], pause: 0.2)) == 0)
+        // 前のスペースが半分見えている間に次へ弾いたら、次へ進む。
+        #expect(target(release([-8, -8, -8], from: 0.5)) == 1)
     }
 
     @MainActor

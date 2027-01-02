@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 extension SidebarView {
@@ -97,172 +98,130 @@ extension SidebarView {
     }
 }
 
-/// 指に追従するスワイプと着地の状態。進捗は毎コマ変わるので、読むビューを横移動と色の混ぜ込みに絞る (#200)。
-///
-/// 位置は常に「動き出した時のスペース」を原点に測る。確定時に進捗を付け替えて 0 へ戻す方式だと、
-/// 付け替えと着地が 1 回の描画にまとめられ、見えていた一覧が別の位置から滑り直す。
-@Observable
-@MainActor
-internal final class SidebarSwipeState {
-    /// 原点からの移動量（`-1...1`、負＝次のスペースへ）。静止中は `0`。
-    private(set) var progress: CGFloat = 0
-    /// 選択中スペースのページ位置。着地中だけ `±1`、それ以外は `0`。
-    private(set) var activeSide: CGFloat = 0
-    /// 選択中と並べて見せるスペース。指の追従中は移動先、着地中は移動元。
-    private(set) var previewID: UUID?
-    private(set) var isMoving = false
-    /// サイドバーが表示し終えたスペース。切り替え直後に背景だけ先に変わるのを防ぐ。サイドバーがない間は `nil`。
-    private(set) var settledID: UUID?
-    @ObservationIgnored private var owner: UUID?
-    /// 直近の移動に使う動き。指に追従している間は `nil`。
-    @ObservationIgnored private(set) var animation: Animation?
-    @ObservationIgnored private var generation = 0
-
-    /// `previewID` を置くページ位置。
-    var previewSide: CGFloat {
-        if activeSide != 0 { return 0 }
-        return progress > 0 || (progress == 0 && lastDirection > 0) ? -1 : 1
-    }
-    @ObservationIgnored private var lastDirection: CGFloat = 0
-
-    /// 背景色に `previewID` 側の色を混ぜる割合（`0...1`）。
-    var previewWeight: Double {
-        let moved = Double(min(1, abs(progress)))
-        return activeSide == 0 ? moved : 1 - moved
-    }
-
-    func attach(_ newOwner: UUID, showing spaceID: UUID) {
-        owner = newOwner
-        if settledID != spaceID { settledID = spaceID }
-    }
-
-    /// 固定表示と浮いた表示が入れ替わる時、後から現れた側の状態は消さない。
-    func detach(_ oldOwner: UUID) {
-        guard owner == oldOwner else { return }
-        owner = nil
-        settledID = nil
-        reset()
-    }
-
-    func follow(progress newProgress: CGFloat, previewID newPreviewID: UUID?) {
-        generation += 1
-        animation = nil
-        if newProgress != 0 { lastDirection = newProgress }
-        if activeSide != 0 { activeSide = 0 }
-        if previewID != newPreviewID { previewID = newPreviewID }
-        if !isMoving { isMoving = true }
-        progress = newProgress
-    }
-
-    /// 選択が `sourceID` から隣へ移った後、今見えている位置から着地させる。
-    func land(offset: Int, from sourceID: UUID, animation: Animation) {
-        activeSide = offset > 0 ? 1 : -1
-        previewID = sourceID
-        isMoving = true
-        run(animation, to: -activeSide)
-    }
-
-    func cancel(animation: Animation?) {
-        guard let animation, isMoving else { return reset() }
-        run(animation, to: activeSide == 0 ? 0 : -activeSide)
-    }
-
-    func reset() {
-        generation += 1
-        animation = nil
-        if progress != 0 { progress = 0 }
-        if activeSide != 0 { activeSide = 0 }
-        if previewID != nil { previewID = nil }
-        if isMoving { isMoving = false }
-    }
-
-    private func run(_ animation: Animation, to target: CGFloat) {
-        generation += 1
-        let current = generation
-        // ページの入れ替えと同時に進捗を動かすと、追加した列に着地の動きが届かず居残る。入れ替えを先に反映させる。
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.generation == current else { return }
-            self.animation = animation
-            // 時間を決め打ちすると、切り替えの描画が重い時に動きの途中で打ち切られる。
-            withAnimation(animation, completionCriteria: .removed) {
-                self.progress = target
-            } completion: { [weak self] in
-                guard let self, self.generation == current else { return }
-                self.reset()
-            }
-        }
-    }
-}
-
-internal struct SidebarSwipeOffset: ViewModifier {
-    let swipe: SidebarSwipeState
-    let isPreview: Bool
-    let pageWidth: CGFloat
-
-    func body(content: Content) -> some View {
-        content
-            .modifier(SidebarPageOffset(
-                progress: swipe.progress,
-                side: isPreview ? swipe.previewSide : swipe.activeSide,
-                pageWidth: pageWidth
-            ))
-            .animation(swipe.animation, value: swipe.progress)
-    }
-}
-
-/// 進捗だけを補間し、ページ位置は即座に切り替える。
-private struct SidebarPageOffset: ViewModifier, Animatable {
-    var progress: CGFloat
-    let side: CGFloat
-    let pageWidth: CGFloat
-
-    nonisolated var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.offset(x: (side + progress) * pageWidth)
-    }
-}
-
 /// 下部のスペース表示のうち、指に追従して動く点と選択ピル。
-internal struct SidebarSpaceIndicatorMarksView: View {
+internal struct SidebarSpaceIndicatorMarksView: NSViewRepresentable {
     let swipe: SidebarSwipeState
     let spaceIDs: [UUID]
-    let activeIndex: Int
+    let activeID: UUID
     let palette: SidebarThemePalette
 
+    func makeNSView(context: Context) -> SidebarSpaceIndicatorMarksNSView {
+        let view = SidebarSpaceIndicatorMarksNSView(activeID: activeID)
+        swipe.add(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: SidebarSpaceIndicatorMarksNSView, context: Context) {
+        nsView.update(
+            spaceIDs: spaceIDs,
+            dot: NSColor(palette.secondaryText.opacity(0.55)),
+            pill: NSColor(palette.primaryText.opacity(0.92))
+        )
+    }
+}
+
+internal final class SidebarSpaceIndicatorMarksNSView: NSView, SidebarSwipeFollower {
     private typealias Layout = SidebarView.SpaceIndicatorLayout
 
-    var body: some View {
-        let count = spaceIDs.count
-        let continuousIdx = Layout.continuousActiveIndex(
-            activeIndex: activeIndex,
-            swipeProgress: swipe.progress + swipe.activeSide,
-            count: count
-        )
+    private var spaceIDs: [UUID] = []
+    private var activeID: UUID
+    private var progress: CGFloat = 0
+    private var dots: [CALayer] = []
+    private let pill = CALayer()
 
-        ZStack(alignment: .leading) {
-            // 非選択ドット（スペース色は反映せず白系モノトーンで統一、スワイプ進捗に連動遷移）
-            ForEach(Array(spaceIDs.enumerated()), id: \.element) { index, _ in
-                Circle()
-                    .fill(palette.secondaryText.opacity(0.55))
-                    .frame(width: Layout.dotWidth, height: Layout.dotWidth)
-                    .opacity(Layout.interpolatedDotOpacity(at: index, continuousActiveIndex: continuousIdx))
-                    .scaleEffect(Layout.interpolatedDotScale(at: index, continuousActiveIndex: continuousIdx))
-                    .offset(x: Layout.interpolatedDotMinX(at: index, continuousActiveIndex: continuousIdx, count: count))
-                    .allowsHitTesting(false)
-            }
+    init(activeID: UUID) {
+        self.activeID = activeID
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.addSublayer(pill)
+    }
 
-            // スワイプ・切替にリアルタイム連動して左右へ滑らかにスライドする常駐の白い選択ピル (#143, #159)
-            Capsule()
-                .fill(palette.primaryText.opacity(0.92))
-                .frame(width: Layout.pillWidth, height: Layout.dotWidth)
-                .offset(x: Layout.interpolatedPillMinX(continuousActiveIndex: continuousIdx, count: count))
-                .allowsHitTesting(false)
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
+
+    func update(spaceIDs newIDs: [UUID], dot: NSColor, pill pillColor: NSColor) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if newIDs != spaceIDs {
+            spaceIDs = newIDs
+            dots.forEach { $0.removeFromSuperlayer() }
+            dots = newIDs.map { _ in CALayer() }
+            dots.forEach { layer?.insertSublayer($0, below: pill) }
+            place()
         }
-        .animation(swipe.animation, value: swipe.progress)
+        for mark in dots { mark.backgroundColor = dot.cgColor }
+        pill.backgroundColor = pillColor.cgColor
+    }
+
+    func prepareSwipe(to spaceID: UUID) {}
+
+    func followSwipe(progress newProgress: CGFloat, toward spaceID: UUID?) {
+        progress = newProgress
+        place()
+    }
+
+    func landSwipe(on spaceID: UUID, motion: SidebarSwipeMotion) {
+        guard spaceIDs.contains(spaceID) else { return restSwipe(on: spaceID) }
+        activeID = spaceID
+        progress = 0
+        place()
+        let (from, to) = (marks(at: motion.start), marks(at: 0))
+        for (mark, (start, end)) in zip(dots + [pill], zip(from, to)) {
+            mark.add(motion.animation("position.x", from: start.x, to: end.x, on: mark), forKey: "x")
+            mark.add(motion.animation("opacity", from: start.opacity, to: end.opacity, on: mark), forKey: "opacity")
+            mark.add(motion.animation("transform.scale", from: start.scale, to: end.scale, on: mark), forKey: "scale")
+        }
+    }
+
+    func restSwipe(on spaceID: UUID) {
+        activeID = spaceID
+        progress = 0
+        place()
+    }
+
+    private struct Mark {
+        let x: CGFloat
+        var opacity: Double = 1
+        var scale: CGFloat = 1
+    }
+
+    /// 点を左から順に、最後に選択ピルを並べた配置。
+    private func marks(at progress: CGFloat) -> [Mark] {
+        let count = spaceIDs.count
+        let index = Layout.continuousActiveIndex(
+            activeIndex: spaceIDs.firstIndex(of: activeID) ?? 0, swipeProgress: progress, count: count
+        )
+        return spaceIDs.indices.map {
+            Mark(
+                x: Layout.interpolatedDotMinX(at: $0, continuousActiveIndex: index, count: count) + Layout.dotWidth / 2,
+                opacity: Layout.interpolatedDotOpacity(at: $0, continuousActiveIndex: index),
+                scale: Layout.interpolatedDotScale(at: $0, continuousActiveIndex: index)
+            )
+        } + [Mark(x: Layout.interpolatedPillMinX(continuousActiveIndex: index, count: count) + Layout.pillWidth / 2)]
+    }
+
+    private func place() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for (mark, state) in zip(dots + [pill], marks(at: progress)) {
+            mark.removeAllAnimations()
+            let width = mark === pill ? Layout.pillWidth : Layout.dotWidth
+            mark.bounds = CGRect(x: 0, y: 0, width: width, height: Layout.dotWidth)
+            mark.cornerRadius = Layout.dotWidth / 2
+            mark.position = CGPoint(x: state.x, y: bounds.midY)
+            mark.opacity = Float(state.opacity)
+            mark.transform = CATransform3DMakeScale(state.scale, state.scale, 1)
+        }
     }
 }
 
@@ -300,175 +259,6 @@ internal struct SidebarTodayDividerView: View {
         }
         .padding(.vertical, 2)
         .padding(.horizontal, 2)
-    }
-}
-
-/// スワイプ・スライド遷移中に隣接／退場スペースを軽量プレビュー描画するビュー (#159)。
-internal struct SidebarSpacePreviewColumnView: View {
-    let store: BrowserStore
-    let space: Space
-    let fontSize: CGFloat
-    let rowIconSize: CGFloat
-    let uiScale: CGFloat
-    let palette: SidebarThemePalette
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SidebarSpaceHeaderRowView(
-                store: store,
-                spaceOverride: space,
-                fontSize: fontSize,
-                uiScale: uiScale,
-                palette: palette
-            )
-
-            if !space.isPinnedSectionCollapsed {
-                let topPinned = space.topLevelPinnedTabs
-                let rootFolders = space.childFolders(of: nil)
-                if !topPinned.isEmpty || !rootFolders.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        // 本物と同じく、タブがなくても入れ物を置いて余白を揃える。
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(topPinned) { tab in
-                                previewTabRow(tab: tab)
-                            }
-                        }
-                        ForEach(rootFolders) { folder in
-                            previewFolderTree(folder: folder)
-                        }
-                    }
-                }
-            }
-
-            SidebarTodayDividerView(
-                store: store,
-                showsClear: !space.todayTabs.isEmpty,
-                fontSize: fontSize,
-                palette: palette
-            )
-
-            HStack(spacing: 8) {
-                Image(systemName: "plus")
-                    .font(store.appearanceSettings.uiSymbolFont(size: max(11, fontSize * 0.85), role: .label))
-                    .frame(width: rowIconSize, height: rowIconSize)
-                Text(L10n.string("sidebar.newTab"))
-                    .font(store.appearanceSettings.uiFont(size: fontSize, role: .body))
-                Spacer()
-            }
-            .foregroundStyle(palette.secondaryText)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6 * uiScale)
-
-            VStack(spacing: 4) {
-                ForEach(space.todayTabs) { tab in
-                    previewTabRow(tab: tab)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
-        }
-        .foregroundStyle(palette.primaryText)
-    }
-
-    private func previewTabRow(tab: BrowserTab) -> some View {
-        let isSelected = space.activeTabID == tab.id
-        let host = URLResolver.host(for: tab.isPinned ? (tab.homeURL ?? tab.url) : tab.url)
-        let iconURL = tab.isPinned ? (tab.pinnedFaviconURL ?? tab.faviconURL) : tab.faviconURL
-
-        return HStack(spacing: 8) {
-            FaviconView(
-                host: host,
-                iconURL: iconURL,
-                fallbackText: tab.displayTitle,
-                size: rowIconSize,
-                isDarkBackground: palette.isDarkTheme
-            )
-            SidebarTabTitleLabel(
-                parts: tab.sidebarTitleDisplay(), emphasized: isSelected,
-                dimmed: tab.isPinned && !store.isTabLoaded(tab.id), palette: palette,
-                appearance: store.appearanceSettings, fontSize: fontSize
-            )
-            Spacer(minLength: 4)
-            if isSelected && !tab.isPinned {
-                Image(systemName: "xmark")
-                    .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize * 0.72), role: .heavy))
-                    .foregroundStyle(palette.secondaryText)
-                    .frame(width: 18, height: 18)
-                    .background(palette.primaryText.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-            }
-        }
-        .padding(.leading, 8)
-        .padding(.trailing, 7)
-        .padding(.vertical, 6 * uiScale)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isSelected ? palette.activeSurfaceFill : .clear)
-        )
-    }
-
-    /// 差し替え時に行がずれないよう、寸法と色は `FolderTreeView` の静止状態に合わせる。
-    private func previewFolderTree(folder: TabFolder) -> AnyView {
-        let isDark = palette.isDarkTheme
-        let accent = folder.resolvedColor.accentColor(isDarkTheme: isDark)
-        let pill = RoundedRectangle(cornerRadius: 8, style: .continuous)
-
-        return AnyView(
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    HStack(spacing: 7) {
-                        FolderDisclosureTriangle(isExpanded: folder.isExpanded)
-                            .fill(folder.resolvedColor.labelColor(isDarkTheme: isDark).opacity(0.9))
-                            .frame(width: 8, height: 8)
-                        Text(folder.name)
-                            .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .foregroundStyle(palette.primaryText)
-                    }
-                    .padding(.leading, 10)
-                    .padding(.trailing, 13)
-                    .padding(.vertical, 5 * uiScale)
-                    .background(pill.fill(accent.opacity(isDark ? 0.16 : 0.19)))
-                    .overlay(pill.strokeBorder(accent.opacity(isDark ? 0.45 : 0.60), lineWidth: 1))
-
-                    Spacer(minLength: 4)
-                }
-                .padding(.leading, 6)
-                .padding(.trailing, 7)
-                .padding(.vertical, 2)
-
-                if folder.isExpanded {
-                    let childTabs = space.tabs(inFolder: folder.id)
-                    let childFolders = space.childFolders(of: folder.id)
-                    VStack(alignment: .leading, spacing: 4) {
-                        if childTabs.isEmpty && childFolders.isEmpty {
-                            Text(L10n.string("sidebar.emptyFolderHint"))
-                                .font(store.appearanceSettings.uiFont(size: max(10, fontSize - 2.5), role: .body))
-                                .foregroundStyle(palette.secondaryText.opacity(0.55))
-                                .padding(.leading, 6)
-                                .padding(.vertical, 3)
-                        } else {
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(childTabs) { tab in
-                                    previewTabRow(tab: tab)
-                                }
-                            }
-                            ForEach(childFolders) { sub in
-                                previewFolderTree(folder: sub)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 8.5)
-                    .overlay(alignment: .leading) {
-                        Capsule(style: .continuous)
-                            .fill(accent.opacity(isDark ? 0.80 : 0.88))
-                            .frame(width: 2.5)
-                            .padding(.vertical, 3)
-                    }
-                    .padding(.leading, 10)
-                }
-            }
-        )
     }
 }
 
