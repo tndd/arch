@@ -32,14 +32,6 @@ public final class BrowserStore {
 
     public var isCommandBarPresented: Bool = false
     public var commandBarMode: CommandBarMode = .newTab
-    public var isFindBarPresented: Bool = false
-    public var findBarQuery: String = ""
-    public var findBarFocusRequestID: Int = 0
-    public var findMatchIndex: Int = 0
-    public var findTotalMatches: Int = 0
-    public var findHasExecuted: Bool = false
-    @ObservationIgnored
-    internal var findSearchTask: Task<Void, Never>?
     public var isSpaceEditorPresented: Bool = false
     public var editingSpaceID: UUID?
 
@@ -91,6 +83,14 @@ public final class BrowserStore {
     public let vault: CredentialVault
     /// ページの言語判定と翻訳。
     public let translator: PageTranslator
+    /// グリッドのタイルの先読みと凍結。
+    public let warmup = FavoriteWarmup()
+    /// 別のタブへ移っても続く動画の小窓。
+    internal let video = BackgroundVideo()
+    /// ページ内検索。
+    public let find = FindInPage()
+    /// 変化のあったタブを光らせる合図。
+    public let pulses = TabPulses()
     public var experimentalSettings: ExperimentalEngineSettings
     public var spiSafeModeRevision: Int = 0
     public var systemPowerProfile: SystemPowerProfile = SystemPowerProfile()
@@ -117,33 +117,11 @@ public final class BrowserStore {
     /// Tabs whose WebView has settled content to show (its first load finished or failed,
     /// so the unpainted pre-load background is gone). Runtime only, never persisted.
     public var contentReadyTabIDs: Set<UUID> = []
-    /// Favorite tabs currently being prewarmed in-window behind the visible canvas.
-    /// Runtime only, never persisted.
-    public var prewarmingFavoriteTabIDs: Set<UUID> = []
-    /// Warm-and-Freeze (#162) により `_suspendPage:` で凍結待機中のタイル ID 集合（実行時のみ）。
-    public var warmFrozenTabIDs: Set<UUID> = []
     /// The most recent active tab known to have content to show. `displayedManagedTab`
     /// keeps it on screen while a newly selected tab's WebView is still loading its first
     /// page. Runtime only, never persisted.
     @ObservationIgnored
     internal var heldDisplayTabID: UUID?
-    @ObservationIgnored
-    internal var favoritePrewarmTask: Task<Void, Never>?
-    @ObservationIgnored
-    internal var hoverPrewarmTask: Task<Void, Never>?
-    @ObservationIgnored
-    internal var hoveredFavoriteTabID: UUID?
-    /// ホバー先読みが発火するまでの連続ホバー滞在時間 (#162)。
-    internal var hoverPrewarmDelay: Duration = .milliseconds(100)
-    /// 暖気時の `didFinish` 後に SPA ハイドレーション完了を待つ標準猶予時間 (#162)。
-    internal var postFinishHydrationSettleDelay: Duration = .seconds(3)
-    /// 凍結前に画面と通信が収まるのを待つ上限・確認の間隔・静かだとみなす時間。
-    internal var favoriteSettleTimeout: Duration = .seconds(60)
-    internal var favoriteSettlePollInterval: Duration = .seconds(1)
-    internal var favoriteNetworkQuietDuration: Duration = .milliseconds(1500)
-    internal var favoriteScreenStableDuration: Duration = .seconds(2)
-    /// 使用済みタイルを非表示にしてから凍結待機へ戻すまでの待機時間（秒、#162）。
-    internal var favoriteRefreezeIdleInterval: TimeInterval = 2 * 60
     @ObservationIgnored
     internal let allowsAutomaticFavoritePrewarm: Bool
     /// Brief paint grace after `didCommit` before revealing a newly loaded tab.
@@ -153,75 +131,6 @@ public final class BrowserStore {
     /// Grace period before automatic Deep Page Suspend fires after switching away from a tab (#64).
     public var deepSuspendGraceDelay: Duration = WebKitSPI.defaultDeepSuspendGraceDelay
 
-    /// Monotonic per-tab pulse counters incremented whenever a tab's state changes
-    /// (opened in background/foreground, navigated, reloaded, pinned/moved, slept, etc.)
-    /// so sidebar rows and favorite grid tiles reliably trigger a visual pulse every time.
-    public var tabPulseTokens: [UUID: Int] = [:]
-    /// Tabs currently within their active pulse window (~1.05s), used so newly mounted rows
-    /// pulse on appear while stale rows scrolled into view later never replay old pulses.
-    public var activeTabPulseIDs: Set<UUID> = []
-    /// Alias preserved for compatibility with existing callers/tests.
-    public var backgroundOpenedTabPulseIDs: Set<UUID> {
-        activeTabPulseIDs
-    }
-
-    @ObservationIgnored
-    internal var tabPulseTasks: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored
-    internal var lastTabPulseAt: [UUID: ContinuousClock.Instant] = [:]
-
-    /// Emits a visual pulse on the sidebar row or favorite grid tile for `tabID`.
-    /// Pass `coalesceInterval` for rapid lifecycle bursts (such as redirects or `didCommit` +
-    /// URL KVO arriving together) so a single transition produces one clean pulse.
-    public func triggerTabPulse(
-        _ tabID: UUID,
-        duration: Duration = .milliseconds(1050),
-        coalesceInterval: Duration = .zero
-    ) {
-        let now = ContinuousClock.now
-        if coalesceInterval > .zero,
-           let last = lastTabPulseAt[tabID],
-           now - last < coalesceInterval {
-            return
-        }
-        lastTabPulseAt[tabID] = now
-        tabPulseTokens[tabID, default: 0] += 1
-        activeTabPulseIDs.insert(tabID)
-        tabPulseTasks[tabID]?.cancel()
-        tabPulseTasks[tabID] = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: duration)
-            guard !Task.isCancelled, let self else { return }
-            self.activeTabPulseIDs.remove(tabID)
-            self.tabPulseTasks[tabID] = nil
-        }
-    }
-
-    public func tabPulseToken(for tabID: UUID) -> Int {
-        tabPulseTokens[tabID] ?? 0
-    }
-
-    public func isTabPulseActive(_ tabID: UUID) -> Bool {
-        activeTabPulseIDs.contains(tabID)
-    }
-
-    public func triggerBackgroundTabPulse(_ tabID: UUID, duration: Duration = .milliseconds(1050)) {
-        triggerTabPulse(tabID, duration: duration)
-    }
-
-    internal func clearTabPulseState(for tabID: UUID) {
-        tabPulseTasks.removeValue(forKey: tabID)?.cancel()
-        activeTabPulseIDs.remove(tabID)
-        tabPulseTokens.removeValue(forKey: tabID)
-        lastTabPulseAt.removeValue(forKey: tabID)
-    }
-
-    internal var backgroundVideoID: UUID?
-    internal var videoMinimized = false
-    internal var videoPinned = false
-    internal var videoAspect: CGFloat = 16.0 / 9
-    @ObservationIgnored internal weak var videoDock: NSView?
-    @ObservationIgnored internal var videoPanel: VideoPanel?
-    @ObservationIgnored internal var videoPanelTask: Task<Void, Never>?
     @ObservationIgnored
     internal var tabActivity = TabActivityTable()
     @ObservationIgnored
@@ -438,6 +347,9 @@ public final class BrowserStore {
         history.host = self
         vault.host = self
         translator.host = self
+        warmup.host = self
+        video.store = self
+        find.host = self
 
         if let backup = unusableStateBackup {
             logBehavior(
@@ -494,7 +406,7 @@ public final class BrowserStore {
             Task { @MainActor [weak self] in
                 self?.warmActiveWebsiteDataStores()
                 await self?.recompileAdBlocker(reloadActive: false)
-                self?.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
+                self?.warmup.scheduleFavoritePrewarmIfNeeded(initialDelay: .milliseconds(350))
                 self?.history.prewarm()
                 await self?.removeUnusedWebsiteData()
                 self?.archiveStaleFlowTabs()

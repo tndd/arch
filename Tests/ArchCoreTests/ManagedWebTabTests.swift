@@ -341,10 +341,10 @@ struct ManagedWebTabTests {
 
         managed.clearFindInPage()
 
-        store.presentFindBar()
-        #expect(store.isFindBarPresented == true)
-        store.dismissFindBar()
-        #expect(store.isFindBarPresented == false && store.findTotalMatches == 0)
+        store.find.present()
+        #expect(store.find.isPresented == true)
+        store.find.dismiss()
+        #expect(store.find.isPresented == false && store.find.totalMatches == 0)
     }
 
     @MainActor
@@ -732,7 +732,7 @@ struct ManagedWebTabTests {
 
         // 一時停止で操作欄を破棄しない。DOMからの削除は一時停止中でも拾う。
         store.handleFullScreenTransitionChanged(inProgress: true)
-        store.backgroundVideoID = tab.id
+        store.video.tabID = tab.id
         let state = try await managed.evaluateJSInClientWorld("""
         (() => {
             const v = document.querySelector('video');
@@ -745,34 +745,34 @@ struct ManagedWebTabTests {
         })()
         """)
         #expect(state == "15,640,")
-        #expect(store.backgroundVideoID == tab.id)
+        #expect(store.video.tabID == tab.id)
         #expect(!managed.runtime.isPlayingVideo)
-        #expect(store.videoPanel == nil)
+        #expect(store.video.panel == nil)
         store.handleFullScreenTransitionChanged(inProgress: false)
-        let panel = try #require(store.videoPanel)
+        let panel = try #require(store.video.panel)
         let dock = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 112.5))
-        store.videoPinned = true
-        store.refreshVideoPanel()
-        #expect(!panel.isVisible && store.videoPinned)
-        store.videoDock = dock
-        store.refreshVideoPanel()
+        store.video.isPinned = true
+        store.video.refreshPanel()
+        #expect(!panel.isVisible && store.video.isPinned)
+        store.video.dock = dock
+        store.video.refreshPanel()
         #expect(!panel.isVisible && panel.card.superview === dock)
         #expect(managed.webView.isDescendant(of: dock))
         #expect(managed.webView.frame.size == NSSize(width: 960, height: 600))
         store.isSidebarVisible = false
-        store.refreshVideoPanel()
+        store.video.refreshPanel()
         #expect(panel.isVisible && panel.card.window === panel)
-        store.minimizeVideo()
-        #expect(!panel.isVisible && store.backgroundVideoID == tab.id)
-        store.videoMinimized = false
-        store.refreshVideoPanel()
+        store.video.minimize()
+        #expect(!panel.isVisible && store.video.tabID == tab.id)
+        store.video.isMinimized = false
+        store.video.refreshPanel()
         #expect(panel.isVisible)
         #expect(!panel.styleMask.contains(.titled))
         #expect(panel.standardWindowButton(.closeButton) == nil)
         #expect(panel.contentView?.bounds.size == panel.frame.size)
         _ = try await managed.evaluateJSInClientWorld("document.querySelector('video').remove(); 'done'")
-        for _ in 0..<50 where store.backgroundVideoID != nil { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(store.backgroundVideoID == nil && store.videoPanel == nil)
+        for _ in 0..<50 where store.video.tabID != nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(store.video.tabID == nil && store.video.panel == nil)
         #expect(!panel.isVisible)
     }
 
@@ -853,11 +853,11 @@ struct ManagedWebTabTests {
         #expect(openedTab != nil)
         #expect(store.activeSpace.tabs.count == tabCountBefore + 1)
         if let openedID = openedTab?.id {
-            #expect(store.backgroundOpenedTabPulseIDs.contains(openedID))
+            #expect(store.pulses.activeIDs.contains(openedID))
             // 短い duration で自動解除されることも確認
-            store.triggerBackgroundTabPulse(openedID, duration: .milliseconds(60))
+            store.pulses.trigger(openedID, duration: .milliseconds(60))
             try? await Task.sleep(for: .milliseconds(160))
-            #expect(!store.backgroundOpenedTabPulseIDs.contains(openedID))
+            #expect(!store.pulses.activeIDs.contains(openedID))
         }
     }
 
@@ -948,34 +948,34 @@ struct ManagedWebTabTests {
 
         // 1) 通常タブ作成でパルスが発火
         let tab = store.openTab(url: URL(string: "https://example.com/start")!, activate: true)
-        let tokenAfterOpen = store.tabPulseToken(for: tab.id)
+        let tokenAfterOpen = store.pulses.token(for: tab.id)
         #expect(tokenAfterOpen == 1)
-        #expect(store.isTabPulseActive(tab.id))
+        #expect(store.pulses.isActive(tab.id))
 
         // 2) 通常画面遷移（URL 変更）でパルスが再発火（コアレス間隔後に確認）
         try? await Task.sleep(for: .milliseconds(340))
         store.navigateActiveTab(to: "https://example.com/next")
-        let tokenAfterNavigate = store.tabPulseToken(for: tab.id)
+        let tokenAfterNavigate = store.pulses.token(for: tab.id)
         #expect(tokenAfterNavigate > tokenAfterOpen)
-        #expect(store.isTabPulseActive(tab.id))
+        #expect(store.pulses.isActive(tab.id))
 
         // 3) 状態変更（ミュート・ピン留め・リネーム）でも毎回トークンが進む
         store.setTabMuted(tab.id, muted: true)
-        let tokenAfterMute = store.tabPulseToken(for: tab.id)
+        let tokenAfterMute = store.pulses.token(for: tab.id)
         #expect(tokenAfterMute == tokenAfterNavigate + 1)
 
         store.togglePin(tabID: tab.id)
-        let tokenAfterPin = store.tabPulseToken(for: tab.id)
+        let tokenAfterPin = store.pulses.token(for: tab.id)
         #expect(tokenAfterPin == tokenAfterMute + 1)
 
         store.renameTab(id: tab.id, title: "Renamed")
-        let tokenAfterRename = store.tabPulseToken(for: tab.id)
+        let tokenAfterRename = store.pulses.token(for: tab.id)
         #expect(tokenAfterRename == tokenAfterPin + 1)
 
         // 4) タブ削除でパルス状態がクリーンアップされる
         store.deleteTab(tab.id)
-        #expect(store.tabPulseToken(for: tab.id) == 0)
-        #expect(!store.isTabPulseActive(tab.id))
+        #expect(store.pulses.token(for: tab.id) == 0)
+        #expect(!store.pulses.isActive(tab.id))
     }
 
     @MainActor

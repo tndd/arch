@@ -15,7 +15,7 @@ extension BrowserStore {
                 let idleSince = max(tab.lastAccessedAt, powerSettings.flowArchiveSince)
                 guard now.timeIntervalSince(idleSince) >= limit,
                       tab.id != space.activeTabID, space.split?.contains(tab.id) != true,
-                      tab.id != backgroundVideoID, !isAudibleTab(tab.id, now: now),
+                      tab.id != video.tabID, !isAudibleTab(tab.id, now: now),
                       let url = tab.url, ManagedWebTab.isWebNavigationURL(url) else { continue }
                 staleIDs.append(tab.id)
             }
