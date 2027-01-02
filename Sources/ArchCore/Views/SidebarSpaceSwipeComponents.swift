@@ -97,6 +97,70 @@ extension SidebarView {
     }
 }
 
+/// 指に追従するスワイプの状態。進捗は毎コマ変わるので、読むビューを横移動するものだけに絞る (#200)。
+@Observable
+@MainActor
+internal final class SidebarSwipeState {
+    /// リアルタイム指追従スワイプおよび切替スライドの正規化進捗（`-1...1`、`0` で静止、#159）。
+    var progress: CGFloat = 0 {
+        didSet {
+            let new = progress > 0.001 ? 1 : (progress < -0.001 ? -1 : 0)
+            if new != direction { direction = new }
+        }
+    }
+    /// 進捗の向き。向きが変わる時だけ通知するので、プレビューの出し入れはこちらを読む。
+    private(set) var direction = 0
+}
+
+internal struct SidebarSwipeOffset: ViewModifier {
+    let swipe: SidebarSwipeState
+    let side: CGFloat
+    let pageWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        content.offset(x: (side + swipe.progress) * pageWidth)
+    }
+}
+
+/// 下部のスペース表示のうち、指に追従して動く点と選択ピル。
+internal struct SidebarSpaceIndicatorMarksView: View {
+    let swipe: SidebarSwipeState
+    let spaceIDs: [UUID]
+    let activeIndex: Int
+    let palette: SidebarThemePalette
+
+    private typealias Layout = SidebarView.SpaceIndicatorLayout
+
+    var body: some View {
+        let count = spaceIDs.count
+        let continuousIdx = Layout.continuousActiveIndex(
+            activeIndex: activeIndex,
+            swipeProgress: swipe.progress,
+            count: count
+        )
+
+        ZStack(alignment: .leading) {
+            // 非選択ドット（スペース色は反映せず白系モノトーンで統一、スワイプ進捗に連動遷移）
+            ForEach(Array(spaceIDs.enumerated()), id: \.element) { index, _ in
+                Circle()
+                    .fill(palette.secondaryText.opacity(0.55))
+                    .frame(width: Layout.dotWidth, height: Layout.dotWidth)
+                    .opacity(Layout.interpolatedDotOpacity(at: index, continuousActiveIndex: continuousIdx))
+                    .scaleEffect(Layout.interpolatedDotScale(at: index, continuousActiveIndex: continuousIdx))
+                    .offset(x: Layout.interpolatedDotMinX(at: index, continuousActiveIndex: continuousIdx, count: count))
+                    .allowsHitTesting(false)
+            }
+
+            // スワイプ・切替にリアルタイム連動して左右へ滑らかにスライドする常駐の白い選択ピル (#143, #159)
+            Capsule()
+                .fill(palette.primaryText.opacity(0.92))
+                .frame(width: Layout.pillWidth, height: Layout.dotWidth)
+                .offset(x: Layout.interpolatedPillMinX(continuousActiveIndex: continuousIdx, count: count))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 /// ピン留めと Flow の区切り線。Flow にタブがある時は「掃除」ボタンを出す。
 internal struct SidebarTodayDividerView: View {
     let store: BrowserStore

@@ -114,12 +114,22 @@ struct SidebarInteractionTests {
         store.isSpaceEditorPresented = false
         let rows = findViews(of: SidebarItemInteractionNSView.self, in: host)
         #expect(rows.count == 5)
-        for event in [SidebarSpaceSwipeEvent.changed(progress: -0.3), .cancelled] {
+        let firstRow = try #require(rows.first)
+        let startX = firstRow.convert(NSPoint.zero, to: host).x
+        var previousX = startX
+        for event in [SidebarSpaceSwipeEvent.changed(progress: -0.3), .changed(progress: -0.6), .cancelled] {
             sidebar.onInteractiveSwipe?(event)
             try await Task.sleep(for: .milliseconds(500))
             host.layoutSubtreeIfNeeded()
             let current = findViews(of: SidebarItemInteractionNSView.self, in: host)
             #expect(rows.allSatisfy { row in current.contains { $0 === row } })
+            let x = firstRow.convert(NSPoint.zero, to: host).x
+            if case .changed = event {
+                #expect(x < previousX - 20)
+            } else {
+                #expect(abs(x - startX) < 1)
+            }
+            previousX = x
         }
         // 確定後は、横移動中の一覧に旧フロー行が残ってフェードしないこと。
         sidebar.onInteractiveSwipe?(.changed(progress: -0.7))
