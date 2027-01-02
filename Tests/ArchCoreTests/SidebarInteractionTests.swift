@@ -403,6 +403,99 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
+    @Test("履歴パネルは画面の外から滑り込み、アプリが忙しくても止まらず、触れ直しても位置が飛ばない (#200)")
+    func historyDrawerSlides() async throws {
+        let (store, directory) = makeTestStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.isCommandBarPresented = false
+        store.isSidebarVisible = true
+        store.history.entries = (0..<200).map { HistoryEntry(title: "履歴 \($0)", urlString: "https://example.test/\($0)") }
+        store.history.revision += 1
+        let window = UnconstrainedTestWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 720),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        let host = NSHostingView(rootView: MainWindowView(store: store))
+        window.contentView = host
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        window.orderFront(nil)
+        func drawer() -> LibraryDrawerSwipeHostNSView? {
+            findViews(of: LibraryDrawerSwipeHostNSView.self, in: host).first
+        }
+        func edge() throws -> CGFloat {
+            CATransaction.flush()
+            let root = try #require(host.layer?.presentation())
+            let stage = try #require(findViews(of: LibraryDrawerStageNSView.self, in: host).first)
+            let panel = try #require(stage.subviews.last?.layer?.presentation())
+            return panel.convert(CGPoint(x: LibraryDrawerAnimation.width(of: store.activeLibrarySection), y: 0), to: root).x
+        }
+        func wait(until done: () throws -> Bool) async throws {
+            let limit = ContinuousClock.now + .seconds(3)
+            while try !done() && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(try done())
+        }
+        try await wait { drawer() != nil }
+        let panel = try #require(drawer())
+        let sidebar = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
+        let stage = try #require(findViews(of: LibraryDrawerStageNSView.self, in: host).first)
+        #expect(stage.hitTest(NSPoint(x: 100, y: 300)) == nil)
+
+        // ⌘Y: 開き始めた直後から、メインスレッドを塞いでも進む。
+        store.toggleHistoryDrawer()
+        let began = try edge()
+        #expect(began < 200)
+        usleep(150_000)
+        let moved = try edge()
+        #expect(moved > began + 200)
+        try await wait { try abs(edge() - 760) < 0.5 }
+        #expect(drawer() === panel)
+
+        // 指で閉じかけて戻す。端は指と同じ距離だけ動き、離しても飛ばない。
+        panel.onInteractiveSwipe?(.changed(progress: -0.25))
+        #expect(try abs(edge() - (760 - 0.25 * 792)) < 1)
+        #expect(abs(panel.swipeOrigin() + 0.25) < 0.01)
+        panel.onInteractiveSwipe?(.ended(targetOffset: 0))
+        #expect(try edge() >= 760 - 0.25 * 792 - 1)
+        #expect(store.isHistoryDrawerPresented)
+        try await wait { try abs(edge() - 760) < 0.5 }
+
+        // 弾いて閉じる途中で、左端のスペースから引き直す。
+        panel.onInteractiveSwipe?(.changed(progress: -0.2))
+        panel.onInteractiveSwipe?(.ended(targetOffset: 1, velocity: -2))
+        #expect(!store.isHistoryDrawerPresented)
+        #expect(stage.hitTest(NSPoint(x: 100, y: 300)) == nil)
+        try await Task.sleep(for: .milliseconds(50))
+        let origin = sidebar.swipeOrigin()
+        #expect(origin > 0)
+        sidebar.onInteractiveSwipe?(.changed(progress: origin))
+        let expected = origin * store.sidebarWidth - 32
+        #expect(try abs(edge() - expected) < 2)
+        #expect(drawer() === panel)
+        sidebar.onInteractiveSwipe?(.ended(targetOffset: -1, velocity: 1))
+        #expect(store.isHistoryDrawerPresented)
+        try await wait { try abs(edge() - 760) < 0.5 }
+
+        // 引き出しを取りやめると、パネルごと片付く。
+        store.toggleHistoryDrawer()
+        try await wait { drawer() !== panel }
+        sidebar.onInteractiveSwipe?(.changed(progress: 0.5))
+        #expect(!store.isHistoryDrawerPresented)
+        sidebar.onInteractiveSwipe?(.cancelled)
+        #expect(!store.isHistoryDrawerPresented)
+
+        // 用意していない幅の違う画面も、同じように開く。外側を押すと閉じる。
+        store.toggleLibraryDrawer(section: .downloads)
+        try await wait { try drawer() != nil && abs(edge() - 460) < 0.5 }
+        let current = try #require(findViews(of: LibraryDrawerStageNSView.self, in: host).first)
+        #expect(current.hitTest(NSPoint(x: 100, y: 300)) != nil)
+        #expect(current.hitTest(NSPoint(x: 600, y: 300)) === current.subviews.first)
+        #expect(drawer()?.bounds.width == 460)
+    }
+
+    @MainActor
     private func configureGeometry(on session: SidebarDragSession) {
         session.gridColumns = 2
         session.gridSpacing = 7
@@ -1181,15 +1274,9 @@ struct SidebarInteractionTests {
         let dismissEnd = tracker.consumeInteractive(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: [], hasPreciseDeltas: true, canSwipePrev: false, canSwipeNext: true, pageWidth: 260)
         #expect(dismissEnd.event == .ended(targetOffset: 1))
 
-        // LibraryDrawerGestureState の進捗計算
-        let gesture = LibraryDrawerGestureState()
-        #expect(gesture.effectiveProgress(isPresented: false) == 0)
-        #expect(gesture.effectiveProgress(isPresented: true) == 1)
-        gesture.interactivePullProgress = 0.4
-        #expect(abs(gesture.effectiveProgress(isPresented: false) - 0.4) < 0.001)
-        gesture.interactivePullProgress = 0
-        gesture.interactiveDismissProgress = 0.3
-        #expect(abs(gesture.effectiveProgress(isPresented: true) - 0.7) < 0.001)
+        // 引き出すパネルはサイドバーより広いので、その分だけ追従を続ける。
+        #expect(HorizontalTrackpadSwipeTracker.clampedProgress(raw: 2, canSwipePrev: true, canSwipeNext: false) == 1)
+        #expect(HorizontalTrackpadSwipeTracker.clampedProgress(raw: 2, canSwipePrev: true, canSwipeNext: false, prevLimit: 3) == 2)
     }
 }
 

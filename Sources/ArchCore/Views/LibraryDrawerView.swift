@@ -42,7 +42,6 @@ public struct LibraryDrawerView: View {
     @State internal var showArchivedSpaces: Bool = false
     @State private var isHistoryOrganizeMode: Bool = false
     @State private var historyKeyboardSelectedID: String? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var escapeMonitor = LibraryDrawerEscapeMonitor()
 
     public init(store: BrowserStore, drawerGestureState: LibraryDrawerGestureState? = nil) {
@@ -62,10 +61,7 @@ public struct LibraryDrawerView: View {
     }
 
     private var drawerWidth: CGFloat {
-        switch displayedSection {
-        case .downloads: return 460
-        case .spaces, .history, .activity: return 760
-        }
+        LibraryDrawerAnimation.width(of: displayedSection)
     }
 
     private var surfacePalette: LibraryDrawerSurfacePalette {
@@ -121,6 +117,7 @@ public struct LibraryDrawerView: View {
                         || store.isSpaceEditorPresented
                         || store.isCommandBarPresented
                 },
+                swipeOrigin: { [drawerGestureState] in (drawerGestureState?.openness ?? 1) - 1 },
                 onInteractiveSwipe: { event in
                     handleDrawerDismissSwipe(event)
                 }
@@ -143,9 +140,8 @@ public struct LibraryDrawerView: View {
                         startPoint: .leading,
                         endPoint: .trailing
                     )
-                    .frame(width: 32)
-                    .offset(x: 32)
-                    .opacity(store.isHistoryDrawerPresented || drawerGestureState?.isInteractivePulling == true ? 1 : 0)
+                    .frame(width: LibraryDrawerAnimation.shadowWidth)
+                    .offset(x: LibraryDrawerAnimation.shadowWidth)
                     .allowsHitTesting(false)
                 }
         }
@@ -292,48 +288,30 @@ public struct LibraryDrawerView: View {
     }
 
     internal func closeDrawer() {
-        drawerGestureState?.interactiveDismissProgress = 0
-        drawerGestureState?.interactivePullProgress = 0
         store.isHistoryDrawerPresented = false
     }
 
     private func handleDrawerDismissSwipe(_ event: SidebarSpaceSwipeEvent) {
+        guard let drawerGestureState else { return }
         switch event {
         case .changed(let progress):
-            // 左スワイプ（progress < 0）のみを指追従で反映する
-            let dismissAmount = max(0, min(1, -progress))
-            if displayedSection == .history && dismissAmount > 0 {
+            // 左スワイプ（progress < 0）だけを指に追従させる。
+            if displayedSection == .history && progress < 0 {
                 store.deferHistoryDrawerTitles()
             }
-            drawerGestureState?.interactiveDismissProgress = dismissAmount
+            drawerGestureState.follow(to: 1 + min(0, progress))
 
-        case .ended(let targetOffset, _):
+        case .ended(let targetOffset, let velocity):
+            drawerGestureState.settle(
+                open: targetOffset <= 0, velocity: velocity, response: LibraryDrawerAnimation.releaseResponse
+            )
             if targetOffset > 0 {
+                store.isHistoryDrawerPresented = false
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-                let animation = LibraryDrawerAnimation.transition(for: displayedSection, opening: false)
-                if displayedSection == .history { store.deferHistoryDrawerTitles() }
-                withAnimation(reduceMotion ? nil : animation, completionCriteria: .removed) {
-                    drawerGestureState?.interactiveDismissProgress = 1.0
-                } completion: {
-                    guard store.isHistoryDrawerPresented,
-                          (drawerGestureState?.interactiveDismissProgress ?? 0) >= 0.99 else { return }
-                    var noAnim = Transaction(animation: nil)
-                    noAnim.disablesAnimations = true
-                    withTransaction(noAnim) {
-                        store.isHistoryDrawerPresented = false
-                        drawerGestureState?.interactiveDismissProgress = 0
-                    }
-                }
-            } else {
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                    drawerGestureState?.interactiveDismissProgress = 0
-                }
             }
 
         case .cancelled:
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                drawerGestureState?.interactiveDismissProgress = 0
-            }
+            drawerGestureState.settle(open: true, response: LibraryDrawerAnimation.releaseResponse)
         }
     }
 }

@@ -52,8 +52,11 @@ public final class BrowserStore {
             if oldValue != isHistoryDrawerPresented && activeLibrarySection == .history {
                 deferHistoryDrawerTitles()
             }
+            if oldValue != isHistoryDrawerPresented { onHistoryDrawerPresentedChange?(isHistoryDrawerPresented) }
         }
     }
+    /// パネルの開閉を、画面の更新を待たずに始めるための通知 (#200)。
+    @ObservationIgnored internal var onHistoryDrawerPresentedChange: ((Bool) -> Void)?
     @ObservationIgnored internal var deferredDrawerTitles: [UUID: String] = [:]
     @ObservationIgnored internal var drawerTitleTask: Task<Void, Never>?
     @ObservationIgnored internal var drawerTitleDeadline = ContinuousClock.now

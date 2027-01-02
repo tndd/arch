@@ -168,13 +168,20 @@ public struct SidebarView: View {
                 dragSession: dragSession,
                 canSwipePrev: canSwipeToPreviousSpace,
                 canSwipeNext: canSwipeToNextSpace,
-                canPullLeadingDrawer: !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil,
+                canPullLeadingDrawer: canPullDrawer,
                 isSwipeSuspendedProvider: { [store] in
                     store.isHistoryDrawerPresented
                         || store.isSpaceEditorPresented
                         || store.isSiteControlPresented
                 },
-                swipeOrigin: { [swipe] in swipe.currentOffset },
+                leadingDrawerTravel: LibraryDrawerAnimation.travel(of: .history),
+                swipeOrigin: { [swipe, drawerGestureState] in
+                    // 閉じている途中のパネルに触れ直した時は、その位置から引き出す。
+                    if canPullDrawer, let openness = drawerGestureState?.openness, openness > 0 {
+                        return openness / drawerPullScale
+                    }
+                    return swipe.currentOffset
+                },
                 onInteractiveSwipe: { event in
                     handleInteractiveSwipe(event)
                 }
@@ -215,9 +222,17 @@ public struct SidebarView: View {
         return idx < activeSpaces.count - 1
     }
 
-    internal func handleInteractiveSwipe(_ event: SidebarSpaceSwipeEvent) {
-        let canPullDrawer = !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil
+    /// 左端のスペースでは、さらに右へのスワイプで履歴を引き出す。
+    private var canPullDrawer: Bool {
+        !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil
+    }
 
+    /// サイドバー幅を 1 とした指の移動量を、履歴の開き具合に直す。パネルの端が指と同じ距離だけ動く。
+    private var drawerPullScale: CGFloat {
+        store.sidebarWidth / LibraryDrawerAnimation.travel(of: .history)
+    }
+
+    internal func handleInteractiveSwipe(_ event: SidebarSpaceSwipeEvent) {
         switch event {
         case .changed(let progress):
             // 左端スペースからさらに右方向へスワイプしたときは履歴ドロワーを指追従で引き出す
@@ -227,32 +242,27 @@ public struct SidebarView: View {
                 }
                 if swipe.isMoving { swipe.rest(on: store.activeSpaceID) }
                 store.deferHistoryDrawerTitles()
-                drawerGestureState?.interactivePullProgress = min(1.0, max(0.0, progress))
+                drawerGestureState?.pull(to: progress * drawerPullScale)
                 return
             }
 
-            if drawerGestureState?.isInteractivePulling == true {
-                drawerGestureState?.interactivePullProgress = 0
-            }
+            if drawerGestureState?.isPulling == true { drawerGestureState?.settle(open: false) }
             swipe.follow(progress: progress, toward: neighborSpaceID(for: progress))
 
         case .ended(let targetOffset, let velocity):
-            let wasPullingDrawer = drawerGestureState?.isInteractivePulling == true
+            let wasPullingDrawer = drawerGestureState?.isPulling == true
             if canPullDrawer && (wasPullingDrawer || targetOffset < 0) {
                 swipe.rest(on: store.activeSpaceID)
+                drawerGestureState?.settle(
+                    open: targetOffset < 0, velocity: velocity * drawerPullScale,
+                    response: LibraryDrawerAnimation.releaseResponse
+                )
                 if targetOffset < 0 {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                     store.dismissTransientPopovers()
                     store.isCommandBarPresented = false
                     store.activeLibrarySection = .history
-                    withAnimation(reduceMotion ? nil : LibraryDrawerAnimation.historySlide) {
-                        store.isHistoryDrawerPresented = true
-                        drawerGestureState?.interactivePullProgress = 0
-                    }
-                } else {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
-                        drawerGestureState?.interactivePullProgress = 0
-                    }
+                    store.isHistoryDrawerPresented = true
                 }
                 return
             }
@@ -278,9 +288,7 @@ public struct SidebarView: View {
 
         case .cancelled:
             returnHome(velocity: 0)
-            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
-                drawerGestureState?.interactivePullProgress = 0
-            }
+            if drawerGestureState?.isPulling == true { drawerGestureState?.settle(open: false) }
         }
     }
 
