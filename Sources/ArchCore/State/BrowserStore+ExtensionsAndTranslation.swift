@@ -206,7 +206,7 @@ extension BrowserStore {
             history.updateTitle(title, urlString: url.absoluteString)
         }
         if activeTab?.id != tabID {
-            triggerTabPulse(tabID, coalesceInterval: .milliseconds(500))
+            pulses.trigger(tabID, coalesceInterval: .milliseconds(500))
         }
         if tabsAwaitingFaviconAfterHostChange.contains(tabID) {
             Task { @MainActor [weak self] in

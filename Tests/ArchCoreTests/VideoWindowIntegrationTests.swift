@@ -191,7 +191,7 @@ struct MiniPlayerVisibilityTests {
         NSApplication.shared.setActivationPolicy(.accessory)
         window.orderFrontRegardless()
         defer {
-            store.endBackgroundVideo()
+            store.video.end()
             window.orderOut(nil)
         }
         host.displayWebView(managed.webView)
@@ -203,17 +203,17 @@ struct MiniPlayerVisibilityTests {
         for _ in 0..<50 where !managed.runtime.isPlayingVideo { try await Task.sleep(for: .milliseconds(60)) }
         try #require(managed.runtime.isPlayingVideo)
 
-        store.backgroundVideoID = tab.id
-        store.controlBackgroundVideo(.watch)
-        store.videoPinned = true
+        store.video.tabID = tab.id
+        store.video.control(.watch)
+        store.video.isPinned = true
         let dock = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 124))
         container.addSubview(dock)
-        store.videoDock = dock
-        store.refreshVideoPanel()
+        store.video.dock = dock
+        store.video.refreshPanel()
         host.displayWebView(nil)
         try await Task.sleep(for: .milliseconds(300))
 
-        store.minimizeVideo()
+        store.video.minimize()
         try await Task.sleep(for: .milliseconds(500))
         let pausedWhileMinimized = try await managed.evaluateJSInClientWorld("String(document.querySelector('video')?.paused)")
         #expect(pausedWhileMinimized == "false")
@@ -249,7 +249,7 @@ struct MiniPlayerVisibilityTests {
         NSApplication.shared.setActivationPolicy(.accessory)
         window.orderFrontRegardless()
         defer {
-            store.endBackgroundVideo()
+            store.video.end()
             window.orderOut(nil)
         }
         host.displayWebView(managed.webView)
@@ -261,19 +261,19 @@ struct MiniPlayerVisibilityTests {
         for _ in 0..<50 where !managed.runtime.isPlayingVideo { try await Task.sleep(for: .milliseconds(60)) }
         try #require(managed.runtime.isPlayingVideo)
 
-        store.backgroundVideoID = tab.id
-        store.controlBackgroundVideo(.watch)
-        store.videoPinned = true
+        store.video.tabID = tab.id
+        store.video.control(.watch)
+        store.video.isPinned = true
         let dock = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 124))
         container.addSubview(dock)
-        store.videoDock = dock
-        store.refreshVideoPanel()
+        store.video.dock = dock
+        store.video.refreshPanel()
         host.displayWebView(nil)
         try await Task.sleep(for: .milliseconds(350))
         try #require(managed.webView.isDescendant(of: dock))
 
         // 1. 再生中に最小化 → 非表示による WebKit 自動一時停止を許容（強制再生しない）し、再表示で自動復帰。
-        store.minimizeVideo()
+        store.video.minimize()
         try await Task.sleep(for: .milliseconds(500))
         let hiddenState = try await managed.evaluateJSInClientWorld("String(document.hidden)+','+String(document.querySelector('video')?.paused)")
         #expect(hiddenState?.hasPrefix("true,") == true)
@@ -281,8 +281,8 @@ struct MiniPlayerVisibilityTests {
             #expect(managed.runtime.isVideoPausedByVisibility)
         }
 
-        store.videoMinimized = false
-        store.refreshVideoPanel()
+        store.video.isMinimized = false
+        store.video.refreshPanel()
         for _ in 0..<40 where !managed.runtime.isPlayingVideo { try await Task.sleep(for: .milliseconds(50)) }
         let resumedPaused = try await managed.evaluateJSInClientWorld("String(document.querySelector('video')?.paused)")
         #expect(resumedPaused == "false")
@@ -290,15 +290,15 @@ struct MiniPlayerVisibilityTests {
         #expect(!managed.runtime.isVideoPausedByVisibility)
 
         // 2. ユーザーが明示的に一時停止してから最小化 → 再表示しても停止を維持する。
-        store.controlBackgroundVideo(.pause)
+        store.video.control(.pause)
         for _ in 0..<30 where managed.runtime.isPlayingVideo || managed.runtime.isVideoPausedByVisibility { try await Task.sleep(for: .milliseconds(40)) }
         #expect(!managed.runtime.isPlayingVideo)
         #expect(!managed.runtime.isVideoPausedByVisibility)
 
-        store.minimizeVideo()
+        store.video.minimize()
         try await Task.sleep(for: .milliseconds(300))
-        store.videoMinimized = false
-        store.refreshVideoPanel()
+        store.video.isMinimized = false
+        store.video.refreshPanel()
         try await Task.sleep(for: .milliseconds(400))
         let stayedPaused = try await managed.evaluateJSInClientWorld("String(document.querySelector('video')?.paused)")
         #expect(stayedPaused == "true")
@@ -340,7 +340,7 @@ func realVideoWindowTransitions() async throws {
     window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
     defer {
-        store.endBackgroundVideo()
+        store.video.end()
         window.orderOut(nil)
     }
     host.displayWebView(managed.webView)
@@ -500,12 +500,12 @@ func realVideoWindowTransitions() async throws {
         }
     }
     let originalSize = managed.webView.frame.size
-    store.backgroundVideoID = tab.id
-    store.controlBackgroundVideo(.watch)
-    store.scheduleVideoPanel(for: tab.id)
+    store.video.tabID = tab.id
+    store.video.control(.watch)
+    store.video.schedulePanel(for: tab.id)
     host.displayWebView(nil)
     try await Task.sleep(for: .seconds(1))
-    let panel = try #require(store.videoPanel)
+    let panel = try #require(store.video.panel)
     #expect(panel.isVisible && managed.webView.frame.size == originalSize)
     let crop = try #require(managed.videoMeasurement?.crop(in: originalSize))
     if remote == nil { #expect(crop == NSRect(x: 80, y: 64, width: 480, height: 270)) }
@@ -513,29 +513,29 @@ func realVideoWindowTransitions() async throws {
     print("映像領域", r, "小窓", panel.card.bounds)
     #expect(abs(r.width - panel.card.bounds.width) < 1)
     #expect(abs(r.midY - panel.card.bounds.midY) < 1)
-    store.controlBackgroundVideo(.pause)
-    store.seekBackgroundVideo(to: 0.5)
+    store.video.control(.pause)
+    store.video.seek(to: 0.5)
     try await Task.sleep(for: .milliseconds(400))
     #expect(!managed.runtime.isPlayingVideo)
     let middle = try #require(managed.videoMeasurement)
     #expect(abs(middle.progress - 0.5) < 0.01)
     let dock = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 124))
     host.addSubview(dock)
-    store.videoPinned = true
+    store.video.isPinned = true
     // 固定ボタンの直後、SwiftUIが固定先を挿入するまでの空白期間。
-    store.refreshVideoPanel()
+    store.video.refreshPanel()
     #expect(!panel.isVisible)
-    store.videoDock = dock
-    store.refreshVideoPanel()
-    store.controlBackgroundVideo(.play)
+    store.video.dock = dock
+    store.video.refreshPanel()
+    store.video.control(.play)
     try await Task.sleep(for: .seconds(1))
     #expect(managed.webView.isDescendant(of: dock))
     #expect((managed.videoMeasurement?.progress ?? 0) > middle.progress)
     dock.removeFromSuperview()
-    store.refreshVideoPanel()
-    #expect(!panel.isVisible && store.videoPinned)
+    store.video.refreshPanel()
+    #expect(!panel.isVisible && store.video.isPinned)
     host.addSubview(dock)
-    store.refreshVideoPanel()
+    store.video.refreshPanel()
     #expect(!panel.isVisible && managed.webView.isDescendant(of: dock))
     let hasAudioTrack: Bool
     if remote != nil {
@@ -545,7 +545,7 @@ func realVideoWindowTransitions() async throws {
         let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
         hasAudioTrack = !audioTracks.isEmpty
     }
-    store.minimizeVideo()
+    store.video.minimize()
     try await Task.sleep(for: .milliseconds(500))
     if hasAudioTrack {
         #expect(managed.runtime.isPlayingVideo)
@@ -554,12 +554,12 @@ func realVideoWindowTransitions() async throws {
         if paused == "true" {
             #expect(managed.runtime.isVideoPausedByVisibility)
         }
-        store.videoMinimized = false
-        store.refreshVideoPanel()
+        store.video.isMinimized = false
+        store.video.refreshPanel()
         for _ in 0..<40 where !managed.runtime.isPlayingVideo { try await Task.sleep(for: .milliseconds(50)) }
         #expect(managed.runtime.isPlayingVideo)
     }
-    store.endBackgroundVideo()
+    store.video.end()
     host.displayWebView(managed.webView)
     #expect(managed.webView.superview === host)
 }
