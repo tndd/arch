@@ -196,7 +196,6 @@ public struct SidebarView: View {
                 canPullLeadingDrawer: !canSwipeToPreviousSpace && !isFloatingOverlay && drawerGestureState != nil,
                 isSwipeSuspendedProvider: { [store] in
                     store.isHistoryDrawerPresented
-                        || store.isCommandBarPresented
                         || store.isSpaceEditorPresented
                         || store.isSiteControlPresented
                 },
@@ -343,6 +342,7 @@ public struct SidebarView: View {
                 if targetOffset < 0 {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                     store.dismissTransientPopovers()
+                    store.isCommandBarPresented = false
                     store.activeLibrarySection = .history
                     withAnimation(reduceMotion ? nil : LibraryDrawerAnimation.historySlide) {
                         store.isHistoryDrawerPresented = true
@@ -362,6 +362,10 @@ public struct SidebarView: View {
             if targetOffset != 0 {
                 let previousSpace = store.activeSpace
                 if store.selectAdjacentSpace(offset: targetOffset) {
+                    // 入力中の検索は維持し、移動元のタブやフォルダを対象にした操作だけ閉じる。
+                    if store.isCommandBarPresented && store.commandBarMode != .newTab {
+                        store.isCommandBarPresented = false
+                    }
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                     let newIndex = store.activeSpaces.firstIndex(where: { $0.id == store.activeSpaceID }) ?? 0
                     lastObservedSpaceID = store.activeSpaceID

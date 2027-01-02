@@ -106,6 +106,12 @@ struct SidebarInteractionTests {
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(200))
         let sidebar = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
+        let suspended = try #require(sidebar.isSwipeSuspendedProvider)
+        store.presentCommandBar(mode: .newTab)
+        #expect(!suspended())
+        store.isSpaceEditorPresented = true
+        #expect(suspended())
+        store.isSpaceEditorPresented = false
         let rows = findViews(of: SidebarItemInteractionNSView.self, in: host)
         #expect(rows.count == 5)
         for event in [SidebarSpaceSwipeEvent.changed(progress: -0.3), .cancelled] {
@@ -122,9 +128,21 @@ struct SidebarInteractionTests {
         try await Task.sleep(for: .milliseconds(40))
         host.layoutSubtreeIfNeeded()
         #expect(store.activeSpaceID == second.id)
+        #expect(store.isCommandBarPresented)
         let landing = findViews(of: SidebarItemInteractionNSView.self, in: host)
         #expect(landing.count == 1)
         #expect(!landing.contains { view in rows.contains { $0 === view } })
+
+        try await Task.sleep(for: .milliseconds(450))
+        store.presentCommandBar(mode: .editCurrentURL)
+        #expect(!suspended())
+        sidebar.onInteractiveSwipe?(.changed(progress: 0.3))
+        sidebar.onInteractiveSwipe?(.cancelled)
+        #expect(store.isCommandBarPresented)
+        sidebar.onInteractiveSwipe?(.changed(progress: 0.7))
+        sidebar.onInteractiveSwipe?(.ended(targetOffset: -1))
+        #expect(store.activeSpaceID == store.spaces[0].id)
+        #expect(!store.isCommandBarPresented)
     }
 
     @MainActor
