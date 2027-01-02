@@ -16,6 +16,24 @@ public enum DownloadStatus: Equatable, Sendable {
     }
 }
 
+/// 予約中の更新がある間、次の更新を受け付けない。
+internal final class ProgressGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isPending = false
+
+    func enter() -> Bool {
+        lock.withLock {
+            guard !isPending else { return false }
+            isPending = true
+            return true
+        }
+    }
+
+    func leave() {
+        lock.withLock { isPending = false }
+    }
+}
+
 public struct DownloadItem: Identifiable, Equatable, Sendable {
     public let id: UUID
     public var filename: String
@@ -194,8 +212,13 @@ public final class BrowserDownloadManager: NSObject, WKDownloadDelegate {
     private func observeProgress(for download: WKDownload, itemID: UUID) {
         progressObservations[itemID]?.forEach { $0.invalidate() }
         let progress = download.progress
+        let gate = ProgressGate()
         let observation = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] prog, _ in
+            // 受信のたびに届くので、画面へは 0.1 秒に 1 回だけ伝える。
+            guard gate.enter() else { return }
             Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(100))
+                gate.leave()
                 self?.updateProgress(
                     id: itemID,
                     receivedBytes: prog.completedUnitCount,

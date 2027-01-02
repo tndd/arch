@@ -24,12 +24,34 @@ internal enum CommandSuggestion: Identifiable {
     }
 }
 
+/// 候補の何番目を選んでいるか。
+@MainActor
+@Observable
+internal final class CommandBarSelection {
+    var index = 0
+}
+
+private struct CommandBarSelectableRow<Content: View>: View {
+    let selection: CommandBarSelection
+    let index: Int
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(selection.index == index)
+    }
+}
+
 public struct CommandBarView: View {
     @Bindable public var store: BrowserStore
     @State internal var query: String = ""
     @State internal var modeState: CommandBarModeState = .search
     @State internal var keyboardPointer = NSEvent.mouseLocation
-    @State internal var selectedIndex: Int = 0
+    @State private var selection = CommandBarSelection()
+    /// 本体の `body` では読まない。読むと、選択が動くたびに候補の検索からやり直しになる。
+    internal var selectedIndex: Int {
+        get { selection.index }
+        nonmutating set { if selection.index != newValue { selection.index = newValue } }
+    }
     @State internal var remoteSuggestions: [String] = []
     @State internal var suggestTask: Task<Void, Never>?
     @FocusState internal var isInputFocused: Bool
@@ -126,7 +148,9 @@ public struct CommandBarView: View {
 
                 VStack(spacing: 4) {
                     ForEach(Array(currentSuggestions.enumerated()), id: \.element.id) { index, suggestion in
-                        suggestionRow(suggestion, isSelected: index == selectedIndex)
+                        CommandBarSelectableRow(selection: selection, index: index) { isSelected in
+                            suggestionRow(suggestion, isSelected: isSelected)
+                        }
                             .contentShape(RoundedRectangle(cornerRadius: 11))
                             .onTapGesture {
                                 selectedIndex = index
