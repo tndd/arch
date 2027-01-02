@@ -171,6 +171,20 @@ struct SecurityBoundaryTests {
         #expect(matches("^https://[a-z]+\\.a\\.example/", 4, "sub.a.example"))
     }
 
+    @Test("誰でも取得できる階層は、下のサイトと同じ持ち主とみなさない", arguments: [
+        ("alice.github.io", "github.io", false),
+        ("github.io", "alice.github.io", false),
+        ("alice.github.io", "alice.github.io", true),
+        ("alice.github.io", "docs.alice.github.io", true),
+        ("shop.co.jp", "co.jp", false),
+        ("login.example.com", "example.com", true),
+        ("example.com", "login.example.com", true)
+    ])
+    func sharedDomainsDoNotMatch(saved: String, page: String, expected: Bool) {
+        let item = BitwardenVaultItem(id: "1", name: "n", login: BitwardenLogin(uris: [BitwardenURI(uri: "https://\(saved)")]))
+        #expect(item.matchesHost(page) == expected)
+    }
+
     @Test("認証情報は https と、この Mac 内の http にだけ入力する", arguments: [
         ("https://a.example/", true),
         ("http://a.example/", false),
