@@ -24,6 +24,40 @@ struct ReviewRegressionTests {
         #expect(store.activeSpace.todayTabs.isEmpty)
     }
 
+    @Test("⌘⇧K は、今のスペースのフローだけを消し、ストックを開かない")
+    func clearTodayTouchesOnlyCurrentFlow() {
+        let store = makeStore()
+        let folder = TabFolder(name: "F")
+        let flow = (0..<3).map { BrowserTab(title: "flow\($0)", urlString: "https://f\($0).example/") }
+        let stock = [
+            BrowserTab(title: "stock", urlString: "https://s.example/", isPinned: true),
+            BrowserTab(title: "in folder", urlString: "https://i.example/", folderID: folder.id)
+        ]
+        store.spaces[0].folders = [folder]
+        store.spaces[0].tabs = [stock[0], flow[0], stock[1], flow[1], flow[2]]
+        store.spaces[1].tabs = [BrowserTab(title: "other", urlString: "https://o.example/")]
+        store.activeSpaceID = store.spaces[0].id
+        store.spaces[0].activeTabID = flow[1].id
+        let (grid, other, loaded) = (store.sharedFavorites, store.spaces[1], store.loadedTabIDs)
+
+        store.clearTodayTabs()
+        #expect(store.spaces[0].tabs == stock)
+        #expect(store.spaces[0].folders == [folder])
+        #expect(store.sharedFavorites == grid)
+        #expect(store.spaces[1] == other)
+        #expect(store.activeTabID == nil)
+        #expect(store.loadedTabIDs.subtracting(loaded).isEmpty)
+
+        store.performToastAction()
+        #expect(store.spaces[0].tabs.map(\.id) == [stock[0], flow[0], stock[1], flow[1], flow[2]].map(\.id))
+        #expect(store.activeTabID == flow[1].id)
+
+        // 分割で隣に見えていたストックは、そのまま残す。
+        store.spaces[0].split = TabSplit(leadingID: flow[1].id, trailingID: stock[0].id)
+        store.clearTodayTabs()
+        #expect(store.activeTabID == stock[0].id && store.spaces[0].split == nil)
+    }
+
     @Test("題名の変化で履歴を増やさず、前のページの題名も残さない")
     func titleChangesDoNotAddHistory() {
         let store = makeStore()
