@@ -2,19 +2,68 @@ import SwiftUI
 
 // MARK: - Floating Drag Preview Overlay (Bidirectional Tab <-> Tile Morphing)
 
-internal struct SidebarFloatingDragOverlay: View {
+/// ドラッグ中のタブやフォルダのカード。
+///
+/// 手の動きで変わるのは位置だけなので、SwiftUI を通さずカードの面ごと動かす。
+internal struct SidebarFloatingDragOverlay: NSViewRepresentable {
+    let store: BrowserStore
+    let dragSession: SidebarDragSession
+    let palette: SidebarThemePalette
+
+    func makeNSView(context: Context) -> SidebarDragCardNSView {
+        let view = SidebarDragCardNSView(card: NSHostingView(rootView: AnyView(
+            SidebarDragCard(store: store, dragSession: dragSession, palette: palette)
+        )))
+        dragSession.dragCard = view
+        view.follow(dragSession.dragLocation)
+        return view
+    }
+
+    func updateNSView(_ nsView: SidebarDragCardNSView, context: Context) {}
+}
+
+internal final class SidebarDragCardNSView: NSView {
+    /// 幅いっぱいのカードと影が収まり、つかんだ位置のずれも含められる大きさ。
+    private static let canvas = NSSize(width: 960, height: 280)
+    private let card: NSHostingView<AnyView>
+
+    fileprivate init(card: NSHostingView<AnyView>) {
+        self.card = card
+        super.init(frame: .zero)
+        wantsLayer = true
+        card.sizingOptions = []
+        card.safeAreaRegions = []
+        card.frame = NSRect(origin: .zero, size: Self.canvas)
+        addSubview(card)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// カードの中心を `location` に合わせる。
+    func follow(_ location: CGPoint) {
+        card.setFrameOrigin(NSPoint(
+            x: location.x - Self.canvas.width / 2, y: location.y - Self.canvas.height / 2
+        ))
+    }
+}
+
+private struct SidebarDragCard: View {
     let store: BrowserStore
     let dragSession: SidebarDragSession
     let palette: SidebarThemePalette
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        ZStack {
             if let tabVisual = dragSession.draggedTabVisual {
                 FloatingDraggedTabCard(
                     store: store,
                     visual: tabVisual,
                     asTile: dragSession.isHoveringGrid,
-                    dragLocation: dragSession.dragLocation,
                     grabOffset: dragSession.dragGrabOffset,
                     rowWidth: max(140, dragSession.rowWidth),
                     rowHeight: max(28, dragSession.rowHeight),
@@ -28,7 +77,6 @@ internal struct SidebarFloatingDragOverlay: View {
                 FloatingDraggedFolderCard(
                     store: store,
                     visual: folderVisual,
-                    dragLocation: dragSession.dragLocation,
                     grabOffset: dragSession.dragGrabOffset,
                     rowWidth: max(140, dragSession.rowWidth),
                     rowHeight: max(28, dragSession.rowHeight),
@@ -38,8 +86,7 @@ internal struct SidebarFloatingDragOverlay: View {
                 )
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .allowsHitTesting(false)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -47,7 +94,6 @@ private struct FloatingDraggedTabCard: View {
     let store: BrowserStore
     let visual: DraggedTabVisual
     let asTile: Bool
-    let dragLocation: CGPoint
     let grabOffset: CGPoint
     let rowWidth: CGFloat
     let rowHeight: CGFloat
@@ -161,7 +207,6 @@ private struct FloatingDraggedTabCard: View {
         .offset(x: activeOffset.x, y: activeOffset.y)
         .animation(.spring(response: 0.28, dampingFraction: 0.78), value: asTile)
         .animation(.spring(response: 0.20, dampingFraction: 0.78), value: hasLifted)
-        .position(dragLocation)
         .onAppear {
             hasLifted = true
         }
@@ -171,7 +216,6 @@ private struct FloatingDraggedTabCard: View {
 private struct FloatingDraggedFolderCard: View {
     let store: BrowserStore
     let visual: DraggedFolderVisual
-    let dragLocation: CGPoint
     let grabOffset: CGPoint
     let rowWidth: CGFloat
     let rowHeight: CGFloat
@@ -205,6 +249,6 @@ private struct FloatingDraggedFolderCard: View {
             )
         }
         .shadow(color: .black.opacity(palette.isDarkTheme ? 0.45 : 0.22), radius: 12, y: 5)
-        .position(x: dragLocation.x + grabOffset.x, y: dragLocation.y + grabOffset.y)
+        .offset(x: grabOffset.x, y: grabOffset.y)
     }
 }

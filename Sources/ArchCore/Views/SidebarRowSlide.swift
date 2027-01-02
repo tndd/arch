@@ -1,9 +1,12 @@
 import AppKit
+import SwiftUI
 
 internal struct SidebarRowState: Equatable {
     /// フローの行の並び。
     var flowIDs: [UUID]
     var selectedID: UUID?
+    /// ドラッグ中に空けている場所。
+    var dropTarget: BrowserStore.SidebarTabDropTarget?
 }
 
 /// フローの行が増減した時に残りの行が詰まる動きと、選択の面が移る動き。
@@ -16,7 +19,7 @@ internal struct SidebarRowSlide {
     private static let selectionResponse: TimeInterval = 0.2
     private static let insertedOffset: CGFloat = -10
 
-    private let oldRows: [UUID: CGRect]
+    private let oldRows: [AnyHashable: CGRect]
 
     init(page: NSView) {
         oldRows = Self.rows(in: page)
@@ -25,7 +28,9 @@ internal struct SidebarRowSlide {
     /// 配置が済んだ後に呼ぶ。
     func run(in page: NSView, from old: SidebarRowState, to new: SidebarRowState) {
         let newRows = Self.rows(in: page)
-        if old.flowIDs != new.flowIDs {
+        if old.dropTarget != new.dropTarget {
+            slideRows(Array(newRows.keys), to: newRows, in: page)
+        } else if old.flowIDs != new.flowIDs {
             slideRows(new.flowIDs, to: newRows, in: page)
         } else if let from = old.selectedID.flatMap({ oldRows[$0] }), let to = new.selectedID.flatMap({ newRows[$0] }) {
             slideSelection(from: from, to: to, in: page)
@@ -64,7 +69,7 @@ internal struct SidebarRowSlide {
         layer.add(animation, forKey: "rowSlide-\(motion.began)")
     }
 
-    private func slideRows(_ rowIDs: [UUID], to newRows: [UUID: CGRect], in page: NSView) {
+    private func slideRows(_ rowIDs: [AnyHashable], to newRows: [AnyHashable: CGRect], in page: NSView) {
         guard let root = page.layer else { return }
         var moves: [(rect: CGRect, offset: CGFloat, isNew: Bool)] = []
         for id in rowIDs {
@@ -105,11 +110,30 @@ internal struct SidebarRowSlide {
         }
     }
 
-    private static func rows(in page: NSView) -> [UUID: CGRect] {
-        var result: [UUID: CGRect] = [:]
-        SidebarItemInteractionNSView.forEachRow(in: page) { result[$0] = $1.convert($1.bounds, to: page) }
+    private static func rows(in page: NSView) -> [AnyHashable: CGRect] {
+        var result: [AnyHashable: CGRect] = [:]
+        func visit(_ view: NSView) {
+            let id: AnyHashable? = switch view {
+            case let row as SidebarItemInteractionNSView: row.tabID.map(AnyHashable.init) ?? AnyHashable(ObjectIdentifier(row))
+            case is SidebarSlideMarkNSView: AnyHashable(ObjectIdentifier(view))
+            default: nil
+            }
+            guard let id else { return view.subviews.forEach(visit) }
+            result[id] = view.convert(view.bounds, to: page)
+        }
+        visit(page)
         return result
     }
+}
+
+/// タブでもフォルダでもない行（区切りと「新規タブ」）の位置の目印。
+internal struct SidebarSlideMark: NSViewRepresentable {
+    func makeNSView(context: Context) -> SidebarSlideMarkNSView { SidebarSlideMarkNSView() }
+    func updateNSView(_ nsView: SidebarSlideMarkNSView, context: Context) {}
+}
+
+internal final class SidebarSlideMarkNSView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 extension SidebarItemInteractionNSView {

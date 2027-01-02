@@ -304,8 +304,11 @@ internal final class SidebarPageHostingView: NSHostingView<SidebarSpacePageView>
     override func layout() {
         let old = rowState
         rowState = model.rowState(in: store)
+        if dragSession.isDragging { rowState.dropTarget = dragSession.previewTarget }
         guard rowState != old else { return super.layout() }
-        let animates = window != nil && !isHiddenOrHasHiddenAncestor && !dragSession.isDragging
+        // グリッドとの出入りは一覧の外の高さも変わるので、SwiftUI の動きに任せる。
+        let reorders = old.dropTarget?.isGrid == false && rowState.dropTarget?.isGrid == false
+        let animates = window != nil && !isHiddenOrHasHiddenAncestor && (reorders || !dragSession.isDragging)
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let slide = animates ? SidebarRowSlide(page: self) : nil
         super.layout()

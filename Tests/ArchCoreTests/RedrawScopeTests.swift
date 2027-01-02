@@ -143,4 +143,78 @@ struct RedrawScopeTests {
             #expect(window.passes <= 15)
         }
     }
+
+    private func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        (view as? T) ?? view.subviews.lazy.compactMap { first(type, in: $0) }.first
+    }
+
+    @Test("幅の変更とタブのドラッグは、動かしている間に配置をやり直さない")
+    func drags() async throws {
+        let (store, ids) = makeStore(todayTabs: 8)
+        store.isCommandBarPresented = false
+        let window = CountingWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        let content = NSHostingView(rootView: MainWindowView(store: store))
+        window.contentView = content
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .milliseconds(1500))
+
+        // 幅: 線だけが動き、離した時に一度だけ変わる。範囲の外へは出ない。
+        let handle = try #require(first(ResizeDividerNSView.self, in: content))
+        let start = handle.convert(NSPoint(x: 3, y: 300), to: nil)
+        func mouse(_ type: NSEvent.EventType, _ dx: CGFloat) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: start.x + dx, y: start.y), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        let width = store.sidebarWidth
+        window.passes = 0
+        handle.mouseDown(with: try mouse(.leftMouseDown, 0))
+        for step in 1...10 {
+            handle.mouseDragged(with: try mouse(.leftMouseDragged, CGFloat(step * 4)))
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(store.sidebarWidth == width && handle.line != nil)
+        #expect(window.passes <= 3)
+        handle.mouseUp(with: try mouse(.leftMouseUp, 40))
+        #expect(store.sidebarWidth == width + 40 && handle.line == nil)
+        handle.mouseDown(with: try mouse(.leftMouseDown, 0))
+        handle.mouseDragged(with: try mouse(.leftMouseDragged, 900))
+        handle.mouseUp(with: try mouse(.leftMouseUp, 900))
+        #expect(store.sidebarWidth == 380)
+        try await Task.sleep(for: .milliseconds(500))
+
+        // タブ: カードの移動では配置せず、別の行へ移った時も毎コマは配置しない。
+        let host = try #require(first(SidebarDragHostNSView.self, in: content))
+        let session = try #require(host.dragSession)
+        var row = CGRect.zero
+        SidebarItemInteractionNSView.forEachRow(in: content) {
+            if $0 == ids[5] { row = host.convert($1.convert($1.bounds, to: nil), from: nil) }
+        }
+        let visual = DraggedTabVisual(
+            tabID: ids[5], title: "T5", host: nil, iconURL: nil, count: 1, isDarkBackground: false, startedAsTile: false
+        )
+        session.beginTabDrag(
+            ids: [ids[5]], visual: visual, store: store, itemFrameInSidebar: row,
+            cursorInSidebar: CGPoint(x: row.midX, y: row.midY), installMonitors: false
+        )
+        defer { session.cancelDrag() }
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(session.dragCard != nil)
+        window.passes = 0
+        for step in 1...10 {
+            session.updateDrag(at: CGPoint(x: row.midX + CGFloat(step), y: row.midY), store: store)
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(window.passes <= 3)
+        window.passes = 0
+        session.updateDrag(at: CGPoint(x: row.midX, y: row.midY - row.height * 3), store: store)
+        #expect(session.previewTarget != .today(index: 5))
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(window.passes <= 12)
+    }
 }

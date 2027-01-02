@@ -70,7 +70,11 @@ internal final class SidebarDragSession {
     var folderDropTargetParentNil: Bool = false
 
     /// Current pointer position in `SidebarDragSpace` (top-left origin).
-    var dragLocation: CGPoint = .zero
+    /// SwiftUI には見せない。1 移動ごとに一覧を更新せず、カードの位置だけを直接動かす。
+    @ObservationIgnored var dragLocation: CGPoint = .zero {
+        didSet { dragCard?.follow(dragLocation) }
+    }
+    @ObservationIgnored weak var dragCard: SidebarDragCardNSView?
     /// Offset from cursor to the grabbed item's center when drag started.
     var dragGrabOffset: CGPoint = .zero
     /// Visual descriptor for the floating dragged tab(s).
@@ -290,8 +294,15 @@ internal final class SidebarDragSession {
                 hoverTargetFolderID = resolution.hoverFolderID
             }
             if let nextTarget = resolution.target, nextTarget != previewTarget {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                    previewTarget = nextTarget
+                if previewTarget?.isGrid == false, !nextTarget.isGrid {
+                    // 配置は一度で済ませ、行の動きは `SidebarRowSlide` が付ける。
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { previewTarget = nextTarget }
+                } else {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        previewTarget = nextTarget
+                    }
                 }
             }
         } else if let draggedFolderID = draggingFolderID {
@@ -772,5 +783,11 @@ internal final class SidebarDragSession {
             self.resignActiveObserver = nil
         }
         activeStore = nil
+    }
+}
+
+extension BrowserStore.SidebarTabDropTarget {
+    internal var isGrid: Bool {
+        if case .favorites = self { true } else { false }
     }
 }

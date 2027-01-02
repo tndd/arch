@@ -108,8 +108,10 @@ internal struct SidebarSpacePageView: View {
                 store: store, showsClear: !space.todayTabs.isEmpty, fontSize: fontSize, palette: palette
             )
             .onSidebarFrameChange { model.sections.todayDivider = $0 }
+            .background(SidebarSlideMark())
 
             newTabButton(palette: palette)
+                .background(SidebarSlideMark())
 
             todaySection(space: space, palette: palette)
                 .onSidebarFrameChange { model.sections.today = $0 }
