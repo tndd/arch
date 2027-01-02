@@ -5,8 +5,7 @@ extension CommandBarView {
     internal func modePillBadge(_ mode: CommandBarSpecialMode) -> some View {
         let accent = modeAccentColor(mode)
         return HStack(spacing: 6) {
-            Image(systemName: mode.iconName)
-                .font(.system(size: 12, weight: .semibold))
+            ArchSymbolImage(name: mode.iconName, pointSize: 12, weight: .semibold)
             Text(mode.title)
                 .font(store.appearanceSettings.uiFont(size: 13, role: .emphasis))
             Button {
@@ -129,8 +128,7 @@ extension CommandBarView {
 
             case .selectMode(let mode):
                 let accent = modeAccentColor(mode)
-                Image(systemName: mode.iconName)
-                    .font(.system(size: 15.5, weight: .semibold))
+                ArchSymbolImage(name: mode.iconName, pointSize: 15.5, weight: .semibold)
                     .foregroundStyle(isSelected ? .white : accent)
                     .frame(width: 26, height: 26)
                     .background(
@@ -175,8 +173,7 @@ extension CommandBarView {
                 trailingPill(label: L10n.tr("結果をコピー"), isSelected: isSelected)
 
             case .action(_, let title, _, let icon, _):
-                Image(systemName: icon)
-                    .font(.system(size: 16))
+                ArchSymbolImage(name: icon, pointSize: 16)
                     .foregroundStyle(isSelected ? .white : .secondary)
                     .frame(width: 26, height: 26)
 

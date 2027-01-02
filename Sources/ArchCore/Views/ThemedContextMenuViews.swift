@@ -308,8 +308,7 @@ internal struct ThemedContextMenuView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(theme.primaryTextColor)
             } else if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: 13, weight: .medium))
+                ArchSymbolImage(name: systemImage, pointSize: 13, weight: .medium)
                     .foregroundStyle(iconColor)
             }
         }
