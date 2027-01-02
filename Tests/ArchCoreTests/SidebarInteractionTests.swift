@@ -79,13 +79,17 @@ struct SidebarInteractionTests {
     }
 
     @MainActor
-    @Test("スペースのスワイプ中と取り消し後で、タブ行を作り直さない (#200)")
+    @Test("スワイプ中と取消時は行を維持し、確定時はフローを即座に入れ替える (#200)")
     func spaceSwipeKeepsRows() async throws {
         let (store, directory) = makeTestStore()
         defer { try? FileManager.default.removeItem(at: directory) }
+        store.sharedFavorites = []
+        store.spaces[0].folders = []
         store.spaces[0].tabs = (0..<5).map { BrowserTab(title: "\($0)", urlString: "https://\($0).example/") }
         var second = Space(name: "次")
         second.tabs = [BrowserTab(title: "次", urlString: "https://next.example/")]
+        store.spaces[0].activeTabID = store.spaces[0].tabs.first?.id
+        second.activeTabID = second.tabs.first?.id
         store.spaces = [store.spaces[0], second]
         store.activeSpaceID = store.spaces[0].id
         let window = UnconstrainedTestWindow(
@@ -103,7 +107,7 @@ struct SidebarInteractionTests {
         try await Task.sleep(for: .milliseconds(200))
         let sidebar = try #require(findViews(of: SidebarDragHostNSView.self, in: host).first)
         let rows = findViews(of: SidebarItemInteractionNSView.self, in: host)
-        #expect(rows.count >= 5)
+        #expect(rows.count == 5)
         for event in [SidebarSpaceSwipeEvent.changed(progress: -0.3), .cancelled] {
             sidebar.onInteractiveSwipe?(event)
             try await Task.sleep(for: .milliseconds(500))
@@ -111,6 +115,16 @@ struct SidebarInteractionTests {
             let current = findViews(of: SidebarItemInteractionNSView.self, in: host)
             #expect(rows.allSatisfy { row in current.contains { $0 === row } })
         }
+        // 確定後は、横移動中の一覧に旧フロー行が残ってフェードしないこと。
+        sidebar.onInteractiveSwipe?(.changed(progress: -0.7))
+        try await Task.sleep(for: .milliseconds(100))
+        sidebar.onInteractiveSwipe?(.ended(targetOffset: 1))
+        try await Task.sleep(for: .milliseconds(40))
+        host.layoutSubtreeIfNeeded()
+        #expect(store.activeSpaceID == second.id)
+        let landing = findViews(of: SidebarItemInteractionNSView.self, in: host)
+        #expect(landing.count == 1)
+        #expect(!landing.contains { view in rows.contains { $0 === view } })
     }
 
     @MainActor
