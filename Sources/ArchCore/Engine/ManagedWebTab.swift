@@ -241,6 +241,12 @@ public final class ManagedWebTab: NSObject {
         archWebView.swipeSnapshotProvider = { [weak self] direction in
             self?.cachedSwipeSnapshot(for: direction)
         }
+        archWebView.cachedSnapshot = { [weak self] item in
+            self?.snapshotCache.image(forItemID: ObjectIdentifier(item), urlString: item.url.absoluteString)
+        }
+        archWebView.snapSwipe.navigate = { [weak self] direction in
+            direction == .back ? self?.goBack() : self?.goForward()
+        }
         archWebView.onBecameVisibleInWindow = { [weak self] in
             self?.resumeMutedAutoplayVideosIfNeeded()
             self?.restoreCaretAndInputReadinessIfNeeded()
@@ -440,6 +446,8 @@ public final class ManagedWebTab: NSObject {
         snapshotCache.clear()
         if let archWV = webView as? ArchWebView {
             archWV.swipeSnapshotProvider = nil
+            archWV.cachedSnapshot = nil
+            archWV.snapSwipe.finish()
             archWV.onBecameVisibleInWindow = nil
             archWV.onDidMoveToWindow = nil
         }

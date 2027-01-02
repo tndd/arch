@@ -163,6 +163,12 @@ public final class ArchWebView: WKWebView {
 
     let videoFullscreenZoom = VideoFullscreenZoom()
     public var swipeSnapshotProvider: ((SwipeNavigationDirection) -> CGImage?)?
+    var cachedSnapshot: ((WKBackForwardListItem) -> CGImage?)?
+    private(set) lazy var snapSwipe: SnapSwipeController = {
+        let controller = SnapSwipeController()
+        controller.webView = self
+        return controller
+    }()
     public var onBecameVisibleInWindow: (() -> Void)?
     public var onDidMoveToWindow: ((NSWindow?) -> Void)?
     nonisolated(unsafe) private var trackingTimer: Timer?
@@ -251,6 +257,8 @@ public final class ArchWebView: WKWebView {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         videoFullscreenZoom.moved(self)
+        if window == nil { snapSwipe.finish() }
+        snapSwipe.refresh()
         onDidMoveToWindow?(window)
         if window != nil && !isHidden {
             onBecameVisibleInWindow?()
@@ -296,6 +304,8 @@ public final class ArchWebView: WKWebView {
     }
 
     public override func scrollWheel(with event: NSEvent) {
+        if snapSwipe.handle(event) { return }
+
         let isHorizontalGesture = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
             && (event.phase == .began || event.phase == .changed)
             && allowsBackForwardNavigationGestures
