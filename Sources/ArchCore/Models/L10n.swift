@@ -1,13 +1,12 @@
 import Foundation
 
-/// Centralized localization lookup backed by `Resources/Localizable.xcstrings` and
-/// SwiftPM-bundled `ja.lproj` / `en.lproj` `Localizable.strings` tables (#85).
+/// 画面文言は ArchCore/Resources/{ja,en}.lproj/Localizable.strings を直接編集する。
+/// 固定キーは両言語に登録し、tr の日本語原文には英訳だけを追加する。
 public enum L10n {
     /// 画面の文言と同じ言語。日付の曜日などを文言に合わせるために使う。
     public static let locale = Locale(identifier: Bundle.module.preferredLocalizations.first ?? "ja")
 
-    /// Looks up a localized string for `key` from `ArchCore`'s resource bundle.
-    /// Pass `locale` (e.g. `"ja"` or `"en"`) to query a specific localization table explicitly.
+    /// キーが登録されていなければ、そのまま返す。
     public static func string(_ key: String, locale: String? = nil) -> String {
         if let locale,
            let path = Bundle.module.path(forResource: locale, ofType: "lproj"),
@@ -18,10 +17,19 @@ public enum L10n {
     }
 
     /// 日本語の原文をそのまま鍵にして引く。値の埋め込みもそのまま書ける。
-    /// 翻訳は `Resources/Localizable.xcstrings` に置き、値の位置は `%@`（順序を変えるときは `%2$@`）で表す。
+    /// 英訳では値の位置を `%@`（順序を変えるときは `%2$@`）で表す。
     /// 翻訳がない文は原文のまま表示する。
     public static func tr(_ message: Message, locale: String? = nil) -> String {
-        fill(string(message.key, locale: locale), with: message.values)
+        let template = string(message.key, locale: locale)
+        let values = message.values
+        guard !values.isEmpty else { return template }
+
+        var next = 0
+        return template.replacing(/%(?:([0-9]+)\$)?@/) { match in
+            let index = match.1.flatMap { Int($0) }.map { $0 - 1 } ?? next
+            if match.1 == nil { next += 1 }
+            return values.indices.contains(index) ? values[index] : String(match.0)
+        }
     }
 
     /// 埋め込みを含む文。値を鍵から外し、`"残り \(n) 件"` を `"残り %@ 件"` と値の組にする。
@@ -54,21 +62,6 @@ public enum L10n {
                 values.append(String(describing: value))
             }
         }
-    }
-
-    private static func fill(_ template: String, with values: [String]) -> String {
-        guard !values.isEmpty else { return template }
-        var result = "", next = 0
-        var rest = template[...]
-        while let mark = rest.range(of: #"%(\d+\$)?@"#, options: .regularExpression) {
-            result += rest[..<mark.lowerBound]
-            let position = Int(rest[mark].filter(\.isNumber))
-            let index = position.map { $0 - 1 } ?? next
-            if position == nil { next += 1 }
-            if values.indices.contains(index) { result += values[index] }
-            rest = rest[mark.upperBound...]
-        }
-        return result + rest
     }
 
     public static func format(_ key: String, _ args: CVarArg...) -> String {
