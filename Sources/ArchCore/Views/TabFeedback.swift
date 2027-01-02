@@ -63,10 +63,11 @@ struct TabFeedbackModifier: ViewModifier {
                 : .spring(response: 0.22, dampingFraction: 0.57)), value: pressed)
             .overlay {
                 if let waveStart, !pressed {
-                    TimelineView(.animation) { context in
-                        let t = min(1, max(0, context.date.timeIntervalSince(waveStart) / waveDuration))
-                        ripple(t)
-                    }
+                    DelightRippleView(
+                        tint: tint, rarity: rarity, cornerRadius: tile ? 10 : 8,
+                        duration: waveDuration, reduceMotion: reduceMotion
+                    )
+                    .id(waveStart)
                     .allowsHitTesting(false)
                 }
             }
@@ -100,25 +101,5 @@ struct TabFeedbackModifier: ViewModifier {
                 feedback.end(click: false)
                 waveStart = nil
             }
-    }
-
-    @ViewBuilder private func ripple(_ t: Double) -> some View {
-        let fade = min(t / 0.12, (1 - t) / 0.88)
-        let spread = reduceMotion ? 0 : (1 - pow(1 - t, 3)) * 8
-        shape.inset(by: -spread)
-            .stroke(rarity.ringStyle(tint), lineWidth: rarity == nil ? 1 : 2)
-            .shadow(color: tint.opacity(0.45), radius: 2)
-            .blur(radius: reduceMotion ? 0 : t * 1.2)
-            .opacity(fade * (rarity == nil ? 0.73 : 1))
-        if !reduceMotion && t < 0.42 {
-            let p = t / 0.42
-            GeometryReader { proxy in
-                LinearGradient(colors: [.clear, .white.opacity(0.42), .clear],
-                               startPoint: UnitPoint(x: 0.26, y: 0), endPoint: UnitPoint(x: 0.74, y: 1))
-                    .offset(x: proxy.size.width * (p - 0.5) * 1.7)
-                    .opacity(1 - p)
-            }
-            .clipShape(shape)
-        }
     }
 }

@@ -34,6 +34,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
     private let store: BrowserStore
     private let dragSession: SidebarDragSession
     private let clip = SidebarPagerClipView()
+    private let stage: DelightStageView
     private var pages: [UUID: SidebarPageHostingView] = [:]
     private var spaceIDs: [UUID] = []
     private(set) var activeID: UUID
@@ -45,12 +46,14 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
     init(store: BrowserStore, dragSession: SidebarDragSession, swipe: SidebarSwipeState) {
         self.store = store
         self.dragSession = dragSession
+        stage = DelightStageView(store: store)
         activeID = store.activeSpaceID
         spaceIDs = store.activeSpaces.map(\.id)
         super.init(frame: .zero)
         wantsLayer = true
         clip.clipsToBounds = true
         addSubview(clip)
+        clip.addSubview(stage)
         swipe.add(self)
         showOnlyActive()
         observeSpaces()
@@ -98,6 +101,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
         // 背の高い隣の一覧も切れないよう、縦は全ページ分を見せる。
         let frame = NSRect(x: -halo, y: -halo, width: pageWidth + halo * 2, height: height + Self.effectRoom)
         if clip.frame != frame { clip.frame = frame }
+        if stage.frame != clip.bounds { stage.frame = clip.bounds }
     }
 
     // MARK: - 一覧の用意
@@ -113,7 +117,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
         }
         page.isHidden = true
         pages[spaceID] = page
-        clip.addSubview(page)
+        clip.addSubview(page, positioned: .below, relativeTo: stage)
         return page
     }
 
@@ -196,6 +200,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
     }
 
     func followSwipe(progress: CGFloat, toward spaceID: UUID?) {
+        if !isMoving { stage.clear() }
         isMoving = true
         prepareWork?.cancel()
         outgoing = nil
@@ -211,6 +216,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
         prepareWork?.cancel()
         let previous = activeID
         activeID = spaceID
+        if previous != spaceID { stage.clear() }
         outgoing = previous == spaceID ? outgoing : (previous, motion.start > 0 ? -1 : 1)
         makePage(for: spaceID)
         for (id, page) in pages where id == spaceID || !page.isHidden {
@@ -230,6 +236,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
         isMoving = false
         outgoing = nil
         let active = makePage(for: activeID)
+        stage.page = active
         for page in pages.values {
             page.stopMoving()
             setHidden(page, page !== active)

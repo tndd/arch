@@ -197,12 +197,11 @@ extension BrowserStore {
         }
     }
 
-    /// 閉じる前に呼び、行があった場所へ演出を重ねる。折りたたまれて見えない行には出さない。
+    /// 閉じる前に呼び、行があった場所へ演出を重ねる。
     private func celebrateClosing(_ tabIDs: [UUID]) {
         let existing = tabIDs.filter { tab(withID: $0) != nil }
         guard !existing.isEmpty else { return }
-        let visible = Set(activeSpace.orderedVisibleTabs.map(\.id))
-        delight.tabsClosed(existing.filter(visible.contains), in: activeSpaceID)
+        delight.tabsClosed(existing)
     }
 
     internal func clearTabTranslation(for id: UUID) {
@@ -214,7 +213,6 @@ extension BrowserStore {
     internal func releaseClosedTab(_ id: UUID, reason: String) {
         unloadWebView(for: id, reason: reason)
         pulses.clear(id)
-        delight.forgetRow(id)
         clearTabTranslation(for: id)
     }
 
@@ -225,7 +223,7 @@ extension BrowserStore {
         let toRemove = todaySnapshot.map(\.id)
         guard !toRemove.isEmpty else { return }
         let removed = removalSnapshot(of: toRemove)
-        delight.cleared(todaySnapshot, in: owningSpaceID)
+        delight.cleared(todaySnapshot)
         let removesActive = spaces[sIdx].activeTabID.map(toRemove.contains) ?? false
         if removesActive {
             dismissTransientPopovers()

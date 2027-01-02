@@ -57,6 +57,21 @@ public extension AppearanceSettings {
         return .custom(family, size: size).weight(weight)
     }
 
+    /// `uiFont` と同じ書体を、SwiftUI の外で描くときに使う。
+    internal func uiNSFont(size: CGFloat, role: UIFontWeightPreference.Role = .body) -> NSFont {
+        let weight = uiFontWeight.nsFontWeight(for: role)
+        let system = NSFont.systemFont(ofSize: size, weight: weight)
+        let family = uiFontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
+        if family.isEmpty { return system }
+        if family == Self.roundedSystemFontIdentifier {
+            return system.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? system
+        }
+        let descriptor = NSFontDescriptor(fontAttributes: [
+            .family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight]
+        ])
+        return NSFont(descriptor: descriptor, size: size) ?? system
+    }
+
     /// Resolves an SF Symbol `Font` that stays on the system symbol font while honoring the chosen weight preset.
     func uiSymbolFont(size: CGFloat, role: UIFontWeightPreference.Role = .body) -> Font {
         .system(size: size, weight: uiFontWeight.swiftUIWeight(for: role))

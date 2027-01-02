@@ -1,9 +1,10 @@
+import AppKit
 import AVFoundation
-import Foundation
+import SwiftUI
 import Testing
 @testable import ArchCore
 
-@Suite("Delight")
+@Suite("Delight", .serialized)
 @MainActor
 struct DelightTests {
     private final class Recorder: DelightOutput {
@@ -15,6 +16,14 @@ struct DelightTests {
         func tap(_ haptic: DelightHaptic) { haptics.append(haptic) }
     }
 
+    private final class Stage: DelightStage {
+        var bursts: [DelightBurst] = []
+        func show(_ bursts: [DelightBurst]) { self.bursts += bursts }
+        func clear() { bursts.removeAll() }
+    }
+
+    private let stage = Stage()
+
     private func makeStore(todayTabs count: Int) -> (BrowserStore, Recorder, [UUID]) {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("arch-delight-\(UUID().uuidString)/state.json")
@@ -24,10 +33,8 @@ struct DelightTests {
         store.spaces[store.activeSpaceIndex].activeTabID = nil
         let recorder = Recorder()
         store.delight.output = recorder
+        store.delight.addStage(stage)
         store.delight.roll = { 0.5 }
-        for (index, tab) in tabs.enumerated() {
-            store.delight.recordRowFrame(CGRect(x: 0, y: index * 34, width: 200, height: 30), for: tab.id)
-        }
         return (store, recorder, tabs.map(\.id))
     }
 
@@ -56,7 +63,7 @@ struct DelightTests {
         store.closeOrSleepTab(ids[0])
         #expect(recorder.sounds == [.close(step: 0), .close(step: 1)])
         #expect(recorder.haptics == [.tick, .tick])
-        #expect(store.delight.bursts.map(\.rect.minY) == [34, 0])
+        #expect(stage.bursts.map(\.tabID) == [ids[1], ids[0]])
         #expect(store.activeSpace.tabs.map(\.id) == [ids[2]])
     }
 
@@ -65,7 +72,7 @@ struct DelightTests {
         let (store, recorder, ids) = makeStore(todayTabs: 3)
         store.deleteTabs(ids)
         #expect(recorder.sounds == [.close(step: 0)])
-        #expect(store.delight.bursts.count == 3)
+        #expect(stage.bursts.count == 3)
     }
 
     @Test("一括クリアはすぐ終わり、演出は上から順に弾けて低音の触覚で締める")
@@ -74,7 +81,7 @@ struct DelightTests {
         store.clearTodayTabs()
         #expect(store.activeSpace.todayTabs.isEmpty)
         #expect(recorder.sounds == [.sweep(DelightSweep(count: 3))])
-        let starts = store.delight.bursts.map(\.start)
+        let starts = stage.bursts.map(\.delay)
         #expect(starts.count == 3 && starts == starts.sorted() && Set(starts).count == 3)
         for _ in 0..<100 where recorder.haptics.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(recorder.haptics == [.tick, .thud])
@@ -86,7 +93,7 @@ struct DelightTests {
         let removed = store.removalSnapshot(of: ids)
         store.clearTodayTabs()
         store.restoreRemovedTabs(removed)
-        #expect(store.delight.bursts.isEmpty)
+        #expect(stage.bursts.isEmpty)
         #expect(recorder.stops == 1)
         #expect(store.activeSpace.todayTabs.map(\.id) == ids)
     }
@@ -98,11 +105,11 @@ struct DelightTests {
         store.appearanceSettings.isDelightSoundEnabled = false
         store.deleteTab(ids[0])
         #expect(recorder.sounds.isEmpty && recorder.haptics == [.tick])
-        #expect(store.delight.bursts.map(\.rarity) == [.rainbow])
+        #expect(stage.bursts.map(\.rarity) == [.rainbow])
         store.appearanceSettings.delightLevel = .off
         store.deleteTab(ids[1])
         store.clearTodayTabs()
-        #expect(recorder.haptics == [.tick] && store.delight.bursts.count == 1)
+        #expect(recorder.haptics == [.tick] && stage.bursts.count == 1)
         #expect(store.delight.clicked() == nil)
     }
 
@@ -128,5 +135,38 @@ struct DelightTests {
             let player = try AVAudioPlayer(data: DelightSynth.wav(samples), fileTypeHint: AVFileType.wav.rawValue)
             #expect(abs(player.duration - Double(samples.count) / DelightSynth.sampleRate) < 0.01)
         }
+    }
+
+    private final class CountingWindow: NSWindow {
+        var passes = 0
+        override func updateConstraintsIfNeeded() {
+            passes += 1
+            super.updateConstraintsIfNeeded()
+        }
+    }
+
+    @Test("演出の間、サイドバーの配置をやり直させない")
+    func effectsDoNotRelayoutSidebar() async throws {
+        func passes(_ level: DelightLevel) async throws -> Int {
+            let (store, _, _) = makeStore(todayTabs: 20)
+            store.sharedFavorites = []
+            store.appearanceSettings.delightLevel = level
+            let window = CountingWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 260, height: 900),
+                styleMask: [.titled], backing: .buffered, defer: false
+            )
+            window.contentView = NSHostingView(rootView: SidebarView(store: store).environment(SidebarSwipeState()))
+            window.orderFront(nil)
+            defer { window.orderOut(nil); window.contentView = nil }
+            try await Task.sleep(for: .milliseconds(700))
+            window.passes = 0
+            store.clearTodayTabs()
+            try await Task.sleep(for: .milliseconds(1400))
+            return window.passes
+        }
+        let plain = try await passes(.off)
+        let full = try await passes(.full)
+        // 毎フレーム描き直していたときは 50 回を超えていた (2027-01-02 の強制終了)。
+        #expect(full <= plain + 10)
     }
 }
