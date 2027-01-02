@@ -33,9 +33,7 @@ extension BrowserStore {
 
     internal func showUndoToast(_ message: String, restoring removed: [RemovedTab]) {
         showToast(message, actionTitle: L10n.tr("元に戻す")) { [weak self] in
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                self?.restoreRemovedTabs(removed)
-            }
+            self?.rearrangeSidebar { self?.restoreRemovedTabs(removed) }
         }
     }
 

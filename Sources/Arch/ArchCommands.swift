@@ -207,9 +207,7 @@ struct ArchCommands: Commands {
             Divider()
 
             Button(L10n.string("menu.toggleSidebar")) {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    store.toggleSidebar()
-                }
+                store.toggleSidebar()
             }
             .keyboardShortcut("s", modifiers: .command)
 

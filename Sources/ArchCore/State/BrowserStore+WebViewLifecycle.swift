@@ -62,16 +62,12 @@ extension BrowserStore {
         managed.onOpenNewTab = { [weak self, id = managed.tabID] url, _ in
             guard let self else { return }
             let spaceID = self.spaceID(ofTab: id) ?? self.activeSpaceID
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
-                _ = self.openTab(url: url, inSpaceID: spaceID, activate: true, sessionProfileID: inheritedSessionID)
-            }
+            _ = self.openTab(url: url, inSpaceID: spaceID, activate: true, sessionProfileID: inheritedSessionID)
         }
         managed.onOpenBackgroundTab = { [weak self, id = managed.tabID] url, _ in
             guard let self else { return }
             let spaceID = self.spaceID(ofTab: id) ?? self.activeSpaceID
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
-                _ = self.openTab(url: url, inSpaceID: spaceID, activate: false, sessionProfileID: inheritedSessionID)
-            }
+            _ = self.openTab(url: url, inSpaceID: spaceID, activate: false, sessionProfileID: inheritedSessionID)
         }
         // 非同期の完了通知でも実際に操作したタブに帰属させる。
         (managed.webView as? ArchWebView)?.onPowerTransition = { [weak self, id = managed.tabID] kind, detail in

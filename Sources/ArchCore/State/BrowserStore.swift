@@ -20,6 +20,12 @@ public final class BrowserStore {
     }
     /// 窓の枠まわりが見る、タブの中身を含まない状態。
     @ObservationIgnored internal let chrome = ChromeState()
+    /// サイドバーの並びを変える時の動き。表示中のサイドバーが受け持つ。
+    @ObservationIgnored internal var sidebarMotion: ((() -> Void) -> Void)?
+    /// サイドバーを開閉する時の動き。表示中の窓が受け持つ。
+    @ObservationIgnored internal var sidebarToggleMotion: ((() -> Void) -> Void)?
+    /// 畳んでいる間に端から出すサイドバーの動き。表示中の窓が受け持つ。
+    @ObservationIgnored internal var sidebarPeekMotion: ((_ showing: Bool, _ change: @escaping () -> Void) -> Void)?
     /// タブごとの読み込み・消音・選択の状態。
     @ObservationIgnored internal let tabStatuses = TabStatusTable()
     /// Persistent WKWebsiteDataStore identifier shared by all tabs in `sharedFavorites`

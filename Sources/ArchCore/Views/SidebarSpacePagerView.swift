@@ -283,7 +283,7 @@ internal final class SidebarPageHostingView: NSHostingView<SidebarSpacePageView>
         self.model = model
         self.store = store
         self.dragSession = dragSession
-        rowState = model.rowState(in: store)
+        rowState = model.rowState(in: store, dragSession: dragSession)
         super.init(rootView: SidebarSpacePageView(store: store, dragSession: dragSession, model: model))
         sizingOptions = [.intrinsicContentSize]
         safeAreaRegions = []
@@ -303,16 +303,16 @@ internal final class SidebarPageHostingView: NSHostingView<SidebarSpacePageView>
 
     override func layout() {
         let old = rowState
-        rowState = model.rowState(in: store)
-        if dragSession.isDragging { rowState.dropTarget = dragSession.previewTarget }
-        guard rowState != old else { return super.layout() }
-        // グリッドとの出入りは一覧の外の高さも変わるので、SwiftUI の動きに任せる。
-        let reorders = old.dropTarget?.isGrid == false && rowState.dropTarget?.isGrid == false
-        let animates = window != nil && !isHiddenOrHasHiddenAncestor && (reorders || !dragSession.isDragging)
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let slide = animates ? SidebarRowSlide(page: self) : nil
+        rowState = model.rowState(in: store, dragSession: dragSession)
+        guard rowState != old, window != nil, !isHiddenOrHasHiddenAncestor,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return super.layout() }
+        let slide = SidebarRowSlide(.page, in: self)
         super.layout()
-        slide?.run(in: self, from: old, to: rowState)
+        if rowState.hasSameLayout(as: old) {
+            slide.runSelection(from: old.selectedID, to: rowState.selectedID)
+        } else {
+            slide.run()
+        }
     }
 
     func hold(at x: CGFloat) {

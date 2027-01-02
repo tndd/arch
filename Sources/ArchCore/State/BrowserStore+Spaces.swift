@@ -287,9 +287,24 @@ extension BrowserStore {
 
     public func toggleSidebar() {
         dismissTransientPopovers()
-        isSidebarVisible.toggle()
-        isSidebarPeekVisible = false
+        let change = {
+            self.isSidebarVisible.toggle()
+            self.isSidebarPeekVisible = false
+        }
+        if let sidebarToggleMotion { sidebarToggleMotion(change) } else { change() }
         scheduleSave()
+    }
+
+    internal func showSidebarPeek(_ isVisible: Bool) {
+        let change = { [weak self] in
+            guard let self else { return }
+            self.isSidebarPeekVisible = isVisible && self.isCompactSidebarMode
+        }
+        if let sidebarPeekMotion { sidebarPeekMotion(isVisible, change) } else { change() }
+    }
+
+    internal func rearrangeSidebar(_ change: () -> Void) {
+        if let sidebarMotion { sidebarMotion(change) } else { change() }
     }
 
     public func setSidebarWidth(_ width: CGFloat) {

@@ -281,7 +281,7 @@ extension BrowserStore {
     }
 
     public func togglePin(tabID: UUID) {
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+        rearrangeSidebar {
             if sharedFavorites.contains(where: { $0.id == tabID }) {
                 moveTabToPinned(tabID, folderID: nil, before: nil)
                 return

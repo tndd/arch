@@ -121,7 +121,6 @@ public struct SidebarView: View {
 
                             Spacer(minLength: 24)
                         }
-                        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
                         .frame(minHeight: scrollGeo.size.height, alignment: .top)
                         .contentShape(Rectangle())
                         .themedContextMenu(
@@ -192,6 +191,9 @@ public struct SidebarView: View {
             syncDragMetrics()
         }
         .onAppear {
+            store.sidebarMotion = { [weak dragSession] change in
+                if let dragSession { dragSession.glide(change) } else { change() }
+            }
             syncDragMetrics()
             swipe.rest(on: store.activeSpaceID)
             lastObservedSpaceID = store.activeSpaceID

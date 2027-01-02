@@ -1,15 +1,36 @@
 import AppKit
 import SwiftUI
 
+/// 一覧の中の、行の位置と大きさを決めるもの。変わったら `SidebarRowSlide` が動きを付ける。
 internal struct SidebarRowState: Equatable {
-    /// フローの行の並び。
-    var flowIDs: [UUID]
+    struct Row: Equatable {
+        let id: UUID
+        let isPinned: Bool
+        let folderID: UUID?
+    }
+
+    struct Folder: Equatable {
+        let id: UUID
+        let parentID: UUID?
+        let isExpanded: Bool
+    }
+
+    var rows: [Row]
+    var folders: [Folder]
+    var isCollapsed: Bool
+    var renamingFolderID: UUID?
     var selectedID: UUID?
     /// ドラッグ中に空けている場所。
     var dropTarget: BrowserStore.SidebarTabDropTarget?
+
+    func hasSameLayout(as other: Self) -> Bool {
+        var other = other
+        other.selectedID = selectedID
+        return self == other
+    }
 }
 
-/// フローの行が増減した時に残りの行が詰まる動きと、選択の面が移る動き。
+/// サイドバーの並びが変わった時の動き。
 ///
 /// SwiftUI に動かさせると、終わるまで毎コマ、サイドバー全体の配置がやり直しになる。
 /// 配置は一度で済ませ、元の位置からのずれだけを描画サーバーに戻させる。
@@ -17,91 +38,104 @@ internal struct SidebarRowState: Equatable {
 internal struct SidebarRowSlide {
     private static let response: TimeInterval = 0.27
     private static let selectionResponse: TimeInterval = 0.2
-    private static let insertedOffset: CGFloat = -10
+    private static let insertedOffset = CGPoint(x: 0, y: -10)
 
-    private let oldRows: [AnyHashable: CGRect]
+    private struct Move {
+        let rect: CGRect
+        let offset: CGPoint
+        let fades: Bool
+        var isPager = false
+    }
 
-    init(page: NSView) {
-        oldRows = Self.rows(in: page)
+    private static let pagerID = AnyHashable("pager")
+
+    private let root: NSView
+    private let scope: Scope
+    private let oldItems: [AnyHashable: CGRect]
+
+    enum Scope {
+        /// 1 スペース分の一覧の中。
+        case page
+        /// 一覧の外。グリッドのタイルと、一覧そのもの。
+        case grid
+    }
+
+    init(_ scope: Scope, in root: NSView) {
+        self.root = root
+        self.scope = scope
+        oldItems = Self.items(scope, in: root)
     }
 
     /// 配置が済んだ後に呼ぶ。
-    func run(in page: NSView, from old: SidebarRowState, to new: SidebarRowState) {
-        let newRows = Self.rows(in: page)
-        if old.dropTarget != new.dropTarget {
-            slideRows(Array(newRows.keys), to: newRows, in: page)
-        } else if old.flowIDs != new.flowIDs {
-            slideRows(new.flowIDs, to: newRows, in: page)
-        } else if let from = old.selectedID.flatMap({ oldRows[$0] }), let to = new.selectedID.flatMap({ newRows[$0] }) {
-            slideSelection(from: from, to: to, in: page)
+    func run() {
+        let moves = Self.items(scope, in: root).compactMap { id, new -> Move? in
+            guard let old = oldItems[id] else { return Move(rect: new, offset: Self.insertedOffset, fades: true) }
+            let offset = CGPoint(x: old.minX - new.minX, y: old.minY - new.minY)
+            // 名前の変更で開いたフォルダのように、同じ物の大きさが変わった時は中身をなじませる。
+            let resized = scope == .page && abs(old.height - new.height) > 1
+            guard resized || abs(offset.x) > 0.5 || abs(offset.y) > 0.5 else { return nil }
+            return Move(rect: new, offset: offset, fades: resized, isPager: id == Self.pagerID)
         }
+        guard let first = moves.first, let layer = root.layer else { return }
+        let area = moves.dropFirst().reduce(first.rect) { $0.union($1.rect) }
+        slide(sublayersOf: layer, area: area, moves: moves, motion: Self.motion(Self.response))
     }
 
-    /// 選択の面は、行と同じ大きさの層。
-    private func slideSelection(from: CGRect, to: CGRect, in page: NSView) {
-        guard let root = page.layer else { return }
-        let motion = SidebarSwipeMotion(start: 1, velocity: 0, response: Self.selectionResponse)
+    /// 選択の面だけを、前の行から動かす。選択の面は、行と同じ大きさの層。
+    func runSelection(from oldID: UUID?, to newID: UUID?) {
+        guard let layer = root.layer, let from = oldID.flatMap({ oldItems[$0] }),
+              let to = newID.flatMap({ Self.items(scope, in: root)[$0] }) else { return }
+        let motion = Self.motion(Self.selectionResponse)
         func visit(_ parent: CALayer) {
             for layer in parent.sublayers ?? [] where !layer.isHidden {
-                let frame = page.convertFromLayer(layer.convert(layer.bounds, to: root))
+                let frame = frame(of: layer)
                 guard frame.isEmpty || frame.intersects(to) else { continue }
                 if abs(frame.midY - to.midY) < 1, abs(frame.height - to.height) < 1, abs(frame.width - to.width) < 1 {
-                    let offset = Self.shift(from.midY - to.midY, in: parent, page: page, root: root)
-                    Self.move(layer, by: offset, motion: motion)
+                    move(layer, in: parent, by: CGPoint(x: 0, y: from.midY - to.midY), motion: motion)
                 } else {
                     visit(layer)
                 }
             }
         }
-        visit(root)
+        visit(layer)
     }
 
-    private static func shift(_ offset: CGFloat, in parent: CALayer, page: NSView, root: CALayer) -> CGFloat {
-        parent.convert(page.convertToLayer(CGPoint(x: 0, y: offset)), from: root).y
-            - parent.convert(page.convertToLayer(CGPoint.zero), from: root).y
+    private static func motion(_ response: TimeInterval) -> SidebarSwipeMotion {
+        SidebarSwipeMotion(start: 1, velocity: 0, response: response)
+    }
+
+    private func frame(of layer: CALayer) -> CGRect {
+        root.convertFromLayer(layer.convert(layer.bounds, to: root.layer))
     }
 
     /// 続けて動かした時は、前の動きに足し合わせる。
-    private static func move(_ layer: CALayer, by offset: CGFloat, motion: SidebarSwipeMotion) {
-        let animation = motion.animation("position.y", from: offset, to: 0, on: layer)
-        animation.isAdditive = true
-        animation.isRemovedOnCompletion = true
-        layer.add(animation, forKey: "rowSlide-\(motion.began)")
-    }
-
-    private func slideRows(_ rowIDs: [AnyHashable], to newRows: [AnyHashable: CGRect], in page: NSView) {
-        guard let root = page.layer else { return }
-        var moves: [(rect: CGRect, offset: CGFloat, isNew: Bool)] = []
-        for id in rowIDs {
-            guard let new = newRows[id] else { continue }
-            let offset = oldRows[id].map { $0.minY - new.minY } ?? Self.insertedOffset
-            let isNew = oldRows[id] == nil
-            if isNew || abs(offset) > 0.5 { moves.append((new, offset, isNew)) }
+    private func move(_ layer: CALayer, in parent: CALayer, by offset: CGPoint, motion: SidebarSwipeMotion) {
+        let origin = parent.convert(root.convertToLayer(CGPoint.zero), from: root.layer)
+        let moved = parent.convert(root.convertToLayer(offset), from: root.layer)
+        for (key, value) in [("position.x", moved.x - origin.x), ("position.y", moved.y - origin.y)] where value != 0 {
+            let animation = motion.animation(key, from: value, to: 0, on: layer)
+            animation.isAdditive = true
+            animation.isRemovedOnCompletion = true
+            layer.add(animation, forKey: "rowSlide-\(key)-\(motion.began)")
         }
-        guard !moves.isEmpty else { return }
-        let motion = SidebarSwipeMotion(start: 1, velocity: 0, response: Self.response)
-        let area = moves.dropFirst().reduce(moves[0].rect) { $0.union($1.rect) }
-        slide(sublayersOf: root, in: page, area: area, moves: moves, motion: motion)
     }
 
-    private func slide(
-        sublayersOf parent: CALayer, in page: NSView, area: CGRect,
-        moves: [(rect: CGRect, offset: CGFloat, isNew: Bool)], motion: SidebarSwipeMotion
-    ) {
-        guard let root = page.layer else { return }
-        for layer in parent.sublayers ?? [] where !layer.isHidden {
-            let frame = page.convertFromLayer(layer.convert(layer.bounds, to: root))
+    private func slide(sublayersOf parent: CALayer, area: CGRect, moves: [Move], motion: SidebarSwipeMotion) {
+        for layer in parent.sublayers ?? [] where !layer.isHidden && !(layer.delegate is SidebarDragCardNSView) {
+            let frame = frame(of: layer)
             let center = CGPoint(x: frame.midX, y: frame.midY)
-            guard !frame.isEmpty, let move = moves.first(where: {
-                $0.rect.contains(center) && frame.height <= $0.rect.height + 24
+            let isPager = layer.delegate is SidebarSpacePagerNSView
+            guard !frame.isEmpty || isPager, let move = moves.first(where: {
+                $0.isPager == isPager && (isPager || $0.rect.contains(center)
+                    && frame.height <= $0.rect.height + 24 && frame.width <= $0.rect.width + 24)
             }) else {
-                if frame.isEmpty || frame.intersects(area) {
-                    slide(sublayersOf: layer, in: page, area: area, moves: moves, motion: motion)
+                if !isPager, frame.isEmpty || frame.intersects(area) {
+                    slide(sublayersOf: layer, area: area, moves: moves, motion: motion)
                 }
                 continue
             }
-            Self.move(layer, by: Self.shift(move.offset, in: parent, page: page, root: root), motion: motion)
-            if move.isNew {
+            self.move(layer, in: parent, by: move.offset, motion: motion)
+            if move.fades {
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.fromValue = 0
                 fade.duration = 0.18
@@ -110,23 +144,24 @@ internal struct SidebarRowSlide {
         }
     }
 
-    private static func rows(in page: NSView) -> [AnyHashable: CGRect] {
+    private static func items(_ scope: Scope, in root: NSView) -> [AnyHashable: CGRect] {
         var result: [AnyHashable: CGRect] = [:]
         func visit(_ view: NSView) {
             let id: AnyHashable? = switch view {
-            case let row as SidebarItemInteractionNSView: row.tabID.map(AnyHashable.init) ?? AnyHashable(ObjectIdentifier(row))
+            case let row as SidebarItemInteractionNSView: row.tabID
+            case is SidebarSpacePagerNSView: pagerID
             case is SidebarSlideMarkNSView: AnyHashable(ObjectIdentifier(view))
             default: nil
             }
             guard let id else { return view.subviews.forEach(visit) }
-            result[id] = view.convert(view.bounds, to: page)
+            result[id] = view.convert(view.bounds, to: root)
         }
-        visit(page)
+        visit(root)
         return result
     }
 }
 
-/// タブでもフォルダでもない行（区切りと「新規タブ」）の位置の目印。
+/// タブではない行（フォルダ、区切り、「新規タブ」）の位置の目印。
 internal struct SidebarSlideMark: NSViewRepresentable {
     func makeNSView(context: Context) -> SidebarSlideMarkNSView { SidebarSlideMarkNSView() }
     func updateNSView(_ nsView: SidebarSlideMarkNSView, context: Context) {}

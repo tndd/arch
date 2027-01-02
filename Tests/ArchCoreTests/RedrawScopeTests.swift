@@ -135,9 +135,12 @@ struct RedrawScopeTests {
             let before = slides(in: root)
             window.passes = 0
             change()
-            content.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(50))
-            #expect(!slides(in: root).subtracting(before).isEmpty == animates)
+            var appeared = false
+            for _ in 0..<60 where !appeared {
+                try await Task.sleep(for: .milliseconds(5))
+                appeared = !slides(in: root).subtracting(before).isEmpty
+            }
+            #expect(appeared == animates)
             try await Task.sleep(for: .milliseconds(700))
             // SwiftUI に動かさせていた時は、1 つ閉じるだけで 80 回を超えた。
             #expect(window.passes <= 15)
@@ -216,5 +219,82 @@ struct RedrawScopeTests {
         #expect(session.previewTarget != .today(index: 5))
         try await Task.sleep(for: .milliseconds(600))
         #expect(window.passes <= 12)
+    }
+
+    @Test("サイドバーの開閉・フォルダ・グリッドの動きは、毎コマ配置をやり直さない")
+    func chromeMotion() async throws {
+        let (store, ids) = makeStore(todayTabs: 8)
+        store.isCommandBarPresented = false
+        let folder = TabFolder(name: "F", isExpanded: true)
+        store.spaces[0].folders = [folder]
+        store.spaces[0].tabs.append(BrowserTab(title: "P", urlString: "https://p.example/", folderID: folder.id))
+        store.sharedFavorites = (0..<4).map { BrowserTab(title: "G\($0)", urlString: "https://g\($0).example/", isFavorite: true) }
+        let window = CountingWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 900),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        let content = NSHostingView(rootView: MainWindowView(store: store))
+        window.contentView = content
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .milliseconds(1800))
+
+        // SwiftUI に動かさせていた時は、どれも 22〜62 回。
+        func passes(_ change: () -> Void) async throws -> Int {
+            window.passes = 0
+            change()
+            try await Task.sleep(for: .milliseconds(450))
+            return window.passes
+        }
+        #expect(try await passes { store.toggleFolderExpanded(id: folder.id) } <= 12)
+        #expect(try await passes { store.toggleFolderExpanded(id: folder.id) } <= 12)
+        #expect(try await passes { store.beginFolderRename(folderID: folder.id) } <= 14)
+        #expect(try await passes { store.cancelInlineFolderRename(folderID: folder.id) } <= 12)
+
+        let session = try #require(first(SidebarDragHostNSView.self, in: content)?.dragSession)
+        let visual = DraggedTabVisual(
+            tabID: ids[2], title: "T2", host: nil, iconURL: nil, count: 1, isDarkBackground: false, startedAsTile: false
+        )
+        session.beginTabDrag(
+            ids: [ids[2]], visual: visual, store: store, itemFrameInSidebar: CGRect(x: 8, y: 500, width: 208, height: 32),
+            cursorInSidebar: CGPoint(x: 100, y: 516), installMonitors: false
+        )
+        try await Task.sleep(for: .milliseconds(300))
+        let grid = CGPoint(x: session.gridSectionFrame.minX + 20, y: session.gridSectionFrame.minY + 20)
+        #expect(try await passes { session.updateDrag(at: grid, store: store) } <= 14)
+        #expect(session.isHoveringGrid)
+        #expect(try await passes { session.cancelDrag() } <= 14)
+
+        #expect(try await passes { store.toggleSidebar() } <= 10)
+        #expect(!store.isSidebarVisible)
+        store.showSidebarPeek(true)
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(store.isSidebarPeekVisible)
+        // 戻りかけてすぐ出し直した時は、消さない。
+        store.showSidebarPeek(false)
+        store.showSidebarPeek(true)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(store.isSidebarPeekVisible)
+        #expect(try await passes { store.showSidebarPeek(false) } <= 14)
+        #expect(!store.isSidebarPeekVisible)
+    }
+
+    @Test("窓とサイドバーの画面は、SwiftUI に動かさせない")
+    func noSwiftUIMotionInMainWindow() throws {
+        let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/ArchCore/Views").standardizedFileURL
+        // カードだけの小さな面で動くので、配置は外へ広がらない。
+        let allowed = ["SidebarFloatingDragOverlay.swift"]
+        let watched = try FileManager.default.contentsOfDirectory(atPath: views.path).filter { name in
+            ["Sidebar", "MainWindow", "WebCanvas", "SplitPane", "Toast", "TabFeedback", "CommandBar"]
+                .contains { name.hasPrefix($0) } && !allowed.contains(name)
+        }
+        #expect(watched.count > 10)
+        for name in watched {
+            let source = try String(contentsOf: views.appendingPathComponent(name), encoding: .utf8)
+            for call in ["withAnimation(", ".transition(", ".animation(."] {
+                #expect(!source.contains(call), "\(name): \(call)")
+            }
+        }
     }
 }

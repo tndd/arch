@@ -294,16 +294,7 @@ internal final class SidebarDragSession {
                 hoverTargetFolderID = resolution.hoverFolderID
             }
             if let nextTarget = resolution.target, nextTarget != previewTarget {
-                if previewTarget?.isGrid == false, !nextTarget.isGrid {
-                    // 配置は一度で済ませ、行の動きは `SidebarRowSlide` が付ける。
-                    var transaction = Transaction(animation: nil)
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { previewTarget = nextTarget }
-                } else {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                        previewTarget = nextTarget
-                    }
-                }
+                glide { previewTarget = nextTarget }
             }
         } else if let draggedFolderID = draggingFolderID {
             let targetFolder = resolveFolderDropTarget(at: cursorInSidebar, excluding: draggedFolderID, store: store)
@@ -327,12 +318,12 @@ internal final class SidebarDragSession {
             let moveToTopLevel = folderDropTargetParentNil
             endDrag(animated: false)
             if let targetFolder, targetFolder != draggedFolderID {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                glide {
                     store.reorderFolder(draggedFolderID, onto: targetFolder)
                 }
                 return true
             } else if moveToTopLevel {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                glide {
                     store.moveFolder(draggedFolderID, intoParent: nil)
                 }
                 return true
@@ -341,6 +332,21 @@ internal final class SidebarDragSession {
         }
         endDrag(animated: true)
         return false
+    }
+
+    /// 並びを変え、グリッドと一覧が元の位置から滑る動きを付ける。一覧の中の行は `SidebarRowSlide` が一覧ごとに動かす。
+    func glide(_ change: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        guard let host = dragHostView, let content = host.window?.contentView, !host.isHiddenOrHasHiddenAncestor,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            return withTransaction(transaction, change)
+        }
+        let slide = SidebarRowSlide(.grid, in: content)
+        withTransaction(transaction, change)
+        content.needsLayout = true
+        content.layoutSubtreeIfNeeded()
+        slide.run()
     }
 
     func cancelDrag() {
@@ -364,7 +370,7 @@ internal final class SidebarDragSession {
             self.dragGrabOffset = .zero
         }
         if animated {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.86), reset)
+            glide(reset)
         } else {
             var tx = Transaction(animation: nil)
             tx.disablesAnimations = true
@@ -783,11 +789,5 @@ internal final class SidebarDragSession {
             self.resignActiveObserver = nil
         }
         activeStore = nil
-    }
-}
-
-extension BrowserStore.SidebarTabDropTarget {
-    internal var isGrid: Bool {
-        if case .favorites = self { true } else { false }
     }
 }

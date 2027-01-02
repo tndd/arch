@@ -49,6 +49,7 @@ internal struct FolderTreeView: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             folderRowBody(indent: depth)
+                .background(SidebarSlideMark())
                 .opacity(isLifted ? 0.30 : 1.0)
                 .contentShape(RoundedRectangle(cornerRadius: 8))
                 .onHover { hovering in
@@ -140,7 +141,6 @@ internal struct FolderTreeView: View, Equatable {
                                 .equatable()
                             }
                         }
-                        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: dragSession.previewTarget)
                         .onGeometryChange(for: CGRect.self) { proxy in
                             proxy.frame(in: .named(SidebarDragSpace.name))
                         } action: { frame in
@@ -169,6 +169,7 @@ internal struct FolderTreeView: View, Equatable {
                     Capsule(style: .continuous)
                         .fill(folderAccentColor.opacity(palette.isDarkTheme ? 0.80 : 0.88))
                         .frame(width: 2.5)
+                        .background(SidebarSlideMark())
                         .padding(.vertical, 3)
                         .allowsHitTesting(false)
                 }
@@ -188,7 +189,6 @@ internal struct FolderTreeView: View, Equatable {
                 draftFolderName = store.inlineFolderPlaceholderName != nil ? "" : folder.name
             }
         }
-        .animation(.spring(response: 0.26, dampingFraction: 0.84), value: isInlineRenaming)
     }
 
     private func folderRowBody(indent: Int) -> some View {
@@ -216,8 +216,6 @@ internal struct FolderTreeView: View, Equatable {
 
         return ZStack(alignment: .trailing) {
             HStack(spacing: 6) {
-                // Single unified container (#102) so SwiftUI smoothly morphs the border,
-                // width, and height as the folder pill expands/collapses into the edit card.
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 7) {
                         FolderDisclosureTriangle(isExpanded: folder.isExpanded)
@@ -267,16 +265,13 @@ internal struct FolderTreeView: View, Equatable {
                                 isDarkTheme: palette.isDarkTheme,
                                 dotSize: 16,
                                 onSelectColor: { color in
-                                    withAnimation(.easeInOut(duration: 0.16)) {
-                                        store.setFolderColor(id: folder.id, color: color)
-                                    }
+                                    store.setFolderColor(id: folder.id, color: color)
                                 }
                             )
                             .padding(.horizontal, 10)
                             .padding(.top, 6)
                             .padding(.bottom, 7)
                         }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
                 .frame(maxWidth: isInlineRenaming ? .infinity : nil, alignment: .leading)
@@ -315,9 +310,7 @@ internal struct FolderTreeView: View, Equatable {
                     SidebarItemInteractionOverlay(
                         dragSession: dragSession,
                         onClick: { _ in
-                            withAnimation(.easeInOut(duration: 0.14)) {
-                                store.toggleFolderExpanded(id: folder.id)
-                            }
+                            store.toggleFolderExpanded(id: folder.id)
                         },
                         onDoubleClick: {
                             store.beginFolderRename(folderID: folder.id)
