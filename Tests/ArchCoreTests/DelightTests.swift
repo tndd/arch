@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import ArchCore
@@ -117,14 +118,15 @@ struct DelightTests {
     }
 
     @Test("効果音は割れず、段ごとに高くなる", arguments: [1, 3, 11, 80])
-    func synth(count: Int) {
+    func synth(count: Int) throws {
         let pitches = (0...DelightCombo.maxStep).map(DelightSynth.frequency)
         #expect(pitches == pitches.sorted() && Set(pitches).count == pitches.count)
         for sound in [DelightSound.close(step: 9), .sparkle, .sweep(DelightSweep(count: count))] {
             let samples = DelightSynth.samples(for: sound)
             let peak = samples.map(abs).max() ?? 0
             #expect(peak > 0.05 && peak < 1)
-            #expect(DelightSynth.wav(samples).count == 44 + samples.count * 2)
+            let player = try AVAudioPlayer(data: DelightSynth.wav(samples), fileTypeHint: AVFileType.wav.rawValue)
+            #expect(abs(player.duration - Double(samples.count) / DelightSynth.sampleRate) < 0.01)
         }
     }
 }

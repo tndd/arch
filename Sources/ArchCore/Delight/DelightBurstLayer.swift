@@ -37,22 +37,19 @@ internal struct DelightBurstLayer: View {
 
     var body: some View {
         let bursts = store.delight.bursts.filter { $0.spaceID == spaceID }
-        // 行が減って一覧が縮んでも、終わるまで切れないように高さを残す。
-        Color.clear
-            .frame(width: 1, height: bursts.map(\.rect.maxY).max() ?? 0)
-            .overlay(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    ForEach(bursts) { burst in
-                        DelightBurstView(
-                            burst: burst, isFull: store.delight.level == .full,
-                            appearance: store.appearanceSettings, palette: palette
-                        )
-                        .frame(width: burst.rect.width, height: burst.rect.height)
-                        .offset(x: burst.rect.minX, y: burst.rect.minY)
-                    }
-                }
-                .fixedSize()
+        // 大きさを持つと、縮んでいく一覧の位置がずれる。はみ出して描き、行の配置には関わらない。
+        ZStack(alignment: .topLeading) {
+            ForEach(bursts) { burst in
+                DelightBurstView(
+                    burst: burst, isFull: store.delight.level == .full,
+                    appearance: store.appearanceSettings, palette: palette
+                )
+                .frame(width: burst.rect.width, height: burst.rect.height)
+                .offset(x: burst.rect.minX, y: burst.rect.minY)
             }
+        }
+        .fixedSize()
+        .frame(width: 0, height: 0, alignment: .topLeading)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -131,17 +128,17 @@ private struct DelightBurstView: View {
             let out = 1 - pow(1 - t, 3)
             for index in 0..<count {
                 let seed = Double(index)
-                let along = (seed * 0.618_034 + 0.13).truncatingRemainder(dividingBy: 1)
+                let along = (seed * 0.618_034 + (index.isMultiple(of: 2) ? 0.13 : 0.47)).truncatingRemainder(dividingBy: 1)
                 let speed = 0.5 + 0.5 * (seed * 0.754_878).truncatingRemainder(dividingBy: 1)
                 let up = index.isMultiple(of: 2)
-                let travel = out * speed * 26
+                let travel = out * speed * 20
                 let x = Self.margin + size.width * along + (along - 0.5) * travel
-                let y = Self.margin + size.height / 2 + (up ? -1 : 1) * travel + 14 * t * t
+                let y = Self.margin + size.height / 2 + (up ? -1 : 1) * (size.height / 2 + travel) + 14 * t * t
                 let radius = (1 - t) * (1.2 + speed * 1.3)
                 context.opacity = (1 - t) * 0.9
                 context.fill(
                     Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)),
-                    with: .color(burst.rarity.particleColor(index, tint: .accentColor))
+                    with: .color(burst.rarity.particleColor(index, tint: palette.primaryText))
                 )
             }
         }

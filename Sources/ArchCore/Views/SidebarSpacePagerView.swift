@@ -26,6 +26,8 @@ internal struct SidebarSpacePager: NSViewRepresentable {
 internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
     /// 押した時の波紋が行の外へ広がる分。
     static let halo: CGFloat = 7
+    /// 閉じた行の演出が、縮んだ一覧の下で切れないように広げる分。
+    private static let effectRoom: CGFloat = 2000
     /// 一度作った一覧を残しておく上限。
     private static let maxPages = 5
 
@@ -94,7 +96,7 @@ internal final class SidebarSpacePagerNSView: NSView, SidebarSwipeFollower {
             height = max(height, size.height)
         }
         // 背の高い隣の一覧も切れないよう、縦は全ページ分を見せる。
-        let frame = NSRect(x: -halo, y: -halo, width: pageWidth + halo * 2, height: height)
+        let frame = NSRect(x: -halo, y: -halo, width: pageWidth + halo * 2, height: height + Self.effectRoom)
         if clip.frame != frame { clip.frame = frame }
     }
 
