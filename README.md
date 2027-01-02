@@ -112,6 +112,14 @@ ARCH_SKIP_SLOW_TESTS=1 swift test
 uv run pytest
 ```
 
+## 画面文言の更新
+
+翻訳表は [Sources/ArchCore/Resources](Sources/ArchCore/Resources) の各言語の `Localizable.strings` を直接編集します。生成コマンドは不要です。
+
+- `L10n.tr("残り \(count) 件")` の日本語は Swift が原文です。英訳を付ける場合は `en.lproj` に `"残り %@ 件" = "%@ remaining";` を追加します。原文を変更したら既存の英訳のキーも更新します。英訳がない場合は日本語を表示します。
+- 何度も使う文言や変更の多い文言には `L10n.string("menu.back")` のような固定キーを使い、`ja.lproj` と `en.lproj` の両方に登録します。
+- 変更後は `./scripts/verify.sh --only LocalizationTests` で日英のキーと埋め込み値を確認します。
+
 ## ショートカット一覧
 
 | ショートカット | 動作 |

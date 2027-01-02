@@ -4,39 +4,41 @@ import Testing
 
 @Suite("Localization")
 struct LocalizationTests {
-    @Test("Localizable.xcstrings stays valid and in sync with ja.lproj and en.lproj without legacy terminology (#85, #71)")
-    func catalogIntegrityAndTerminologyConsistency() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let xcstringsURL = root.appendingPathComponent("Resources/Localizable.xcstrings")
-        let data = try Data(contentsOf: xcstringsURL)
-        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let strings = try #require(json["strings"] as? [String: [String: Any]])
-        #expect(strings.count >= 60)
+    @Test("日英の固定キー、書式、実際の表示と用語を照合する (#85, #71)")
+    func localizationTables() throws {
+        func table(_ language: String) throws -> [String: String] {
+            let url = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Sources/ArchCore/Resources/\(language).lproj/Localizable.strings")
+            let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
+            return try #require(plist as? [String: String])
+        }
 
-        let forbiddenLegacyJapaneseTerms = ["お気に入り", "ピン留め"]
+        func arguments(_ text: String) -> [String] {
+            var next = 1
+            return text.matches(of: /%(?:([0-9]+)\$)?(@|lld|%)/).map { match in
+                if match.2 == "%" { return "%%" }
+                if let position = match.1 { return "\(position):\(match.2)" }
+                defer { next += 1 }
+                return "\(next):\(match.2)"
+            }.sorted()
+        }
 
-        for (key, entry) in strings {
-            let locs = try #require(entry["localizations"] as? [String: [String: Any]])
-            let jaExpected = ((locs["ja"]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? ""
-            let enExpected = ((locs["en"]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? ""
-            #expect(!jaExpected.isEmpty, "Missing ja translation for \(key)")
-            #expect(!enExpected.isEmpty, "Missing en translation for \(key)")
+        let ja = try table("ja")
+        let en = try table("en")
+        #expect(ja.count >= 60)
+        #expect(Set(ja.keys) == Set(en.keys.filter { $0.wholeMatch(of: /[A-Za-z]+\.[A-Za-z0-9.]+/) != nil }))
 
-            // Verify runtime Bundle.module lookup matches catalog for both ja and en
-            let jaActual = L10n.string(key, locale: "ja")
-            let enActual = L10n.string(key, locale: "en")
-            #expect(jaActual == jaExpected, "ja.lproj drift for key \(key)")
-            #expect(enActual == enExpected, "en.lproj drift for key \(key)")
-
-            // Enforce #71 terminology guideline (グリッド / タイル / ストック / フロー)
-            for forbidden in forbiddenLegacyJapaneseTerms {
-                #expect(!jaActual.contains(forbidden), "Legacy term '\(forbidden)' found in ja translation for \(key)")
-            }
+        for (key, translation) in en {
+            let original = ja[key] ?? key
+            #expect(!original.isEmpty && !translation.isEmpty, "\(key)")
+            #expect(arguments(original) == arguments(translation), "\(key)")
+            #expect(L10n.string(key, locale: "ja") == original)
+            #expect(L10n.string(key, locale: "en") == translation)
+            #expect(!original.contains("お気に入り") && !original.contains("ピン留め"), "\(key)")
         }
     }
+
 
     @Test("L10n formats parameterized strings cleanly in both Japanese and English (#85)")
     func parameterizedFormatting() {
@@ -46,8 +48,9 @@ struct LocalizationTests {
         #expect(L10n.format("menu.switchToTab", locale: "en", 3) == "Switch to Tab 3")
     }
 
-    @Test("値を埋め込んだ文は、翻訳側の順序で値が入る")
+    @Test("埋め込み値は再解釈せず、未翻訳の文は原文で表示する")
     func interpolatedMessages() {
+        #expect(L10n.tr("完了率 \(100)%", locale: "en") == "完了率 100%")
         let name = "a%@b"
         #expect(L10n.tr("「\(name)」を削除しました", locale: "ja") == "「a%@b」を削除しました")
         #expect(L10n.tr("「\(name)」を削除しました", locale: "en") == "Deleted “a%@b”")

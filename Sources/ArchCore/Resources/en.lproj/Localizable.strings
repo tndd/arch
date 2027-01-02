@@ -1,4 +1,4 @@
-/* Generated from Resources/Localizable.xcstrings (en) */
+/* 固定キーと L10n.tr の日本語原文に対応する英訳。埋め込みは %@ で表す。 */
 
 "%@ %@件" = "%@: %@";
 "%@ ×%@（%@）— クリックで展開" = "%@ ×%@ (%@) — Click to expand";
