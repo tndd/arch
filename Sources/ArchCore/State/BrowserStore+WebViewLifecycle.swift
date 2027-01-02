@@ -63,6 +63,9 @@ extension BrowserStore {
             self?.appearanceSettings.delightLevel != .off
                 && managed?.latestExperimentalSettings.masterSPIEnabled == true
         }
+        (managed.webView as? ArchWebView)?.snapSwipe.sparkCount = { [weak self] in
+            self?.appearanceSettings.delightLevel == .full ? 36 : 14
+        }
         managed.onOpenNewTab = { [weak self, id = managed.tabID] url, _ in
             guard let self else { return }
             let spaceID = self.spaceID(ofTab: id) ?? self.activeSpaceID

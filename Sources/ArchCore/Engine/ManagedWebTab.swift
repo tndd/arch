@@ -62,6 +62,7 @@ public final class ManagedWebTab: NSObject {
     public let webView: WKWebView
     public let runtime: TabRuntimeState
     public let snapshotCache = BackForwardSnapshotCache(maxEntries: 8)
+    let backPagePreloader = BackPagePreloader()
     internal var snapshotCaptureTask: Task<Void, Never>?
     internal var lastSnapshotCapture: (itemID: ObjectIdentifier?, urlString: String, at: ContinuousClock.Instant)?
     /// Minimum interval before re-capturing the exact same history item & URL, preventing
@@ -253,6 +254,7 @@ public final class ManagedWebTab: NSObject {
         archWebView.onBecameVisibleInWindow = { [weak self] in
             self?.resumeMutedAutoplayVideosIfNeeded()
             self?.restoreCaretAndInputReadinessIfNeeded()
+            self?.scheduleSettledSnapshotCapture()
         }
         archWebView.onDidMoveToWindow = { [weak self] window in
             guard window != nil else { return }
@@ -446,6 +448,7 @@ public final class ManagedWebTab: NSObject {
         for capture in captures {
             capture.finish()
         }
+        backPagePreloader.cancel()
         snapshotCache.clear()
         if let archWV = webView as? ArchWebView {
             archWV.swipeSnapshotProvider = nil

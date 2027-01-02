@@ -45,6 +45,55 @@ internal struct SnapSwipeProgress {
     }
 }
 
+/// ページが抜けた側の端で弾ける火花。動きは最初に渡して描画側に任せ、終わったら外れる。
+private final class SnapSparkView: NSView {
+    private static let duration: TimeInterval = 0.5
+    private static let colors: [NSColor] = [.systemYellow, .systemOrange, .systemPink, .systemTeal]
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func burst(_ direction: SwipeNavigationDirection, count: Int) {
+        wantsLayer = true
+        // 戻るときはページが右へ抜けるので右端から、進むときは左端から内側へ散らす。
+        let edge: CGFloat = direction == .back ? bounds.width : 0
+        let inward: CGFloat = direction == .back ? -1 : 1
+        for index in 0..<count {
+            let angle = CGFloat.random(in: -1.25...1.25)
+            let distance = CGFloat.random(in: 70...260)
+            let spark = CALayer()
+            let color = Self.colors[index % Self.colors.count].cgColor
+            spark.bounds = CGRect(x: 0, y: 0, width: CGFloat.random(in: 10...26), height: 3)
+            spark.cornerRadius = 1.5
+            spark.backgroundColor = color
+            spark.shadowColor = color
+            spark.shadowOpacity = 1
+            spark.shadowRadius = 5
+            spark.shadowOffset = .zero
+            spark.setAffineTransform(CGAffineTransform(rotationAngle: angle * inward))
+            let start = CGPoint(x: edge, y: bounds.height * CGFloat.random(in: 0.15...0.85))
+            spark.position = start
+            spark.opacity = 0
+            layer?.addSublayer(spark)
+
+            let move = CABasicAnimation(keyPath: "position")
+            move.fromValue = start
+            move.toValue = CGPoint(x: start.x + inward * cos(angle) * distance, y: start.y + sin(angle) * distance)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0
+            let group = CAAnimationGroup()
+            group.animations = [move, fade]
+            group.duration = Self.duration
+            group.timingFunction = CAMediaTimingFunction(controlPoints: 0.1, 0.8, 0.3, 1)
+            spark.add(group, forKey: "burst")
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.duration))
+            self?.removeFromSuperview()
+        }
+    }
+}
+
 /// 現在のページと移動先の画像を重ねて滑らせる面。クリックは下のページへ通す。
 private final class SnapSwipeStageView: NSView {
     let under = CALayer()
@@ -93,6 +142,8 @@ internal final class SnapSwipeController {
     /// 設定で演出を切っている間は標準のスワイプを使う。
     var isWanted: () -> Bool = { false }
     var navigate: (SwipeNavigationDirection) -> Void = { _ in }
+    /// 抜けた瞬間に散らす火花の数。
+    var sparkCount: () -> Int = { 36 }
 
     /// ページが使わなかった横の操作で、次の移動から引き取る。
     private(set) var isArmed = false
@@ -228,18 +279,24 @@ internal final class SnapSwipeController {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         stage.place(direction, x: direction == .back ? stage.bounds.width : -stage.bounds.width, duration: Self.slideDuration)
         let generation = generation
-        let departed = webView.url
+        let departed = webView.backForwardList.currentItem
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(Self.slideDuration))
-            guard let self, self.generation == generation else { return }
+            guard let self, self.generation == generation, let webView = self.webView else { return }
+            let sparks = SnapSparkView(frame: webView.bounds)
+            webView.addSubview(sparks)
+            sparks.burst(direction, count: self.sparkCount())
             self.navigate(direction)
-            // 移動先が描かれるまで画像を見せ続ける。読み込みが長ければ途中でも外す。
-            for _ in 0..<30 {
+            // 移動先が実際に描かれるまで画像を見せ続け、読み込み中の白い画面を出さない。
+            for _ in 0..<100 {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard self.generation == generation else { return }
-                if let webView = self.webView, webView.url != departed, !webView.isLoading { break }
+                if webView.backForwardList.currentItem !== departed, !webView.isLoading { break }
             }
-            try? await Task.sleep(for: .milliseconds(120))
+            let rendered = WKSnapshotConfiguration()
+            rendered.afterScreenUpdates = true
+            rendered.snapshotWidth = 32
+            _ = try? await webView.takeSnapshot(configuration: rendered)
             guard self.generation == generation else { return }
             self.finish()
         }
