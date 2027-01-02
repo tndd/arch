@@ -4,6 +4,7 @@ import SwiftUI
 internal struct FolderTreeView: View {
     @Bindable var store: BrowserStore
     @Bindable var dragSession: SidebarDragSession
+    let space: Space
     let folder: TabFolder
     let depth: Int
     let fontSize: CGFloat
@@ -95,12 +96,11 @@ internal struct FolderTreeView: View {
                 )
 
             if folder.isExpanded && !isLifted {
-                let childTabs = dragSession.projectedPinnedTabs(
-                    base: store.activeSpace.tabs(inFolder: folder.id),
-                    folderID: folder.id,
-                    store: store
-                )
-                let childFolders = store.activeSpace.childFolders(of: folder.id)
+                let baseTabs = space.tabs(inFolder: folder.id)
+                let childTabs = store.activeSpaceID == space.id
+                    ? dragSession.projectedPinnedTabs(base: baseTabs, folderID: folder.id, store: store)
+                    : baseTabs
+                let childFolders = space.childFolders(of: folder.id)
 
                 VStack(alignment: .leading, spacing: 4) {
                     if childTabs.isEmpty && childFolders.isEmpty {
@@ -121,6 +121,8 @@ internal struct FolderTreeView: View {
                                     store: store,
                                     dragSession: dragSession,
                                     tab: tab,
+                                    isSelected: space.activeTabID == tab.id,
+                                    isInSplit: space.split?.contains(tab.id) == true,
                                     section: .pinned(folderID: folder.id),
                                     indentLevel: 0,
                                     fontSize: fontSize,
@@ -142,6 +144,7 @@ internal struct FolderTreeView: View {
                             FolderTreeView(
                                 store: store,
                                 dragSession: dragSession,
+                                space: space,
                                 folder: sub,
                                 depth: 0,
                                 fontSize: fontSize,

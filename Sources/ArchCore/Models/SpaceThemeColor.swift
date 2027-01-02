@@ -18,6 +18,14 @@ public struct RGBAColor: Codable, Hashable, Sendable {
         Color(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
     }
 
+    internal func mixed(with other: RGBAColor, weight: Double) -> RGBAColor {
+        func lerp(_ from: Double, _ to: Double) -> Double { from + (to - from) * weight }
+        return RGBAColor(
+            red: lerp(red, other.red), green: lerp(green, other.green),
+            blue: lerp(blue, other.blue), alpha: lerp(alpha, other.alpha)
+        )
+    }
+
     public var luminance: Double {
         0.2126 * red + 0.7152 * green + 0.0722 * blue
     }

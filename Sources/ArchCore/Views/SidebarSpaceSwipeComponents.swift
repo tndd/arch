@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 extension SidebarView {
@@ -97,130 +98,167 @@ extension SidebarView {
     }
 }
 
-/// スワイプ・スライド遷移中に隣接／退場スペースを軽量プレビュー描画するビュー (#159)。
-internal struct SidebarSpacePreviewColumnView: View {
+/// 下部のスペース表示のうち、指に追従して動く点と選択ピル。
+internal struct SidebarSpaceIndicatorMarksView: NSViewRepresentable {
+    let swipe: SidebarSwipeState
+    let spaceIDs: [UUID]
+    let activeID: UUID
+    let palette: SidebarThemePalette
+
+    func makeNSView(context: Context) -> SidebarSpaceIndicatorMarksNSView {
+        let view = SidebarSpaceIndicatorMarksNSView(activeID: activeID)
+        swipe.add(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: SidebarSpaceIndicatorMarksNSView, context: Context) {
+        nsView.update(
+            spaceIDs: spaceIDs,
+            dot: NSColor(palette.secondaryText.opacity(0.55)),
+            pill: NSColor(palette.primaryText.opacity(0.92))
+        )
+    }
+}
+
+internal final class SidebarSpaceIndicatorMarksNSView: NSView, SidebarSwipeFollower {
+    private typealias Layout = SidebarView.SpaceIndicatorLayout
+
+    private var spaceIDs: [UUID] = []
+    private var activeID: UUID
+    private var progress: CGFloat = 0
+    private var dots: [CALayer] = []
+    private let pill = CALayer()
+
+    init(activeID: UUID) {
+        self.activeID = activeID
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.addSublayer(pill)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
+
+    func update(spaceIDs newIDs: [UUID], dot: NSColor, pill pillColor: NSColor) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if newIDs != spaceIDs {
+            spaceIDs = newIDs
+            dots.forEach { $0.removeFromSuperlayer() }
+            dots = newIDs.map { _ in CALayer() }
+            dots.forEach { layer?.insertSublayer($0, below: pill) }
+            place()
+        }
+        for mark in dots { mark.backgroundColor = dot.cgColor }
+        pill.backgroundColor = pillColor.cgColor
+    }
+
+    func prepareSwipe(to spaceID: UUID) {}
+
+    func followSwipe(progress newProgress: CGFloat, toward spaceID: UUID?) {
+        progress = newProgress
+        place()
+    }
+
+    func landSwipe(on spaceID: UUID, motion: SidebarSwipeMotion) {
+        guard spaceIDs.contains(spaceID) else { return restSwipe(on: spaceID) }
+        activeID = spaceID
+        progress = 0
+        place()
+        let (from, to) = (marks(at: motion.start), marks(at: 0))
+        for (mark, (start, end)) in zip(dots + [pill], zip(from, to)) {
+            mark.add(motion.animation("position.x", from: start.x, to: end.x, on: mark), forKey: "x")
+            mark.add(motion.animation("opacity", from: start.opacity, to: end.opacity, on: mark), forKey: "opacity")
+            mark.add(motion.animation("transform.scale", from: start.scale, to: end.scale, on: mark), forKey: "scale")
+        }
+    }
+
+    func restSwipe(on spaceID: UUID) {
+        activeID = spaceID
+        progress = 0
+        place()
+    }
+
+    private struct Mark {
+        let x: CGFloat
+        var opacity: Double = 1
+        var scale: CGFloat = 1
+    }
+
+    /// 点を左から順に、最後に選択ピルを並べた配置。
+    private func marks(at progress: CGFloat) -> [Mark] {
+        let count = spaceIDs.count
+        let index = Layout.continuousActiveIndex(
+            activeIndex: spaceIDs.firstIndex(of: activeID) ?? 0, swipeProgress: progress, count: count
+        )
+        return spaceIDs.indices.map {
+            Mark(
+                x: Layout.interpolatedDotMinX(at: $0, continuousActiveIndex: index, count: count) + Layout.dotWidth / 2,
+                opacity: Layout.interpolatedDotOpacity(at: $0, continuousActiveIndex: index),
+                scale: Layout.interpolatedDotScale(at: $0, continuousActiveIndex: index)
+            )
+        } + [Mark(x: Layout.interpolatedPillMinX(continuousActiveIndex: index, count: count) + Layout.pillWidth / 2)]
+    }
+
+    private func place() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for (mark, state) in zip(dots + [pill], marks(at: progress)) {
+            mark.removeAllAnimations()
+            let width = mark === pill ? Layout.pillWidth : Layout.dotWidth
+            mark.bounds = CGRect(x: 0, y: 0, width: width, height: Layout.dotWidth)
+            mark.cornerRadius = Layout.dotWidth / 2
+            mark.position = CGPoint(x: state.x, y: bounds.midY)
+            mark.opacity = Float(state.opacity)
+            mark.transform = CATransform3DMakeScale(state.scale, state.scale, 1)
+        }
+    }
+}
+
+/// ピン留めと Flow の区切り線。Flow にタブがある時は「掃除」ボタンを出す。
+internal struct SidebarTodayDividerView: View {
     let store: BrowserStore
-    let space: Space
+    let showsClear: Bool
     let fontSize: CGFloat
-    let rowIconSize: CGFloat
-    let uiScale: CGFloat
     let palette: SidebarThemePalette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SidebarSpaceHeaderRowView(
-                store: store,
-                spaceOverride: space,
-                fontSize: fontSize,
-                uiScale: uiScale,
-                palette: palette
-            )
+        HStack(spacing: 6) {
+            Rectangle()
+                .fill(palette.secondaryText.opacity(0.22))
+                .frame(height: 1)
 
-            if !space.isPinnedSectionCollapsed {
-                let topPinned = space.topLevelPinnedTabs
-                let rootFolders = space.childFolders(of: nil)
-                if !topPinned.isEmpty || !rootFolders.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(topPinned) { tab in
-                            previewTabRow(tab: tab, indent: 0)
-                        }
-                        ForEach(rootFolders) { folder in
-                            previewFolderTree(folder: folder, depth: 0)
-                        }
+            if showsClear {
+                let clearFontSize = max(10, fontSize - 2.5)
+                Button {
+                    store.clearTodayTabs()
+                } label: {
+                    HStack(spacing: 4) {
+                        BroomIconShape()
+                            .fill()
+                            .frame(width: clearFontSize, height: clearFontSize)
+                            .accessibilityHidden(true)
+                        Text(L10n.string("sidebar.clearFlow"))
                     }
                 }
-            }
-
-            HStack(spacing: 6) {
-                Rectangle()
-                    .fill(palette.secondaryText.opacity(0.22))
-                    .frame(height: 1)
-            }
-            .padding(.vertical, 2)
-            .padding(.horizontal, 2)
-
-            HStack(spacing: 8) {
-                Image(systemName: "plus")
-                    .font(store.appearanceSettings.uiSymbolFont(size: max(11, fontSize * 0.85), role: .label))
-                    .frame(width: rowIconSize, height: rowIconSize)
-                Text(L10n.string("sidebar.newTab"))
-                    .font(store.appearanceSettings.uiFont(size: fontSize, role: .body))
-                Spacer()
-            }
-            .foregroundStyle(palette.secondaryText)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6 * uiScale)
-
-            VStack(spacing: 4) {
-                ForEach(space.todayTabs) { tab in
-                    previewTabRow(tab: tab, indent: 0)
-                }
+                .font(store.appearanceSettings.uiFont(size: clearFontSize, role: .emphasis))
+                .foregroundStyle(palette.secondaryText)
+                .buttonStyle(.plain)
+                .help("\(L10n.string("menu.clearFlowTabs")) (⌘⇧K)")
             }
         }
-        .foregroundStyle(palette.primaryText)
-    }
-
-    private func previewTabRow(tab: BrowserTab, indent: Int) -> some View {
-        let isSelected = space.activeTabID == tab.id
-        let host = URLResolver.host(for: tab.isPinned ? (tab.homeURL ?? tab.url) : tab.url)
-        let iconURL = tab.isPinned ? (tab.pinnedFaviconURL ?? tab.faviconURL) : tab.faviconURL
-
-        return HStack(spacing: 8) {
-            FaviconView(
-                host: host,
-                iconURL: iconURL,
-                fallbackText: tab.displayTitle,
-                size: rowIconSize,
-                isDarkBackground: palette.isDarkTheme
-            )
-            SidebarTabTitleLabel(
-                parts: tab.sidebarTitleDisplay(), emphasized: isSelected,
-                dimmed: tab.isPinned && !store.isTabLoaded(tab.id), palette: palette,
-                appearance: store.appearanceSettings, fontSize: fontSize
-            )
-            Spacer(minLength: 4)
-        }
-        .padding(.leading, CGFloat(8 + indent * 14))
-        .padding(.trailing, 7)
-        .padding(.vertical, 6 * uiScale)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isSelected ? palette.activeSurfaceFill : .clear)
-        )
-    }
-
-    private func previewFolderTree(folder: TabFolder, depth: Int) -> AnyView {
-        AnyView(
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Image(systemName: folder.isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: max(8.5, fontSize - 4.5), weight: .semibold))
-                        .foregroundStyle(folder.resolvedColor.accentColor(isDarkTheme: palette.isDarkTheme))
-                        .frame(width: 10)
-                    ArcFolderIconView(
-                        isOpen: folder.isExpanded,
-                        size: rowIconSize + 1
-                    )
-                    .foregroundStyle(folder.resolvedColor.accentColor(isDarkTheme: palette.isDarkTheme))
-                    Text(folder.name)
-                        .font(store.appearanceSettings.uiFont(size: fontSize, role: .emphasis))
-                        .foregroundStyle(folder.resolvedColor.labelColor(isDarkTheme: palette.isDarkTheme))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                }
-                .padding(.leading, CGFloat(8 + depth * 14))
-                .padding(.vertical, 5 * uiScale)
-
-                if folder.isExpanded {
-                    ForEach(space.tabs(inFolder: folder.id)) { tab in
-                        previewTabRow(tab: tab, indent: depth + 1)
-                    }
-                    ForEach(space.childFolders(of: folder.id)) { sub in
-                        previewFolderTree(folder: sub, depth: depth + 1)
-                    }
-                }
-            }
-        )
+        .padding(.vertical, 2)
+        .padding(.horizontal, 2)
     }
 }
 

@@ -239,7 +239,7 @@ extension BrowserStore {
 
     // 指追従中は期限だけを延長し、イベントごとのタスク生成を避ける。
     internal func deferHistoryDrawerTitles() {
-        drawerTitleDeadline = .now + .seconds(LibraryDrawerAnimation.historyDuration) + .milliseconds(60)
+        drawerTitleDeadline = .now + .seconds(LibraryDrawerAnimation.settleDuration) + .milliseconds(60)
         guard drawerTitleTask == nil else { return }
         drawerTitleTask = Task { @MainActor [weak self] in
             while let deadline = self?.drawerTitleDeadline, deadline > .now {

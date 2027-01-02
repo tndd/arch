@@ -7,8 +7,9 @@ import SwiftUI
 public enum SidebarSpaceSwipeEvent: Equatable, Sendable {
     /// ドラッグ中の正規化進捗（`-1.0...1.0`。負＝次スペース／左へ押し戻し、正＝前スペース／右へ引き出し。端ではラバーバンド減衰）。
     case changed(progress: CGFloat)
-    /// 指を離したときの確定結果（`+1` 次スペース／左スワイプ確定、`-1` 前スペース／右スワイプ確定、`0` 元へ復帰）。
-    case ended(targetOffset: Int)
+    /// 指を離したときの確定結果（`+1` 次スペース／左スワイプ確定、`-1` 前スペース／右スワイプ確定、`0` 元へ復帰）と、
+    /// その時の速さ（ページ幅/秒、右向きが正）。
+    case ended(targetOffset: Int, velocity: CGFloat = 0)
     /// ジェスチャーがキャンセルされた（元へ復帰）。
     case cancelled
 }
@@ -28,7 +29,10 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
 
     private var accumulatedX: CGFloat = 0
     private var accumulatedY: CGFloat = 0
-    private var lastDeltaX: CGFloat = 0
+    /// 離した時の速さを求めるための、直前の動き。
+    private var samples: [(time: TimeInterval, deltaX: CGFloat)] = []
+    /// 動いている途中で触れた時の、指を置いた時点の位置（端での減衰をかける前の値）。
+    private var origin: CGFloat = 0
     private var didTriggerInGesture: Bool = false
     private var axisLock: AxisLock = .undecided
     private var absorbHorizontalMomentum: Bool = false
@@ -51,7 +55,8 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
     public mutating func reset() {
         accumulatedX = 0
         accumulatedY = 0
-        lastDeltaX = 0
+        samples.removeAll()
+        origin = 0
         didTriggerInGesture = false
         axisLock = .undecided
     }
@@ -66,7 +71,10 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
         hasPreciseDeltas: Bool,
         canSwipePrev: Bool,
         canSwipeNext: Bool,
-        pageWidth: CGFloat
+        pageWidth: CGFloat,
+        timestamp: TimeInterval = 0,
+        prevLimit: CGFloat = 1,
+        currentProgress: () -> CGFloat = { 0 }
     ) -> (event: SidebarSpaceSwipeEvent?, shouldConsumeEvent: Bool) {
         guard hasPreciseDeltas else { return (nil, false) }
 
@@ -99,37 +107,41 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
                 reset()
                 return (nil, false)
             }
-            let rawProgress = accumulatedX / max(120, pageWidth)
+            let width = max(120, pageWidth)
             let progress = Self.clampedProgress(
-                raw: rawProgress,
+                raw: origin + accumulatedX / width,
                 canSwipePrev: canSwipePrev,
-                canSwipeNext: canSwipeNext
+                canSwipeNext: canSwipeNext,
+                prevLimit: prevLimit
             )
-            let targetOffset: Int
-            if canSwipeNext && (progress <= -commitProgressThreshold || (lastDeltaX <= -8 && rawProgress < -0.06)) {
-                targetOffset = 1
-            } else if canSwipePrev && (progress >= commitProgressThreshold || (lastDeltaX >= 8 && rawProgress > 0.06)) {
-                targetOffset = -1
+            let velocity = releaseVelocity(at: timestamp)
+            // 弾いた時は向きで、ゆっくり離した時は位置で決める。
+            let direction: CGFloat
+            if abs(velocity) >= Self.flickSpeed {
+                direction = velocity * accumulatedX > 0 || velocity * progress > 0 ? velocity : 0
             } else {
-                targetOffset = 0
+                direction = abs(progress) >= commitProgressThreshold ? progress : 0
             }
+            let targetOffset = direction < 0 && canSwipeNext ? 1 : (direction > 0 && canSwipePrev ? -1 : 0)
             reset()
             absorbHorizontalMomentum = true
-            return (.ended(targetOffset: targetOffset), true)
+            return (.ended(targetOffset: targetOffset, velocity: velocity / width), true)
         }
 
         // ジェスチャー中（.began / .changed）
         accumulatedX += deltaX
         accumulatedY += deltaY
-        if deltaX != 0 {
-            lastDeltaX = deltaX
-        }
+        samples.append((timestamp, deltaX))
+        samples.removeAll { timestamp - $0.time > Self.velocityWindow }
 
         if axisLock == .undecided {
             let absX = abs(accumulatedX)
             let absY = abs(accumulatedY)
             if absX >= 6 && absX > absY * dominanceRatio {
                 axisLock = .horizontal
+                origin = Self.rawProgress(
+                    forClamped: currentProgress(), canSwipePrev: canSwipePrev, canSwipeNext: canSwipeNext
+                )
             } else if absY >= 6 && absY >= absX {
                 axisLock = .vertical
                 return (nil, false)
@@ -142,24 +154,44 @@ public struct HorizontalTrackpadSwipeTracker: Sendable {
             return (nil, false)
         }
 
-        let rawProgress = accumulatedX / max(120, pageWidth)
         let progress = Self.clampedProgress(
-            raw: rawProgress,
+            raw: origin + accumulatedX / max(120, pageWidth),
             canSwipePrev: canSwipePrev,
-            canSwipeNext: canSwipeNext
+            canSwipeNext: canSwipeNext,
+            prevLimit: prevLimit
         )
         return (.changed(progress: progress), true)
     }
 
     /// 端のスペースでそれ以上進めない方向へ引いたときに滑らかなラバーバンド抵抗をかける。
-    public static func clampedProgress(raw: CGFloat, canSwipePrev: Bool, canSwipeNext: Bool) -> CGFloat {
+    public static func clampedProgress(
+        raw: CGFloat, canSwipePrev: Bool, canSwipeNext: Bool, prevLimit: CGFloat = 1
+    ) -> CGFloat {
         if raw < 0 && !canSwipeNext {
             return -0.22 * (1 - exp(-abs(raw) * 2.4))
         }
         if raw > 0 && !canSwipePrev {
             return 0.22 * (1 - exp(-abs(raw) * 2.4))
         }
-        return min(1.0, max(-1.0, raw))
+        return min(prevLimit, max(-1.0, raw))
+    }
+
+    /// `clampedProgress` の逆算。戻っている途中の端の一覧を、見えている位置から引き直すために使う。
+    private static func rawProgress(forClamped progress: CGFloat, canSwipePrev: Bool, canSwipeNext: Bool) -> CGFloat {
+        guard progress != 0, progress < 0 ? !canSwipeNext : !canSwipePrev else { return progress }
+        let raw = -log(1 - min(abs(progress) / 0.22, 0.95)) / 2.4
+        return progress < 0 ? -raw : raw
+    }
+
+    /// これより速く弾けば、短い距離でも切り替える（pt/秒）。
+    private static let flickSpeed: CGFloat = 300
+    private static let velocityWindow: TimeInterval = 0.08
+
+    private func releaseVelocity(at time: TimeInterval) -> CGFloat {
+        let recent = samples.filter { time - $0.time <= Self.velocityWindow }
+        guard let first = recent.first, time > first.time else { return 0 }
+        // 最初の動きは、その時刻より前に起きている。
+        return recent.dropFirst().reduce(0) { $0 + $1.deltaX } / CGFloat(time - first.time)
     }
 
     /// Consumes one trackpad scroll event sample and returns `+1` (next Space), `-1` (previous Space),
@@ -214,6 +246,9 @@ internal struct SidebarDragHostRepresentable: NSViewRepresentable {
     let canSwipeNext: Bool
     var canPullLeadingDrawer: Bool = false
     var isSwipeSuspendedProvider: (() -> Bool)? = nil
+    /// 引き出すパネルの移動距離。サイドバーの幅を超えても指に追従させる。
+    var leadingDrawerTravel: CGFloat = 0
+    var swipeOrigin: () -> CGFloat = { 0 }
     let onInteractiveSwipe: @MainActor (SidebarSpaceSwipeEvent) -> Void
 
     func makeNSView(context: Context) -> SidebarDragHostNSView {
@@ -224,6 +259,8 @@ internal struct SidebarDragHostRepresentable: NSViewRepresentable {
         view.canSwipeNext = canSwipeNext
         view.canPullLeadingDrawer = canPullLeadingDrawer
         view.isSwipeSuspendedProvider = isSwipeSuspendedProvider
+        view.leadingDrawerTravel = leadingDrawerTravel
+        view.swipeOrigin = swipeOrigin
         view.onInteractiveSwipe = onInteractiveSwipe
         return view
     }
@@ -235,6 +272,8 @@ internal struct SidebarDragHostRepresentable: NSViewRepresentable {
         nsView.canSwipeNext = canSwipeNext
         nsView.canPullLeadingDrawer = canPullLeadingDrawer
         nsView.isSwipeSuspendedProvider = isSwipeSuspendedProvider
+        nsView.leadingDrawerTravel = leadingDrawerTravel
+        nsView.swipeOrigin = swipeOrigin
         nsView.onInteractiveSwipe = onInteractiveSwipe
         nsView.installSwipeMonitorIfNeeded()
     }
@@ -251,7 +290,9 @@ internal final class SidebarDragHostNSView: NSView {
     var canSwipePrev: Bool = false
     var canSwipeNext: Bool = false
     var canPullLeadingDrawer: Bool = false
+    var leadingDrawerTravel: CGFloat = 0
     var isSwipeSuspendedProvider: (() -> Bool)?
+    var swipeOrigin: () -> CGFloat = { 0 }
     var onInteractiveSwipe: (@MainActor (SidebarSpaceSwipeEvent) -> Void)?
 
     private var swipeTracker = HorizontalTrackpadSwipeTracker()
@@ -303,6 +344,7 @@ internal final class SidebarDragHostNSView: NSView {
                 }
                 return event
             }
+            let pageWidth = max(160, self.bounds.width)
             let result = self.swipeTracker.consumeInteractive(
                 deltaX: event.scrollingDeltaX,
                 deltaY: event.scrollingDeltaY,
@@ -311,7 +353,10 @@ internal final class SidebarDragHostNSView: NSView {
                 hasPreciseDeltas: event.hasPreciseScrollingDeltas,
                 canSwipePrev: self.canSwipePrev || self.canPullLeadingDrawer,
                 canSwipeNext: self.canSwipeNext,
-                pageWidth: max(160, self.bounds.width)
+                pageWidth: pageWidth,
+                timestamp: event.timestamp,
+                prevLimit: self.canPullLeadingDrawer ? max(1, self.leadingDrawerTravel / pageWidth) : 1,
+                currentProgress: self.swipeOrigin
             )
             if let swipeEvent = result.event {
                 self.onInteractiveSwipe?(swipeEvent)
@@ -329,20 +374,7 @@ internal final class SidebarDragHostNSView: NSView {
     }
 
     func findSidebarScrollView() -> NSScrollView? {
-        guard let root = superview else { return nil }
-        return Self.findScrollView(in: root)
-    }
-
-    private static func findScrollView(in view: NSView) -> NSScrollView? {
-        if let sv = view as? NSScrollView {
-            return sv
-        }
-        for sub in view.subviews {
-            if let found = findScrollView(in: sub) {
-                return found
-            }
-        }
-        return nil
+        dragSession?.pageView?.enclosingScrollView
     }
 }
 
@@ -352,17 +384,20 @@ internal final class SidebarDragHostNSView: NSView {
 /// リアルタイム指追従で元のサイドバーへ戻すための軽量 AppKit モニター。
 internal struct LibraryDrawerSwipeHostRepresentable: NSViewRepresentable {
     var isSuspendedProvider: (() -> Bool)? = nil
+    var swipeOrigin: () -> CGFloat = { 0 }
     let onInteractiveSwipe: @MainActor (SidebarSpaceSwipeEvent) -> Void
 
     func makeNSView(context: Context) -> LibraryDrawerSwipeHostNSView {
         let view = LibraryDrawerSwipeHostNSView()
         view.isSuspendedProvider = isSuspendedProvider
+        view.swipeOrigin = swipeOrigin
         view.onInteractiveSwipe = onInteractiveSwipe
         return view
     }
 
     func updateNSView(_ nsView: LibraryDrawerSwipeHostNSView, context: Context) {
         nsView.isSuspendedProvider = isSuspendedProvider
+        nsView.swipeOrigin = swipeOrigin
         nsView.onInteractiveSwipe = onInteractiveSwipe
         nsView.installSwipeMonitorIfNeeded()
     }
@@ -376,12 +411,13 @@ internal final class LibraryDrawerSwipeHostNSView: NSView {
     override var isFlipped: Bool { true }
 
     var isSuspendedProvider: (() -> Bool)?
+    var swipeOrigin: () -> CGFloat = { 0 }
     var onInteractiveSwipe: (@MainActor (SidebarSpaceSwipeEvent) -> Void)?
 
     private var swipeTracker = HorizontalTrackpadSwipeTracker(
         horizontalThreshold: 36,
         dominanceRatio: 1.4,
-        commitProgressThreshold: 0.22
+        commitProgressThreshold: 0.12
     )
     nonisolated(unsafe) private var scrollMonitor: Any?
 
@@ -433,7 +469,10 @@ internal final class LibraryDrawerSwipeHostNSView: NSView {
                 hasPreciseDeltas: event.hasPreciseScrollingDeltas,
                 canSwipePrev: false,
                 canSwipeNext: true,
-                pageWidth: max(260, self.bounds.width * 0.55)
+                // パネルの端を、指と同じ距離だけ動かす。
+                pageWidth: self.bounds.width + LibraryDrawerAnimation.shadowWidth,
+                timestamp: event.timestamp,
+                currentProgress: self.swipeOrigin
             )
             if let swipeEvent = result.event {
                 self.onInteractiveSwipe?(swipeEvent)

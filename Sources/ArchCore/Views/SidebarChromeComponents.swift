@@ -462,16 +462,12 @@ internal struct FavoriteTileCardView: View {
 
 internal struct SidebarSpaceHeaderRowView: View {
     let store: BrowserStore
-    var spaceOverride: Space? = nil
+    let space: Space
     let fontSize: CGFloat
     let uiScale: CGFloat
     let palette: SidebarThemePalette
 
     @State private var isHovered: Bool = false
-
-    private var space: Space {
-        spaceOverride ?? store.activeSpace
-    }
 
     private var isCollapsed: Bool {
         space.isPinnedSectionCollapsed
@@ -481,10 +477,17 @@ internal struct SidebarSpaceHeaderRowView: View {
         isCollapsed || isHovered
     }
 
+    private var menuIcon: some View {
+        Image(systemName: "ellipsis")
+            .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
+            .foregroundStyle(palette.secondaryText)
+            .frame(width: 22, height: 18)
+            .contentShape(Rectangle())
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             Button {
-                guard spaceOverride == nil else { return }
                 withAnimation(.easeInOut(duration: 0.16)) {
                     store.toggleActiveSpacePinnedCollapsed()
                 }
@@ -514,18 +517,11 @@ internal struct SidebarSpaceHeaderRowView: View {
             .buttonStyle(.plain)
             .help(isCollapsed ? L10n.tr("ストックを開く") : L10n.tr("ストックを閉じる"))
 
-            if spaceOverride == nil {
-                ArchMenu(store: store, entries: { SpaceMenu.entries(store: store, header: true) }) { open in
-                    Image(systemName: "ellipsis")
-                        .font(store.appearanceSettings.uiSymbolFont(size: 11.5 * uiScale, role: .label))
-                        .foregroundStyle(palette.secondaryText)
-                        .frame(width: 22, height: 18)
-                        .contentShape(Rectangle())
-                        .opacity(open || isHovered ? 1 : 0.45)
-                }
-                .accessibilityLabel(L10n.tr("スペースの操作"))
-                .help(L10n.tr("スペースの操作"))
+            ArchMenu(store: store, entries: { SpaceMenu.entries(store: store, header: true) }) { open in
+                menuIcon.opacity(open || isHovered ? 1 : 0.45)
             }
+            .accessibilityLabel(L10n.tr("スペースの操作"))
+            .help(L10n.tr("スペースの操作"))
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4.5)

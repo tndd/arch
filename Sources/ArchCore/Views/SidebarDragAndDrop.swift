@@ -99,16 +99,32 @@ internal final class SidebarDragSession {
     @ObservationIgnored
     var gridIconSize: CGFloat = 19
 
+    /// 選択中の一覧。区画とフォルダの位置はこの一覧の中で測り、スクロールしても変わらない。
     @ObservationIgnored
-    var pinnedHeaderFrame: CGRect = .zero
+    weak var pageView: NSView?
     @ObservationIgnored
-    var pinnedSectionFrame: CGRect = .zero
-    @ObservationIgnored
-    var pinnedTopTabsFrame: CGRect = .zero
-    @ObservationIgnored
-    var todayDividerFrame: CGRect = .zero
-    @ObservationIgnored
-    var todaySectionFrame: CGRect = .zero
+    var sections = SidebarSectionFrames()
+
+    var pinnedHeaderFrame: CGRect {
+        get { sections.pinnedHeader }
+        set { sections.pinnedHeader = newValue }
+    }
+    var pinnedSectionFrame: CGRect {
+        get { sections.pinned }
+        set { sections.pinned = newValue }
+    }
+    var pinnedTopTabsFrame: CGRect {
+        get { sections.pinnedTopTabs }
+        set { sections.pinnedTopTabs = newValue }
+    }
+    var todayDividerFrame: CGRect {
+        get { sections.todayDivider }
+        set { sections.todayDivider = newValue }
+    }
+    var todaySectionFrame: CGRect {
+        get { sections.today }
+        set { sections.today = newValue }
+    }
 
     @ObservationIgnored
     var folderRowFrames: [UUID: CGRect] = [:]
@@ -180,6 +196,13 @@ internal final class SidebarDragSession {
     func unregisterFolderFrames(for folderID: UUID) {
         folderRowFrames.removeValue(forKey: folderID)
         folderTabsFrames.removeValue(forKey: folderID)
+    }
+
+    /// サイドバー上の位置を、選択中の一覧の中での位置に直す。
+    private func pointInPage(_ point: CGPoint) -> CGPoint {
+        guard let pageView, let dragHostView, pageView.window != nil, pageView.window === dragHostView.window else { return point }
+        let local = pageView.convert(point, from: dragHostView)
+        return CGPoint(x: local.x - SidebarSpacePagerNSView.halo, y: local.y - SidebarSpacePagerNSView.halo)
     }
 
     // MARK: - Drag Lifecycle
@@ -276,8 +299,9 @@ internal final class SidebarDragSession {
             if targetFolder != hoverTargetFolderID {
                 hoverTargetFolderID = targetFolder
             }
+            let pageY = pointInPage(cursorInSidebar).y
             folderDropTargetParentNil = (targetFolder == nil) &&
-                (cursorInSidebar.y >= pinnedHeaderFrame.minY && cursorInSidebar.y <= max(pinnedSectionFrame.maxY, todayDividerFrame.minY))
+                (pageY >= pinnedHeaderFrame.minY && pageY <= max(pinnedSectionFrame.maxY, todayDividerFrame.minY))
         }
     }
 
@@ -407,6 +431,8 @@ internal final class SidebarDragSession {
             }
         }
 
+        let pagePoint = pointInPage(point)
+
         // 2. Flow (Today) zone — below the divider separating Stock and Flow.
         let flowTopBoundary: CGFloat = {
             if todayDividerFrame.height > 0 {
@@ -418,13 +444,13 @@ internal final class SidebarDragSession {
             return .greatestFiniteMagnitude
         }()
 
-        if point.y >= flowTopBoundary {
+        if pagePoint.y >= flowTopBoundary {
             let nonDraggedTodayCount = store.activeSpace.todayTabs.filter { !dragSet.contains($0.id) }.count
             let currentTodayIdx: Int?
             if case .today(let idx) = previewTarget { currentTodayIdx = idx } else { currentTodayIdx = nil }
             let sectionMinY = todaySectionFrame.height > 0 ? todaySectionFrame.minY : flowTopBoundary
             let idx = Self.computeListInsertionIndex(
-                cursorY: point.y,
+                cursorY: pagePoint.y,
                 sectionMinY: sectionMinY,
                 rowPitch: effectiveRowPitch,
                 itemCount: nonDraggedTodayCount,
@@ -446,7 +472,7 @@ internal final class SidebarDragSession {
             .sorted { $0.1.height < $1.1.height }
 
         for (folderID, rect) in candidateFolderTabAreas {
-            if point.y >= rect.minY - 2 && point.y <= rect.maxY + 2 {
+            if pagePoint.y >= rect.minY - 2 && pagePoint.y <= rect.maxY + 2 {
                 let raw = store.activeSpace.tabs(inFolder: folderID)
                 let nonDraggedCount = raw.filter { !dragSet.contains($0.id) }.count
                 let currentIdx: Int?
@@ -456,7 +482,7 @@ internal final class SidebarDragSession {
                     currentIdx = nil
                 }
                 let idx = Self.computeListInsertionIndex(
-                    cursorY: point.y,
+                    cursorY: pagePoint.y,
                     sectionMinY: rect.minY,
                     rowPitch: effectiveRowPitch,
                     itemCount: nonDraggedCount,
@@ -468,7 +494,7 @@ internal final class SidebarDragSession {
 
         // 3b. Folder header rows (highlight folder & preview dropping into it).
         for (folderID, rect) in folderRowFrames where validFolderMap[folderID] != nil {
-            if rect.height > 0 && point.y >= rect.minY && point.y <= rect.maxY {
+            if rect.height > 0 && pagePoint.y >= rect.minY && pagePoint.y <= rect.maxY {
                 let folder = validFolderMap[folderID]!
                 let raw = store.activeSpace.tabs(inFolder: folderID)
                 let nonDraggedCount = raw.filter { !dragSet.contains($0.id) }.count
@@ -482,7 +508,7 @@ internal final class SidebarDragSession {
 
         // 3c. Top-level Stock tabs (including hovering on the Space header row to drop at index 0).
         let nonDraggedPinnedCount = store.activeSpace.topLevelPinnedTabs.filter { !dragSet.contains($0.id) }.count
-        if pinnedHeaderFrame.height > 0 && point.y <= pinnedHeaderFrame.maxY {
+        if pinnedHeaderFrame.height > 0 && pagePoint.y <= pinnedHeaderFrame.maxY {
             return TabDropResolution(target: .pinned(folderID: nil, index: 0), hoverFolderID: nil)
         }
         let currentPinnedIdx: Int?
@@ -497,7 +523,7 @@ internal final class SidebarDragSession {
             return pinnedHeaderFrame.maxY
         }()
         let idx = Self.computeListInsertionIndex(
-            cursorY: point.y,
+            cursorY: pagePoint.y,
             sectionMinY: pinnedMinY,
             rowPitch: effectiveRowPitch,
             itemCount: nonDraggedPinnedCount,
@@ -507,9 +533,10 @@ internal final class SidebarDragSession {
     }
 
     internal func resolveFolderDropTarget(at point: CGPoint, excluding draggedFolderID: UUID, store: BrowserStore) -> UUID? {
+        let pagePoint = pointInPage(point)
         let validIDs = Set(store.activeSpace.folders.map(\.id))
         for (folderID, rect) in folderRowFrames where folderID != draggedFolderID && validIDs.contains(folderID) {
-            if rect.height > 0 && point.y >= rect.minY && point.y <= rect.maxY {
+            if rect.height > 0 && pagePoint.y >= rect.minY && pagePoint.y <= rect.maxY {
                 return folderID
             }
         }
