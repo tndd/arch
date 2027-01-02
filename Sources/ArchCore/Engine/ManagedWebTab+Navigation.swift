@@ -121,8 +121,10 @@ extension ManagedWebTab {
     }
 
     internal func scheduleSettledSnapshotCapture() {
-        // Under Low Power Mode skip speculative post-load GPU snapshots; navigation-time capture still runs.
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        // 低電力モードでは先回りの撮影を省く。ただし「重く引いて滑る」戻る / 進むは移動先の画像を下に敷くため、
+        // 使う間は撮る。読み込みを伴わない移動では、ここが唯一の撮影の機会になる。
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled
+            || (webView as? ArchWebView)?.snapSwipe.isWanted() == true else { return }
         snapshotCaptureTask?.cancel()
         snapshotCaptureTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(380))

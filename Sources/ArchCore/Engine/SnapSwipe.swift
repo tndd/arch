@@ -164,7 +164,9 @@ internal final class SnapSwipeController {
         let list = webView.backForwardList
         progress = SnapSwipeProgress(canGoBack: list.backItem != nil, canGoForward: list.forwardItem != nil)
         let generation = generation
+        let item = list.currentItem
         let configuration = WKSnapshotConfiguration()
+        configuration.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, 1200)))
         configuration.afterScreenUpdates = false
         WebKitSPI.performSafely("snapSwipeSnapshot") {
             webView.takeSnapshot(with: configuration) { [weak self] image, _ in
@@ -172,6 +174,8 @@ internal final class SnapSwipeController {
                 guard let self, self.generation == generation,
                       let cgImage = image?.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return }
                 self.currentImage = cgImage
+                // 戻った直後の「進む」（またはその逆）で下に敷けるように残す。
+                if let item { self.webView?.storeSnapshot?(cgImage, item) }
             }
         }
     }

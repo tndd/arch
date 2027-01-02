@@ -132,6 +132,45 @@ struct SnapSwipeTests {
         #expect(!webView.snapSwipe.isShowingPages)
     }
 
+    @Test("読み込みを伴わない移動でも、戻り先の画像が残る")
+    func keepsTheImageAcrossSameDocumentNavigation() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SnapSwipeTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("spa.html")
+        try "<body style='background:red'></body>".write(to: file, atomically: true, encoding: .utf8)
+
+        let store = BrowserStore(stateFileURL: folder.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        let tab = store.openTab(url: file)
+        let managed = store.ensureManagedTab(for: tab, in: store.activeSpace)
+        let webView = try #require(managed.webView as? ArchWebView)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        let host = OpaqueWebHostNSView()
+        host.frame = window.contentLayoutRect
+        window.contentView = host
+        window.orderFrontRegardless()
+        host.displayWebView(webView)
+        defer {
+            window.orderOut(nil)
+            store.unloadWebView(for: tab.id)
+        }
+        await wait { managed.hasSettledInitialLoad && !webView.isLoading }
+        // 表示が落ち着いた後の撮影を待つ。
+        try await Task.sleep(for: .milliseconds(900))
+        _ = try await webView.evaluateJavaScript("history.pushState({}, '', '#next'); document.body.style.background = 'blue'")
+        await wait { webView.canGoBack }
+        try await Task.sleep(for: .milliseconds(900))
+
+        let image = try #require(managed.cachedSwipeSnapshot(for: .back))
+        let color = try #require(NSBitmapImageRep(cgImage: image).colorAt(x: image.width / 2, y: image.height / 2))
+        #expect(color.redComponent > 0.8 && color.blueComponent < 0.3)
+    }
+
     private func wait(_ seconds: Double = 5, until done: () -> Bool) async {
         let deadline = Date().addingTimeInterval(seconds)
         while !done() && Date() < deadline {

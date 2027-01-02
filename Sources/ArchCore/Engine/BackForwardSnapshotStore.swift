@@ -164,6 +164,7 @@ public final class ArchWebView: WKWebView {
     let videoFullscreenZoom = VideoFullscreenZoom()
     public var swipeSnapshotProvider: ((SwipeNavigationDirection) -> CGImage?)?
     var cachedSnapshot: ((WKBackForwardListItem) -> CGImage?)?
+    var storeSnapshot: ((CGImage, WKBackForwardListItem) -> Void)?
     private(set) lazy var snapSwipe: SnapSwipeController = {
         let controller = SnapSwipeController()
         controller.webView = self
