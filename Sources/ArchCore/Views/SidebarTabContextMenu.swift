@@ -140,8 +140,19 @@ internal enum SidebarTabContextMenuBuilder {
 
         if tab.canResetToPinnedURL {
             entries.append(
-                .item(L10n.string("context.resetToStockURL"), systemImage: "arrow.uturn.left") {
+                .item(
+                    L10n.string(tab.isFavorite ? "context.resetToTileURL" : "context.resetToStockURL"),
+                    systemImage: "arrow.uturn.left.circle"
+                ) {
                     store.resetTabToPinnedURL(tabID: tab.id)
+                }
+            )
+            entries.append(
+                .item(
+                    L10n.string(tab.isFavorite ? "context.setCurrentAsTileURL" : "context.setCurrentAsStockURL"),
+                    systemImage: "pin"
+                ) {
+                    store.setCurrentPageAsPinnedURL(tabID: tab.id)
                 }
             )
         }

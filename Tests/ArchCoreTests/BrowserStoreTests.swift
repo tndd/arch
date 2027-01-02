@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import ArchCore
+@testable import ArchCore
 
 // 旧 ArchCheck §6 / §17 / §23(後半) / §24 / §25 からの移行。
 // 対応表:
@@ -815,6 +815,33 @@ struct BrowserStoreTests {
         #expect(store.activeSpace.todayTabs.map(\.id) == [g2.id, f1.id])
         #expect(store.sharedFavorites.map(\.id) == [f2.id, g1.id])
         #expect(store.activeSpace.tabs(inFolder: folder.id).map(\.id) == [f3.id])
+    }
+
+    @Test("今のページをストックの URL にすると戻る先が変わり、トーストから元に戻せる (#214)")
+    @MainActor
+    func adoptCurrentPageAsStockURL() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrowserStore(stateFileURL: dir.appendingPathComponent("state.json"), enableWebKitCompilation: false)
+        let stock = store.openTab(url: URL(string: "https://example.com/a")!, activate: true, isPinned: true)
+        store.mutateTab(stock.id) { tab, _ in
+            tab.customTitle = "自分の名前"
+            tab.urlString = "https://example.com/b"
+            tab.title = "B"
+        }
+
+        store.setCurrentPageAsPinnedURL(tabID: stock.id)
+        var tab = try #require(store.tab(withID: stock.id))
+        #expect(tab.pinnedURLString == "https://example.com/b")
+        #expect(tab.pinnedTitle == "B")
+        #expect(tab.customTitle == "自分の名前")
+        #expect(!tab.canResetToPinnedURL)
+
+        store.performToastAction()
+        tab = try #require(store.tab(withID: stock.id))
+        #expect(tab.pinnedURLString == "https://example.com/a")
+        #expect(tab.urlString == "https://example.com/b")
+        #expect(tab.canResetToPinnedURL)
     }
 
     @MainActor
