@@ -54,9 +54,7 @@ internal struct SidebarHeaderBarView: View {
                 systemName: "sidebar.left",
                 help: store.isSidebarVisible ? L10n.string("sidebar.help.hideSidebar") : L10n.string("sidebar.help.showSidebar")
             ) {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    store.toggleSidebar()
-                }
+                store.toggleSidebar()
             }
         }
         .frame(height: 24)
@@ -168,9 +166,6 @@ internal struct SidebarURLBarView: View {
     let uiScale: CGFloat
     let palette: SidebarThemePalette
 
-    @State private var isTranslateIconFlashing: Bool = false
-    @State private var translateFlashTask: Task<Void, Never>?
-
     private var activeRuntime: TabRuntimeState? {
         guard let id = store.activeTabID else { return nil }
         return store.runtimeState(for: id)
@@ -264,7 +259,6 @@ internal struct SidebarURLBarView: View {
                     }
                     .buttonStyle(.plain)
                     .help(L10n.string("sidebar.help.bitwarden"))
-                    .transition(.scale.combined(with: .opacity))
                 }
             }
             .popover(isPresented: $store.isSiteControlPresented, arrowEdge: .trailing) {
@@ -284,31 +278,18 @@ internal struct SidebarURLBarView: View {
                             Image(systemName: "translate")
                                 .font(store.appearanceSettings.uiSymbolFont(size: 11 * uiScale, role: .emphasis))
                                 .foregroundStyle(
-                                    (isTranslated || isTranslateIconFlashing)
+                                    isTranslated
                                         ? Color.accentColor
                                         : (store.translator.isPopoverPresented ? palette.primaryText : palette.secondaryText)
                                 )
-                                .scaleEffect(isTranslateIconFlashing ? 1.18 : 1.0)
                         }
                     }
                     .frame(width: 22, height: 20)
                     .background(
-                        isTranslateIconFlashing
-                            ? Color.accentColor.opacity(0.28)
-                            : ((store.translator.isPopoverPresented || isTranslated) ? palette.activeSurfaceFill : .clear),
+                        (store.translator.isPopoverPresented || isTranslated) ? palette.activeSurfaceFill : .clear,
                         in: RoundedRectangle(cornerRadius: 5)
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5)
-                            .strokeBorder(
-                                isTranslateIconFlashing ? Color.accentColor.opacity(0.85) : .clear,
-                                lineWidth: 1.0
-                            )
-                    )
-                    .shadow(
-                        color: isTranslateIconFlashing ? Color.accentColor.opacity(0.65) : .clear,
-                        radius: isTranslateIconFlashing ? 6 : 0
-                    )
+                    .background(TranslateFlashView(translator: store.translator, token: store.translator.iconFlashToken))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -316,36 +297,12 @@ internal struct SidebarURLBarView: View {
                 .popover(isPresented: Bindable(store.translator).isPopoverPresented, arrowEdge: .bottom) {
                     TranslationPopoverView(store: store)
                 }
-                .transition(.scale.combined(with: .opacity))
             }
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .padding(.vertical, 6.5 * uiScale)
         .background(palette.surfaceFill, in: RoundedRectangle(cornerRadius: 8))
-        .animation(.easeInOut(duration: 0.16), value: showTranslate)
-        .animation(.easeInOut(duration: 0.16), value: showKey)
-        .onChange(of: store.translator.iconFlashToken) { _, _ in
-            runSingleTranslateIconFlash()
-        }
-        .onDisappear {
-            translateFlashTask?.cancel()
-            translateFlashTask = nil
-        }
-    }
-
-    private func runSingleTranslateIconFlash() {
-        translateFlashTask?.cancel()
-        withAnimation(.easeOut(duration: 0.24)) {
-            isTranslateIconFlashing = true
-        }
-        translateFlashTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(650))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.42)) {
-                isTranslateIconFlashing = false
-            }
-        }
     }
 }
 
@@ -429,7 +386,6 @@ internal struct FavoriteTileCardView: View {
         .onHover { hovering in
             isHovered = hovering
         }
-        .animation(.easeOut(duration: 0.12), value: isHovered)
         .onAppear {
             refreshAccentColor()
         }
@@ -490,9 +446,7 @@ internal struct SidebarSpaceHeaderRowView: View {
     var body: some View {
         HStack(spacing: 4) {
             Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    store.toggleActiveSpacePinnedCollapsed()
-                }
+                store.toggleActiveSpacePinnedCollapsed()
             } label: {
                 HStack(spacing: 6) {
                     if showChevron {
@@ -500,7 +454,6 @@ internal struct SidebarSpaceHeaderRowView: View {
                             .font(store.appearanceSettings.uiSymbolFont(size: max(9.5, fontSize - 4.0), role: .label))
                             .foregroundStyle(palette.secondaryText.opacity(isCollapsed ? 0.9 : 0.85))
                             .frame(width: 11, alignment: .center)
-                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
                     }
 
                     Circle()
@@ -532,10 +485,65 @@ internal struct SidebarSpaceHeaderRowView: View {
                 .fill(isHovered ? palette.surfaceFill : .clear)
         )
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .animation(.easeInOut(duration: 0.14), value: isHovered)
-        .animation(.easeInOut(duration: 0.16), value: isCollapsed)
         .onHover { hovering in
             isHovered = hovering
         }
+    }
+}
+
+/// 外国語のページに気づいた時の、翻訳アイコンの一度だけの光。
+private struct TranslateFlashView: NSViewRepresentable {
+    let translator: PageTranslator
+    let token: Int
+
+    func makeNSView(context: Context) -> TranslateFlashNSView { TranslateFlashNSView() }
+
+    func updateNSView(_ nsView: TranslateFlashNSView, context: Context) {
+        guard translator.shownIconFlashToken != token else { return }
+        translator.shownIconFlashToken = token
+        nsView.flash()
+    }
+}
+
+private final class TranslateFlashNSView: NSView {
+    private let glow = CALayer()
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        glow.cornerRadius = 5
+        glow.borderWidth = 1
+        glow.shadowOffset = .zero
+        glow.shadowRadius = 6
+        glow.shadowOpacity = 0.65
+        glow.opacity = 0
+        layer?.addSublayer(glow)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glow.frame = bounds
+        CATransaction.commit()
+    }
+
+    func flash() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let accent = NSColor.controlAccentColor
+            glow.backgroundColor = accent.withAlphaComponent(0.28).cgColor
+            glow.borderColor = accent.withAlphaComponent(0.85).cgColor
+            glow.shadowColor = accent.cgColor
+        }
+        let pulse = CAKeyframeAnimation(keyPath: "opacity")
+        pulse.values = [0, 1, 1, 0]
+        pulse.keyTimes = [0, 0.22, 0.61, 1]
+        pulse.duration = 1.07
+        glow.add(pulse, forKey: "flash")
     }
 }

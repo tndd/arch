@@ -495,7 +495,7 @@ internal final class LibraryDrawerSwipeHostNSView: NSView {
 internal struct SidebarItemInteractionOverlay: NSViewRepresentable {
     let dragSession: SidebarDragSession
     var feedback: TabFeedback? = nil
-    /// 一覧の行のときだけ入れる。閉じた行の演出が位置を調べるのに使う。
+    /// タブの行とタイルで入れる。演出と並べ替えの動きが、位置を調べるのに使う。
     var tabID: UUID? = nil
     let onClick: @MainActor (NSEvent.ModifierFlags) -> Void
     var onDoubleClick: (@MainActor () -> Void)? = nil
@@ -549,7 +549,7 @@ internal final class SidebarItemInteractionNSView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         mouseDownPoint = point
         let y = point.y / max(bounds.height, 1)
-        feedback?.contact = UnitPoint(x: point.x / max(bounds.width, 1), y: isFlipped ? y : 1 - y)
+        feedback?.begin(at: UnitPoint(x: point.x / max(bounds.width, 1), y: isFlipped ? y : 1 - y), on: self)
         mouseDownModifiers = event.modifierFlags
         didStartDrag = false
     }

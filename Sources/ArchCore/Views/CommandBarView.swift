@@ -95,7 +95,6 @@ public struct CommandBarView: View {
             HStack(spacing: 12) {
                 if let activeMode {
                     modePillBadge(activeMode)
-                        .transition(.scale(scale: 0.9).combined(with: .opacity))
                 } else {
                     Image(systemName: "magnifyingglass")
                         .font(store.appearanceSettings.uiSymbolFont(size: 18, role: .emphasis))
@@ -113,7 +112,7 @@ public struct CommandBarView: View {
                         // フォルダ内への新規タブでは特殊モードを使わないため、入力をそのまま扱う。
                         if targetFolderID == nil,
                            let next = modeState.consumingSpaces(oldQuery: oldValue, newQuery: newValue) {
-                            withAnimation(.easeOut(duration: 0.14)) { modeState = next.state }
+                            modeState = next.state
                             selectedIndex = 0
                             query = next.query
                             return
@@ -250,11 +249,9 @@ public struct CommandBarView: View {
     }
 
     internal func returnToMode(_ state: CommandBarModeState) {
-        withAnimation(.easeOut(duration: 0.14)) {
-            modeState = state
-            query = ""
-            selectedIndex = 0
-        }
+        modeState = state
+        query = ""
+        selectedIndex = 0
     }
 
     internal func executeSelected(items: [CommandSuggestion]) {
@@ -285,12 +282,10 @@ public struct CommandBarView: View {
         let chosen = items[safeIdx]
         switch chosen {
         case .selectMode(let mode):
-            withAnimation(.easeOut(duration: 0.14)) {
-                modeState = .mode(mode)
-                query = ""
-                selectedIndex = 0
-                remoteSuggestions = []
-            }
+            modeState = .mode(mode)
+            query = ""
+            selectedIndex = 0
+            remoteSuggestions = []
             DispatchQueue.main.async {
                 isInputFocused = true
             }

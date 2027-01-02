@@ -1,14 +1,21 @@
 import SwiftUI
 
-/// AppKit のヒット領域は固定し、内側の表示だけを変形する。
+/// 押している位置と、離した回数。ヒット領域は変えず、見た目だけを `TabPressMotion` が縮める。
 @MainActor @Observable
 final class TabFeedback {
     var contact: UnitPoint?
+    @ObservationIgnored private let motion = TabPressMotion()
     private(set) var releaseCount = 0
+
+    func begin(at point: UnitPoint, on row: NSView) {
+        contact = point
+        motion.press(row)
+    }
 
     func end(click: Bool) {
         guard contact != nil else { return }
         contact = nil
+        motion.release()
         if click { releaseCount += 1 }
     }
 }
@@ -42,7 +49,6 @@ struct TabFeedbackModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let pressed = feedback.contact != nil
-        let sink = pressed && !reduceMotion
         content
             .overlay {
                 if let point = feedback.contact {
@@ -55,12 +61,6 @@ struct TabFeedbackModifier: ViewModifier {
                     .allowsHitTesting(false)
                 }
             }
-            .scaleEffect(x: sink ? (tile ? 0.926 : 0.9815) : 1, y: sink ? 0.926 : 1)
-            .rotation3DEffect(.degrees(sink ? (Double(feedback.contact?.x ?? 0.5) - 0.5) * 9 : 0),
-                              axis: (x: 0, y: 1, z: 0), perspective: 0.25)
-            .offset(y: sink ? 1 : 0)
-            .animation(reduceMotion ? nil : (pressed ? .easeOut(duration: 0.086)
-                : .spring(response: 0.22, dampingFraction: 0.57)), value: pressed)
             .overlay {
                 if let waveStart, !pressed {
                     DelightRippleView(

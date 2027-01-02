@@ -48,7 +48,6 @@ internal struct WebCanvasSectionView: View {
                         .padding(.top, 10)
                         .padding(.trailing, 14)
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         // Subtle hairline border without .clipShape or .shadow offscreen render pass

@@ -69,7 +69,6 @@ struct ArchMenu<Label: View>: View {
     @State private var location = MenuLocation()
     @State private var open = false
     @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
@@ -89,7 +88,6 @@ struct ArchMenu<Label: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : ArchMetrics.hover, value: hovering)
         .onDisappear {
             if open { ThemedContextMenuPresenter.shared.dismiss() }
         }

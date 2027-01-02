@@ -38,6 +38,8 @@ public final class PageTranslator {
     public var isPopoverPresented = false
     /// 翻訳できるページを開いたとき、アドレス欄の記号を一度だけ光らせるための番号 (#87)。
     public internal(set) var iconFlashToken = 0
+    /// もう光らせた合図。アイコンを作り直しても、同じ合図で二度は光らせない。
+    @ObservationIgnored internal var shownIconFlashToken = 0
     public internal(set) var dismissedHosts: Set<String> = []
 
     @ObservationIgnored internal var queue: [PendingTranslationJob] = []
